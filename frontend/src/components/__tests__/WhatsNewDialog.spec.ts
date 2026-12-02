@@ -16,7 +16,7 @@ const release = (version: string | null, groups: Partial<Release['groups']>, pre
 
 const v2 = release('2.0.0', {
     breaking: [entry('No polling of watched products', {
-        scope: 'sync', pr: 337, breaking: true, note: 'Remove DTVP_SYNC_WATCHED_FINDINGS_SECONDS.',
+        scope: 'sync', pr: 337, breaking: true, note: 'Remove MOSA_SYNC_WATCHED_FINDINGS_SECONDS.',
     })],
     new: [entry('Show progress', { scope: 'sync', pr: 336 }), entry('Gone findings')],
     fixed: [entry('Export keeps the response', { pr: 12 })],
@@ -47,13 +47,13 @@ describe('WhatsNewDialog', () => {
         const wrapper = mountDialog({ mode: 'major', shown: [v2, rc3], previousVersion: '1.0.26' })
 
         expect(wrapper.find('[data-testid="whats-new-major"]').exists()).toBe(true)
-        expect(wrapper.get('#whats-new-title').text()).toBe('DTVP 2.0.0')
+        expect(wrapper.get('#whats-new-title').text()).toBe('mosa 2.0.0')
         expect(wrapper.text()).toContain('Changes since 1.0.26.')
         const groups = wrapper.findAll('[data-testid^="whats-new-group-"]').map(g => g.attributes('data-testid'))
         expect(groups).toEqual(['whats-new-group-breaking', 'whats-new-group-new', 'whats-new-group-fixed'])
         const breaking = wrapper.get('[data-testid="whats-new-group-breaking"]')
         expect(breaking.text()).toContain('No polling of watched products')
-        expect(breaking.text()).toContain('Remove DTVP_SYNC_WATCHED_FINDINGS_SECONDS.')
+        expect(breaking.text()).toContain('Remove MOSA_SYNC_WATCHED_FINDINGS_SECONDS.')
         expect(breaking.get('a').attributes('href')).toBe('https://git.baer.one/phbaer/dtvp/pulls/337')
         expect(wrapper.get('[data-testid="whats-new-group-fixed"]').element.tagName).toBe('DETAILS')
         // Entries of several versions say which version they came with.
@@ -63,7 +63,7 @@ describe('WhatsNewDialog', () => {
     it('shows a minor upgrade compactly, with the rest behind "Show all"', async () => {
         const wrapper = mountDialog({ mode: 'compact', currentVersion: '2.1.0', shown: [small] })
 
-        expect(wrapper.get('#whats-new-title').text()).toBe("What's new in DTVP 2.1.0")
+        expect(wrapper.get('#whats-new-title').text()).toBe("What's new in mosa 2.1.0")
         expect(wrapper.findAll('[data-testid="whats-new-compact-list"] li')).toHaveLength(5)
         expect(wrapper.text()).toContain('and 2 more')
 

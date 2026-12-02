@@ -1,3 +1,4 @@
+import asyncio
 import os
 import tempfile
 import time
@@ -6,51 +7,62 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-# Importing dtvp opens the local database at the configured path and imports
+# Importing mosa opens the local database at the configured path and imports
 # an existing JSON cache into it. Point it at a throwaway directory first so
 # a test run never touches the developer's real data directory.
-_IMPORT_TIME_DATA = tempfile.TemporaryDirectory(prefix="dtvp-test-import-")
-os.environ["DTVP_DT_CACHE_PATH"] = os.path.join(_IMPORT_TIME_DATA.name, "dt_cache")
-# DTVP refuses to start without a strong session signing key. Assign (not
+_IMPORT_TIME_DATA = tempfile.TemporaryDirectory(prefix="mosa-test-import-")
+os.environ["MOSA_DT_CACHE_PATH"] = os.path.join(_IMPORT_TIME_DATA.name, "dt_cache")
+# mosa refuses to start without a strong session signing key. Assign (not
 # setdefault) so a developer .env or the CI copy of .env.test cannot supply a
 # weaker one or a key file; process variables take precedence over .env.
-os.environ["DTVP_SESSION_SECRET_KEY"] = "dtvp-dev-only-test-session-signing-key-0123456789"
-os.environ["DTVP_SESSION_ALLOW_DEV_KEY"] = "true"
-os.environ["DTVP_SESSION_SECRET_KEY_FILE"] = ""
-os.environ.pop("DTVP_SESSION_TTL_HOURS", None)
-os.environ.pop("DTVP_SESSION_MAX_AGE_HOURS", None)
+os.environ["MOSA_SESSION_SECRET_KEY"] = "mosa-dev-only-test-session-signing-key-0123456789"
+os.environ["MOSA_SESSION_ALLOW_DEV_KEY"] = "true"
+os.environ["MOSA_SESSION_SECRET_KEY_FILE"] = ""
+os.environ.pop("MOSA_SESSION_TTL_HOURS", None)
+os.environ.pop("MOSA_SESSION_MAX_AGE_HOURS", None)
 # The records and caches that otherwise resolve from the working directory:
 # the backend locks their directories, which must not be the checkout's data/.
-os.environ["DTVP_CODE_ANALYSIS_RESULTS_PATH"] = os.path.join(
+os.environ["MOSA_CODE_ANALYSIS_RESULTS_PATH"] = os.path.join(
     _IMPORT_TIME_DATA.name, "code_analysis_results.sqlite"
 )
-os.environ["DTVP_TMRESCORE_CACHE_PATH"] = os.path.join(
+os.environ["MOSA_TMRESCORE_CACHE_PATH"] = os.path.join(
     _IMPORT_TIME_DATA.name, "tmrescore_proposals.json"
 )
 
-from dtvp import dt_cache, main  # noqa: E402
-from dtvp.access_token_services import access_token_store  # noqa: E402
-from dtvp.saved_view_services import saved_view_store  # noqa: E402
-from dtvp.dt_client import DTClient  # noqa: E402
+from mosa import dt_cache, main  # noqa: E402
+from mosa.access_token_services import access_token_store  # noqa: E402
+from mosa.saved_view_services import saved_view_store  # noqa: E402
+from mosa.dt_client import DTClient  # noqa: E402
+
+
+@pytest.fixture
+def make_cache_manager(request):
+    """Create isolated cache managers and close their stores and writer threads."""
+    def make(**kwargs):
+        manager = dt_cache.CacheManager(**kwargs)
+        request.addfinalizer(lambda: asyncio.run(manager.close()))
+        return manager
+
+    return make
 
 
 @pytest.fixture(autouse=True)
 def reset_cache_manager(tmp_path, monkeypatch):
-    monkeypatch.setenv("DTVP_SSVC_ENRICHMENT_ENABLED", "false")
+    monkeypatch.setenv("MOSA_SSVC_ENRICHMENT_ENABLED", "false")
     cache_dir = tmp_path / "dt_cache"
     analysis_results_path = tmp_path / "code_analysis_results.json"
-    monkeypatch.setenv("DTVP_DT_CACHE_PATH", str(cache_dir))
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_RESULTS_PATH", str(analysis_results_path))
+    monkeypatch.setenv("MOSA_DT_CACHE_PATH", str(cache_dir))
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_PATH", str(analysis_results_path))
     # Defaults to data/ in the working directory, the developer's real data.
     monkeypatch.setenv(
-        "DTVP_TMRESCORE_CACHE_PATH", str(tmp_path / "tmrescore_proposals.json")
+        "MOSA_TMRESCORE_CACHE_PATH", str(tmp_path / "tmrescore_proposals.json")
     )
     monkeypatch.setenv(
-        "DTVP_ACCESS_TOKENS_PATH", str(tmp_path / "access_tokens.sqlite")
+        "MOSA_ACCESS_TOKENS_PATH", str(tmp_path / "access_tokens.sqlite")
     )
-    monkeypatch.delenv("DTVP_ACCESS_TOKENS_ENABLED", raising=False)
+    monkeypatch.delenv("MOSA_ACCESS_TOKENS_ENABLED", raising=False)
     access_token_store.reset()
-    # Follows DTVP_DT_CACHE_PATH: the database of this test.
+    # Follows MOSA_DT_CACHE_PATH: the database of this test.
     saved_view_store.reset()
     # A project load left over from the previous test must not be joined by
     # this one: it read that test's source and may still be writing.
@@ -59,6 +71,7 @@ def reset_cache_manager(tmp_path, monkeypatch):
     main.code_analysis_result_store.reset()
     yield
     _wait_for_project_loads()
+    asyncio.run(dt_cache.cache_manager.close())
     main.code_analysis_result_store.reset()
 
 

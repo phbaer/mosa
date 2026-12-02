@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onBeforeUnmount, useAttrs } from 'vue'
+import { ref, computed, watch, nextTick, useAttrs, useId } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 
 defineOptions({
@@ -23,7 +23,7 @@ const props = withDefaults(defineProps<{
 }>(), {
     placeholder: 'Select...',
     size: 'md',
-    searchable: false,
+    searchable: true,
     searchPlaceholder: 'Search...',
 })
 
@@ -32,15 +32,26 @@ const emit = defineEmits<{
 }>()
 
 const attrs = useAttrs()
+const menuId = useId()
+const showFilter = computed(() => props.searchable && props.options.length > 5)
+const opensAbove = ref(false)
+const anchorButton = ref<HTMLButtonElement | null>(null)
+const active = ref(-1)
+const optionId = (index: number) => menuId + '-option-' + index
+const registerTrigger = (element: unknown) => {
+    anchorButton.value = element instanceof HTMLButtonElement ? element : null
+}
+let prefix = ''
+let lastTyped = 0
 
 const isOpen = ref(false)
 const searchQuery = ref('')
 const triggerRef = ref<HTMLElement | null>(null)
 const menuRef = ref<HTMLElement | null>(null)
 const searchInputRef = ref<HTMLInputElement | null>(null)
+const overlayHost = () => triggerRef.value?.closest('dialog[open]') ?? document.body
 const menuStyle = ref<Record<string, string>>({})
 const VIEWPORT_MARGIN = 8
-const MENU_GAP = 4
 const MENU_MAX_HEIGHT = 208
 const MENU_Z_INDEX = '11000'
 
@@ -49,20 +60,24 @@ const updateMenuPosition = () => {
     if (!trigger) return
 
     const rect = trigger.getBoundingClientRect()
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-    const availableBelow = Math.max(96, viewportHeight - rect.bottom - MENU_GAP - VIEWPORT_MARGIN)
-    const availableAbove = Math.max(96, rect.top - MENU_GAP - VIEWPORT_MARGIN)
+    const viewport = window.visualViewport
+    const leftEdge = viewport?.offsetLeft ?? 0
+    const topEdge = viewport?.offsetTop ?? 0
+    const viewportWidth = viewport?.width ?? window.innerWidth
+    const viewportHeight = viewport?.height ?? window.innerHeight
+    const availableBelow = Math.max(0, topEdge + viewportHeight - rect.bottom - VIEWPORT_MARGIN)
+    const availableAbove = Math.max(0, rect.top - topEdge - VIEWPORT_MARGIN)
     const placeAbove = availableBelow < 140 && availableAbove > availableBelow
+    opensAbove.value = placeAbove
     const maxHeight = Math.min(MENU_MAX_HEIGHT, placeAbove ? availableAbove : availableBelow)
     const width = Math.min(rect.width, viewportWidth - VIEWPORT_MARGIN * 2)
-    const left = Math.min(Math.max(VIEWPORT_MARGIN, rect.left), viewportWidth - width - VIEWPORT_MARGIN)
+    const left = Math.min(Math.max(leftEdge + VIEWPORT_MARGIN, rect.left), leftEdge + viewportWidth - width - VIEWPORT_MARGIN)
 
     if (placeAbove) {
         menuStyle.value = {
             position: 'fixed',
             left: `${left}px`,
-            bottom: `${Math.max(VIEWPORT_MARGIN, viewportHeight - rect.top + MENU_GAP)}px`,
+            bottom: `${window.innerHeight - rect.top}px`,
             width: `${width}px`,
             maxHeight: `${maxHeight}px`,
             zIndex: MENU_Z_INDEX,
@@ -73,7 +88,7 @@ const updateMenuPosition = () => {
     menuStyle.value = {
         position: 'fixed',
         left: `${left}px`,
-        top: `${Math.min(viewportHeight - maxHeight - VIEWPORT_MARGIN, rect.bottom + MENU_GAP)}px`,
+        top: `${rect.bottom}px`,
         width: `${width}px`,
         maxHeight: `${maxHeight}px`,
         zIndex: MENU_Z_INDEX,
@@ -86,6 +101,7 @@ const toggle = () => {
 
 const close = () => {
     isOpen.value = false
+    prefix = ''
 }
 
 const open = () => {
@@ -97,6 +113,7 @@ const open = () => {
 const selectOption = (value: string) => {
     emit('update:modelValue', value)
     close()
+    anchorButton.value?.focus({ preventScroll: true })
 }
 
 const currentLabel = computed(() => {
@@ -104,7 +121,7 @@ const currentLabel = computed(() => {
 })
 
 const filteredOptions = computed(() => {
-    const query = searchQuery.value.trim().toLowerCase()
+    const query = showFilter.value ? searchQuery.value.trim().toLowerCase() : ''
     if (!query) return props.options
     return props.options.filter(option =>
         option.value.toLowerCase().includes(query)
@@ -112,10 +129,79 @@ const filteredOptions = computed(() => {
     )
 })
 
+const revealActive = () => {
+    const row = document.getElementById(optionId(active.value))
+    const list = row?.parentElement
+    if (!row || !list) return
+    const bounds = list.getBoundingClientRect()
+    const item = row.getBoundingClientRect()
+    if (item.top < bounds.top) list.scrollTop += item.top - bounds.top
+    else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom
+}
+
+const resetActive = () => {
+    const index = filteredOptions.value.findIndex(o => o.value === props.modelValue)
+    active.value = filteredOptions.value.length ? Math.max(0, index) : -1
+    nextTick(revealActive)
+}
+
+const navigate = (event: KeyboardEvent) => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === 'Tab' && isOpen.value) {
+        close()
+        anchorButton.value?.focus({ preventScroll: true })
+        return
+    }
+    const typing = event.target === searchInputRef.value
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp'
+        || (!typing && isOpen.value && (event.key === 'Home' || event.key === 'End'))) {
+        event.preventDefault()
+        if (!isOpen.value) { open(); return }
+        const last = filteredOptions.value.length - 1
+        if (event.key === 'Home') active.value = 0
+        else if (event.key === 'End') active.value = last
+        else active.value = Math.min(last, Math.max(0, active.value + (event.key === 'ArrowDown' ? 1 : -1)))
+        document.getElementById(optionId(active.value))?.focus({ preventScroll: true })
+        revealActive()
+    } else if (isOpen.value && (event.key === 'Enter' || (event.key === ' ' && !typing))) {
+        event.preventDefault()
+        const option = filteredOptions.value[active.value]
+        if (option) selectOption(option.value)
+    } else if (!typing && event.key.length === 1 && event.key !== ' ') {
+        event.preventDefault()
+        open()
+        if (showFilter.value) {
+            searchQuery.value += event.key
+            nextTick(() => searchInputRef.value?.focus({ preventScroll: true }))
+        } else {
+            const now = Date.now()
+            prefix = (now - lastTyped < 750 ? prefix : '') + event.key.toLowerCase()
+            lastTyped = now
+            nextTick(() => {
+                if (!isOpen.value) return
+                const index = props.options.findIndex(o => o.label.toLowerCase().startsWith(prefix))
+                if (index >= 0) {
+                    active.value = index
+                    document.getElementById(optionId(index))?.focus({ preventScroll: true })
+                    revealActive()
+                }
+            })
+        }
+    }
+}
+
+watch(filteredOptions, () => { if (isOpen.value) resetActive() })
+watch(showFilter, visible => {
+    if (!visible) {
+        searchQuery.value = ''
+        if (document.activeElement === searchInputRef.value) anchorButton.value?.focus({ preventScroll: true })
+    }
+})
+
 const btnClass = computed(() =>
     props.size === 'sm'
-        ? 'px-2.5 h-8 text-xs'
-        : 'px-3 h-10 text-sm'
+        ? 'px-2.5 min-h-8 text-xs'
+        : 'px-3 min-h-10 text-sm'
 )
 const shouldKeepMenuOpen = (target: Node | null) => {
     return Boolean(target && (triggerRef.value?.contains(target) || menuRef.value?.contains(target)))
@@ -132,121 +218,150 @@ const handleDocumentPointerDown = (event: MouseEvent) => {
 const handleDocumentFocusIn = handleDocumentPointerDown as (event: FocusEvent) => void
 
 const handleDocumentKeydown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' && isOpen.value && !event.defaultPrevented) {
+        event.preventDefault()
         close()
+        anchorButton.value?.focus({ preventScroll: true })
     }
 }
 
-watch(isOpen, async (open) => {
-    if (!open) {
-        searchQuery.value = ''
-        document.removeEventListener('mousedown', handleDocumentPointerDown)
-        document.removeEventListener('focusin', handleDocumentFocusIn)
-        document.removeEventListener('keydown', handleDocumentKeydown)
-        window.removeEventListener('resize', updateMenuPosition)
-        window.removeEventListener('scroll', updateMenuPosition, true)
-        return
-    }
-
+watch(isOpen, async (opened, _, onCleanup) => {
+    if (!opened) { searchQuery.value = ''; return }
     await nextTick()
+    if (!isOpen.value || !triggerRef.value) return
     updateMenuPosition()
-    if (props.searchable) {
-        searchInputRef.value?.focus()
-    }
-    document.addEventListener('mousedown', handleDocumentPointerDown)
+    resetActive()
+    searchInputRef.value?.focus({ preventScroll: true })
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(updateMenuPosition)
+    observer?.observe(triggerRef.value)
+    document.addEventListener('pointerdown', handleDocumentPointerDown)
     document.addEventListener('focusin', handleDocumentFocusIn)
-    document.addEventListener('keydown', handleDocumentKeydown)
+    document.addEventListener('keydown', handleDocumentKeydown, true)
+    window.visualViewport?.addEventListener('resize', updateMenuPosition)
+    window.visualViewport?.addEventListener('scroll', updateMenuPosition)
     window.addEventListener('resize', updateMenuPosition)
     window.addEventListener('scroll', updateMenuPosition, true)
-})
-
-watch(() => props.options, async () => {
-    if (!isOpen.value) return
-    await nextTick()
-    updateMenuPosition()
-}, { deep: true })
-
-onBeforeUnmount(() => {
-    document.removeEventListener('mousedown', handleDocumentPointerDown)
-    document.removeEventListener('focusin', handleDocumentFocusIn)
-    document.removeEventListener('keydown', handleDocumentKeydown)
-    window.removeEventListener('resize', updateMenuPosition)
-    window.removeEventListener('scroll', updateMenuPosition, true)
+    onCleanup(() => {
+        observer?.disconnect()
+        document.removeEventListener('pointerdown', handleDocumentPointerDown)
+        document.removeEventListener('focusin', handleDocumentFocusIn)
+        document.removeEventListener('keydown', handleDocumentKeydown, true)
+        window.visualViewport?.removeEventListener('resize', updateMenuPosition)
+        window.visualViewport?.removeEventListener('scroll', updateMenuPosition)
+        window.removeEventListener('resize', updateMenuPosition)
+        window.removeEventListener('scroll', updateMenuPosition, true)
+    })
 })
 </script>
 
 <template>
-    <div ref="triggerRef" class="relative" tabindex="-1">
-        <slot name="trigger" :toggle="toggle" :open="open" :isOpen="isOpen">
+    <div ref="triggerRef" class="select-anchor relative min-w-0" tabindex="-1" :data-opens="isOpen ? (opensAbove ? 'above' : 'below') : undefined">
+        <slot name="trigger" :toggle="toggle" :open="open" :isOpen="isOpen" :opensAbove="opensAbove" :menuId="menuId" :registerTrigger="registerTrigger">
             <button
+                ref="anchorButton"
                 v-bind="attrs"
+                :aria-controls="isOpen ? menuId : undefined"
+                :data-connected-dropdown-trigger="isOpen ? (opensAbove ? 'above' : 'below') : undefined"
+                @keydown="navigate"
                 type="button"
                 @click="toggle"
                 :aria-expanded="isOpen"
                 :class="[
-                    'flex items-center justify-between w-full bg-black/40 border border-white/10 rounded-lg font-medium text-gray-200',
-                    'hover:border-white/20 hover:bg-black/50 focus:border-blue-500/50 focus:shadow-[0_0_0_2px_rgba(59,130,246,0.15)]',
+                    'flex items-center justify-between w-full bg-gray-950/30 border border-gray-600/50 rounded-lg font-medium text-gray-200',
+                    'hover:border-gray-600/60 hover:bg-gray-950/40 focus:border-blue-500/50 focus:border-[var(--mosa-action)]',
                     'outline-none transition-all cursor-pointer',
                     btnClass,
                 ]"
             >
-                <span class="truncate">{{ currentLabel }}</span>
+                <span class="min-w-0 text-left whitespace-normal [overflow-wrap:anywhere]">{{ currentLabel }}</span>
                 <ChevronDown :size="14" class="text-gray-400 ml-2 shrink-0 transition-transform" :class="isOpen && 'rotate-180'" />
             </button>
         </slot>
-        <Teleport to="body">
+        <Teleport v-if="isOpen" :to="overlayHost()">
             <div
-                v-if="isOpen"
+                :id="menuId"
+                :data-opens="opensAbove ? 'above' : 'below'"
+                :data-connected-dropdown-panel="opensAbove ? 'above' : 'below'"
                 ref="menuRef"
                 data-testid="custom-select-menu"
                 :style="menuStyle"
-                class="absolute z-50 overflow-y-auto bg-[#1e1e2e] border border-white/10 rounded-lg shadow-xl"
+                class="mosa-dropdown-surface select-popup rounded-lg border"
             >
                 <slot name="menu">
-                    <div v-if="searchable" class="sticky top-0 z-10 border-b border-white/10 bg-[#1e1e2e] p-2">
-                        <input
-                            ref="searchInputRef"
-                            v-model="searchQuery"
-                            type="search"
-                            :placeholder="searchPlaceholder"
-                            class="h-9 w-full rounded-lg border border-white/10 bg-black/35 px-3 text-sm font-medium text-gray-200 outline-none placeholder:text-gray-600 focus:border-blue-500/50"
-                        />
-                    </div>
-                    <button
-                        v-for="opt in filteredOptions"
-                        :key="opt.value"
-                        type="button"
-                        @mousedown.prevent="selectOption(opt.value)"
-                        :title="opt.description"
-                        :class="[
-                            'w-full text-left px-3 py-1.5 transition-colors flex items-start',
-                            props.size === 'sm' ? 'text-xs' : 'text-sm',
-                            modelValue === opt.value
-                                ? 'bg-blue-500/15 text-blue-200'
-                                : 'text-gray-300 hover:bg-white/5'
-                        ]"
-                    >
-                        <span class="min-w-0 flex-1">
-                            <span class="block whitespace-normal break-words">{{ opt.label }}</span>
-                            <span
-                                v-if="opt.suffix"
-                                class="mt-0.5 block whitespace-normal text-[10px] leading-4 text-gray-500"
-                            >
-                                {{ opt.suffix }}
+                    <input v-if="showFilter" ref="searchInputRef" v-model="searchQuery" type="search"
+                        :aria-label="searchPlaceholder" :placeholder="searchPlaceholder" class="select-filter" @keydown="navigate" />
+                    <div class="select-options" @keydown="navigate">
+                        <button v-for="(opt, index) in filteredOptions" :id="optionId(index)" :key="opt.value"
+                            type="button" class="select-option" :class="[size === 'sm' ? 'text-xs' : 'text-sm', { active: index === active }]"
+                            :title="opt.description" @pointermove="active = index" @focus="active = index"
+                            @mousedown.prevent @click="selectOption(opt.value)">
+                            <span class="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
+                                {{ opt.label }}
+                                <span v-if="opt.suffix" class="block text-xs">{{ opt.suffix }}</span>
                             </span>
-                        </span>
-                        <span
-                            v-if="modelValue === opt.value"
-                            class="ml-2 shrink-0 text-xs text-blue-400"
-                        >
-                            &#10003;
-                        </span>
-                    </button>
-                    <div v-if="filteredOptions.length === 0" class="px-3 py-3 text-center text-xs text-gray-500">
-                        No matches
+                            <span v-if="modelValue === opt.value" aria-hidden="true">✓</span>
+                        </button>
+                        <div v-if="filteredOptions.length === 0" class="px-3 py-2 text-sm text-gray-400">No matches</div>
                     </div>
                 </slot>
             </div>
         </Teleport>
     </div>
 </template>
+
+<style scoped>
+.select-anchor[data-opens="below"] > :deep(:first-child), .select-popup[data-opens="above"] {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    border-bottom-color: transparent;
+}
+.select-anchor[data-opens="above"] > :deep(:first-child), .select-popup[data-opens="below"] {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    border-top-color: transparent;
+}
+.select-popup.mosa-dropdown-surface {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    background-color: var(--mosa-surface) !important;
+    border-color: var(--mosa-glass-border) !important;
+    box-shadow: 0 4px 8px -2px rgb(0 0 0 / 22%), 0 14px 28px -6px rgb(0 0 0 / 35%);
+}
+.select-filter {
+    flex: none;
+    width: 100%;
+    padding: .5rem .75rem;
+    border: 0;
+    border-radius: 0;
+    outline: none;
+    background: var(--mosa-raised);
+    color: var(--mosa-text);
+}
+.select-filter:focus {
+    background: color-mix(in srgb, var(--mosa-action) 22%, var(--mosa-surface));
+    box-shadow: none;
+}
+.select-options { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.select-option {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 1em;
+    align-items: center;
+    gap: .5rem;
+    width: 100%;
+    min-height: 2rem;
+    padding: .35rem .75rem;
+    text-align: left;
+    color: var(--mosa-text);
+    cursor: pointer;
+}
+.select-option.active {
+    outline: none;
+    background: var(--mosa-action);
+    color: var(--color-gray-900);
+}
+@media (forced-colors: active) {
+    .select-option.active { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+    .select-filter:focus { outline: 1px solid Highlight; outline-offset: -1px; }
+}
+</style>

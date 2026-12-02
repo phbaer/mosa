@@ -5,9 +5,9 @@ import asyncio
 
 import httpx
 
-from dtvp.dt_client import DTClient
-from dtvp.source_sync import SourceSync
-from dtvp.source_sync_state import portfolio_digest
+from mosa.dt_client import DTClient
+from mosa.source_sync import SourceSync
+from mosa.source_sync_state import portfolio_digest
 from tests.test_source_sync import Source, _finding, _scheduler
 
 
@@ -218,12 +218,12 @@ async def test_an_analysis_hint_settled_by_the_pass_is_not_planned_again(tmp_pat
     scheduler, manager, hub, clock = _scheduler(tmp_path, concurrency=8)
     source = BulkSource(versions=6)
     for project in source.projects:
-        project["dtvpSourceMarks"] = {"bom": "b1", "analysis": "a1"}
+        project["mosaSourceMarks"] = {"bom": "b1", "analysis": "a1"}
     await _imported(scheduler, manager, source)
 
     # Dependency-Track analysed every version again; nothing changed.
     for project in source.projects:
-        project["dtvpSourceMarks"] = {"bom": "b1", "analysis": "a2"}
+        project["mosaSourceMarks"] = {"bom": "b1", "analysis": "a2"}
     clock.advance(3601)  # the next project-list read sees the new hints
     for _ in range(3):
         await scheduler.run_cycle(source)
@@ -427,8 +427,8 @@ async def test_versions_due_for_findings_only_are_read_one_by_one_when_that_cost
     await _imported(scheduler, manager, source)
     scheduler._pass_pages = 59
     scheduler._pass_ended = float("-inf")
-    from dtvp.source_sync import P2_DUE, SyncItem
-    from dtvp.source_sync_state import KIND_FINDINGS
+    from mosa.source_sync import P2_DUE, SyncItem
+    from mosa.source_sync_state import KIND_FINDINGS
 
     scheduler.queue.clear()
     for i in range(29):

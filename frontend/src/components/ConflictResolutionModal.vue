@@ -1,16 +1,12 @@
 <template>
   <teleport to="body">
-    <div v-if="show" class="fixed inset-0 bg-black/80 flex min-h-screen items-center justify-center px-4 py-6 overflow-y-auto" style="z-index: 10000">
-      <div class="bg-gray-800 w-full max-w-3xl max-h-[calc(100vh-3rem)] flex flex-col rounded-lg border border-red-500 shadow-2xl overflow-hidden">
-        <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-800">
-          <h3 class="font-bold text-lg text-red-400 flex items-center gap-2">
-            <slot name="icon">
-              <!-- fallback icon if needed -->
-            </slot>
-            {{ title }}
-          </h3>
-          <button @click="$emit('close')" class="text-gray-400 hover:text-white text-xl font-bold">✕</button>
-        </div>
+    <div v-if="show" class="fixed inset-0 mosa-modal-overlay flex min-h-screen items-center justify-center px-4 py-6 overflow-y-auto" style="z-index: 10000">
+      <div role="dialog" aria-modal="true" aria-labelledby="conflict-resolution-title" class="bg-gray-800 w-full max-w-3xl max-h-[calc(100vh-3rem)] flex flex-col rounded-lg border border-red-500 shadow-2xl overflow-hidden">
+        <MosaDialogHeader :title="title" step="Ripples · Reconcile changes" :icon="GitMerge" tone="ripples" title-id="conflict-resolution-title">
+          <template #actions>
+            <button @click="$emit('close')" aria-label="Close conflict resolution" class="rounded-lg p-2 text-gray-400 hover:bg-gray-700/60 hover:text-gray-100">✕</button>
+          </template>
+        </MosaDialogHeader>
 
         <div class="p-4 bg-red-900/20 border-b border-red-900/50 text-red-200 text-sm">
           {{ intro }}
@@ -80,6 +76,8 @@
 </template>
 
 <script setup lang="ts">
+import { GitMerge } from '@lucide/vue'
+import MosaDialogHeader from './MosaDialogHeader.vue'
 
 withDefaults(defineProps<{
   show: boolean

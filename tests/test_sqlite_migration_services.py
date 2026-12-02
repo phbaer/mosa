@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from dtvp.sqlite_migration_services import (
+from mosa.sqlite_migration_services import (
     load_sqlite_migrations,
     run_sqlite_migrations,
 )

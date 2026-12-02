@@ -2,8 +2,8 @@
 
 import inspect
 
-from dtvp.dt_client import DTClient
-from dtvp.ports import (
+from mosa.dt_client import DTClient
+from mosa.ports import (
     AffectedVersionSource,
     AssessmentSink,
     SourceAndSink,

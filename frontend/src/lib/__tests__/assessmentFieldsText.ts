@@ -4,7 +4,7 @@ import type { AssessmentFields } from '../assessment-helpers'
  * Test double for the server: the text it renders for an assessment sent as
  * fields (header, newline, body; blocks separated by a blank line; the
  * pending marker last). Mirrors `render_assessment` in the backend's
- * `dtvp/assessment_model.py`; a spec there pins the exact format.
+ * `mosa/assessment_model.py`; a spec there pins the exact format.
  */
 export const renderAssessmentFields = (fields: AssessmentFields | undefined | null): string => {
     if (!fields) return ''

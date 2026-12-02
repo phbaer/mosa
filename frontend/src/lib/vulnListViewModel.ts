@@ -61,8 +61,10 @@ export interface VulnListViewFilters {
     newFindingsOnly?: boolean
     awaitingReviewOnly?: boolean
     cutoff: string
-    cutoffMode: 'before' | 'after'
+    cutoffMode: 'before' | 'after' | 'between'
     cutoffBasis?: 'published' | 'attributed'
+    cutoffStart?: string
+    cutoffEnd?: string
     lifecycleFilters: string[]
     analysisFilters: string[]
     sortBy: string
@@ -567,6 +569,8 @@ export const deriveVulnListFilterModel = (
         cutoff: filters.cutoff,
         cutoffMode: filters.cutoffMode,
         cutoffBasis: filters.cutoffBasis,
+        cutoffStart: filters.cutoffStart,
+        cutoffEnd: filters.cutoffEnd,
     })
 
     const parsedSearch = typeof filters.smartSearch === 'string'

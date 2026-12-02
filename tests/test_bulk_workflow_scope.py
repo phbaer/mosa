@@ -11,8 +11,8 @@ from unittest.mock import patch
 
 import pytest
 
-from dtvp import main
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa import main
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 
 TEAM_BLOCK = (
     "--- [Team: API] [State: NOT_AFFECTED] [Assessed By: alice] "
@@ -76,7 +76,7 @@ def _preview(client, task_id, filters):
 
 
 def test_the_whole_project_finds_what_to_synchronize_across_versions(client, task, mock_dt_client):
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         # The reviewer's default list (Awaiting review) holds no candidate.
         listed = _preview(client, task, {"awaiting_review": True})
         project = _preview(client, task, {})
@@ -99,7 +99,7 @@ def test_the_whole_project_finds_what_to_synchronize_across_versions(client, tas
 
 
 def test_a_version_filter_still_narrows_the_current_list(client, task):
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         other = _preview(client, task, {"versions": ["9.9.9"]})
     assert other["selectable_group_ids"] == []
 
@@ -108,7 +108,7 @@ def test_the_preview_is_deterministic_and_a_used_preview_is_refused(client, task
     """As on production (25 Nov): the same preview applied twice. The first
     apply writes the group; the second finds it changed and is refused. Two
     previews without a write in between agree."""
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         first = _preview(client, task, {})
         again = _preview(client, task, {})
         body = {

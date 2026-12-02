@@ -3,7 +3,7 @@ import time
 import pytest
 from jose import jwt
 
-from dtvp.session_services import (
+from mosa.session_services import (
     SessionClaims,
     SessionConfig,
     SessionConfigError,
@@ -31,11 +31,11 @@ def refused(**values) -> str:
 def isolated_env(monkeypatch):
     # conftest sets a valid key for the app; these tests pass their own.
     for name in (
-        "DTVP_SESSION_SECRET_KEY",
-        "DTVP_SESSION_SECRET_KEY_FILE",
-        "DTVP_SESSION_TTL_HOURS",
-        "DTVP_SESSION_MAX_AGE_HOURS",
-        "DTVP_SESSION_ALLOW_DEV_KEY",
+        "MOSA_SESSION_SECRET_KEY",
+        "MOSA_SESSION_SECRET_KEY_FILE",
+        "MOSA_SESSION_TTL_HOURS",
+        "MOSA_SESSION_MAX_AGE_HOURS",
+        "MOSA_SESSION_ALLOW_DEV_KEY",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -49,9 +49,9 @@ def isolated_env(monkeypatch):
     ids=["placeholder", "empty", "blank", "31-bytes", "padded-placeholder"],
 )
 def test_weak_or_missing_key_is_refused_with_a_generation_hint(key):
-    message = refused(DTVP_SESSION_SECRET_KEY=key)
+    message = refused(MOSA_SESSION_SECRET_KEY=key)
 
-    assert "DTVP_SESSION_SECRET_KEY" in message
+    assert "MOSA_SESSION_SECRET_KEY" in message
     assert "secrets.token_urlsafe" in message
     assert "openssl rand" in message
     if key.strip():
@@ -60,28 +60,28 @@ def test_weak_or_missing_key_is_refused_with_a_generation_hint(key):
 
 def test_unset_key_is_refused():
     message = refused()
-    assert "DTVP_SESSION_SECRET_KEY is not set." in message
+    assert "MOSA_SESSION_SECRET_KEY is not set." in message
 
 
 def test_short_key_reports_its_length_but_not_its_value():
     key = "abcdefghij0123456789ABCDEFGHIJK"  # 31 bytes
-    message = refused(DTVP_SESSION_SECRET_KEY=key)
+    message = refused(MOSA_SESSION_SECRET_KEY=key)
     assert "is 31 bytes long; at least 32 are required" in message
     assert key not in message
 
 
 def test_placeholder_is_named():
-    assert "the placeholder 'change_me'" in refused(DTVP_SESSION_SECRET_KEY="change_me")
+    assert "the placeholder 'change_me'" in refused(MOSA_SESSION_SECRET_KEY="change_me")
 
 
 @pytest.mark.parametrize("key", ["a" * 32, "é" * 16], ids=["ascii", "utf8"])
 def test_key_of_32_bytes_is_accepted(key):
-    config = load_session_config(settings(DTVP_SESSION_SECRET_KEY=key))
+    config = load_session_config(settings(MOSA_SESSION_SECRET_KEY=key))
     assert config.secret_key == key
 
 
 def test_key_is_stripped():
-    config = load_session_config(settings(DTVP_SESSION_SECRET_KEY=f"  {VALID_KEY}\n"))
+    config = load_session_config(settings(MOSA_SESSION_SECRET_KEY=f"  {VALID_KEY}\n"))
     assert config.secret_key == VALID_KEY
 
 
@@ -89,16 +89,16 @@ def test_key_is_read_from_the_file_without_its_trailing_newline(tmp_path):
     path = tmp_path / "session.key"
     path.write_text(f"{VALID_KEY}\n", encoding="utf-8")
 
-    config = load_session_config(settings(DTVP_SESSION_SECRET_KEY_FILE=str(path)))
+    config = load_session_config(settings(MOSA_SESSION_SECRET_KEY_FILE=str(path)))
 
     assert config.secret_key == VALID_KEY
 
 
 def test_missing_key_file_is_refused(tmp_path):
     path = tmp_path / "missing.key"
-    message = refused(DTVP_SESSION_SECRET_KEY_FILE=str(path))
+    message = refused(MOSA_SESSION_SECRET_KEY_FILE=str(path))
 
-    assert "DTVP_SESSION_SECRET_KEY_FILE points to" in message
+    assert "MOSA_SESSION_SECRET_KEY_FILE points to" in message
     assert "cannot be read" in message
     assert "secrets.token_urlsafe" in message
 
@@ -106,8 +106,8 @@ def test_missing_key_file_is_refused(tmp_path):
 def test_empty_key_file_is_refused(tmp_path):
     path = tmp_path / "empty.key"
     path.write_text("\n", encoding="utf-8")
-    assert "DTVP_SESSION_SECRET_KEY_FILE" in refused(
-        DTVP_SESSION_SECRET_KEY_FILE=str(path)
+    assert "MOSA_SESSION_SECRET_KEY_FILE" in refused(
+        MOSA_SESSION_SECRET_KEY_FILE=str(path)
     )
 
 
@@ -116,12 +116,12 @@ def test_placeholder_or_short_key_in_the_file_is_refused_naming_the_file_variabl
 ):
     path = tmp_path / "session.key"
     path.write_text("change_me\n", encoding="utf-8")
-    message = refused(DTVP_SESSION_SECRET_KEY_FILE=str(path))
-    assert "DTVP_SESSION_SECRET_KEY_FILE is the placeholder" in message
+    message = refused(MOSA_SESSION_SECRET_KEY_FILE=str(path))
+    assert "MOSA_SESSION_SECRET_KEY_FILE is the placeholder" in message
 
     path.write_text("short-key", encoding="utf-8")
-    message = refused(DTVP_SESSION_SECRET_KEY_FILE=str(path))
-    assert "DTVP_SESSION_SECRET_KEY_FILE is 9 bytes long" in message
+    message = refused(MOSA_SESSION_SECRET_KEY_FILE=str(path))
+    assert "MOSA_SESSION_SECRET_KEY_FILE is 9 bytes long" in message
     assert "short-key" not in message
 
 
@@ -129,19 +129,19 @@ def test_key_and_key_file_together_are_refused(tmp_path):
     path = tmp_path / "session.key"
     path.write_text(VALID_KEY, encoding="utf-8")
     message = refused(
-        DTVP_SESSION_SECRET_KEY=VALID_KEY, DTVP_SESSION_SECRET_KEY_FILE=str(path)
+        MOSA_SESSION_SECRET_KEY=VALID_KEY, MOSA_SESSION_SECRET_KEY_FILE=str(path)
     )
-    assert "Set either DTVP_SESSION_SECRET_KEY or DTVP_SESSION_SECRET_KEY_FILE" in message
+    assert "Set either MOSA_SESSION_SECRET_KEY or MOSA_SESSION_SECRET_KEY_FILE" in message
     assert VALID_KEY not in message
 
 
 def test_environment_is_read(monkeypatch):
-    monkeypatch.setenv("DTVP_SESSION_SECRET_KEY", "change_me")
+    monkeypatch.setenv("MOSA_SESSION_SECRET_KEY", "change_me")
     with pytest.raises(SessionConfigError):
         load_session_config(SessionSettings(_env_file=None))
 
     # No development or test switch relaxes the check.
-    monkeypatch.setenv("DTVP_DEV_DISABLE_AUTH", "true")
+    monkeypatch.setenv("MOSA_DEV_DISABLE_AUTH", "true")
     with pytest.raises(SessionConfigError):
         load_session_config(SessionSettings(_env_file=None))
 
@@ -156,21 +156,21 @@ def test_config_repr_does_not_reveal_the_key():
 
 
 def test_default_lifetime_is_twelve_hours():
-    config = load_session_config(settings(DTVP_SESSION_SECRET_KEY=VALID_KEY))
+    config = load_session_config(settings(MOSA_SESSION_SECRET_KEY=VALID_KEY))
     assert config.ttl_seconds == 12 * 3600
 
 
 def test_lifetime_is_configurable():
     config = load_session_config(
-        settings(DTVP_SESSION_SECRET_KEY=VALID_KEY, DTVP_SESSION_TTL_HOURS="6")
+        settings(MOSA_SESSION_SECRET_KEY=VALID_KEY, MOSA_SESSION_TTL_HOURS="6")
     )
     assert config.ttl_seconds == 6 * 3600
 
 
 @pytest.mark.parametrize("hours", ["0", "-1", "abc", "721", "1.5"])
 def test_invalid_lifetime_is_refused(hours):
-    message = refused(DTVP_SESSION_SECRET_KEY=VALID_KEY, DTVP_SESSION_TTL_HOURS=hours)
-    assert "DTVP_SESSION_TTL_HOURS must be a whole number of hours between 1 and 720" in message
+    message = refused(MOSA_SESSION_SECRET_KEY=VALID_KEY, MOSA_SESSION_TTL_HOURS=hours)
+    assert "MOSA_SESSION_TTL_HOURS must be a whole number of hours between 1 and 720" in message
 
 
 # --- session tokens --------------------------------------------------------
@@ -190,7 +190,7 @@ def test_token_roundtrip_carries_type_user_version_and_lifetime():
         token, VALID_KEY, algorithms=["HS256"], options={"verify_exp": False}
     )
     assert claims == {
-        "typ": "dtvp-session",
+        "typ": "mosa-session",
         "sub": "alice",
         "ver": 3,
         "iat": now,
@@ -219,7 +219,7 @@ def _now():
         pytest.param(
             lambda: signed(
                 {
-                    "typ": "dtvp-session",
+                    "typ": "mosa-session",
                     "sub": "alice",
                     "ver": 0,
                     "iat": _now() - 7200,
@@ -231,14 +231,14 @@ def _now():
         pytest.param(lambda: signed({"sub": "alice"}), id="legacy"),
         pytest.param(
             lambda: signed(
-                {"typ": "dtvp-session", "sub": "alice", "iat": _now(), "exp": _now() + 60}
+                {"typ": "mosa-session", "sub": "alice", "iat": _now(), "exp": _now() + 60}
             ),
             id="missing-ver",
         ),
         pytest.param(
             lambda: signed(
                 {
-                    "typ": "dtvp-session",
+                    "typ": "mosa-session",
                     "sub": "alice",
                     "ver": True,
                     "iat": _now(),
@@ -250,7 +250,7 @@ def _now():
         pytest.param(
             lambda: signed(
                 {
-                    "typ": "dtvp-session",
+                    "typ": "mosa-session",
                     "sub": "alice",
                     "ver": -1,
                     "iat": _now(),
@@ -274,7 +274,7 @@ def _now():
         pytest.param(
             lambda: signed(
                 {
-                    "typ": "dtvp-session",
+                    "typ": "mosa-session",
                     "sub": "",
                     "ver": 0,
                     "iat": _now(),
@@ -286,7 +286,7 @@ def _now():
         pytest.param(
             lambda: signed(
                 {
-                    "typ": "dtvp-session",
+                    "typ": "mosa-session",
                     "sub": "alice",
                     "ver": 0,
                     "iat": _now(),
@@ -304,7 +304,7 @@ def _now():
         pytest.param(
             lambda: jwt.encode(
                 {
-                    "typ": "dtvp-session",
+                    "typ": "mosa-session",
                     "sub": "alice",
                     "ver": 0,
                     "iat": _now(),
@@ -329,8 +329,8 @@ def test_decode_rejects(token):
 
 
 def test_decode_rejects_an_ssvc_evidence_token(monkeypatch):
-    from dtvp import auth
-    from dtvp.ssvc_enrichment_services import sign_evidence
+    from mosa import auth
+    from mosa.ssvc_enrichment_services import sign_evidence
 
     monkeypatch.setattr(auth, "session_config", CONFIG)
     token = sign_evidence({"value": "N"})
@@ -379,29 +379,29 @@ def test_a_token_past_the_maximum_age_is_rejected_even_before_its_exp():
 
 def test_a_token_without_a_sign_in_time_is_rejected():
     now = int(time.time())
-    token = signed({"typ": "dtvp-session", "sub": "alice", "ver": 0, "iat": now, "exp": now + 3600})
+    token = signed({"typ": "mosa-session", "sub": "alice", "ver": 0, "iat": now, "exp": now + 3600})
 
     assert decode_session_token(CONFIG, token) is None
 
 
 def test_the_maximum_age_is_configurable_and_not_below_the_lifetime():
-    key = {"DTVP_SESSION_SECRET_KEY": VALID_KEY}
+    key = {"MOSA_SESSION_SECRET_KEY": VALID_KEY}
     assert load_session_config(settings(**key)).max_age_seconds == 168 * 3600
     assert load_session_config(
-        settings(**key, DTVP_SESSION_MAX_AGE_HOURS="24")
+        settings(**key, MOSA_SESSION_MAX_AGE_HOURS="24")
     ).max_age_seconds == 24 * 3600
     for bad in ("0", "11", "soon", "9999"):
-        assert "DTVP_SESSION_MAX_AGE_HOURS" in refused(**key, DTVP_SESSION_MAX_AGE_HOURS=bad)
+        assert "MOSA_SESSION_MAX_AGE_HOURS" in refused(**key, MOSA_SESSION_MAX_AGE_HOURS=bad)
 
 
 # -- committed development keys ------------------------------------------------
 
 
 def test_a_committed_development_key_needs_the_development_flag():
-    key = "dtvp-dev-only-" + "x" * 32
+    key = "mosa-dev-only-" + "x" * 32
 
-    message = refused(DTVP_SESSION_SECRET_KEY=key, DTVP_SESSION_ALLOW_DEV_KEY=False)
-    assert "DTVP_SESSION_ALLOW_DEV_KEY" in message and key not in message
+    message = refused(MOSA_SESSION_SECRET_KEY=key, MOSA_SESSION_ALLOW_DEV_KEY=False)
+    assert "MOSA_SESSION_ALLOW_DEV_KEY" in message and key not in message
     assert load_session_config(
-        settings(DTVP_SESSION_SECRET_KEY=key, DTVP_SESSION_ALLOW_DEV_KEY=True)
+        settings(MOSA_SESSION_SECRET_KEY=key, MOSA_SESSION_ALLOW_DEV_KEY=True)
     ).secret_key == key

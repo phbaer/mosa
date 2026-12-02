@@ -139,6 +139,6 @@ export async function mockTeamMappingApi(page: Page, saved: unknown[], { catchAl
             ? { findings: 1188, changed: 18, moves: [{ from: 'Unknown', to: team, findings: 18 }], projects: [{ name: 'ViewPoint_Product', changed: 18 }] }
             : { findings: 2400, changed: 0, moves: [], projects: [] }));
     });
-    await page.addInitScript(() => window.localStorage.setItem('dtvp_last_seen_version', '1.0.0'));
+    await page.addInitScript(() => window.localStorage.setItem('mosa_last_seen_version', '1.0.0'));
 }
 

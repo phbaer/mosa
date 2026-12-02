@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 import { mockGroupedVulnTask } from './helpers/grouped-task';
 import { routeMappingTeams } from './helpers/mapping-teams';
 
@@ -164,7 +164,7 @@ async function mockShell(page: Page, state: State) {
     })));
 
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 
@@ -187,8 +187,9 @@ test.describe('Bulk Changes scope', () => {
 
         // The reviewer's default list: Awaiting review.
         await page.goto('/project/TestProject');
-        await expect(page.getByRole('button', { name: 'Bulk Changes' })).toBeVisible({ timeout: 20000 });
-        await page.getByRole('button', { name: 'Bulk Changes' }).click();
+        await expect(page.getByText('No vulnerabilities found matching criteria.')).toBeVisible({ timeout: 20000 });
+        await page.getByTestId('app-menu-toggle').click();
+        await page.getByTestId('menu-bulk-changes').click();
         const modal = page.locator('.fixed.inset-0').filter({ hasText: 'Bulk Changes' }).first();
         await expect(modal.getByTestId('bulk-workflow-scope-project')).toHaveAttribute('aria-checked', 'true');
         await expect(modal.getByTestId('bulk-workflow-scope-description')).toHaveText('All versions, no list filters.');

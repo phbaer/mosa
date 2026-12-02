@@ -58,7 +58,7 @@ async function mockShell(page: Page) {
         json: { project_name: 'TestProject', session_id: '', scope: 'merged_versions', latest_version: '1.0', analyzed_versions: [], proposals: {} },
     }));
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 

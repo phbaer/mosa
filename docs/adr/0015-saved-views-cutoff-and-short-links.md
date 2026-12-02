@@ -57,6 +57,9 @@ DTVP supports these processes; it is not regulatory advice.
 
 ## Decision
 
+The inclusive date-range extension to cutoff behavior is recorded in
+[ADR 0019](0019-inclusive-cutoff-date-ranges.md).
+
 1. **One cutoff filter on two dates**, chosen in the filter (`cutoff_basis`):
    - `published` (default), "Published (premarket)": when the source
      published the vulnerability, the earliest `published` among the records

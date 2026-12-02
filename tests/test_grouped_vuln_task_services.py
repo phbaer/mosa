@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from dtvp.grouped_vuln_task_services import prune_grouped_vuln_tasks
+from mosa.grouped_vuln_task_services import prune_grouped_vuln_tasks
 
 
 def test_prune_grouped_vuln_tasks_removes_expired_terminal_tasks():

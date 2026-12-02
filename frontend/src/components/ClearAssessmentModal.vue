@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch, type Ref } from 'vue'
-import { Brush, Eraser } from '@lucide/vue'
+import { Eraser, GitMerge } from '@lucide/vue'
+import MosaDialogHeader from './MosaDialogHeader.vue'
 import {
     applyAssessmentCleanup,
     previewAssessmentCleanup,
@@ -262,19 +263,17 @@ const applyCleanup = async () => {
         <dialog
             v-if="show && mode !== 'cleanup'"
             ref="clearDialog"
-            class="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-lg border border-red-700 bg-gray-800 text-gray-200 shadow-2xl backdrop:bg-black/80"
+            class="mosa-dialog-backdrop m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-lg border border-red-700 bg-gray-800 text-gray-200 shadow-2xl"
             aria-labelledby="clear-assessment-title"
             data-testid="clear-assessment-modal"
             @cancel.prevent="!busy && emit('close')"
         >
             <div>
-                <div class="flex items-center justify-between border-b border-gray-700 p-4">
-                    <h3 id="clear-assessment-title" class="flex items-center gap-2 text-lg font-bold text-red-300">
-                        <Eraser :size="18" aria-hidden="true" />
-                        Clear assessment
-                    </h3>
-                    <button type="button" class="text-xl font-bold text-gray-400 hover:text-white" aria-label="Close" :disabled="busy" @click="emit('close')">✕</button>
-                </div>
+                <MosaDialogHeader title="Clear assessment" step="Pond · Update a decision" :icon="Eraser" tone="pond" title-id="clear-assessment-title">
+                    <template #actions>
+                        <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-700/60 hover:text-gray-100" aria-label="Close" :disabled="busy" @click="emit('close')">✕</button>
+                    </template>
+                </MosaDialogHeader>
 
                 <div class="space-y-3 p-4 text-sm text-gray-200">
                     <p v-if="!canClearScope && !canClearAll" data-testid="clear-nothing">
@@ -336,7 +335,7 @@ const applyCleanup = async () => {
         </dialog>
         <div
             v-if="show && mode === 'cleanup'"
-            class="fixed inset-0 flex min-h-screen items-center justify-center overflow-y-auto bg-black/80 px-4 py-6"
+            class="fixed inset-0 flex min-h-screen items-center justify-center overflow-y-auto mosa-modal-overlay px-4 py-6"
             style="z-index: 10000"
             role="dialog"
             aria-modal="true"
@@ -345,13 +344,11 @@ const applyCleanup = async () => {
             @keydown.esc="emit('close')"
         >
             <div class="flex max-h-[calc(100vh-3rem)] w-full max-w-4xl flex-col rounded-lg border border-indigo-600 bg-gray-800 shadow-2xl">
-                <div class="flex items-center justify-between border-b border-gray-700 p-4">
-                    <h3 id="cleanup-assessment-title" class="flex items-center gap-2 text-lg font-bold text-indigo-200">
-                        <Brush :size="18" aria-hidden="true" />
-                        Clean up assessment
-                    </h3>
-                    <button type="button" class="text-xl font-bold text-gray-400 hover:text-white" aria-label="Close" @click="emit('close')">✕</button>
-                </div>
+                <MosaDialogHeader title="Clean up assessment" step="Pond · Reconcile versions" :icon="GitMerge" tone="pond" title-id="cleanup-assessment-title">
+                    <template #actions>
+                        <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-700/60 hover:text-gray-100" aria-label="Close" @click="emit('close')">✕</button>
+                    </template>
+                </MosaDialogHeader>
 
                 <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-sm text-gray-200">
                     <p class="text-xs text-gray-300" data-testid="cleanup-summary">
@@ -375,7 +372,7 @@ const applyCleanup = async () => {
                         </span>
                         <button
                             type="button"
-                            class="rounded border border-amber-500/60 px-2 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-900/40"
+                            class="rounded border border-amber-500/60 px-2 py-1 text-xs font-bold text-amber-100 hover:bg-amber-900/40"
                             data-testid="cleanup-switch-to-repair"
                             @click="emit('repair')"
                         >
@@ -384,7 +381,7 @@ const applyCleanup = async () => {
                     </div>
 
                     <fieldset v-if="versions.length > 0" class="space-y-2">
-                        <legend class="mb-1 text-[10px] font-bold uppercase tracking-wider text-gray-500">Versions of the assessment</legend>
+                        <legend class="mb-1 text-micro font-bold uppercase tracking-wider text-gray-500">Versions of the assessment</legend>
                         <label
                             v-for="(version, index) in versions"
                             :key="version.variant.label"
@@ -398,15 +395,15 @@ const applyCleanup = async () => {
                                     <span class="rounded bg-indigo-500/25 px-1.5 py-0.5 font-mono text-xs font-bold text-indigo-100">{{ version.variant.label }}</span>
                                     <strong>{{ version.variant.instances.length }} finding{{ version.variant.instances.length === 1 ? '' : 's' }}</strong>
                                     <span class="text-xs text-gray-400">{{ stateText(version.variant.state) }}</span>
-                                    <span v-if="keep === index" class="text-[10px] font-bold uppercase text-indigo-300">kept</span>
+                                    <span v-if="keep === index" class="text-micro font-bold uppercase text-indigo-300">kept</span>
                                 </span>
-                                <span class="mt-0.5 block text-[11px] text-gray-400">
+                                <span class="mt-0.5 block text-xs text-gray-400">
                                     {{ [...new Set(version.variant.instances.map(describe))].join(', ') }}
                                 </span>
-                                <span v-if="version.teams.length" class="mt-0.5 block text-[11px] text-gray-500">
+                                <span v-if="version.teams.length" class="mt-0.5 block text-xs text-gray-500">
                                     Teams: {{ version.teams.map(team => isGeneral(team) ? 'Global' : team).join(', ') }}
                                 </span>
-                                <dl v-if="version.differences.length" class="mt-1 grid grid-cols-[minmax(8rem,auto)_1fr] gap-x-3 gap-y-0.5 text-[11px]" data-testid="cleanup-version-differences">
+                                <dl v-if="version.differences.length" class="mt-1 grid grid-cols-[minmax(8rem,auto)_1fr] gap-x-3 gap-y-0.5 text-xs" data-testid="cleanup-version-differences">
                                     <template v-for="difference in version.differences" :key="difference.key">
                                         <dt class="text-indigo-200/80">{{ difference.label }}</dt>
                                         <dd class="whitespace-pre-wrap break-words" :class="difference.value ? 'text-gray-200' : 'text-gray-500'">{{ difference.value || (difference.key.split(':').length === 2 ? '(no assessment)' : '(none)') }}</dd>
@@ -418,16 +415,16 @@ const applyCleanup = async () => {
 
                     <div class="grid gap-3 sm:grid-cols-2">
                         <label class="block text-xs">
-                            <span class="mb-1 block text-[10px] font-bold uppercase tracking-wider text-gray-500">What to clean up</span>
+                            <span class="mb-1 block text-micro font-bold uppercase tracking-wider text-gray-500">What to clean up</span>
                             <select v-model="scope" class="w-full rounded border border-gray-600 bg-gray-900 px-2 py-1.5 text-sm text-gray-100" data-testid="cleanup-scope">
                                 <option v-for="option in scopeOptions" :key="option.value" :value="option.value">
                                     {{ option.label }}{{ option.status === 'unknown' ? ' (not in the team mapping)' : option.status === 'alias' ? ' (an alias in the team mapping)' : '' }}
                                 </option>
                             </select>
-                            <span v-if="!isReviewer" class="mt-1 block text-[11px] text-gray-500">Only reviewers clean up the Global or the whole assessment.</span>
+                            <span v-if="!isReviewer" class="mt-1 block text-xs text-gray-500">Only reviewers clean up the Global or the whole assessment.</span>
                         </label>
                         <fieldset class="text-xs">
-                            <legend class="mb-1 text-[10px] font-bold uppercase tracking-wider text-gray-500">On the selected findings</legend>
+                            <legend class="mb-1 text-micro font-bold uppercase tracking-wider text-gray-500">On the selected findings</legend>
                             <label class="flex items-start gap-2">
                                 <input v-model="action" type="radio" value="apply" class="mt-0.5" data-testid="cleanup-action-apply" />
                                 <span>Use version <strong>{{ kept?.variant.label }}</strong> for {{ scopeLabel2.toLocaleLowerCase() }}</span>
@@ -436,7 +433,7 @@ const applyCleanup = async () => {
                                 <input v-model="action" type="radio" value="clear" class="mt-0.5" data-testid="cleanup-action-clear" />
                                 <span>Clear {{ scopeLabel2.toLocaleLowerCase() }}<template v-if="scope === WHOLE">: the findings are open again</template></span>
                             </label>
-                            <p v-if="action === 'apply' && !keptHasScope" class="mt-1 text-[11px] text-amber-300" data-testid="cleanup-scope-missing">
+                            <p v-if="action === 'apply' && !keptHasScope" class="mt-1 text-xs text-amber-300" data-testid="cleanup-scope-missing">
                                 Version {{ kept?.variant.label }} has no {{ scopeLabel2.toLocaleLowerCase() }} to use. Keep another version, or clear it.
                             </p>
                         </fieldset>
@@ -444,8 +441,8 @@ const applyCleanup = async () => {
 
                     <div>
                         <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500">Findings ({{ request.instances.length }} of {{ findings.length }} selected)</span>
-                            <span class="flex gap-2 text-[11px]">
+                            <span class="text-micro font-bold uppercase tracking-wider text-gray-500">Findings ({{ request.instances.length }} of {{ findings.length }} selected)</span>
+                            <span class="flex gap-2 text-xs">
                                 <button type="button" class="text-indigo-300 hover:text-indigo-100" data-testid="cleanup-select-differing" @click="selectDiffering">Those not on {{ kept?.variant.label }}</button>
                                 <button type="button" class="text-indigo-300 hover:text-indigo-100" data-testid="cleanup-select-all" @click="selectAll">All</button>
                             </span>
@@ -464,7 +461,7 @@ const applyCleanup = async () => {
                                         </td>
                                         <td class="px-2 py-1 font-mono text-gray-200">{{ describe(instance) }}</td>
                                         <td class="px-2 py-1 text-gray-400">{{ stateText(instance.analysis_state) }}</td>
-                                        <td class="px-2 py-1 text-right"><span class="rounded bg-black/30 px-1 font-mono">{{ labelOf.get(instance) }}</span></td>
+                                        <td class="px-2 py-1 text-right"><span class="rounded bg-gray-950/30 px-1 font-mono">{{ labelOf.get(instance) }}</span></td>
                                     </tr>
                                 </tbody>
                             </table>

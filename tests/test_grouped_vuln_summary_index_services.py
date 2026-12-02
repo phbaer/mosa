@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from dtvp.grouped_vuln_summary_index_services import (
+from mosa.grouped_vuln_summary_index_services import (
     GroupedVulnSummaryIndex,
     build_grouped_vuln_summary_cache_key,
     get_grouped_vuln_summary_index_path,
@@ -65,8 +65,8 @@ def test_grouped_vuln_summary_cache_key_tracks_team_and_cache_revision():
 
 
 def test_grouped_vuln_summary_index_default_sits_next_to_dt_cache(monkeypatch):
-    monkeypatch.setenv("DTVP_DT_CACHE_PATH", "/tmp/dtvp-cache/dt_cache")
+    monkeypatch.setenv("MOSA_DT_CACHE_PATH", "/tmp/mosa-cache/dt_cache")
 
     assert get_grouped_vuln_summary_index_path() == str(
-        Path("/tmp/dtvp-cache/grouped_vuln_summary_index.sqlite")
+        Path("/tmp/mosa-cache/grouped_vuln_summary_index.sqlite")
     )

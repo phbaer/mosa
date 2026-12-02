@@ -10,7 +10,7 @@
     "proposals": {
       "CVE-2024-0001": {
         "affected_refs": [
-          "urn:dtvp:tmrescore:proj-1:component:comp-1"
+          "urn:mosa:tmrescore:proj-1:component:comp-1"
         ],
         "analysis": {
           "detail": "Mock tmrescore result generated for local testing.",
@@ -45,7 +45,7 @@
       },
       "CVE-2024-0002": {
         "affected_refs": [
-          "urn:dtvp:tmrescore:proj-2:component:comp-2"
+          "urn:mosa:tmrescore:proj-2:component:comp-2"
         ],
         "analysis": {
           "detail": "Mock tmrescore result generated for local testing.",

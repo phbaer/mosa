@@ -1,14 +1,14 @@
-# DTVP Workflow Flowcharts
+# mosa Workflow Flowcharts
 
-This document summarizes the overall DTVP workflow and the optional TMRescore integration.
+This document summarizes the overall mosa workflow and the optional TMRescore integration.
 
-## 1. Core DTVP Workflow
+## 1. Core mosa Workflow
 
 ```mermaid
 flowchart TD
     User[Reviewer or Analyst] --> UI[Vue Frontend]
 
-    subgraph Frontend["DTVP Frontend"]
+    subgraph Frontend["mosa Frontend"]
         Dashboard[Dashboard]
         ProjectView[Project View]
         Statistics[Statistics View]
@@ -22,7 +22,7 @@ flowchart TD
     ProjectView --> RescoreDialog
     UI --> Settings
 
-    subgraph Backend["DTVP Backend"]
+    subgraph Backend["mosa Backend"]
         API[FastAPI API]
         Grouping[Grouping and Aggregation Logic]
         Rules[Team Mapping, Roles, Rescore Rules]
@@ -59,14 +59,14 @@ flowchart TD
     API --> ProjectView
 ```
 
-## 2. DTVP and TMRescore Integration Workflow
+## 2. mosa and TMRescore Integration Workflow
 
 ```mermaid
 flowchart LR
     User[Reviewer] --> ProjectView[Project View]
     ProjectView -->|Open Threat Model action| TMView[Threat-Model Page]
 
-    subgraph DTVP["DTVP Backend"]
+    subgraph mosa["mosa Backend"]
         Context[Load project versions and TMRescore context]
         Inventory[Collect findings, full vulnerabilities, and BOMs from Dependency-Track]
         SyntheticSBOM[Build synthetic multi-version or latest-only CycloneDX SBOM]
@@ -83,7 +83,7 @@ flowchart LR
 
     subgraph TMR["TMRescore Service"]
         Session[Create session]
-        Analyze[Analyze threat model and SBOM]
+        Analyze[Analyse threat model and SBOM]
         Progress[Poll progress]
         Results[Fetch result summary]
         VEX[Fetch CycloneDX VEX]
@@ -110,8 +110,8 @@ flowchart LR
     VEX --> ProposalCache
     DTVulns -->|Provide original score and vector baseline| ProposalCache
 
-    SessionCache -->|Return progress and final result via DTVP API| TMView
-    ProposalCache -->|Expose cached proposals via DTVP API| ProjectView
+    SessionCache -->|Return progress and final result via mosa API| TMView
+    ProposalCache -->|Expose cached proposals via mosa API| ProjectView
 
     ProjectView -->|Use proposal in rescoring dialog| User
     TMView -->|Return to project view without full reload| ProjectView

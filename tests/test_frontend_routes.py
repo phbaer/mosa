@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dtvp.frontend_routes import (
+from mosa.frontend_routes import (
     FrontendRouteDeps,
     _inline_script_json,
     _render_index_html,
@@ -23,12 +23,12 @@ def test_render_index_html_replaces_frontend_runtime_config(tmp_path):
     index_path.write_text(
         "|".join(
             [
-                "${DTVP_CONTEXT_PATH}",
-                "${DTVP_FRONTEND_URL}",
-                "${DTVP_DEV_DISABLE_AUTH}",
-                "${DTVP_DEFAULT_PROJECT_FILTER}",
-                "${DTVP_CUTOFF_PRESET_DAYS}",
-                "'${DTVP_JIRA_CREATE_URL}'",
+                "${MOSA_CONTEXT_PATH}",
+                "${MOSA_FRONTEND_URL}",
+                "${MOSA_DEV_DISABLE_AUTH}",
+                "${MOSA_DEFAULT_PROJECT_FILTER}",
+                "${MOSA_CUTOFF_PRESET_DAYS}",
+                "'${MOSA_JIRA_CREATE_URL}'",
             ]
         ),
         encoding="utf-8",
@@ -62,7 +62,7 @@ def test_context_path_frontend_routes_redirect_root_to_context(tmp_path):
         app,
         FrontendRouteDeps(
             frontend_dist_dir=str(tmp_path),
-            get_context_path=lambda: "/dtvp-stage",
+            get_context_path=lambda: "/mosa-stage",
             get_frontend_url=lambda: "https://frontend.example",
             get_dev_disable_auth=lambda: False,
             get_default_project_filter=lambda: "",
@@ -78,4 +78,4 @@ def test_context_path_frontend_routes_redirect_root_to_context(tmp_path):
         response = client.get("/", follow_redirects=False)
 
     assert response.status_code == 200
-    assert "/dtvp-stage/" in response.text
+    assert "/mosa-stage/" in response.text

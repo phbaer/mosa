@@ -51,6 +51,32 @@ describe('VulnRowCompact', () => {
         expect(wrapper.get('[data-testid="workflow-state-badge"]').text()).toBe('Needs mapping')
     })
 
+    it('shows publication and discovery ages on the compact list card', () => {
+        const published = Date.UTC(2026, 2, 1)
+        const discovered = Date.UTC(2026, 2, 5)
+        const item = buildVulnListItem({
+            ...group,
+            tags: ['Core', 'Web', 'Platform'],
+            affected_versions: [{
+                ...group.affected_versions[0],
+                components: [{
+                    ...group.affected_versions[0].components[0],
+                    published_ms: published,
+                    first_seen_ms: discovered,
+                    attributed_on: new Date(discovered).toISOString(),
+                }],
+            }],
+        }, {})
+        const wrapper = mount(VulnRowCompact, { props: { item } })
+
+        const dates = wrapper.get('[data-testid="vulnerability-dates"]')
+        expect(dates.text()).toContain('Published')
+        expect(dates.text()).toContain('Discovered')
+        expect(dates.findAll('time')).toHaveLength(2)
+        expect(wrapper.find('[data-testid="team-tag-summary"]').exists()).toBe(false)
+        expect(wrapper.findAll('[data-testid="team-tag"]')).toHaveLength(3)
+    })
+
     it('disables and labels the reload button while loading or after an error', async () => {
         const wrapper = mount(VulnRowCompact, {
             props: {
@@ -120,7 +146,8 @@ describe('VulnRowCompact', () => {
         await wrapper.setProps({ item: buildVulnListItem({
             ...item.group, list_metadata: { lifecycle: 'ASSESSED', is_assessed: true },
         }, {}) })
-        expect(wrapper.get('[data-testid="workflow-state-badge"]').text()).toBe('Assessed')
+        expect(wrapper.get('[data-testid="lifecycle-badge"]').text()).toBe('Assessed')
+        expect(wrapper.find('[data-testid="workflow-state-badge"]').exists()).toBe(false)
         expect(wrapper.get('[data-testid="assessed-corner"]').attributes('aria-hidden')).toBe('true')
         expect(wrapper.get('[data-testid="analysis-progress"]').text()).toContain('library-a')
 
@@ -128,7 +155,7 @@ describe('VulnRowCompact', () => {
             ...item.group, list_metadata: { lifecycle: 'NEEDS_APPROVAL', is_pending: true },
         }, {}) })
         expect(wrapper.find('[data-testid="assessed-corner"]').exists()).toBe(false)
-        expect(wrapper.get('[data-testid="workflow-state-badge"]').text()).toBe('Ready for approval')
+        expect(wrapper.get('[data-testid="lifecycle-badge"]').text()).toBe('Ready for approval')
     })
 
     it('updates component progress and clears it when analysis finishes', async () => {
@@ -167,16 +194,22 @@ describe('VulnRowCompact', () => {
         expect(wrapper.find('[data-testid="automatic-assessment-badge"]').exists()).toBe(false)
     })
 
-    it('uses the original severity for the tint until a rescore is saved', async () => {
+    it('uses the original severity for the rail and current score until a rescore is saved', async () => {
         const original = { ...group, original_severity: 'CRITICAL' }
         const wrapper = mount(VulnRowCompact, { props: { item: buildVulnListItem(original, {}) } })
-        expect(wrapper.attributes('style')).toContain('oklch(from var(--color-gray-800) l 0.028 25)')
-        expect(wrapper.get('[data-testid="rescored-severity-badge"]').text()).toBe('Not rescored')
+        expect(wrapper.get('[data-testid="current-severity-rail"]').attributes('aria-label')).toBe('Current severity: critical (original)')
+        expect(wrapper.get('[data-testid="current-severity-badge"]').text()).toBe('Critical')
+        expect(wrapper.find('[data-testid="rescore-indicator"]').exists()).toBe(false)
 
         await wrapper.setProps({ item: buildVulnListItem({ ...original, rescored_cvss: 5.4 }, {}) })
-        expect(wrapper.attributes('style')).toContain('oklch(from var(--color-gray-800) l 0.024 88)')
+        expect(wrapper.get('[data-testid="current-severity-rail"]').attributes('aria-label')).toBe('Current severity: medium (saved rescore)')
         expect(wrapper.get('[data-testid="severity-badge"]').text()).toBe('Critical')
         expect(wrapper.get('[data-testid="rescored-severity-badge"]').text()).toBe('Medium')
+        expect(wrapper.get('[data-testid="rescore-indicator"]').attributes('aria-label')).toBe('Current severity: saved rescore')
+
+        await wrapper.setProps({ item: buildVulnListItem({ ...original, rescored_cvss: 0 }, {}) })
+        expect(wrapper.get('[data-testid="current-severity-rail"]').text()).toBe('INFO')
+        expect(wrapper.get('[data-testid="rescored-value-badge"]').text()).toBe('0.0')
     })
 
     it('attributes MCP submissions to the matching team only', () => {
@@ -206,7 +239,13 @@ describe('VulnRowCompact', () => {
         } }, mapping)
         const wrapper = mount(VulnRowCompact, { props: { item } })
         expect(wrapper.get('[data-testid="workflow-state-badge"]').text()).toBe('Review needed')
-        expect(wrapper.get('[data-testid="missing-team-assessments"]').text()).toBe(`Missing team assessments: ${missing}`)
+        expect(wrapper.get('[data-testid="workflow-state-badge"]').attributes('title')).toContain('A reviewer decision is still needed')
+        expect(wrapper.get('[data-testid="workflow-state-badge"]').classes()).toContain('text-violet-300')
+        expect(wrapper.find('[data-testid="missing-team-assessments"]').exists()).toBe(false)
+        expect(wrapper.text()).not.toContain('Missing assessments:')
+        const missingTag = wrapper.findAll('[data-testid="team-tag"]').find(tag => tag.attributes('aria-label') === `${missing}: Missing assessment`)
+        const hiddenTeams = wrapper.find('[data-testid="team-tag-summary"]')
+        expect(missingTag?.exists() || hiddenTeams.attributes('title')?.includes(missing)).toBe(true)
         expect(wrapper.text()).not.toContain('Needs assessment')
         expect(wrapper.text()).not.toContain('Awaiting review')
     })
@@ -217,8 +256,24 @@ describe('VulnRowCompact', () => {
             is_approval_ready: true, covers_all_teams: true, assessed_teams: ['Core'],
         } }, {})
         const wrapper = mount(VulnRowCompact, { props: { item } })
-        expect(wrapper.get('[data-testid="workflow-state-badge"]').text()).toBe('Ready for approval')
+        expect(wrapper.get('[data-testid="lifecycle-badge"]').text()).toBe('Ready for approval')
+        expect(wrapper.text().match(/Ready for approval/g)).toHaveLength(1)
         expect(wrapper.find('[data-testid="missing-team-assessments"]').exists()).toBe(false)
+    })
+
+    it('moves selection between complete cards without framing their IDs', async () => {
+        const first = mount(VulnRowCompact, { props: { item: buildVulnListItem(group, {}), selected: true } })
+        const second = mount(VulnRowCompact, { props: { item: buildVulnListItem({ ...group, id: 'CVE-OTHER' }, {}), selected: false } })
+        expect(first.classes()).toContain('vuln-row-selected')
+        expect(second.classes()).not.toContain('vuln-row-selected')
+        expect(first.get('[data-testid="vuln-primary-id"]').classes().some(name => /ring|bg-/.test(name))).toBe(false)
+
+        await first.setProps({ selected: false })
+        await second.setProps({ selected: true })
+        expect(first.attributes('aria-selected')).toBe('false')
+        expect(first.classes()).not.toContain('vuln-row-selected')
+        expect(second.attributes('aria-selected')).toBe('true')
+        expect(second.classes()).toContain('vuln-row-selected')
     })
 
 })

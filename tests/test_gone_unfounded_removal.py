@@ -1,8 +1,8 @@
 """A component missing from the BOM is "removed" only when its identity is
-known: without it DTVP cannot tell a removal from a recreation (Dependency-
+known: without it mosa cannot tell a removal from a recreation (Dependency-
 Track recreated components nightly before tracking)."""
 
-from dtvp.finding_lifecycle_services import (
+from mosa.finding_lifecycle_services import (
     REASON_COMPONENT_REMOVED,
     REASON_UNDETERMINED,
     STATUS_GONE,

@@ -29,7 +29,7 @@ const SEVERITY_TAB_CLASS: (score: number) => string = (score) => {
     <Teleport to="body">
         <div
             v-if="minimizedModals.length > 0"
-            class="fixed bottom-0 left-0 right-0 z-[10000] flex max-h-28 flex-wrap items-end gap-1 overflow-y-auto border-t border-white/10 bg-gray-950/85 px-2 pt-1.5 pointer-events-none backdrop-blur"
+            class="fixed bottom-0 left-0 right-0 z-[10000] flex max-h-28 flex-wrap items-end gap-1 overflow-y-auto border-t border-gray-600/50 bg-gray-950/85 px-2 pt-1.5 pointer-events-none backdrop-blur"
             style="padding-bottom: max(0.375rem, env(safe-area-inset-bottom));"
             data-testid="vuln-modal-taskbar"
         >
@@ -42,7 +42,7 @@ const SEVERITY_TAB_CLASS: (score: number) => string = (score) => {
             >
                 <span class="truncate grow">{{ modal.label }}</span>
                 <button
-                    class="shrink-0 p-0.5 rounded hover:bg-white/20 text-white/60 hover:text-white transition-colors"
+                    class="shrink-0 p-0.5 rounded hover:bg-gray-700/60 text-gray-400 hover:text-gray-100 transition-colors"
                     title="Close"
                     @click.stop="closeModal(modal.id)"
                 >

@@ -5,10 +5,10 @@ package); applied and exported only once a person confirmed them."""
 
 from unittest.mock import patch
 
-from dtvp import main
-from dtvp.cyclonedx_export import build_vdr
-from dtvp.dt_client import DTClient
-from dtvp.same_issue import (
+from mosa import main
+from mosa.cyclonedx_export import build_vdr
+from mosa.dt_client import DTClient
+from mosa.same_issue import (
     REASON_DESCRIPTION,
     SameIssueIndex,
     confirmed_pairs,
@@ -174,7 +174,7 @@ def test_only_a_confirmed_match_is_exported_and_never_as_a_reference():
     [entry] = _vdr(None)["vulnerabilities"]
     assert not any(p["name"].endswith(":same_issue_as") for p in entry.get("properties", []))
     [entry] = _vdr({("c", "v-ghsa"): {"CVE-2026-65901"}})["vulnerabilities"]
-    assert {"name": "dtvp:same_issue_as", "value": "CVE-2026-65901"} in entry["properties"]
+    assert {"name": "mosa:same_issue_as", "value": "CVE-2026-65901"} in entry["properties"]
     assert "references" not in entry
 
 
@@ -247,7 +247,7 @@ async def test_a_gone_cve_proposes_its_unlinked_advisory_applied_only_after_conf
     # Not applied as long as nobody confirmed it.
     assert client.post("/api/gone-findings/apply-to-alias", json=APPLY).status_code == 409
     assert main.cache_manager.get_assessment_overlay("p1", "component-1", "vuln-g") is None
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         assert client.post("/api/gone-findings/same-issue", json=CONFIRM).status_code == 403
 
     confirmed = client.post("/api/gone-findings/same-issue", json=CONFIRM)
@@ -299,18 +299,18 @@ async def test_a_confirmed_match_is_exported_on_the_reported_entry(client, queue
         "dependencies": [],
     }
     document = await main.cache_manager.export_cyclonedx(
-        queued, "p1", "vdr", assessment_source="dtvp", property_prefix="dtvp",
+        queued, "p1", "vdr", assessment_source="mosa", property_prefix="mosa",
     )
     entries = {entry["id"]: entry for entry in document["vulnerabilities"]}
     properties = {p["name"]: p["value"] for p in entries["GHSA-x4vx-rjvf-j5p4"]["properties"]}
-    assert properties["dtvp:same_issue_as"] == "CVE-2026-0001"
+    assert properties["mosa:same_issue_as"] == "CVE-2026-0001"
     assert "references" not in entries["GHSA-x4vx-rjvf-j5p4"]
     assert not any(
-        p["name"] == "dtvp:same_issue_as" for p in entries["CVE-2026-0002"].get("properties", [])
+        p["name"] == "mosa:same_issue_as" for p in entries["CVE-2026-0002"].get("properties", [])
     )
 
 
-# -- a gone finding whose component DTVP never knew ------------------------------
+# -- a gone finding whose component mosa never knew ------------------------------
 
 
 def _unknown(component, vulnerability, vuln_id):
@@ -322,7 +322,7 @@ def _unknown(component, vulnerability, vuln_id):
 
 
 def test_a_gone_finding_on_an_unknown_component_proposes_the_same_vulnerability():
-    from dtvp.same_issue import REASON_UNKNOWN_COMPONENT
+    from mosa.same_issue import REASON_UNKNOWN_COMPONENT
 
     rows = {
         ("c-old", "v1"): _unknown("c-old", "v1", "CVE-2024-28863"),
@@ -349,10 +349,10 @@ async def test_a_gone_record_on_an_unknown_component_is_applied_after_confirming
 ):
     """CVE-2024-28863 on ViewPoint 7.2.0 (2026-11-23): the record of a finding
     that went before tracking has no component; the finding on the recreated
-    component is unassessed. DTVP proposes it; a person confirms and applies."""
+    component is unassessed. mosa proposes it; a person confirms and applies."""
     from contextlib import closing
 
-    from dtvp.same_issue import REASON_UNKNOWN_COMPONENT
+    from mosa.same_issue import REASON_UNKNOWN_COMPONENT
 
     queued.get_analysis.return_value = None
     old = {**_finding(1), "analysis": {"analysisState": "NOT_AFFECTED", "analysisDetails": "Not used."}}
@@ -438,7 +438,7 @@ async def test_every_candidate_of_an_unknown_component_is_listed(client, queued)
 async def test_earlier_assessments_list_what_gone_findings_of_the_vulnerability_hold(
     client, queued  # noqa: F811
 ):
-    """A finding without an assessment: the form offers what DTVP still holds
+    """A finding without an assessment: the form offers what mosa still holds
     for gone findings of the same vulnerability in the version, and of its
     aliases; nothing is applied."""
     from contextlib import closing

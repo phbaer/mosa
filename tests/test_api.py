@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from dtvp import main
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa import main
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 from tests.helpers import wait_for_bulk_workflow_task
 
 
@@ -190,7 +190,7 @@ def test_cache_status_endpoint(client):
         "cached_analyses": 10,
         "pending_updates": 1,
     }
-    with patch("dtvp.main.cache_manager.get_cache_status", return_value=mock_status):
+    with patch("mosa.main.cache_manager.get_cache_status", return_value=mock_status):
         response = client.get("/api/cache-status")
         assert response.status_code == 200
         data = response.json()
@@ -276,7 +276,7 @@ def test_assessment_restore_preview_and_apply(client, mock_dt_client):
     }
 
     try:
-        with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
             preview_response = client.post(
                 "/api/assessments/restore-preview",
                 json={"task_id": task_id},
@@ -322,7 +322,7 @@ def test_bulk_workflow_preview_runs_as_polled_background_task(client):
     }
 
     try:
-        with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
             response = client.post(
                 "/api/bulk-workflows/assessment-repair/preview-task",
                 json={"task_id": task_id, "filters": {}},
@@ -395,7 +395,7 @@ def test_incomplete_bulk_workflow_preview_hydrates_summary_lifecycle(client):
     }
 
     try:
-        with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
             response = client.post(
                 "/api/bulk-workflows/assessment-repair/preview",
                 json={
@@ -443,8 +443,8 @@ def test_bulk_workflow_apply_runs_as_polled_background_task(client, mock_dt_clie
 
     try:
         with (
-            patch("dtvp.main.get_user_role", return_value="REVIEWER"),
-            patch("dtvp.main.DTClient", BackgroundDTClient),
+            patch("mosa.main.get_user_role", return_value="REVIEWER"),
+            patch("mosa.main.DTClient", BackgroundDTClient),
         ):
             preview_response = client.post(
                 "/api/bulk-workflows/assessment-repair/preview",
@@ -566,7 +566,7 @@ def test_bulk_automatic_assessment_preview_includes_reviewer_started_result(clie
     )
 
     try:
-        with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
             index_response = client.get(
                 "/api/code-analysis/assessment-index",
                 params={"project_name": "ExampleApp"},
@@ -651,7 +651,7 @@ def test_bulk_automatic_assessment_preview_excludes_unverified_legacy_result(cli
         "_full_result_by_id": {group["id"]: group},
         "result": summarize_grouped_vulnerabilities([group], {}),
     }
-    legacy_path = Path(os.environ["DTVP_CODE_ANALYSIS_RESULTS_PATH"])
+    legacy_path = Path(os.environ["MOSA_CODE_ANALYSIS_RESULTS_PATH"])
     legacy_path.write_text(
         json.dumps(
             {
@@ -694,7 +694,7 @@ def test_bulk_automatic_assessment_preview_excludes_unverified_legacy_result(cli
     main.code_analysis_result_store.reset()
 
     try:
-        with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
             index_response = client.get(
                 "/api/code-analysis/assessment-index",
                 params={"project_name": "ExampleApp"},
@@ -777,7 +777,7 @@ def test_rescore_rule_sync_preview_and_apply(client, mock_dt_client):
     }
 
     try:
-        with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
             preview_response = client.post(
                 "/api/assessments/rescore-rule-preview",
                 json={"task_id": task_id},
@@ -1111,7 +1111,7 @@ def test_get_task_groups_accepts_cursor(client):
 
 
 def test_get_task_groups_serves_running_partial_summary_window(client):
-    from dtvp.task_group_query_services import build_task_group_query_index
+    from mosa.task_group_query_services import build_task_group_query_index
 
     task_id = "task-partial-summary"
     groups = [
@@ -1382,8 +1382,8 @@ def test_get_task_group_details_window_returns_full_groups(client):
 
 
 def test_evidence_filters_and_metadata_on_all_task_group_routes(client, monkeypatch, tmp_path):
-    from dtvp import general_api_routes, task_group_query_services
-    from dtvp.ssvc_enrichment_services import SsvcEnrichmentService
+    from mosa import general_api_routes, task_group_query_services
+    from mosa.ssvc_enrichment_services import SsvcEnrichmentService
 
     service = SsvcEnrichmentService(str(tmp_path / "evidence.sqlite3"))
     service._cache("kev", {"checked": service.clock(), "data": {"CVE-2026-1234": {"value": "A"}}})
@@ -1770,7 +1770,7 @@ async def test_get_grouped_vulns_task_flow(client, mock_dt_client):
     mock_dt_client.get_bom.return_value = {}
 
     # Patch DTClient in main to return our mock when instantiated
-    with patch("dtvp.main.DTClient", return_value=mock_dt_client):
+    with patch("mosa.main.DTClient", return_value=mock_dt_client):
         # 1. Start Task
         response = client.post("/api/tasks/group-vulns?name=TestApp")
         assert response.status_code == 200
@@ -1862,7 +1862,7 @@ async def test_get_grouped_vulns_summary_mode_keeps_detail_lookup(
         "dependencies": [{"ref": "component-1", "dependsOn": []}],
     }
 
-    with patch("dtvp.main.DTClient", return_value=mock_dt_client):
+    with patch("mosa.main.DTClient", return_value=mock_dt_client):
         response = client.post(
             "/api/tasks/group-vulns?name=TestApp&response_mode=summary"
         )
@@ -1911,7 +1911,7 @@ async def test_get_grouped_vulns_no_projects(client, mock_dt_client):
     mock_dt_client.__aexit__.return_value = None
     mock_dt_client.get_projects.return_value = []
 
-    with patch("dtvp.main.DTClient", return_value=mock_dt_client):
+    with patch("mosa.main.DTClient", return_value=mock_dt_client):
         # Start task
         response = client.post("/api/tasks/group-vulns?name=NonExistent")
         assert response.status_code == 200
@@ -1936,7 +1936,7 @@ async def test_get_grouped_vulns_task_failure(client, mock_dt_client):
     mock_dt_client.__aexit__.return_value = None
     mock_dt_client.get_projects.side_effect = Exception("DT API Down")
 
-    with patch("dtvp.main.DTClient", return_value=mock_dt_client):
+    with patch("mosa.main.DTClient", return_value=mock_dt_client):
         response = client.post("/api/tasks/group-vulns?name=ErrorApp")
         task_id = response.json()["task_id"]
 
@@ -1993,7 +1993,7 @@ async def test_statistics_major_version_split(client, mock_dt_client):
     mock_dt_client.get_project_vulnerabilities.return_value = []
     mock_dt_client.get_bom.return_value = {}
 
-    with patch("dtvp.main.DTClient", return_value=mock_dt_client):
+    with patch("mosa.main.DTClient", return_value=mock_dt_client):
         response = client.get("/api/statistics?name=TestApp")
         assert response.status_code == 200
         data = response.json()
@@ -2047,7 +2047,7 @@ async def test_grouped_vulnerabilities_with_vector_merge(client, mock_dt_client)
     # Mock get_bom
     mock_dt_client.get_bom.return_value = {}
 
-    with patch("dtvp.main.DTClient", return_value=mock_dt_client):
+    with patch("mosa.main.DTClient", return_value=mock_dt_client):
         # Start Task
         response = client.post("/api/tasks/group-vulns?name=TestProj")
         assert response.status_code == 200
@@ -2075,9 +2075,9 @@ def test_get_sbom_endpoints(client, tmp_path):
     sbom_dir.mkdir(parents=True, exist_ok=True)
 
     # Create backend and frontend BOM files as well as default
-    backend_path = sbom_dir / "dtvp-backend-cyclonedx.json"
-    frontend_path = sbom_dir / "dtvp-frontend-cyclonedx.json"
-    default_path = sbom_dir / "dtvp-cyclonedx.json"
+    backend_path = sbom_dir / "mosa-backend-cyclonedx.json"
+    frontend_path = sbom_dir / "mosa-frontend-cyclonedx.json"
+    default_path = sbom_dir / "mosa-cyclonedx.json"
 
     backend_path.write_text('{"bomFormat": "CycloneDX", "type": "backend"}')
     frontend_path.write_text('{"bomFormat": "CycloneDX", "type": "frontend"}')
@@ -2118,7 +2118,7 @@ def test_assessment_update(client, mock_dt_client):
         "suppressed": True,
     }
 
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         response = client.post("/api/assessment", json=payload)
         assert response.status_code == 200
         results = response.json()
@@ -2140,8 +2140,8 @@ def test_assessment_update(client, mock_dt_client):
 
 
 def test_assessment_update_refreshes_grouped_task_windows(client, mock_dt_client):
-    from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
-    from dtvp.task_group_query_services import build_task_group_query_index
+    from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
+    from mosa.task_group_query_services import build_task_group_query_index
 
     task_id = "assessment-refreshes-task-window"
     full_group = {
@@ -2201,7 +2201,7 @@ def test_assessment_update_refreshes_grouped_task_windows(client, mock_dt_client
     }
 
     try:
-        with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
             response = client.post("/api/assessment", json=payload)
 
         assert response.status_code == 200
@@ -2272,11 +2272,11 @@ def test_reviewer_can_return_team_assessment_from_its_grouped_view(client, mock_
     }
     main.tasks[task_id] = task
     try:
-        with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+        with patch("mosa.main.get_user_role", return_value="ANALYST"):
             assert client.post("/api/assessment", json=submission).status_code == 200
             details = client.post("/api/assessments/details", json={"instances": [finding]})
             assert details.status_code == 200
-            revision = details.json()[0]["analysis"]["dtvpRevision"]
+            revision = details.json()[0]["analysis"]["mosaRevision"]
             request = {
                 "task_id": task_id,
                 "group_id": group_id,
@@ -2286,7 +2286,7 @@ def test_reviewer_can_return_team_assessment_from_its_grouped_view(client, mock_
             }
             assert client.post("/api/assessments/request-changes", json=request).status_code == 403
 
-        with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
             assert client.post("/api/assessments/request-changes", json=request).status_code == 404
             task["_owner"] = "testuser"
             returned = client.post("/api/assessments/request-changes", json=request)
@@ -2391,9 +2391,9 @@ def test_assessment_changes_review_api_uses_the_complete_task_group(client):
     body = {"task_id": task_id, "group_id": group_id, "team": team,
             "rationale": "Check the version with optional plugins.", "revisions": revisions}
     url = "/api/assessments/request-changes"
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         assert client.post(url, json=body).status_code == 403
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         assert client.post(url, json={**body, "revisions": {"f1": revisions["f1"]}}).status_code == 422
         response = client.post(url, json=body)
         assert response.status_code == 200, response.text
@@ -2414,14 +2414,14 @@ def test_assessment_changes_review_api_uses_the_complete_task_group(client):
 def test_explicit_approval_records_reviewer_and_time_through_the_http_api(client):
     instance = {'project_uuid': 'p-review', 'component_uuid': 'c-review',
                 'vulnerability_uuid': 'v-review', 'finding_uuid': 'f-review', 'tags': ['Security']}
-    with patch('dtvp.main.get_user_role', return_value='ANALYST'):
+    with patch('mosa.main.get_user_role', return_value='ANALYST'):
         saved = client.post('/api/assessment', json={
             'instances': [instance], 'team': 'Security', 'state': 'NOT_AFFECTED',
             'details': 'The vulnerable code is not shipped.', 'justification': 'CODE_NOT_PRESENT',
         })
     assert saved.status_code == 200, saved.text
     before = main.cache_manager.get_assessment_fields('p-review', 'c-review', 'v-review')
-    with patch('dtvp.main.get_user_role', return_value='REVIEWER'):
+    with patch('mosa.main.get_user_role', return_value='REVIEWER'):
         approved = client.post('/api/assessment', json={
             'instances': [instance], 'state': 'NOT_AFFECTED', 'approve': True,
             'fields': {'teams': before['teams']},

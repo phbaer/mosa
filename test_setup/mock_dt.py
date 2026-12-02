@@ -287,7 +287,7 @@ def get_projects(request: Request, name: Optional[str] = None):
     return mock_projects
 
 
-# A BOM import and the analysis that followed it, so DTVP follows findings.
+# A BOM import and the analysis that followed it, so mosa follows findings.
 MOCK_BOM_IMPORTED_MS = 1_767_225_600_000  # 2026-01-01T00:00:00Z
 
 
@@ -763,7 +763,7 @@ def get_findings(project_uuid: str):
             add_vuln(vuln_uuid)
 
     # Findings keep Dependency-Track's real shape: no top-level uuid, only
-    # "matrix" (DTVP derives its finding key from it; dtvp/finding_keys.py).
+    # "matrix" (mosa derives its finding key from it; mosa/finding_keys.py).
     now_ms = int(time.time() * 1000)
     day_ms = 24 * 60 * 60 * 1000
     for index, finding in enumerate(current_findings):
@@ -1210,7 +1210,7 @@ def update_analysis(update: AnalysisUpdate):
         if "analysisComments" not in mock_analysis[key]:
             mock_analysis[key]["analysisComments"] = []
 
-        # Add to the comments list (which is what DTVP reads)
+        # Add to the comments list (which is what mosa reads)
         mock_analysis[key]["analysisComments"].append(
             {"comment": update.comment, "timestamp": int(time.time() * 1000)}
         )
@@ -1319,14 +1319,97 @@ def authorize(
     return f"""
     <html>
         <head>
-            <title>Mock Login (Mock Service)</title>
-            <script src="https://cdn.tailwindcss.com"></script>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta name="color-scheme" content="dark light">
+            <title>mosa · Local sign-in</title>
+            <style>
+                :root {{
+                    color-scheme: dark;
+                    --canvas: #26282c;
+                    --surface: #303237;
+                    --raised: #3b3c3f;
+                    --text: #f1eee5;
+                    --muted: #c6c3bc;
+                    --quiet: #96958f;
+                    --border: #4a4c4e;
+                    --accent: #a6b9bb;
+                    --accent-hover: #c2d0d1;
+                    --accent-surface: #34464c;
+                }}
+                @media (prefers-color-scheme: light) {{
+                    :root {{
+                        color-scheme: light;
+                        --canvas: #f1efea;
+                        --surface: #fbf9f5;
+                        --raised: #e6e3dc;
+                        --text: #3f4144;
+                        --muted: #6b6b67;
+                        --quiet: #85847f;
+                        --border: #cfccc4;
+                        --accent: #5c737a;
+                        --accent-hover: #45595f;
+                        --accent-surface: #e3e8e7;
+                    }}
+                }}
+                * {{ box-sizing: border-box; }}
+                body {{
+                    min-height: 100vh;
+                    margin: 0;
+                    padding: 24px;
+                    display: grid;
+                    place-items: center;
+                    background: var(--canvas);
+                    color: var(--text);
+                    font-family: Manrope, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+                }}
+                .card {{
+                    width: min(100%, 420px);
+                    padding: 32px;
+                    border: 1px solid var(--border);
+                    border-radius: 18px;
+                    background: var(--surface);
+                    box-shadow: 0 20px 55px rgb(0 0 0 / .18);
+                }}
+                .eyebrow {{
+                    margin: 0 0 10px;
+                    color: var(--accent);
+                    font-size: 11px;
+                    font-weight: 700;
+                    letter-spacing: .16em;
+                    text-align: center;
+                    text-transform: uppercase;
+                }}
+                h1 {{ margin: 0; font-size: 25px; line-height: 1.25; text-align: center; }}
+                .intro {{ margin: 12px 0 26px; color: var(--muted); font-size: 14px; line-height: 1.55; text-align: center; }}
+                .roles {{ display: grid; gap: 12px; }}
+                .role {{
+                    width: 100%;
+                    padding: 13px 15px;
+                    border: 1px solid var(--border);
+                    border-radius: 10px;
+                    background: var(--raised);
+                    color: var(--text);
+                    cursor: pointer;
+                    font: inherit;
+                    text-align: left;
+                    transition: border-color .15s ease, background .15s ease, transform .15s ease;
+                }}
+                .role:hover {{ border-color: var(--accent); background: var(--accent-surface); }}
+                .role:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 3px; }}
+                .role:active {{ transform: translateY(1px); }}
+                .role-title {{ display: block; font-size: 14px; font-weight: 700; }}
+                .role-detail {{ display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }}
+                .footer {{ margin: 24px 0 0; padding-top: 17px; border-top: 1px solid var(--border); color: var(--quiet); font-size: 11px; text-align: center; }}
+                @media (max-width: 480px) {{ .card {{ padding: 26px 22px; }} }}
+            </style>
         </head>
-        <body class="bg-gray-900 text-white flex items-center justify-center h-screen">
-            <div class="bg-gray-800 p-8 rounded-lg shadow-xl w-96 border border-gray-700">
-                <h1 class="text-2xl font-bold mb-6 text-center text-blue-400">Mock SSO Login</h1>
-                <p class="text-gray-400 mb-8 text-center text-sm">Select a user role to simulate SSO authentication.</p>
-                <div class="space-y-4">
+        <body>
+            <main class="card">
+                <p class="eyebrow">mosa · local development</p>
+                <h1>Sign in to mosa</h1>
+                <p class="intro">Choose a role to continue through the local mock identity provider.</p>
+                <div class="roles">
                     <form action="/auth/authorize" method="POST">
                         <input type="hidden" name="redirect_uri" value="{redirect_uri}">
                         <input type="hidden" name="state" value="{state or ""}">
@@ -1335,8 +1418,9 @@ def authorize(
                         <input type="hidden" name="code_challenge" value="{code_challenge}">
                         <input type="hidden" name="code_challenge_method" value="{code_challenge_method}">
                         <input type="hidden" name="username" value="analyst">
-                        <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded transition-colors duration-200">
-                            Login as Analyst
+                        <button type="submit" class="role">
+                            <span class="role-title">Continue as analyst</span>
+                            <span class="role-detail">Use the analyst view</span>
                         </button>
                     </form>
                     <form action="/auth/authorize" method="POST">
@@ -1347,15 +1431,14 @@ def authorize(
                         <input type="hidden" name="code_challenge" value="{code_challenge}">
                         <input type="hidden" name="code_challenge_method" value="{code_challenge_method}">
                         <input type="hidden" name="username" value="reviewer">
-                        <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-4 rounded transition-colors duration-200">
-                            Login as Reviewer
+                        <button type="submit" class="role">
+                            <span class="role-title">Continue as reviewer</span>
+                            <span class="role-detail">Use the reviewer view</span>
                         </button>
                     </form>
                 </div>
-                <div class="mt-8 pt-6 border-t border-gray-700 text-center">
-                   <p class="text-xs text-gray-500 italic">This page is served by the Dependency-Track Mock Service</p>
-                </div>
-            </div>
+                <p class="footer">Local mock sign-in · no real identity provider</p>
+            </main>
         </body>
     </html>
     """

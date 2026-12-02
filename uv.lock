@@ -393,7 +393,7 @@ wheels = [
 ]
 
 [[package]]
-name = "dtvp"
+name = "mosa"
 version = "2.0.0rc3"
 source = { virtual = "." }
 dependencies = [

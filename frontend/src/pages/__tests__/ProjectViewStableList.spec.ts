@@ -1,9 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { flushPromises, enableAutoUnmount } from '@vue/test-utils'
+import { reactive } from 'vue'
 import { getGroupedVulns, getTaskVulnGroups } from '../../lib/api'
 import { EVIDENCE_UPDATED_EVENT } from '../../lib/evidence'
-import { useRoute } from 'vue-router'
+import { useRoute, type LocationQuery, type RouteLocationNormalizedLoaded } from 'vue-router'
 import { mountProjectView } from './projectViewTestUtils'
+
+enableAutoUnmount(afterEach)
 
 vi.mock('../../lib/api', () => ({
     drainTaskVulnGroupDetails: vi.fn(),
@@ -15,15 +18,16 @@ vi.mock('../../lib/api', () => ({
     getStatistics: vi.fn(() => Promise.resolve({})),
     getTaskStatistics: vi.fn(() => Promise.resolve({})),
     getCacheStatus: vi.fn(() => Promise.resolve({ fully_cached: false, last_refreshed_at: null, projects: 0, active_projects: 0, cached_findings: 0, cached_boms: 0, cached_analyses: 0, pending_updates: 0 })),
+    getTeamMappingTeams: vi.fn(() => Promise.resolve([])),
     getTeamMapping: vi.fn(() => Promise.resolve({})),
     getRescoreRules: vi.fn(() => Promise.resolve({ transitions: [] })),
     getTMRescoreProposals: vi.fn(() => Promise.resolve({ proposals: {} })),
 }))
 
-const replaceSpy = vi.fn(() => Promise.resolve())
+const replaceRoute = vi.fn<(location: { query: LocationQuery }) => Promise<void>>()
 vi.mock('vue-router', () => ({
     useRoute: vi.fn(() => ({ params: {}, query: {} })),
-    useRouter: vi.fn(() => ({ replace: replaceSpy })),
+    useRouter: vi.fn(() => ({ replace: replaceRoute })),
     RouterLink: { template: '<a><slot /></a>' },
 }))
 
@@ -102,7 +106,22 @@ const selectedId = (wrapper: any) => (wrapper.vm as any).$?.setupState?.selected
 describe('ProjectView keeps the list steady', () => {
     beforeEach(() => {
         vi.clearAllMocks()
-        vi.mocked(useRoute).mockReturnValue({ params: { name: 'TestProject' }, query: {} } as any)
+        const route = reactive<RouteLocationNormalizedLoaded>({
+            path: '/project/TestProject',
+            fullPath: '/project/TestProject',
+            name: undefined,
+            params: { name: 'TestProject' },
+            query: {},
+            hash: '',
+            matched: [],
+            meta: {},
+            redirectedFrom: undefined,
+        })
+        vi.mocked(useRoute).mockReturnValue(route)
+        // A filter sync can run after a selection. It must see the current URL.
+        replaceRoute.mockImplementation(async ({ query }) => {
+            route.query = query
+        })
         vi.mocked(getGroupedVulns).mockImplementation(async (_name, _cve, _progress, options: any) => {
             options?.onTaskId?.('task-stable')
             return [] as any
@@ -113,7 +132,6 @@ describe('ProjectView keeps the list steady', () => {
         const wrapper = await mountList(['A'])
         expect(vi.mocked(getTaskVulnGroups).mock.calls[0]?.[1]).toMatchObject({ awaiting_review: true })
         expect(wrapper.text()).toContain('Awaiting review')
-        wrapper.unmount()
     })
 
     it('selecting a vulnerability does not ask for the list again', async () => {
@@ -121,7 +139,7 @@ describe('ProjectView keeps the list steady', () => {
         const calls = vi.mocked(getTaskVulnGroups).mock.calls.length
         await select(wrapper, 'CVE-2026-0002')
         expect(wrapper.get('[data-testid="detail-id"]').text()).toBe('CVE-2026-0002')
-        expect(replaceSpy).toHaveBeenLastCalledWith({ query: expect.objectContaining({ vuln: 'CVE-2026-0002' }) })
+        expect(useRoute().query.vuln).toBe('CVE-2026-0002')
         // The opened card looks the exploitation evidence up (SSVC calculator);
         // this used to reload the list from the top.
         globalThis.dispatchEvent(new CustomEvent(EVIDENCE_UPDATED_EVENT, {
@@ -130,11 +148,11 @@ describe('ProjectView keeps the list steady', () => {
         await new Promise(resolve => setTimeout(resolve, 300))
         await flushPromises()
         expect(getTaskVulnGroups).toHaveBeenCalledTimes(calls)
-        wrapper.unmount()
+        expect(useRoute().query.vuln).toBe('CVE-2026-0002')
     })
 
     it('an evidence lookup that changes nothing the list shows does not reload it', async () => {
-        const wrapper = await mountList(['CVE-2026-0001', 'CVE-2026-0002'])
+        await mountList(['CVE-2026-0001', 'CVE-2026-0002'])
         const calls = vi.mocked(getTaskVulnGroups).mock.calls.length
         globalThis.dispatchEvent(new CustomEvent(EVIDENCE_UPDATED_EVENT, {
             detail: { cves: ['CVE-2026-0001'], sources: ['NOT_CHECKED'] },
@@ -149,7 +167,6 @@ describe('ProjectView keeps the list steady', () => {
         expect(getTaskVulnGroups).toHaveBeenCalledTimes(calls + 1)
         // In place: from the start, every loaded row.
         expect(vi.mocked(getTaskVulnGroups).mock.lastCall?.[1]).toMatchObject({ offset: 0, limit: 250 })
-        wrapper.unmount()
     })
 
     it('selects the next vulnerability when an approval takes the selected one out of the list', async () => {
@@ -160,10 +177,9 @@ describe('ProjectView keeps the list steady', () => {
         await flushPromises()
         await flushPromises()
         expect(wrapper.get('[data-testid="detail-id"]').text()).toBe('C')
-        expect(replaceSpy).toHaveBeenLastCalledWith({ query: expect.objectContaining({ vuln: 'C' }) })
+        expect(useRoute().query.vuln).toBe('C')
         expect(wrapper.get('[data-testid="list-announcement"]').text())
             .toBe('B left the list; selected C, the next vulnerability.')
-        wrapper.unmount()
     })
 
     it('selects the previous one when the last vulnerability leaves', async () => {
@@ -174,7 +190,6 @@ describe('ProjectView keeps the list steady', () => {
         await flushPromises()
         await flushPromises()
         expect(wrapper.get('[data-testid="detail-id"]').text()).toBe('B')
-        wrapper.unmount()
     })
 
     it('keeps the selection when the vulnerability stays, and keeps it open when the list empties', async () => {
@@ -193,6 +208,5 @@ describe('ProjectView keeps the list steady', () => {
         expect(wrapper.get('[data-testid="list-announcement"]').text())
             .toBe('B left the list; no other vulnerability is listed.')
         expect(selectedId(wrapper)).toBe('B')
-        wrapper.unmount()
     })
 })

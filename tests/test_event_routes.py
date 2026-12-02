@@ -6,10 +6,10 @@ import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
-from dtvp.access_token_services import access_token_store
-from dtvp.auth import get_current_user
-from dtvp.event_hub import EventHub
-from dtvp.event_routes import EventRouteDeps, create_event_router
+from mosa.access_token_services import access_token_store
+from mosa.auth import get_current_user
+from mosa.event_hub import EventHub
+from mosa.event_routes import EventRouteDeps, create_event_router
 
 
 class FakeAuth:
@@ -326,12 +326,12 @@ def test_poll_requires_authentication():
 
 
 def test_real_current_user_accepts_a_read_scoped_access_token(monkeypatch):
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
     _record, plain = access_token_store.create(
         username="alice", name="agent", scopes=["read"]
     )
     env = Env(authenticate=get_current_user, max_stream_seconds=0.1)
-    with patch("dtvp.auth.auth_settings.DEV_DISABLE_AUTH", False):
+    with patch("mosa.auth.auth_settings.DEV_DISABLE_AUTH", False):
         response = env.client.get(
             "/api/events", headers={"Authorization": f"Bearer {plain}"}
         )
@@ -339,7 +339,7 @@ def test_real_current_user_accepts_a_read_scoped_access_token(monkeypatch):
         assert events(parse_sse(response.text))[0]["event"] == "hello"
 
         rejected = env.client.get(
-            "/api/events", headers={"Authorization": "Bearer dtvp_pat_unknown"}
+            "/api/events", headers={"Authorization": "Bearer mosa_pat_unknown"}
         )
         assert rejected.status_code == 401
         assert env.client.get("/api/events").status_code == 401
@@ -348,7 +348,7 @@ def test_real_current_user_accepts_a_read_scoped_access_token(monkeypatch):
 def test_application_wires_the_hub_and_the_project_list_producer(client):
     import asyncio
 
-    from dtvp import dt_cache, main
+    from mosa import dt_cache, main
 
     main.app.dependency_overrides[main.get_current_user] = lambda: "rita"
     start = client.get("/api/events/poll").json()

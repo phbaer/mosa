@@ -137,7 +137,7 @@ test.describe('Per-Team Assessment UI Flow', () => {
 
         // Bypass ChangelogModal
         await page.addInitScript(() => {
-            window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+            window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
         });
     });
 

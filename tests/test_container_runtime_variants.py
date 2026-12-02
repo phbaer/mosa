@@ -8,25 +8,25 @@ def test_compose_defaults_to_fail_closed_free_threaded_image():
     compose = (ROOT / "compose.yml").read_text(encoding="utf-8")
 
     assert "dockerfile: Dockerfile.free-threaded" in compose
-    assert 'DTVP_REQUIRE_FREE_THREADED: "true"' in compose
+    assert 'MOSA_REQUIRE_FREE_THREADED: "true"' in compose
 
 
 def test_compose_gil_override_is_an_explicit_fallback():
     override = (ROOT / "compose.gil.yml").read_text(encoding="utf-8")
 
     assert "dockerfile: Dockerfile" in override
-    assert 'DTVP_REQUIRE_FREE_THREADED: "false"' in override
+    assert 'MOSA_REQUIRE_FREE_THREADED: "false"' in override
 
 
-def test_pipeline_publishes_only_the_free_threaded_dtvp_image():
+def test_pipeline_publishes_only_the_free_threaded_mosa_image():
     workflow = (ROOT / ".github/workflows/build-publish.yml").read_text(
         encoding="utf-8"
     )
 
-    assert "Build and Push DTVP (free-threaded)" in workflow
+    assert "Build and Push mosa (free-threaded)" in workflow
     assert "--file Dockerfile.free-threaded" in workflow
     assert workflow.count("buildah build") == 1
-    assert "Build and Push DTVP (GIL fallback)" not in workflow
+    assert "Build and Push mosa (GIL fallback)" not in workflow
     assert "--file Dockerfile " not in workflow
     assert "-freethreaded" not in workflow
     assert "-gil" not in workflow

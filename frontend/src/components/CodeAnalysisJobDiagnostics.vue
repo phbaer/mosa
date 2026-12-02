@@ -15,10 +15,10 @@ async function downloadReport() {
             try {
                 const record = await codeAnalysisGetResult(props.analysisRunId)
                 report = record.result?.assessment?.report_markdown
-            } catch { /* Try the configured analyzer if saved evidence is unavailable. */ }
+            } catch { /* Try the configured analyser if saved evidence is unavailable. */ }
         }
         if (!report && !props.jobId) {
-            message.value = 'This saved assessment has no Markdown report. Run a new analysis with an updated analyzer.'
+            message.value = 'This saved assessment has no Markdown report. Run a new analysis with an updated analyser.'
             return
         }
         const blob = report ? new Blob([report], { type: 'text/markdown;charset=utf-8' })
@@ -33,7 +33,7 @@ async function downloadReport() {
         message.value = 'Assessment report downloaded. It includes repository evidence; review before sharing or applying.'
     } catch (error: any) {
         message.value = [404, 409].includes(error?.response?.status)
-            ? 'Report unavailable: the job may have expired, be incomplete, or predate Markdown reports. Run a new analysis with an updated analyzer.'
+            ? 'Report unavailable: the job may have expired, be incomplete, or predate Markdown reports. Run a new analysis with an updated analyser.'
             : 'Assessment report download unavailable. Retry later.'
     } finally { reportBusy.value = false }
 }
@@ -54,10 +54,10 @@ async function download() {
         link.download = `agentyzer-${props.jobId.replace(/[^a-zA-Z0-9_-]/g, '_')}-diagnostics.json`
         link.click()
         URL.revokeObjectURL(url)
-        message.value = 'Debug download ready. Saved DTVP details are used if the analyzer job is unavailable.'
+        message.value = 'Debug download ready. Saved mosa details are used if the analyser job is unavailable.'
     } catch (error: any) {
         message.value = error?.response?.status === 404
-            ? 'Job unavailable: it may have expired, been deleted, belong to another analyzer instance, or diagnostics may be unsupported. No saved DTVP failure details are available.'
+            ? 'Job unavailable: it may have expired, been deleted, belong to another analyser instance, or diagnostics may be unsupported. No saved mosa failure details are available.'
             : 'Debug download unavailable. Retry later; any saved error details remain shown below.'
     } finally { busy.value = false }
 }
@@ -66,7 +66,7 @@ async function download() {
 <template>
     <div v-if="jobId || analysisRunId || reportMarkdown" class="mt-2 space-y-1 text-xs text-gray-400" data-testid="job-diagnostics">
         <div class="flex flex-wrap items-center gap-2">
-            <span v-if="jobId">Analyzer job <code class="select-all text-gray-200">{{ jobId }}</code></span>
+            <span v-if="jobId">Analyser job <code class="select-all text-gray-200">{{ jobId }}</code></span>
             <button v-if="jobId" type="button" class="text-cyan-300 hover:underline" @click.stop="copyId">Copy ID</button>
             <button v-if="jobId" type="button" class="text-cyan-300 hover:underline disabled:opacity-50" :disabled="busy" @click.stop="download">{{ busy ? 'Downloading…' : 'Download debug JSON' }}</button>
             <button v-if="status === 'completed' || analysisRunId || reportMarkdown" type="button" data-testid="download-assessment-report" class="text-cyan-300 hover:underline disabled:opacity-50" :disabled="reportBusy" @click.stop="downloadReport">{{ reportBusy ? 'Downloading report…' : 'Download assessment (.md)' }}</button>

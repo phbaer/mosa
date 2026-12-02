@@ -305,24 +305,24 @@ const themeMap: Record<string, { border: string, bg: string, text: string, label
         data-testid="cvss-vector-row"
         class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5"
       >
-        <span class="w-16 shrink-0 text-[9px] font-bold uppercase" :class="themeMap[entry.theme].label">{{ entry.label }}</span>
+        <span class="w-16 shrink-0 text-micro font-bold uppercase" :class="themeMap[entry.theme].label">{{ entry.label }}</span>
         <!-- Breaks after a "/" where it must; copying gives the plain vector. -->
-        <span class="min-w-0 font-mono text-[10px] tracking-tight [overflow-wrap:anywhere]" :class="themeMap[entry.theme].text" data-testid="cvss-vector-text"><template v-for="(part, pi) in entry.vector.split('/')" :key="pi">{{ pi ? '/' : '' }}{{ part }}<wbr /></template></span>
+        <span class="min-w-0 font-mono text-micro tracking-tight [overflow-wrap:anywhere]" :class="themeMap[entry.theme].text" data-testid="cvss-vector-text"><template v-for="(part, pi) in entry.vector.split('/')" :key="pi">{{ pi ? '/' : '' }}{{ part }}<wbr /></template></span>
         <span
           v-if="vectorScores[idx]"
-          class="shrink-0 rounded-full border px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-[0.1em]"
+          class="shrink-0 rounded-full border px-1.5 py-0.5 text-micro font-bold uppercase tracking-[0.1em]"
           :class="severityClasses[vectorScores[idx]!.severity]"
         >{{ vectorScores[idx]!.score }} {{ vectorScores[idx]!.severity }}</span>
         <span
           v-if="hasModifiers(entry.vector)"
-          class="shrink-0 rounded-full border px-1.5 py-0.5 text-[8px] uppercase tracking-[0.1em]"
+          class="shrink-0 rounded-full border px-1.5 py-0.5 text-micro uppercase tracking-[0.1em]"
           :class="entry.theme === 'purple' ? 'border-purple-800 bg-purple-950 text-purple-200'
             : entry.theme === 'teal' ? 'border-teal-800 bg-teal-950 text-teal-200'
             : 'border-gray-700 bg-gray-800 text-gray-400'"
         >env.</span>
         <span
           v-if="entry.adjusted"
-          class="shrink-0 rounded-full border border-amber-800 bg-amber-950 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.1em] text-amber-200"
+          class="shrink-0 rounded-full border border-amber-800 bg-amber-950 px-1.5 py-0.5 text-micro uppercase tracking-[0.1em] text-amber-200"
         >adj.</span>
       </div>
     </div>
@@ -336,7 +336,7 @@ const themeMap: Record<string, { border: string, bg: string, text: string, label
         class="border-spacing-0"
         style="border-collapse: collapse"
       >
-        <caption class="whitespace-nowrap pb-1 text-left text-[9px] font-bold uppercase tracking-wider text-gray-500">{{ section.title }}</caption>
+        <caption class="whitespace-nowrap pb-1 text-left text-micro font-bold uppercase tracking-wider text-gray-500">{{ section.title }}</caption>
         <thead>
           <tr>
             <th v-if="vectors.length > 1" class="pr-1"><span class="sr-only">Vector</span></th>
@@ -344,7 +344,7 @@ const themeMap: Record<string, { border: string, bg: string, text: string, label
               v-for="key in section.keys"
               :key="key"
               scope="col"
-              class="pb-0.5 pl-px text-center text-[8px] font-semibold uppercase tracking-wider text-gray-500"
+              class="pb-0.5 pl-px text-center text-micro font-semibold uppercase tracking-wider text-gray-500"
               style="min-width: 28px"
             >{{ key }}</th>
           </tr>
@@ -354,18 +354,18 @@ const themeMap: Record<string, { border: string, bg: string, text: string, label
             <th
               v-if="vectors.length > 1"
               scope="row"
-              class="pr-1 text-right text-[8px] font-bold uppercase"
+              class="pr-1 text-right text-micro font-bold uppercase"
               :class="themeMap[entry.theme].label"
             >{{ entry.label }}</th>
             <td v-for="key in section.keys" :key="key" class="py-0.5 pl-px align-middle">
               <div
                 v-if="metricForRow(idx, key)"
-                class="flex cursor-default items-center justify-center rounded-sm font-mono text-[9px] font-bold"
+                class="flex cursor-default items-center justify-center rounded-sm font-mono text-micro font-bold"
                 style="min-width: 28px; height: 18px"
                 :class="dangerCellClass(metricForRow(idx, key)!.danger)"
                 :title="`${entry.label}: ${metricForRow(idx, key)!.label}: ${metricForRow(idx, key)!.value}`"
               >{{ metricForRow(idx, key)!.short }}</div>
-              <div v-else class="flex items-center justify-center text-[9px] text-gray-700/50" style="min-width: 28px; height: 18px">·</div>
+              <div v-else class="flex items-center justify-center text-micro text-gray-700/50" style="min-width: 28px; height: 18px">·</div>
             </td>
           </tr>
         </tbody>

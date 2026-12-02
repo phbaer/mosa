@@ -57,7 +57,7 @@ describe('CodeEvidenceReader', () => {
         expect(box.element.closest('[data-testid="evidence-body"]')).toBeNull()
         expect(wrapper.get('[data-testid="evidence-body"]').element.contains(box.element)).toBe(false)
         expect(box.text()).toContain('Apply to the assessment')
-        expect(box.text()).toContain('Adds the rationale below to the TEAM-A assessment draft and links the supporting evidence within DTVP. Nothing is saved until you save the assessment.')
+        expect(box.text()).toContain('Adds the rationale below to the TEAM-A assessment draft and links the supporting evidence within mosa. Nothing is saved until you save the assessment.')
         expect(box.text()).toContain('Also use the suggested decision: NOT_AFFECTED · CODE_NOT_REACHABLE')
         const checkbox = box.get('[data-testid="evidence-use-suggestion"]')
         expect((checkbox.element as HTMLInputElement).checked).toBe(false)

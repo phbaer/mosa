@@ -105,7 +105,7 @@ function setRationale(value: string) {
     <section class="space-y-3 rounded border border-gray-700 bg-gray-800 p-3" data-testid="ssvc-calculator">
         <div class="flex items-center justify-between gap-2">
             <h6 class="text-xs font-bold text-gray-300">SSVC · Deployment priority</h6>
-            <button v-if="modelValue || summary?.assessed || summary?.invalid" type="button" :disabled="disabled" class="text-xs text-gray-400 hover:text-white disabled:opacity-50" @click="clear">Clear SSVC</button>
+            <button v-if="modelValue || summary?.assessed || summary?.invalid" type="button" :disabled="disabled" class="text-xs text-gray-400 hover:text-gray-100 disabled:opacity-50" @click="clear">Clear SSVC</button>
         </div>
         <p class="text-xs text-gray-400">Independent of CVSS. Saved with the global assessment for the selected findings.</p>
         <p v-if="summary" class="text-xs text-gray-400">Saved: {{ ssvcLabel(summary.status) }} · {{ summary.assessed }} assessed / {{ summary.assessed + summary.missing + summary.invalid }} findings</p>

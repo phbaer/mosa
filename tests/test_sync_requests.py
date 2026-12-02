@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dtvp.sync_routes import create_sync_router
+from mosa.sync_routes import create_sync_router
 from tests.test_source_sync import Source, _scheduler
 
 
@@ -217,8 +217,8 @@ async def test_requests_are_for_reviewers_and_need_a_capable_source(tmp_path):
 async def test_the_dependency_track_client_asks_for_an_analysis():
     import httpx
 
-    from dtvp.dt_client import DTClient
-    from dtvp.ports import AnalysisTrigger, source_display_name
+    from mosa.dt_client import DTClient
+    from mosa.ports import AnalysisTrigger, source_display_name
 
     seen = []
 
@@ -309,7 +309,7 @@ async def test_a_version_whose_stored_findings_are_missing_is_read_again(tmp_pat
 
 
 async def test_after_a_restore_every_active_version_is_read_once(tmp_path):
-    """A restore (python -m dtvp.backup) brings back the stored documents but
+    """A restore (python -m mosa.backup) brings back the stored documents but
     not the sync state, which it starts empty: every active version is then
     read once, and not again until it is due."""
     scheduler, manager, hub, clock = _scheduler(tmp_path, concurrency=2)

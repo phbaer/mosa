@@ -103,14 +103,14 @@ describe('CodeAnalysisPanel', () => {
             configurable: true,
             value: windowOpen,
         })
-        ;(window as any).__env__ = { DTVP_JIRA_CREATE_URL: '' }
+        ;(window as any).__env__ = { MOSA_JIRA_CREATE_URL: '' }
         mocks.queueItems.value = []
         mocks.listResults.mockResolvedValue([])
         mocks.listEvidence.mockResolvedValue({ items: [], withdrawn_count: 0 })
         mocks.cleanupVulnerability.mockResolvedValue({
             status: 'cleaned',
-            matched: { assessments: 1, dtvp_runs: 1, agentyzer_jobs: 1 },
-            removed: { assessments: 1, dtvp_runs: 1, agentyzer_jobs: 1 },
+            matched: { assessments: 1, mosa_runs: 1, agentyzer_jobs: 1 },
+            removed: { assessments: 1, mosa_runs: 1, agentyzer_jobs: 1 },
             removed_assessment_ids: ['run-1'],
             removed_queue_ids: ['run-1'],
             removed_job_ids: ['job-1'],
@@ -120,7 +120,7 @@ describe('CodeAnalysisPanel', () => {
         })
         mocks.refreshStatus.mockResolvedValue(undefined)
         mocks.benchmarkResult.mockResolvedValue({
-            schema_version: 'dtvp.code-analysis-benchmark/v1',
+            schema_version: 'mosa.code-analysis-benchmark/v1',
             analysis_run_id: 'run-1',
             compared_at: 'now',
             rating: { score: 5, max_score: 5, grade: 'A', label: 'Strong match', tone: 'green' },
@@ -252,7 +252,7 @@ describe('CodeAnalysisPanel', () => {
         // The first view: two header controls, the filter chips, and the list.
         expect(wrapper.find('[data-testid="new-analysis-section"]').exists()).toBe(false)
         expect(wrapper.find('[data-testid="analysis-cleanup-panel"]').exists()).toBe(false)
-        expect(wrapper.get('[data-testid="combined-analysis-assessment"]').text()).toContain('Apply all latest analyzer results')
+        expect(wrapper.get('[data-testid="combined-analysis-assessment"]').text()).toContain('Apply all latest analyser results')
     })
 
     it('offers the latest reusable result when a newer benchmark record exists', async () => {
@@ -632,13 +632,13 @@ describe('CodeAnalysisPanel', () => {
 
         await openRunForm(wrapper)
         expect(wrapper.text()).toContain('All Components (2)')
-        expect(wrapper.get('[data-testid="code-analysis-start"]').text()).toBe('Analyze 2')
+        expect(wrapper.get('[data-testid="code-analysis-start"]').text()).toBe('Analyse 2')
 
         await wrapper.setProps({ componentNames: ['owned-api'] })
         await flushPromises()
 
         expect(wrapper.text()).toContain('All Components (1)')
-        expect(wrapper.get('[data-testid="code-analysis-start"]').text()).toBe('Analyze 1')
+        expect(wrapper.get('[data-testid="code-analysis-start"]').text()).toBe('Analyse 1')
         expect(wrapper.text()).not.toContain('2 of 1 components')
     })
 
@@ -906,7 +906,7 @@ describe('CodeAnalysisPanel', () => {
 
         await wrapper.findAll('button').find(button => button.text().includes('Abort'))?.trigger('click')
         await openRunForm(wrapper)
-        await wrapper.findAll('button').find(button => button.text().includes('Analyze More'))?.trigger('click')
+        await wrapper.findAll('button').find(button => button.text().includes('Analyse More'))?.trigger('click')
 
         expect(mocks.cancel).toHaveBeenCalledWith('queue-running')
         expect(mocks.submit).toHaveBeenCalledTimes(1)
@@ -926,7 +926,7 @@ describe('CodeAnalysisPanel', () => {
 
         await openRunForm(wrapper)
         await wrapper.find('#code-analysis-guidance').setValue('Also check upstream Keycloak exposure.')
-        await wrapper.findAll('button').find(button => button.text().includes('Analyzer request context'))?.trigger('click')
+        await wrapper.findAll('button').find(button => button.text().includes('Analyser request context'))?.trigger('click')
         await flushPromises()
 
         expect(mocks.getPrompts).toHaveBeenCalledWith({
@@ -934,7 +934,7 @@ describe('CodeAnalysisPanel', () => {
             system_only: false,
         })
         expect(wrapper.text()).toContain('System prompt text')
-        expect(wrapper.text()).toContain('Guidance prepared for the next analyzer request')
+        expect(wrapper.text()).toContain('Guidance prepared for the next analyser request')
         expect(wrapper.text()).toContain('TMRescore reviewer context.')
         expect(wrapper.text()).toContain('Also check upstream Keycloak exposure.')
     })
@@ -1249,7 +1249,7 @@ describe('CodeAnalysisPanel', () => {
         expect(wrapper.text()).toContain('Requested web search')
         expect(wrapper.text()).toContain('Requested URL download')
         expect(wrapper.text()).toContain('Requested package lookup')
-        expect(wrapper.text()).toContain('Analyzer-required web search')
+        expect(wrapper.text()).toContain('Analyser-required web search')
         expect(wrapper.text()).toContain('CVE-2026-0001 owned-service advisory')
         expect(wrapper.text()).toContain('org.keycloak:keycloak-core')
         expect(wrapper.text()).toContain('Keycloak netty CVE-2026-0001 dependency version')
@@ -1323,7 +1323,7 @@ describe('CodeAnalysisPanel', () => {
         mocks.listResults.mockResolvedValue([summaryRecord])
         mocks.getResult.mockResolvedValue({
             ...summaryRecord,
-            user_guidance: 'Component-specific auto-assessment guidance configured in DTVP.\nCheck owned-service runtime exposure.',
+            user_guidance: 'Component-specific auto-assessment guidance configured in mosa.\nCheck owned-service runtime exposure.',
             result: makeAnalysisResult('Stored automatic assessment'),
         })
 
@@ -1349,7 +1349,7 @@ describe('CodeAnalysisPanel', () => {
         expect(wrapper.text()).toContain('Saved additional guidance')
         expect(wrapper.text()).toContain('Use not verifiable')
         expect(wrapper.text()).toContain('no model conversation was captured')
-        expect(wrapper.text()).toContain('Component-specific auto-assessment guidance configured in DTVP.')
+        expect(wrapper.text()).toContain('Component-specific auto-assessment guidance configured in mosa.')
         expect(wrapper.text()).toContain('Check owned-service runtime exposure.')
     })
 
@@ -1493,8 +1493,8 @@ describe('CodeAnalysisPanel', () => {
         mocks.listResults.mockResolvedValue([])
         mocks.cleanupVulnerability.mockResolvedValue({
             status: 'cleaned',
-            matched: { assessments: 2, dtvp_runs: 3, agentyzer_jobs: 3 },
-            removed: { assessments: 2, dtvp_runs: 3, agentyzer_jobs: 3 },
+            matched: { assessments: 2, mosa_runs: 3, agentyzer_jobs: 3 },
+            removed: { assessments: 2, mosa_runs: 3, agentyzer_jobs: 3 },
             removed_assessment_ids: ['run-1', 'run-2'],
             removed_queue_ids: ['queue-1', 'queue-2', 'queue-3'],
             removed_job_ids: ['job-1', 'job-2', 'job-3'],
@@ -1534,7 +1534,7 @@ describe('CodeAnalysisPanel', () => {
         )
         expect(mocks.refreshStatus).toHaveBeenCalled()
         expect(wrapper.get('[data-testid="analysis-cleanup-panel"]').text()).toContain(
-            '2 assessments, 3 DTVP runs, 3 Agentyzer jobs removed.',
+            '2 assessments, 3 mosa runs, 3 Agentyzer jobs removed.',
         )
 
         confirmSpy.mockRestore()
@@ -1620,7 +1620,7 @@ describe('CodeAnalysisPanel', () => {
 
     it('uses and copies analyzer-generated ticket text for affected analysis results', async () => {
         ;(window as any).__env__ = {
-            DTVP_JIRA_CREATE_URL: 'https://jira.example/secure/CreateIssue!default.jspa',
+            MOSA_JIRA_CREATE_URL: 'https://jira.example/secure/CreateIssue!default.jspa',
         }
         const generatedTicketText = [
             'Title: Remediate CVE-2026-0002 in owned-service via vulnerable-parser',
@@ -1708,7 +1708,7 @@ describe('CodeAnalysisPanel', () => {
         })
 
         await openRunForm(wrapper)
-        await wrapper.findAll('button').find(button => button.text().includes('Analyze'))?.trigger('click')
+        await wrapper.findAll('button').find(button => button.text().includes('Analyse'))?.trigger('click')
         await flushPromises()
 
         expect(wrapper.text()).toContain('Ticket Draft')
@@ -1899,7 +1899,7 @@ describe('CodeAnalysisPanel', () => {
             expect(reader.find('a[href="https://example.org/commit/1"]').exists()).toBe(true)
             expect(reader.find('a[href^="javascript:"]').exists()).toBe(false)
             expect(reader.find('[data-testid="evidence-technical-details"]').exists()).toBe(false)
-            expect(reader.get('[data-testid="evidence-apply-box"]').text()).toContain('links the supporting evidence within DTVP.')
+            expect(reader.get('[data-testid="evidence-apply-box"]').text()).toContain('links the supporting evidence within mosa.')
 
             expect(reader.get('[data-testid="evidence-apply"]').attributes('disabled')).toBeDefined()
             await reader.get('[data-testid="evidence-assessment-summary"]').setValue('The parser is not linked into the tested consumer.')

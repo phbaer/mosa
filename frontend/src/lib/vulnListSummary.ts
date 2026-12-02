@@ -35,6 +35,7 @@ const summarizeComponent = (component: Instance): Instance => ({
     vulnerability_uuid: component.vulnerability_uuid,
     finding_uuid: component.finding_uuid,
     attributed_on: component.attributed_on,
+    published_ms: component.published_ms,
     analysis_state: component.analysis_state,
     analysisState: component.analysisState,
     justification: component.justification,
@@ -101,6 +102,7 @@ export const summarizeGroupForList = (
             assessment_restore_recoverable_count: group.assessment_restore_recoverable_count ?? 0,
             assessment_restore_reasons: group.assessment_restore_reasons ? [...group.assessment_restore_reasons] : [],
             assessment_restore_status: group.assessment_restore_status ?? null,
+            cutoff_dates: group.list_metadata?.cutoff_dates,
         },
         affected_versions: (group.affected_versions || []).map(summarizeAffectedVersion),
     }

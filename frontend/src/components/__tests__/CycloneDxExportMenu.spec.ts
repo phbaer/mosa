@@ -9,7 +9,7 @@ vi.mock('../../lib/api', () => ({
 }))
 
 const open = async () => {
-    const wrapper = mount(CycloneDxExportMenu, { props: { projectName: 'App' }, attachTo: document.body })
+    const wrapper = mount(CycloneDxExportMenu, { props: { projectName: 'App' }, global: { stubs: { teleport: true } }, attachTo: document.body })
     await wrapper.get('[data-testid="cyclonedx-export-button"]').trigger('click')
     await flushPromises()
     return wrapper

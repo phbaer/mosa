@@ -1,7 +1,7 @@
 import pytest
 
-from dtvp.logic import group_vulnerabilities
-from dtvp.severity_services import group_original_severity, original_severity
+from mosa.logic import group_vulnerabilities
+from mosa.severity_services import group_original_severity, original_severity
 
 
 @pytest.mark.parametrize("score,label", [(0, "INFO"), (0.1, "LOW"), (3.9, "LOW"), (4, "MEDIUM"), (6.9, "MEDIUM"), (7, "HIGH"), (8.9, "HIGH"), (9, "CRITICAL"), (10, "CRITICAL")])

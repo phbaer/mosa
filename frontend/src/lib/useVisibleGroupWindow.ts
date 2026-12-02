@@ -6,6 +6,8 @@ interface VisibleGroupWindowOptions<T> {
     batchSize?: number
     estimatedItemHeight?: number
     overscan?: number
+    itemGap?: number
+    getItemKey?: (item: T) => unknown
 }
 
 const getBrowserWindow = (): (Window & typeof globalThis) | undefined => {
@@ -18,6 +20,8 @@ export function useVisibleGroupWindow<T>({
     batchSize = 20,
     estimatedItemHeight = 84,
     overscan = 6,
+    itemGap = 0,
+    getItemKey = (item: T) => item,
 }: VisibleGroupWindowOptions<T>) {
     const scrollContainer = ref<HTMLElement | null>(null)
     const scrollTop = ref(0)
@@ -25,6 +29,11 @@ export function useVisibleGroupWindow<T>({
 
     let activeScrollElement: HTMLElement | null = null
     let resizeObserver: ResizeObserver | null = null
+    let itemResizeObserver: ResizeObserver | null = null
+    const itemElements = new Map<HTMLElement, unknown>()
+    const measuredHeights = new Map<unknown, number>()
+    const measurementVersion = ref(0)
+    let measurementPending = false
 
     const measureViewport = () => {
         const element = scrollContainer.value
@@ -74,32 +83,95 @@ export function useVisibleGroupWindow<T>({
     }
 
     const effectiveItemHeight = computed(() => Math.max(1, estimatedItemHeight))
-    const viewportItemCount = computed(() => {
-        if (viewportHeight.value <= 0) return batchSize
-        return Math.max(batchSize, Math.ceil(viewportHeight.value / effectiveItemHeight.value))
+    const gap = Math.max(0, itemGap)
+    // Prefix offsets retain measured heights across virtual-window changes.
+    // Rows can wrap when the inspector opens, so a fixed pitch is insufficient.
+    const itemOffsets = computed(() => {
+        void measurementVersion.value
+        const offsets = [0]
+        for (const item of items.value) {
+            offsets.push(offsets[offsets.length - 1]! + (measuredHeights.get(getItemKey(item)) ?? effectiveItemHeight.value) + gap)
+        }
+        return offsets
     })
-
+    const indexAtOffset = (offset: number) => {
+        let low = 0
+        let high = items.value.length
+        while (low < high) {
+            const mid = Math.floor((low + high + 1) / 2)
+            if (itemOffsets.value[mid]! <= offset) low = mid
+            else high = mid - 1
+        }
+        return Math.min(low, Math.max(0, items.value.length - 1))
+    }
     const visibleStartIndex = computed(() => {
         if (!isActive.value || items.value.length === 0) return 0
-        return Math.max(0, Math.floor(scrollTop.value / effectiveItemHeight.value) - overscan)
+        return Math.max(0, indexAtOffset(scrollTop.value) - overscan)
     })
-
     const visibleEndIndex = computed(() => {
         if (!isActive.value) return Math.min(items.value.length, batchSize)
-        return Math.min(
-            items.value.length,
-            visibleStartIndex.value + viewportItemCount.value + overscan * 2,
-        )
+        const viewportEnd = indexAtOffset(scrollTop.value + viewportHeight.value) + 1 + overscan
+        return Math.min(items.value.length, Math.max(
+            visibleStartIndex.value + batchSize + overscan * 2,
+            viewportEnd,
+        ))
     })
+    const visibleItems = computed(() => items.value.slice(visibleStartIndex.value, visibleEndIndex.value))
+    const virtualPaddingTop = computed(() => itemOffsets.value[visibleStartIndex.value] || 0)
+    const virtualPaddingBottom = computed(() => Math.max(0,
+        itemOffsets.value[items.value.length]! - itemOffsets.value[visibleEndIndex.value]!,
+    ))
 
-    const visibleItems = computed(() => {
-        return items.value.slice(visibleStartIndex.value, visibleEndIndex.value)
-    })
-
-    const virtualPaddingTop = computed(() => visibleStartIndex.value * effectiveItemHeight.value)
-    const virtualPaddingBottom = computed(() => {
-        return Math.max(0, (items.value.length - visibleEndIndex.value) * effectiveItemHeight.value)
-    })
+    const measureItems = () => {
+        measurementPending = false
+        if (!itemElements.size) return
+        const element = scrollContainer.value
+        const previousScrollTop = scrollTop.value
+        const wasAtBottom = !!element && element.scrollHeight > element.clientHeight
+            && element.scrollHeight - element.clientHeight - element.scrollTop <= 1
+        const anchorIndex = indexAtOffset(scrollTop.value)
+        const oldAnchorOffset = itemOffsets.value[anchorIndex] || 0
+        let changed = false
+        for (const [element, key] of itemElements) {
+            const height = element.getBoundingClientRect().height
+            if (height > 0 && measuredHeights.get(key) !== height) {
+                measuredHeights.set(key, height)
+                changed = true
+            }
+        }
+        if (!changed) return
+        measurementVersion.value++
+        const adjustment = (itemOffsets.value[anchorIndex] || 0) - oldAnchorOffset
+        // Wait for spacer geometry before setting scrollTop, or browsers clamp
+        // the correction against the old scroll height near the list's end.
+        void nextTick(() => {
+            if (!element || scrollContainer.value !== element || scrollTop.value !== previousScrollTop) return
+            if (wasAtBottom) element.scrollTop = element.scrollHeight
+            else if (adjustment) element.scrollTop = previousScrollTop + adjustment
+            handleScroll()
+        })
+    }
+    const scheduleItemMeasurement = () => {
+        if (measurementPending) return
+        measurementPending = true
+        void nextTick(measureItems)
+    }
+    const setItemElement = (item: T, element: HTMLElement | null) => {
+        const key = getItemKey(item)
+        for (const [previous, previousKey] of itemElements) {
+            if (previousKey === key && previous !== element) {
+                itemResizeObserver?.unobserve(previous)
+                itemElements.delete(previous)
+            }
+        }
+        if (!element || itemElements.has(element)) return
+        itemElements.set(element, key)
+        if (!itemResizeObserver && typeof ResizeObserver !== 'undefined') {
+            itemResizeObserver = new ResizeObserver(scheduleItemMeasurement)
+        }
+        itemResizeObserver?.observe(element)
+        scheduleItemMeasurement()
+    }
 
     const hasMoreItems = computed(() => visibleEndIndex.value < items.value.length)
     const visibleItemCount = computed(() => visibleItems.value.length)
@@ -126,17 +198,23 @@ export function useVisibleGroupWindow<T>({
         })
     }, { immediate: true })
 
-    watch(() => items.value.length, () => {
-        if (visibleStartIndex.value >= items.value.length) {
-            resetVisibleItems()
+    watch(items, (currentItems) => {
+        const keys = new Set(currentItems.map(getItemKey))
+        for (const key of measuredHeights.keys()) {
+            if (!keys.has(key)) measuredHeights.delete(key)
         }
+        if (!currentItems.length) resetVisibleItems()
     })
 
     onUnmounted(() => {
         detachScrollListeners()
+        itemResizeObserver?.disconnect()
+        itemElements.clear()
     })
 
     return {
+        setItemElement,
+        getItemOffset: (index: number) => itemOffsets.value[Math.max(0, Math.min(index, items.value.length))] || 0,
         visibleItems,
         hasMoreItems,
         visibleItemCount,

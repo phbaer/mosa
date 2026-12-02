@@ -18,37 +18,37 @@ digraph tm {
     fontsize = 20;
     nodesep = 1;
 
-    subgraph cluster_boundary_DTVPdeployment_acf3059e70 {
+    subgraph cluster_boundary_MOSAdeployment_acf3059e70 {
         graph [
             fontsize = 10;
             fontcolor = black;
             style = dashed;
             color = black;
-            label = <<i>DTVP deployment</i>>;
+            label = <<i>MOSA deployment</i>>;
         ]
 
-        subgraph cluster_boundary_DTVPservice_88f2d9c06f {
+        subgraph cluster_boundary_MOSAservice_88f2d9c06f {
             graph [
                 fontsize = 10;
                 fontcolor = black;
                 style = dashed;
                 color = black;
-                label = <<i>DTVP service</i>>;
+                label = <<i>MOSA service</i>>;
             ]
 
-            server_DTVPingressorreverseproxy_2c440ebe53 [
+            server_MOSAingressorreverseproxy_2c440ebe53 [
                 shape = circle;
                 color = firebrick3; fillcolor="#b2222222"; style=filled ;
                 fontcolor = black;
-                label = "DTVP ingress or\nreverse proxy";
+                label = "MOSA ingress or\nreverse proxy";
                 margin = 0.02;
             ]
 
-            server_DTVPAPI_0291419f72 [
+            server_MOSAAPI_0291419f72 [
                 shape = circle;
                 color = gold; fillcolor="#ffd80022"; style=filled;
                 fontcolor = black;
-                label = "DTVP API";
+                label = "MOSA API";
                 margin = 0.02;
             ]
 
@@ -90,21 +90,21 @@ digraph tm {
                 label = <<i>Local state\nvolumes</i>>;
             ]
 
-            datastore_DTVPdurablestate_9345ab4c19 [
+            datastore_MOSAdurablestate_9345ab4c19 [
                 shape = none;
                 fixedsize = shape;
-                image = "/home/phbaer/src/dtvp/.venv/lib/python3.14/site-packages/pytm/images/datastore_gold.png";
+                image = "/home/phbaer/src/mosa/.venv/lib/python3.14/site-packages/pytm/images/datastore_gold.png";
                 imagescale = true;
                 color = gold; fillcolor="#ffd80022"; style=filled;
                 fontcolor = black;
-                xlabel = "DTVP durable state";
+                xlabel = "MOSA durable state";
                 label = "";
             ]
 
             datastore_DisposableAgentyzerrepositoryandjobstate_86e4604564 [
                 shape = none;
                 fixedsize = shape;
-                image = "/home/phbaer/src/dtvp/.venv/lib/python3.14/site-packages/pytm/images/datastore_gold.png";
+                image = "/home/phbaer/src/mosa/.venv/lib/python3.14/site-packages/pytm/images/datastore_gold.png";
                 imagescale = true;
                 color = gold; fillcolor="#ffd80022"; style=filled;
                 fontcolor = black;
@@ -183,7 +183,7 @@ digraph tm {
         margin = 0.02;
     ]
 
-    actor_Revieweroranalyst_f8af758679 -> server_DTVPingressorreverseproxy_2c440ebe53 [
+    actor_Revieweroranalyst_f8af758679 -> server_MOSAingressorreverseproxy_2c440ebe53 [
         color = gold; fillcolor="#ffd80022"; style=filled;
         fontcolor = gold; fillcolor="#ffd80022"; style=filled;
         dir = both;
@@ -191,7 +191,7 @@ digraph tm {
     (2) Return browser\nresponse";
     ]
 
-    server_DTVPingressorreverseproxy_2c440ebe53 -> server_DTVPAPI_0291419f72 [
+    server_MOSAingressorreverseproxy_2c440ebe53 -> server_MOSAAPI_0291419f72 [
         color = gold; fillcolor="#ffd80022"; style=filled;
         fontcolor = gold; fillcolor="#ffd80022"; style=filled;
         dir = both;
@@ -199,7 +199,7 @@ digraph tm {
     (4) Return\nportfolio and\nmutation result";
     ]
 
-    server_DTVPAPI_0291419f72 -> externalentity_OIDCidentityprovider_b2e5892d06 [
+    server_MOSAAPI_0291419f72 -> externalentity_OIDCidentityprovider_b2e5892d06 [
         color = gold; fillcolor="#ffd80022"; style=filled;
         fontcolor = gold; fillcolor="#ffd80022"; style=filled;
         dir = both;
@@ -207,7 +207,7 @@ digraph tm {
     (6) Return\ndiscovery, JWKS,\nand signed tokens";
     ]
 
-    server_DTVPAPI_0291419f72 -> externalentity_Vulnerabilitybackend_990b886585 [
+    server_MOSAAPI_0291419f72 -> externalentity_Vulnerabilitybackend_990b886585 [
         color = gold; fillcolor="#ffd80022"; style=filled;
         fontcolor = gold; fillcolor="#ffd80022"; style=filled;
         dir = both;
@@ -215,7 +215,7 @@ digraph tm {
     (8) Return backend\nresources and\nmutation result";
     ]
 
-    server_DTVPAPI_0291419f72 -> externalentity_vscorerthreatrescoringservice_9df04f8dae [
+    server_MOSAAPI_0291419f72 -> externalentity_vscorerthreatrescoringservice_9df04f8dae [
         color = gold; fillcolor="#ffd80022"; style=filled;
         fontcolor = gold; fillcolor="#ffd80022"; style=filled;
         dir = both;
@@ -223,7 +223,7 @@ digraph tm {
     (10) Return\nimmediate result\nor asynchronous\ntask reference";
     ]
 
-    server_DTVPAPI_0291419f72 -> externalentity_vscorerthreatrescoringservice_9df04f8dae [
+    server_MOSAAPI_0291419f72 -> externalentity_vscorerthreatrescoringservice_9df04f8dae [
         color = gold; fillcolor="#ffd80022"; style=filled;
         fontcolor = gold; fillcolor="#ffd80022"; style=filled;
         dir = both;
@@ -231,7 +231,7 @@ digraph tm {
     (12) Return\nvscorer task\nstatus or\ncompleted\nassessment";
     ]
 
-    server_DTVPAPI_0291419f72 -> server_AgentyzerAPI_c76a0a7067 [
+    server_MOSAAPI_0291419f72 -> server_AgentyzerAPI_c76a0a7067 [
         color = gold; fillcolor="#ffd80022"; style=filled;
         fontcolor = gold; fillcolor="#ffd80022"; style=filled;
         dir = both;
@@ -271,12 +271,12 @@ digraph tm {
     (22) Return\nuntrusted model\noutput and tool\ncalls";
     ]
 
-    server_DTVPAPI_0291419f72 -> datastore_DTVPdurablestate_9345ab4c19 [
+    server_MOSAAPI_0291419f72 -> datastore_MOSAdurablestate_9345ab4c19 [
         color = gold; fillcolor="#ffd80022"; style=filled;
         fontcolor = gold; fillcolor="#ffd80022"; style=filled;
         dir = both;
-        label = "(23) Persist DTVP-\nowned state
-    (24) Read DTVP-\nowned state";
+        label = "(23) Persist MOSA-\nowned state
+    (24) Read MOSA-\nowned state";
     ]
 
     agent_Agentyzerassessmentpipeline_c6f87088c2 -> datastore_DisposableAgentyzerrepositoryandjobstate_86e4604564 [

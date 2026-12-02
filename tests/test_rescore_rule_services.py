@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from dtvp.rescore_rule_services import (
+from mosa.rescore_rule_services import (
     RescoreRuleError,
     build_rescore_rule_sync_payloads,
     build_rescore_rule_sync_preview,

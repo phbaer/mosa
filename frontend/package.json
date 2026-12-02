@@ -20,7 +20,7 @@
     "pretest:ui:docs": "npm run verify:native-deps",
     "test:ui:docs": "playwright test --config=playwright.manual.config.ts e2e/capture-readme-screenshots.manual.ts",
     "pretest:ui:real-stack": "npm run verify:native-deps",
-    "test:ui:real-stack": "DTVP_E2E_REAL_STACK=true playwright test --config=playwright.manual.config.ts e2e/tmrescore-real-stack.manual.ts e2e/code-analysis-real-stack.manual.ts"
+    "test:ui:real-stack": "MOSA_E2E_REAL_STACK=true playwright test --config=playwright.manual.config.ts e2e/tmrescore-real-stack.manual.ts e2e/code-analysis-real-stack.manual.ts"
   },
   "dependencies": {
     "@lucide/vue": "^1.74.0",
@@ -31,6 +31,7 @@
     "marked": "^18.2.1",
     "postcss": "^8.5.33",
     "vue": "^3.5.45",
+    "vue-i18n": "^11.4.24",
     "vue-router": "^5.5.1"
   },
   "devDependencies": {

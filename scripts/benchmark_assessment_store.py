@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reproducible benchmark of the assessment record with synthetic data.
 
-Measures what grows with the number of assessed findings since DTVP keeps a
+Measures what grows with the number of assessed findings since mosa keeps a
 record of every one (ADR 0003): adopting assessments on import, a start with
 an existing database, the one-off read into atomic fields, the comparison of
 a later import, memory held by the records, and building a CycloneDX VDR.
@@ -24,11 +24,11 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
-from dtvp.assessment_model import parse_assessment  # noqa: E402
-from dtvp.assessment_outbox_services import AssessmentOutboxStore  # noqa: E402
-from dtvp.cyclonedx_export import build_vdr  # noqa: E402
+from mosa.assessment_model import parse_assessment  # noqa: E402
+from mosa.assessment_outbox_services import AssessmentOutboxStore  # noqa: E402
+from mosa.cyclonedx_export import build_vdr  # noqa: E402
 
-SCHEMA_VERSION = "dtvp.assessment-store-benchmark/v1"
+SCHEMA_VERSION = "mosa.assessment-store-benchmark/v1"
 TEAMS = ("Platform", "Runtime", "Applications", "Security")
 STATES = ("NOT_AFFECTED", "NOT_AFFECTED", "NOT_AFFECTED", "IN_TRIAGE", "EXPLOITABLE")
 VECTOR = "CVSS:3.1/AV:N/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N/MAV:L/MAC:H"
@@ -46,7 +46,7 @@ def rss_mib() -> float:
 
 
 def synthetic_text(index: int, size: int) -> str:
-    """An assessment in DTVP's markup of roughly ``size`` characters."""
+    """An assessment in mosa's markup of roughly ``size`` characters."""
     state = STATES[index % len(STATES)]
     teams = [TEAMS[(index + offset) % len(TEAMS)] for offset in range(1 + index % 3)]
     filler = (
@@ -90,7 +90,7 @@ def timed(function) -> tuple[float, Any]:
 
 
 def run(count: int, per_project: int, size: int, directory: str) -> dict[str, Any]:
-    path = os.path.join(directory, "dtvp.sqlite3")
+    path = os.path.join(directory, "mosa.sqlite3")
     later = lambda: datetime.now(UTC) + timedelta(seconds=5)  # noqa: E731
     gc.collect()
     baseline = rss_mib()
@@ -204,7 +204,7 @@ def main() -> None:
 
     runs = []
     for count in args.assessments:
-        with tempfile.TemporaryDirectory(prefix="dtvp-store-benchmark-") as directory:
+        with tempfile.TemporaryDirectory(prefix="mosa-store-benchmark-") as directory:
             runs.append(run(count, args.per_project, args.text_size, directory))
     result = {
         "schema": SCHEMA_VERSION,

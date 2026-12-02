@@ -281,12 +281,12 @@ describe('api.ts', () => {
         mocks.post.mockResolvedValueOnce({ data: { task_id: 'export-task' } })
         mocks.get
             .mockResolvedValueOnce({ data: { id: 'export-task', status: 'completed' } })
-            .mockResolvedValueOnce({ data: [{ filename: 'archive.dtvp-project-archive.zip' }] })
+            .mockResolvedValueOnce({ data: [{ filename: 'archive.mosa-project-archive.zip' }] })
         const file = new File(['zip'], 'archive.zip', { type: 'application/zip' })
 
         await expect(startProjectArchiveExport({ project_name: 'ArchiveApp', refresh: true })).resolves.toEqual({ task_id: 'export-task' })
         await expect(getProjectArchiveTask('export-task')).resolves.toEqual({ id: 'export-task', status: 'completed' })
-        await expect(listProjectArchiveSnapshots()).resolves.toEqual([{ filename: 'archive.dtvp-project-archive.zip' }])
+        await expect(listProjectArchiveSnapshots()).resolves.toEqual([{ filename: 'archive.mosa-project-archive.zip' }])
 
         mocks.post.mockResolvedValueOnce({ data: { task_id: 'import-task' } })
         await expect(uploadProjectArchiveImport(file)).resolves.toEqual({ task_id: 'import-task' })
@@ -297,7 +297,7 @@ describe('api.ts', () => {
         expect(mocks.post).toHaveBeenCalledWith('/project-archives/imports/import-task/apply', { mode: 'update' })
 
         expect(getProjectArchiveTaskDownloadUrl('export-task')).toContain('/project-archives/tasks/export-task/download')
-        expect(getProjectArchiveSnapshotDownloadUrl('archive.dtvp-project-archive.zip')).toContain('/project-archives/snapshots/archive.dtvp-project-archive.zip/download')
+        expect(getProjectArchiveSnapshotDownloadUrl('archive.mosa-project-archive.zip')).toContain('/project-archives/snapshots/archive.mosa-project-archive.zip/download')
     })
 
     it('waitForProjectArchiveTask polls archive task progress by default', async () => {

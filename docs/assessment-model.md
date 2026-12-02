@@ -7,7 +7,7 @@ Paths and commands refer to the repository root unless stated otherwise.
 - [Vulnerabilities And Assessments](#vulnerabilities-and-assessments)
   ([lifecycle decision table](#lifecycle-decision-table))
 - [SSVC And Original Severity](#ssvc-and-original-severity)
-- [Team Mapping And Analyzer Guidance](#team-mapping-and-analyzer-guidance)
+- [Team Mapping And Analyser Guidance](#team-mapping-and-analyser-guidance)
 
 ## Vulnerabilities And Assessments
 
@@ -16,8 +16,8 @@ aggregate state follows these rules:
 
 - Common analysis states are `NOT_SET`, `EXPLOITABLE`, `IN_TRIAGE`, `RESOLVED`,
   `FALSE_POSITIVE`, and `NOT_AFFECTED`.
-- A non-`NOT_SET` General assessment takes precedence; otherwise DTVP chooses
-  the worst team state using the priority in `dtvp/logic.py`.
+- A non-`NOT_SET` General assessment takes precedence; otherwise mosa chooses
+  the worst team state using the priority in `mosa/logic.py`.
 - The lifecycle (Open, Incomplete, Conflicting, Ready for approval,
   Assessed), the Awaiting review flag, and exactly what decides them are
   defined in the [lifecycle decision table](#lifecycle-decision-table).
@@ -47,7 +47,7 @@ aggregate state follows these rules:
   blocks. A vulnerability whose findings differ only in these is not
   Conflicting. The SSVC record and the response are compared on their own:
   missing is no difference, two different ones are. The server
-  (`comparable_assessment_text` in `dtvp/grouped_vuln_services.py`) and the
+  (`comparable_assessment_text` in `mosa/grouped_vuln_services.py`) and the
   web client (`comparableAssessmentText`) compare the same way; both are
   tested against
   `frontend/src/lib/__tests__/fixtures/assessment_scope_cases.json`.
@@ -72,7 +72,7 @@ aggregate state follows these rules:
   [restore from a Dependency-Track export](review-workflows.md#restore-team-assessments-from-an-export).
   A historical block is a record, not the finding's decision: its rescoring
   tags and the CVSS vectors its text quotes do not rescore the finding
-  (`without_historical_blocks` in `dtvp/logic.py`, `withoutHistoricalBlocks`
+  (`without_historical_blocks` in `mosa/logic.py`, `withoutHistoricalBlocks`
   in the frontend).
 - A save never drops another team's assessment. When the text a save writes
   leaves out an assessed block (a state) of a team other than the saved one,
@@ -121,7 +121,7 @@ aggregate state follows these rules:
   regression checks explicit approval and metadata readback. Local runtimes:
   CPython 3.15.0 and Node.js 24.22.2 (CI uses Node.js 26). Manual real-stack
   scenarios and documentation captures are separate from these regular suites.
-  This verifies local/mock behavior, not production rollout or backfill.
+  This verifies local/mock behaviour, not production rollout or backfill.
 
 - Structured details retain at most one active block per team
   (case-insensitive), plus any number of historical blocks; historical blocks
@@ -140,11 +140,11 @@ aggregate state follows these rules:
 | | |
 | :--- | :--- |
 | Status | Implemented; the canonical definition. Decided in [ADR 0014](adr/0014-lifecycle-decision-table.md) |
-| Code | Server: `_derive_group_lifecycle` and `_build_group_list_metadata` in `dtvp/grouped_vuln_services.py`, `combine_lifecycles` and `has_pending_review_marker` in `dtvp/assessment_scopes.py`, `approval_blocker` in `dtvp/assessment_use_cases.py`. Web client (the card, and lists without server metadata): `getGroupLifecycleFromSummary` in `frontend/src/lib/assessment-helpers.ts`, `classifyGroup` and `coversAllTeamsOf` in `frontend/src/lib/group-classifier.ts`, `getApprovalUnavailableReason` in `frontend/src/lib/assessmentSyncIssues.ts` |
+| Code | Server: `_derive_group_lifecycle` and `_build_group_list_metadata` in `mosa/grouped_vuln_services.py`, `combine_lifecycles` and `has_pending_review_marker` in `mosa/assessment_scopes.py`, `approval_blocker` in `mosa/assessment_use_cases.py`. Web client (the card, and lists without server metadata): `getGroupLifecycleFromSummary` in `frontend/src/lib/assessment-helpers.ts`, `classifyGroup` and `coversAllTeamsOf` in `frontend/src/lib/group-classifier.ts`, `getApprovalUnavailableReason` in `frontend/src/lib/assessmentSyncIssues.ts` |
 | Verified | 2026-11-26 (rebased onto PR #355) against the code above, `tests/test_lifecycle_decision_table.py` and `frontend/src/lib/__tests__/lifecycleCases.spec.ts`, which both read `frontend/src/lib/__tests__/fixtures/lifecycle_cases.json`: every rule, the team coverage and whether Approve is possible, for each case |
 
 Every view takes the lifecycle from this one rule: the list, its status
-filters, counts and quick views (`dtvp/task_group_query_services.py`), the
+filters, counts and quick views (`mosa/task_group_query_services.py`), the
 card, the Bulk Changes candidates, the Repair stages and MCP
 (`search_vulnerabilities`) read `list_metadata.lifecycle`, `is_pending`,
 `is_approval_ready` and `covers_all_teams` computed by the server; the card
@@ -156,7 +156,7 @@ computes the same with the web client's mirror.
 | :--- | :--- |
 | Findings | The vulnerability's findings Dependency-Track reports now, in every project version, including new findings of a new version and suppressed ones (suppression does not change the lifecycle). Gone findings are not part of the vulnerability ([Gone findings](review-workflows.md#gone-findings)) |
 | Finding state | The finding's analysis state; `NOT_SET` or absent means the finding has no state |
-| Required teams | The vulnerability's team tags from the [team mapping](#team-mapping-and-analyzer-guidance), an alias read as its team. The catch-all `*` team (for example Unknown) is a required team like any other; only the tag `Unassigned` is not. With version overrides, the teams owning the scope's findings |
+| Required teams | The vulnerability's team tags from the [team mapping](#team-mapping-and-analyser-guidance), an alias read as its team. The catch-all `*` team (for example Unknown) is a required team like any other; only the tag `Unassigned` is not. With version overrides, the teams owning the scope's findings |
 | Team assessed | A **current** block (not `[Historical: yes]`) of that team, or of one of its aliases, compared without case and surrounding space, with a state other than `NOT_SET`, on any finding |
 | General decides | A current `[Team: General]` block with a state other than `NOT_SET`, on any finding: the reviewer's (manual) [Global decision](#the-global-decision). A General block that is `NOT_SET` does not decide. A General decision stands for every required team without a block of its own, pending or approved |
 | Pending review | Any finding's text holds `[Status: Pending Review]` outside its SSVC details. The marker belongs to the finding's whole text, not to one block (accepted, ADR 0014) |
@@ -214,7 +214,7 @@ pending-review marker. **Missing team assessments: ...** names missing coverage
 separately, with aliases collapsed to canonical teams. Neither label implies
 **Ready for approval**: that still requires complete finding/team coverage or
 an applicable General decision. Conflicts and requested changes retain their
-dedicated labels; active analyzer work retains its progress label.
+dedicated labels; active analyser work retains its progress label.
 
 Awaiting review is a filter flag, not a lifecycle: it cuts across R1-R5, so
 an Awaiting review vulnerability can be Conflicting, Open, Incomplete or
@@ -225,7 +225,7 @@ review.
 
 | | |
 | :--- | :--- |
-| Code | `global_decision` and `STATE_ORDER` in `dtvp/logic.py`; `getGlobalDecision` and `STATE_PRIORITY` in `frontend/src/lib/assessment-helpers.ts`. Both are tested against `lifecycle_cases.json` (`global_decision` of every case) and `state_order.json` |
+| Code | `global_decision` and `STATE_ORDER` in `mosa/logic.py`; `getGlobalDecision` and `STATE_PRIORITY` in `frontend/src/lib/assessment-helpers.ts`. Both are tested against `lifecycle_cases.json` (`global_decision` of every case) and `state_order.json` |
 
 The **effective Global decision** of a vulnerability is:
 
@@ -236,15 +236,15 @@ The **effective Global decision** of a vulnerability is:
   order; the justification is that of the first of them that has one;
 - otherwise **none**.
 
-The worst-state order, worst first, is the one order DTVP uses for every
+The worst-state order, worst first, is the one order mosa uses for every
 "worst": **Exploitable > In triage > False positive > Not affected >
-Resolved** (then Not set). Repair, the analyzer verdicts of Apply Automatic
+Resolved** (then Not set). Repair, the analyser verdicts of Apply Automatic
 Assessments (Affected → Exploitable; Probably affected and Inconclusive →
 In triage; Not affected) and the finding matrix use the same order.
 
-- **Export.** The state DTVP writes to Dependency-Track for a finding is its
+- **Export.** The state mosa writes to Dependency-Track for a finding is its
   effective decision (`calculate_aggregated_state`): the same derived worst
-  when there is no General block. The justification is not derived: DTVP
+  when there is no General block. The justification is not derived: mosa
   exports none of its own, and Dependency-Track keeps its value.
 - **API.** `list_metadata.global_decision_source` (`manual`, `derived`,
   `none`), `global_decision_state`, `global_decision_justification`,
@@ -299,7 +299,7 @@ Withdrawal uses the same endpoint with `action: "withdraw"`.
 Resubmission uses `POST /api/assessment` with `resubmit_changes: true`, the
 full grouped finding set and the revisions the analyst viewed. A stale
 review action must be retried after reloading. A legacy approval request
-can require a fresh grouped task when DTVP detects outstanding feedback
+can require a fresh grouped task when mosa detects outstanding feedback
 in the project family.
 See [ADR 0016](adr/0016-team-assessment-changes-requested.md).
 
@@ -369,9 +369,9 @@ visible for manual review rather than being rewritten speculatively.
 A configured transition owns the vector of the state it covers. Whenever a
 state with a rule is written — by the reviewer, by a code-analysis draft, or by
 a bulk apply — the rule is layered on top of the proposed vector and the base
-metrics of the Dependency-Track vector are restored, so an analyzer proposal
+metrics of the Dependency-Track vector are restored, so an analyser proposal
 contributes only its extra metrics. States without a transition keep the
-analyzer's proposed vector and score unchanged.
+analyser's proposed vector and score unchanged.
 
 ### Response
 
@@ -454,7 +454,7 @@ export come with the later steps of the
 #### Scopes and lifecycle
 
 The markers divide a vulnerability's findings into **scopes**
-(`dtvp/assessment_scopes.py`, mirrored by `frontend/src/lib/assessmentScopes.ts`):
+(`mosa/assessment_scopes.py`, mirrored by `frontend/src/lib/assessmentScopes.ts`):
 
 - A project version whose findings carry no marker belongs to **base**. One
   label makes it part of that label's scope, with every finding of the
@@ -505,8 +505,8 @@ Vulnerability rows display saved SSVC priority; sidebar original-severity and
 SSVC filters include counts, removable chips, and shareable URL state.
 
 The question definitions and all 72 decision rules are bundled in
-`dtvp/resources/ssvc/deployer-1.0.0.json`, pinned to the CERT/CC SSVC `2026.7.0`
-release, with upstream URLs and the MIT(SEI) license alongside. Authenticated
+`mosa/resources/ssvc/deployer-1.0.0.json`, pinned to the CERT/CC SSVC `2026.7.0`
+release, with upstream URLs and the MIT(SEI) licence alongside. Authenticated
 `GET /api/ssvc/models` serves these resources; calculation needs no external
 service. Both the model and its rules are versioned. Keep historical resources
 when adding a revision, retain attribution, and test exhaustive input coverage
@@ -559,7 +559,7 @@ values use OR, filter categories use AND, and an empty selection means all.
 
 ### Official Exploitation Evidence
 
-The backend proactively downloads the [CISA KEV catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
+The backend proactively downloads the [CISA KEV catalogue](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
 at startup and refreshes it hourly. Opening the global review's calculator
 also checks [CISA Vulnrichment](https://github.com/cisagov/vulnrichment) for the
 vulnerability's CVE identifiers/aliases, caching each result (including 404s)
@@ -567,7 +567,7 @@ for 24 hours. The authenticated `GET /api/ssvc/exploitation?cve=CVE-...` endpoin
 accepts up to 20 CVEs. `refresh=true` bypasses freshness, subject to a shared
 60-second per-source/CVE cooldown. Fetching never saves an assessment.
 
-`dtvp/resources/ssvc-sources.json` defines source URLs, supported source
+`mosa/resources/ssvc-sources.json` defines source URLs, supported source
 versions, TTLs, and value mappings. KEV inclusion means **Active**; absence is
 unknown, never **None**. Only the authoritative CISA ADP container's explicit
 Vulnrichment Exploitation (`none`, `poc`, `active`, SSVC version 2.0.3) is mapped
@@ -586,13 +586,13 @@ Save validates a server-signed evidence token and stores its historical snapshot
 later refreshes never rewrite documented assessments. Rotating the session secret
 requires refreshing/reselecting evidence before editing and re-saving old SSVC.
 
-The bounded SQLite cache defaults to `DTVP_DT_CACHE_PATH/ssvc_enrichment.sqlite3`
+The bounded SQLite cache defaults to `MOSA_DT_CACHE_PATH/ssvc_enrichment.sqlite3`
 (`data/dt_cache/ssvc_enrichment.sqlite3` without configuration); override with
-`DTVP_SSVC_CACHE_PATH`. It retains at most 4096 CVE entries plus the shared KEV
-catalog, survives restarts, and bounds concurrent fetches and response sizes.
+`MOSA_SSVC_CACHE_PATH`. It retains at most 4096 CVE entries plus the shared KEV
+catalogue, survives restarts, and bounds concurrent fetches and response sizes.
 
 The sidebar's **KEV / CISA evidence** filters and list badges use this cache,
-independently of saved SSVC assessments. **KEV listed** matches catalog inclusion;
+independently of saved SSVC assessments. **KEV listed** matches catalogue inclusion;
 **CISA SSVC available** matches an explicit CISA Exploitation assessment, including
 `none`. Any CVE identifier or alias can match. Selecting multiple evidence values
 uses OR; other filters (including the analyst lifecycle defaults) still use AND.
@@ -604,14 +604,14 @@ Available values are `KEV`, `CISA_SSVC`, `NOT_CHECKED`, `NO_DATA`, `STALE`,
 `UNAVAILABLE`, and `NO_CVE`. Coverage flags can overlap source matches.
 `NO_DATA` requires fresh negative checks for both sources across all CVE aliases;
 unchecked, failed, expired, or evicted lookups never imply no data. Positive stale
-evidence remains searchable. KEV covers the cached whole catalog; CISA coverage
+evidence remains searchable. KEV covers the cached whole catalogue; CISA coverage
 is partial until individual CVEs are checked by opening/refreshing the global
 SSVC calculator. Filtering never triggers external requests or a project-wide
 crawl. Cache updates and freshness expiry invalidate query results/counts without
 rebuilding the vulnerability task; calculator lookups refresh the visible window.
 
-Set `DTVP_SSVC_ENRICHMENT_ENABLED=false` to disable background and on-demand
-external requests. Default is enabled: whole-catalog requests go to `www.cisa.gov`,
+Set `MOSA_SSVC_ENRICHMENT_ENABLED=false` to disable background and on-demand
+external requests. Default is enabled: whole-catalogue requests go to `www.cisa.gov`,
 and on-demand CVE-specific requests go to `raw.githubusercontent.com`; no local
 assessment text or deployment context is sent. Manual calculation/saving works
 without either source or network access.
@@ -619,7 +619,9 @@ TLS verification stays enabled. For deployments behind a TLS-inspecting proxy,
 configure HTTPX's `SSL_CERT_FILE` with a trusted CA bundle (for example the system
 CA store); do not disable certificate verification.
 
-## Team Mapping And Analyzer Guidance
+<a id="team-mapping-and-analyzer-guidance"></a>
+
+## Team Mapping And Analyser Guidance
 
 `TEAM_MAPPING_PATH` defaults to `data/team_mapping.json` and is edited in
 Settings → Team Mapping ([screen guide](screens.md#settings-team-mapping)).
@@ -648,7 +650,7 @@ each team lists what it owns.
 | `components` | Component selectors (below); `*` makes the team the catch-all, at most one team owns it |
 
 A string or a list of strings is shorthand for `components`
-(`"Unknown": "*"`, `"Web": ["@scope/widget"]`). DTVP itself writes objects.
+(`"Unknown": "*"`, `"Web": ["@scope/widget"]`). mosa itself writes objects.
 
 Component selectors are deterministic CycloneDX selectors:
 
@@ -723,7 +725,7 @@ project query rather than deriving new owners from dependency path text.
 `GET /api/settings/mapping/report` is built in the background from the
 stored BOMs and findings of the versions active in the source
 (`sync_versions.active_in_dt`, not gone; the stored project list when the
-sync state lists none), by `dtvp/team_mapping_report.py`. A request never
+sync state lists none), by `mosa/team_mapping_report.py`. A request never
 waits: `status` is `building` (with the previous report, `stale` when its
 inputs changed), `ready` or `failed`. The report is rebuilt when the mapping
 or a version's stored BOM or findings change; `?refresh=true` (reviewers)
@@ -782,7 +784,7 @@ rejected when the configuration is saved. Group statistics expand nested
 membership and count each vulnerability once per group, even when it carries
 both parent-team and subteam tags.
 
-Analyzer guidance comes from `DTVP_AUTO_ANALYSIS_GUIDANCE_PATH` (default
+Analyser guidance comes from `MOSA_AUTO_ANALYSIS_GUIDANCE_PATH` (default
 `data/auto_analysis_guidance.json`) and uses the same selectors:
 
 ```json
@@ -803,7 +805,7 @@ A changed guidance fingerprint makes an automatic result eligible for rescanning
 ## Standalone assessment rationale and supporting evidence
 
 Team and global assessment text must explain the conclusion, consumer and
-release/configuration scope, relevant code or artifact observations, input
+release/configuration scope, relevant code or artefact observations, input
 control and access requirements, demonstrated impact, uncertainty, and the
 reason for exploitability or severity changes. Preserve source severity and
 explain the environmental vector when rescoring. State the required action

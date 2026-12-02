@@ -4,7 +4,7 @@ import itertools
 
 import pytest
 
-from dtvp.assessment_model import (
+from mosa.assessment_model import (
     normalize_assessment_fields,
     parse_assessment,
     render_assessment,
@@ -75,7 +75,7 @@ def test_free_text_without_teams_and_an_empty_assessment():
     assert text == "" and read["form"] == "empty" and read["teams"] == []
 
 
-def test_the_text_is_the_format_dtvp_has_always_written():
+def test_the_text_is_the_format_mosa_has_always_written():
     fields = {
         "rescored_score": 2.5, "rescored_vector": VECTOR, "pending_review": True,
         "free_text": "Agreed with the supplier.",
@@ -184,7 +184,7 @@ def test_every_field_is_stored_as_it_was_sent():
 
 
 def test_the_same_assessment_in_two_layouts_becomes_one_text():
-    from dtvp.assessment_model import canonical_assessment_text
+    from mosa.assessment_model import canonical_assessment_text
 
     compact = (
         "[Rescored: 4.0]\n\n"
@@ -218,7 +218,7 @@ def test_the_same_assessment_in_two_layouts_becomes_one_text():
     ],
 )
 def test_a_text_is_left_alone_when_more_than_its_layout_would_change(text):
-    from dtvp.assessment_model import canonical_assessment_text
+    from mosa.assessment_model import canonical_assessment_text
 
     assert canonical_assessment_text("IN_TRIAGE", text) == text
 
@@ -231,7 +231,7 @@ def test_people_named_inside_a_text_stay_part_of_the_stored_text():
     CycloneDX export reads these names when it builds a document
     (``tests/test_cyclonedx_export.py``), so stored fields need no re-read.
     """
-    from dtvp.assessment_model import canonical_assessment_text
+    from mosa.assessment_model import canonical_assessment_text
 
     text = (
         "--- [Team: General] [State: NOT_AFFECTED] [Assessed By: unknown] "
@@ -243,9 +243,9 @@ def test_people_named_inside_a_text_stay_part_of_the_stored_text():
     assert canonical_assessment_text("NOT_AFFECTED", text) == text
 
 
-def test_the_texts_dtvp_writes_itself_are_named_once():
-    from dtvp import assessment_model
-    from dtvp.bulk_workflows import assessment_repair
+def test_the_texts_mosa_writes_itself_are_named_once():
+    from mosa import assessment_model
+    from mosa.bulk_workflows import assessment_repair
 
     assert assessment_repair.SEE_GLOBAL_ASSESSMENT is assessment_model.SEE_GLOBAL_ASSESSMENT
 
@@ -339,7 +339,7 @@ def test_free_text_cannot_carry_a_response():
 
 
 def test_the_canonical_layout_keeps_the_response():
-    from dtvp.assessment_model import analysis_response, canonical_assessment_text
+    from mosa.assessment_model import analysis_response, canonical_assessment_text
 
     written = (
         "[Rescored: 4.0]   [Response: UPDATE]\n"
@@ -357,7 +357,7 @@ def test_the_canonical_layout_keeps_the_response():
 
 
 def test_the_response_goes_into_the_write_to_dependency_track():
-    from dtvp.assessment_model import with_analysis_response
+    from mosa.assessment_model import with_analysis_response
 
     payload = {"state": "EXPLOITABLE", "details": "[Response: ROLLBACK]\n\nNote."}
     assert with_analysis_response(payload) == {**payload, "response": "ROLLBACK"}

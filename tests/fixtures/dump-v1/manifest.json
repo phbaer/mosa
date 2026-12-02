@@ -38,7 +38,7 @@
       "assessment_revisions": 9
     }
   },
-  "dtvp": {
+  "mosa": {
     "build_commit": "unknown",
     "version": "1.0.26"
   },
@@ -54,7 +54,7 @@
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.access_token/1"
+      "schema": "mosa.dump.access_token/1"
     },
     "assessment": {
       "parts": [
@@ -66,7 +66,7 @@
         }
       ],
       "records": 5,
-      "schema": "dtvp.dump.assessment/1"
+      "schema": "mosa.dump.assessment/1"
     },
     "code_analysis_application": {
       "parts": [
@@ -78,7 +78,7 @@
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.code_analysis_application/1"
+      "schema": "mosa.dump.code_analysis_application/1"
     },
     "code_analysis_result": {
       "parts": [
@@ -86,11 +86,11 @@
           "bytes": 471,
           "path": "records/code_analysis_result/code_analysis_result-0001.jsonl",
           "records": 1,
-          "sha256": "e08f16d3b40634a94e237a68d3d6a6e9718160ade35aaefdb5bf01b7d200d422"
+          "sha256": "457418b26ea38ca64dbd6bf8aedfca29ec19486591c96fdbab3a5a1030d02ab6"
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.code_analysis_result/1"
+      "schema": "mosa.dump.code_analysis_result/1"
     },
     "code_evidence": {
       "parts": [
@@ -98,11 +98,11 @@
           "bytes": 788,
           "path": "records/code_evidence/code_evidence-0001.jsonl",
           "records": 1,
-          "sha256": "ffbe12b70959c4be5152bde358d65a95d097b1800b9cb6790c521e57d08f4798"
+          "sha256": "b5ff885f1679f239783ba70bb1c51c5aff94d44312c35a2034c3758e334468ac"
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.code_evidence/1"
+      "schema": "mosa.dump.code_evidence/1"
     },
     "code_evidence_application": {
       "parts": [
@@ -114,7 +114,7 @@
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.code_evidence_application/1"
+      "schema": "mosa.dump.code_evidence_application/1"
     },
     "finding_presence": {
       "parts": [
@@ -126,7 +126,7 @@
         }
       ],
       "records": 2,
-      "schema": "dtvp.dump.finding_presence/1"
+      "schema": "mosa.dump.finding_presence/1"
     },
     "finding_read": {
       "parts": [
@@ -138,7 +138,7 @@
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.finding_read/1"
+      "schema": "mosa.dump.finding_read/1"
     },
     "instance_metadata": {
       "parts": [
@@ -150,7 +150,7 @@
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.instance_metadata/1"
+      "schema": "mosa.dump.instance_metadata/1"
     },
     "known_project": {
       "parts": [
@@ -162,7 +162,7 @@
         }
       ],
       "records": 2,
-      "schema": "dtvp.dump.known_project/1"
+      "schema": "mosa.dump.known_project/1"
     },
     "outbox_entry": {
       "parts": [
@@ -174,7 +174,7 @@
         }
       ],
       "records": 2,
-      "schema": "dtvp.dump.outbox_entry/1"
+      "schema": "mosa.dump.outbox_entry/1"
     },
     "revision": {
       "parts": [
@@ -186,7 +186,7 @@
         }
       ],
       "records": 6,
-      "schema": "dtvp.dump.revision/1"
+      "schema": "mosa.dump.revision/1"
     },
     "session_version": {
       "parts": [
@@ -198,7 +198,7 @@
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.session_version/1"
+      "schema": "mosa.dump.session_version/1"
     },
     "source_analysis": {
       "parts": [
@@ -210,7 +210,7 @@
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.source_analysis/1"
+      "schema": "mosa.dump.source_analysis/1"
     },
     "source_bom": {
       "parts": [
@@ -222,7 +222,7 @@
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.source_bom/1"
+      "schema": "mosa.dump.source_bom/1"
     },
     "source_finding": {
       "parts": [
@@ -234,7 +234,7 @@
         }
       ],
       "records": 2,
-      "schema": "dtvp.dump.source_finding/1"
+      "schema": "mosa.dump.source_finding/1"
     },
     "source_project": {
       "parts": [
@@ -246,12 +246,12 @@
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.source_project/1"
+      "schema": "mosa.dump.source_project/1"
     },
     "source_project_vulnerability": {
       "parts": [],
       "records": 0,
-      "schema": "dtvp.dump.source_project_vulnerability/1"
+      "schema": "mosa.dump.source_project_vulnerability/1"
     },
     "source_snapshot": {
       "parts": [
@@ -263,7 +263,7 @@
         }
       ],
       "records": 3,
-      "schema": "dtvp.dump.source_snapshot/1"
+      "schema": "mosa.dump.source_snapshot/1"
     },
     "tmrescore_proposal": {
       "parts": [
@@ -275,7 +275,7 @@
         }
       ],
       "records": 1,
-      "schema": "dtvp.dump.tmrescore_proposal/1"
+      "schema": "mosa.dump.tmrescore_proposal/1"
     },
     "token_audit": {
       "parts": [
@@ -287,11 +287,11 @@
         }
       ],
       "records": 2,
-      "schema": "dtvp.dump.token_audit/1"
+      "schema": "mosa.dump.token_audit/1"
     }
   },
   "excluded": [],
-  "format": "dtvp.dump",
+  "format": "mosa.dump",
   "format_minor": 0,
   "format_version": 1,
   "reason": "manual",

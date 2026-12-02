@@ -1,5 +1,5 @@
 // The team mapping file organised by team (ADR 0012); mirrors
-// dtvp/team_config.py. A team owns aliases, projects (Dependency-Track
+// mosa/team_config.py. A team owns aliases, projects (Dependency-Track
 // project names) and components (selectors, see ./team-mapping.ts); a
 // string or list value is shorthand for components; "*" is a component
 // entry of the team owning the catch-all. The matcher reads the selector

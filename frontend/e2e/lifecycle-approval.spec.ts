@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 import { mockGroupedVulnTask } from './helpers/grouped-task';
 import { routeMappingTeams } from './helpers/mapping-teams';
 
@@ -24,7 +24,7 @@ const finding = (index: number, overrides: Record<string, unknown> = {}) => ({
     vulnerability_uuid: 'v-1',
     analysis_state: 'IN_TRIAGE',
     analysis_details: PENDING_TEXT,
-    dtvp_revision: 0,
+    mosa_revision: 0,
     tags: ['Core', 'K-Core'],
     ...overrides,
 });
@@ -131,14 +131,14 @@ async function mockShell(page: Page, group: typeof pendingGlobal) {
                     isSuppressed: false,
                     analysisDetails: finding?.analysis_details || '',
                     analysisComments: [],
-                    dtvpRevision: finding?.dtvp_revision ?? 0,
+                    mosaRevision: finding?.mosa_revision ?? 0,
                 },
             };
         })));
     });
 
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 
@@ -271,7 +271,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
     });
 
     test('returns a team assessment for changes and waits for resubmission', async ({ page }) => {
-        const group = groupOf('NEEDS_APPROVAL', [finding(1, { dtvp_revision: 2 }), finding(2, { dtvp_revision: 3 })]);
+        const group = groupOf('NEEDS_APPROVAL', [finding(1, { mosa_revision: 2 }), finding(2, { mosa_revision: 3 })]);
         const rationale = 'Add evidence for the revised version range – café.';
         const marker = Buffer.from(JSON.stringify({
             team: 'K-Core', rationale, reviewer: 'rita', requested_at_ms: 1794822866568,
@@ -280,8 +280,8 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         const resubmissions: unknown[] = [];
         const updateFindings = (details: string) => [...findingsOf(group)].map(([uuid, entry]) => {
             entry.analysis_details = details;
-            entry.dtvp_revision = Number(entry.dtvp_revision) + 1;
-            return { status: 'success', uuid, new_details: details, new_state: entry.analysis_state, revision: entry.dtvp_revision };
+            entry.mosa_revision = Number(entry.mosa_revision) + 1;
+            return { status: 'success', uuid, new_details: details, new_state: entry.analysis_state, revision: entry.mosa_revision };
         });
         await mockShell(page, group);
         await page.route('**/api/assessments/request-changes', async route => {
@@ -346,7 +346,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
             team: 'Former Team', rationale, reviewer: 'rita', requested_at_ms: 1794822866568,
         })).toString('base64url');
         const group = groupOf('INCOMPLETE', [finding(1, {
-            dtvp_revision: 4, analysis_details: `[Team Changes Requested: ${marker}]\n\n${PENDING_TEXT}`,
+            mosa_revision: 4, analysis_details: `[Team Changes Requested: ${marker}]\n\n${PENDING_TEXT}`,
         })]);
         Object.assign(group.list_metadata, { changes_requested_teams: ['Former Team'] });
         const withdrawals: unknown[] = [];
@@ -355,7 +355,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
             withdrawals.push(route.request().postDataJSON());
             const entry = findingsOf(group).get('f-1')!;
             entry.analysis_details = PENDING_TEXT;
-            entry.dtvp_revision = 5;
+            entry.mosa_revision = 5;
             Object.assign(group.list_metadata, {
                 lifecycle: 'NEEDS_APPROVAL', is_approval_ready: true, changes_requested_teams: [],
             });

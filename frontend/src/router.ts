@@ -18,7 +18,7 @@ const routes = [
 ]
 
 export const router = createRouter({
-    history: createWebHistory(getRuntimeConfig('DTVP_CONTEXT_PATH', '/')),
+    history: createWebHistory(getRuntimeConfig('MOSA_CONTEXT_PATH', '/')),
     routes,
 })
 
@@ -46,7 +46,7 @@ router.beforeEach(async (to, _from) => {
                 sessionChecked = true;
                 return '/login';
             }
-            console.warn('DTVP backend is not ready for session validation yet.', error);
+            console.warn('mosa backend is not ready for session validation yet.', error);
             return;
         }
     }

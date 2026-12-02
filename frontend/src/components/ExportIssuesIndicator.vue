@@ -93,7 +93,7 @@ onUnmounted(() => {
     <button
         v-if="total > 0"
         type="button"
-        class="inline-flex items-center gap-1.5 rounded-full border border-amber-500/60 bg-amber-500/10 px-3 py-1.5 text-[10px] font-black uppercase tracking-widest text-amber-200 hover:bg-amber-500/20"
+        class="inline-flex items-center gap-1.5 rounded-full border border-amber-500/60 bg-amber-500/10 px-3 py-1.5 text-micro font-black uppercase tracking-widest text-amber-200 hover:bg-amber-500/20"
         :title="title"
         data-testid="export-issues-indicator"
         @click="emit('open')"

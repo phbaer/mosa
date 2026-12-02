@@ -45,6 +45,8 @@ vi.mock('../../lib/api', () => ({
         major_version_details: {},
     })),
     getCacheStatus: vi.fn(() => Promise.resolve({ fully_cached: false, last_refreshed_at: null, projects: 0, active_projects: 0, cached_findings: 0, cached_boms: 0, cached_analyses: 0, pending_updates: 0 })),
+    getTeamMappingTeams: vi.fn(() => Promise.resolve([])),
+    listSavedViews: vi.fn(() => Promise.resolve({ personal: [], shared: [] })),
     getTeamMapping: vi.fn(() => Promise.resolve({})),
     getRescoreRules: vi.fn(() => Promise.resolve({ transitions: [] })),
     previewRescoreRuleSync: vi.fn(() => Promise.resolve({ task_id: 'task-1', items: [], summary: { groups: 0 } })),
@@ -83,7 +85,7 @@ vi.mock('../../components/VulnDetailInspector.vue', () => ({
                 <button data-testid="next-inspector" @click="$emit('request-next')">next</button>
             </aside>
         `,
-        props: ['group', 'hasNextVulnerability'],
+        props: ['group', 'hasNextVulnerability', 'listVisible'],
         emits: ['close', 'update', 'update:assessment', 'request-next']
     }
 }))
@@ -260,15 +262,16 @@ describe('ProjectView.vue', () => {
 
         const wrapper = await mountProjectView({ routeName: 'TestProject' })
 
-        const copyBtn = wrapper.findAll('button').find(b => b.text().includes('Copy filter URL'))
-        expect(copyBtn).toBeDefined()
-        if (!copyBtn) {
-            throw new Error('Copy button not found')
+        await wrapper.get('[data-testid="saved-views-trigger"]').trigger('click')
+        await flushPromises()
+        const menu = document.querySelector('[data-testid="saved-views-menu"]')!
+        try {
+            const copyButton = menu.querySelector<HTMLButtonElement>('[data-testid="copy-link"]')!
+            copyButton.click()
+            expect(writeTextSpy).toHaveBeenCalled()
+        } finally {
+            wrapper.unmount()
         }
-
-        await copyBtn.trigger('click')
-
-        expect(writeTextSpy).toHaveBeenCalled()
     })
 
     it('updates local state on assessment update', async () => {
@@ -331,6 +334,23 @@ describe('ProjectView.vue', () => {
         }))
     })
 
+    it('keeps every summary in order when the desktop inspector opens without reloading the list', async () => {
+        const mockGroups = [
+            { id: 'CVE-1', title: 'First', affected_versions: [] },
+            { id: 'CVE-2', title: 'Second', affected_versions: [] },
+        ]
+        vi.mocked(getGroupedVulns).mockResolvedValue(mockGroups as any)
+        const wrapper = await mountProjectView({ routeName: 'TestProject', viewportWidth: 1600 })
+        await wrapper.findAllComponents({ name: 'VulnRowCompact' })[1]!.vm.$emit('select', mockGroups[1])
+        await flushPromises()
+        const rows = wrapper.get('[data-testid="vuln-list-scroll"]').findAllComponents({ name: 'VulnRowCompact' })
+        expect(rows).toHaveLength(2)
+        expect(rows[0]!.props('item').id).toBe('CVE-1')
+        expect(rows[1]!.props('item').id).toBe('CVE-2')
+        expect(wrapper.find('[data-testid="pinned-vulnerability"]').exists()).toBe(false)
+        expect(getGroupedVulns).toHaveBeenCalledTimes(1)
+    })
+
     it.each([
         [1600, true],
         [1300, true],
@@ -347,6 +367,7 @@ describe('ProjectView.vue', () => {
         const inspectors = wrapper.findAllComponents({ name: 'VulnDetailInspector' })
         expect(inspectors).toHaveLength(1)
         expect(inspectors[0]!.vm.$attrs.workspaceAvailable).toBe(available)
+        expect(Boolean(inspectors[0]!.props('listVisible'))).toBe(width >= 1360)
     })
 
     it('reloads a vulnerability card assessment without selecting the card', async () => {
@@ -654,7 +675,7 @@ describe('ProjectView.vue', () => {
         await flushPromises()
         await wrapper.vm.$nextTick()
 
-        expect(wrapper.text()).toContain('1 of 6 vulnerabilities')
+        expect(wrapper.text()).toContain('1 of 6 findings')
         const buttonText = (label: string) => wrapper.findAll('button')
             .find(button => button.text().trim().startsWith(label))?.text() || ''
         expect(buttonText('Open')).toMatch(/Open\s+1/)

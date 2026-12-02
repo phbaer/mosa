@@ -2,15 +2,40 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import CutoffFilter from '../CutoffFilter.vue'
 
+const chooseDropdownOption = async (wrapper: ReturnType<typeof mount>, testId: string, label: string) => {
+    await wrapper.get(`[data-testid="${testId}"]`).trigger('click')
+    const option = [...document.querySelectorAll<HTMLButtonElement>('.select-popup .select-option')]
+        .find(button => button.textContent?.trim().startsWith(label))
+    expect(option).toBeTruthy()
+    option?.click()
+    await wrapper.vm.$nextTick()
+}
+
+const chooseCalendarDate = async (wrapper: ReturnType<typeof mount>, target: string) => {
+    await wrapper.get('[data-testid="cutoff-date"]').trigger('click')
+    const targetMonth = target.slice(0, 7)
+    const monthDistance = (value: string) => Number(value.slice(0, 4)) * 12 + Number(value.slice(5, 7))
+    while (true) {
+        const calendar = document.querySelector<HTMLElement>('[data-testid="cutoff-calendar"]')
+        const month = calendar?.dataset.calendarMonth
+        if (!calendar || !month || month === targetMonth) break
+        const previous = monthDistance(month) > monthDistance(targetMonth)
+        document.querySelector<HTMLButtonElement>(`[data-testid="cutoff-calendar-${previous ? 'previous' : 'next'}"]`)?.click()
+        await wrapper.vm.$nextTick()
+    }
+    document.querySelector<HTMLButtonElement>(`[data-testid="cutoff-calendar-day-${target}"]`)?.click()
+    await wrapper.vm.$nextTick()
+}
+
 describe('CutoffFilter', () => {
     it('sets a date, a rolling preset and the mode, and shows the unknown count', async () => {
         const wrapper = mount(CutoffFilter, { props: { cutoff: '', mode: 'before' } })
         expect(wrapper.find('[data-testid="cutoff-clear"]').exists()).toBe(false)
-        await wrapper.get('[data-testid="cutoff-date"]').setValue('2026-03-01')
+        await chooseCalendarDate(wrapper, '2026-03-01')
         expect(wrapper.emitted('update:cutoff')?.[0]).toEqual(['2026-03-01'])
         await wrapper.get('[data-testid="cutoff-preset-14d"]').trigger('click')
         expect(wrapper.emitted('update:cutoff')?.[1]).toEqual(['14d'])
-        await wrapper.get('[data-testid="cutoff-mode"]').setValue('after')
+        await chooseDropdownOption(wrapper, 'cutoff-mode', 'After')
         expect(wrapper.emitted('update:mode')?.[0]).toEqual(['after'])
 
         await wrapper.setProps({ cutoff: '14d', count: 12, unknownCount: 3 })
@@ -24,9 +49,13 @@ describe('CutoffFilter', () => {
 
     it('names the FDA purpose of each date and explains it on request', async () => {
         const wrapper = mount(CutoffFilter, { props: { cutoff: '2026-03-01', mode: 'before', basis: 'published' } })
-        const options = wrapper.get('[data-testid="cutoff-basis"]').findAll('option').map(option => option.text())
+        await wrapper.get('[data-testid="cutoff-basis"]').trigger('click')
+        const options = [...document.querySelectorAll('.select-popup .select-option')].map(option => option.textContent?.trim())
         expect(options).toEqual(['Published (premarket)', 'First attributed (postmarket)'])
-        await wrapper.get('[data-testid="cutoff-basis"]').setValue('attributed')
+        const attributed = [...document.querySelectorAll<HTMLButtonElement>('.select-popup .select-option')]
+            .find(option => option.textContent?.includes('First attributed (postmarket)'))
+        attributed?.click()
+        await wrapper.vm.$nextTick()
         expect(wrapper.emitted('update:basis')?.[0]).toEqual(['attributed'])
 
         const toggle = wrapper.get('[data-testid="cutoff-help-toggle"]')

@@ -20,14 +20,14 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
-from dtvp.python_runtime_services import get_python_runtime_status
-from dtvp.task_group_query_services import (
+from mosa.python_runtime_services import get_python_runtime_status
+from mosa.task_group_query_services import (
     build_task_group_query_index,
     query_task_groups,
 )
 
 
-SCHEMA_VERSION = "dtvp.group-query-benchmark/v1"
+SCHEMA_VERSION = "mosa.group-query-benchmark/v1"
 
 
 def build_synthetic_groups(count: int, *, buckets: int) -> list[dict[str, Any]]:

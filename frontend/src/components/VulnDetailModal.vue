@@ -225,7 +225,7 @@ const vulnId = computed(() => props.entry.group.id)
             <!-- Title bar -->
             <div
                 :class="[
-                    'flex items-center gap-2 px-3 py-2 select-none touch-none',
+                    'flex shrink-0 items-center gap-2 px-3 py-2 select-none touch-none',
                     isCompactViewport ? 'cursor-default' : 'cursor-grab active:cursor-grabbing',
                     severityClass,
                 ]"
@@ -233,17 +233,17 @@ const vulnId = computed(() => props.entry.group.id)
                 @pointerdown="handleTitlebarPointerdown"
                 @mousedown="handleTitlebarMousedown"
             >
-                <GripHorizontal :size="14" class="text-white/40 shrink-0" />
+                <GripHorizontal :size="14" class="text-gray-500 shrink-0" />
                 <span class="text-xs font-mono font-semibold text-white truncate grow">{{ vulnId }}</span>
                 <button
-                    class="p-1 rounded hover:bg-white/20 text-white/70 hover:text-white transition-colors shrink-0"
+                    class="p-1 rounded hover:bg-gray-700/60 text-gray-400 hover:text-gray-100 transition-colors shrink-0"
                     title="Minimize"
                     @click.stop="minimizeModal(id)"
                 >
                     <Minus :size="13" />
                 </button>
                 <button
-                    class="p-1 rounded hover:bg-red-500/40 text-white/70 hover:text-white transition-colors shrink-0"
+                    class="p-1 rounded hover:bg-red-500/40 text-gray-400 hover:text-gray-100 transition-colors shrink-0"
                     title="Close"
                     @click.stop="closeModal(id)"
                 >
@@ -256,6 +256,7 @@ const vulnId = computed(() => props.entry.group.id)
                 <VulnGroupCard
                     :group="entry.group"
                     :inModal="true"
+                    :scroll-tabs-only="true"
                     @update:assessment="handleAssessmentUpdate"
                     @update="handleUpdate"
                 />

@@ -6,10 +6,10 @@ from urllib.parse import quote
 
 import pytest
 
-from dtvp.assessment_services import build_assessment_payloads
-from dtvp.general_api_routes import AssessmentRequest
-from dtvp.logic import calculate_aggregated_state, process_assessment_details
-from dtvp.ssvc_services import (
+from mosa.assessment_services import build_assessment_payloads
+from mosa.general_api_routes import AssessmentRequest
+from mosa.logic import calculate_aggregated_state, process_assessment_details
+from mosa.ssvc_services import (
     SsvcInput, evaluate, get_models, new_record, preserve_record, read_record,
     summarize_group, validate_model, write_record, DETAILS,
 )

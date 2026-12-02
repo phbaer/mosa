@@ -1,10 +1,11 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from dtvp import main
-from dtvp.access_token_services import (
+from mosa import main
+from mosa.access_token_services import (
     MAX_ACTIVE_TOKENS_PER_USER,
     AccessTokenError,
     AccessTokenStore,
@@ -20,7 +21,7 @@ def store(tmp_path):
 
 @pytest.fixture
 def enabled(monkeypatch):
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
 
 
 @pytest.fixture
@@ -39,10 +40,10 @@ def _bearer(plain):
 def test_create_returns_plain_value_once_and_stores_only_a_digest(store):
     record, plain = store.create(username="alice", name="  my   agent ", scopes=["read"])
 
-    assert plain.startswith("dtvp_pat_")
+    assert plain.startswith("mosa_pat_")
     assert record.name == "my agent"
     assert record.scopes == ("read",)
-    assert plain.encode() not in open(store.path, "rb").read()
+    assert plain.encode() not in Path(store.path).read_bytes()
     assert store.verify(plain).token_id == record.token_id
     assert [t.token_id for t in store.list_for_user("alice")] == [record.token_id]
     assert store.list_for_user("bob") == []
@@ -70,8 +71,8 @@ def test_session_version_migration_applies_to_a_database_with_only_the_first(
     import sqlite3
     from contextlib import closing
 
-    from dtvp.access_token_services import get_access_token_migrations_path
-    from dtvp.sqlite_migration_services import run_sqlite_migrations
+    from mosa.access_token_services import get_access_token_migrations_path
+    from mosa.sqlite_migration_services import run_sqlite_migrations
 
     path = tmp_path / "tokens.sqlite"
     only_first = tmp_path / "migrations"
@@ -126,7 +127,7 @@ def test_verify_rejects_unknown_tampered_expired_and_revoked_tokens(store):
         username="alice", name="a", scopes=["read"], expires_in_days=1, now=now
     )
 
-    assert store.verify("dtvp_pat_unknown", now=now) is None
+    assert store.verify("mosa_pat_unknown", now=now) is None
     assert store.verify(plain + "x", now=now) is None
     assert store.verify("not-a-token", now=now) is None
     assert store.verify(plain, now=now + timedelta(hours=23)) is not None
@@ -192,7 +193,7 @@ def test_create_list_and_revoke_through_the_api(session, enabled):
     )
     assert created.status_code == 201
     body = created.json()
-    assert body["token"].startswith("dtvp_pat_")
+    assert body["token"].startswith("mosa_pat_")
 
     listing = session.get("/api/settings/tokens").json()
     assert listing["enabled"] is True
@@ -224,10 +225,10 @@ def test_audit_is_limited_to_own_entries_for_analysts(session, enabled):
             token=token, agent="x", action="save_assessment", outcome="success"
         )
 
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         own = session.get("/api/settings/tokens/audit").json()
     assert [e["username"] for e in own] == ["alice"]
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         everything = session.get("/api/settings/tokens/audit").json()
     assert {e["username"] for e in everything} == {"alice", "bob"}
 
@@ -256,7 +257,7 @@ def test_a_token_sent_as_api_key_has_the_same_access_and_limits(client, enabled)
     # Read-only through REST, and never an interactive session.
     assert client.post("/api/export", json={}, headers=key).status_code == 403
     assert client.get("/api/settings/tokens", headers=key).status_code == 403
-    # Anything that is not a DTVP token is not an API key.
+    # Anything that is not a mosa token is not an API key.
     assert client.get("/api/projects", headers={"X-Api-Key": "odt_abc"}).status_code == 401
     assert client.get(
         "/api/projects", headers={"X-Api-Key": plain[:-2] + "xx"}
@@ -264,11 +265,11 @@ def test_a_token_sent_as_api_key_has_the_same_access_and_limits(client, enabled)
 
 
 def test_bearer_token_is_rejected_when_invalid_or_disabled(client, monkeypatch):
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
     record, plain = access_token_store.create(
         username="alice", name="a", scopes=["read"]
     )
-    bad = client.get("/api/projects", headers=_bearer("dtvp_pat_nope"))
+    bad = client.get("/api/projects", headers=_bearer("mosa_pat_nope"))
     assert bad.status_code == 401
     assert bad.headers["www-authenticate"] == "Bearer"
 
@@ -278,7 +279,7 @@ def test_bearer_token_is_rejected_when_invalid_or_disabled(client, monkeypatch):
     _record, fresh = access_token_store.create(
         username="alice", name="b", scopes=["read"]
     )
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_ENABLED", "false")
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "false")
     assert client.get("/api/projects", headers=_bearer(fresh)).status_code == 401
 
 
@@ -317,9 +318,9 @@ def test_bearer_token_cannot_write_through_rest_even_with_write_scope(client, en
         ("Basic abc", None),
         ("Bearer ", None),
         ("Bearer dt-user-token", "dt-user-token"),
-        ("Bearer dtvp_pat_abc_def", None),
-        ("Bearer  dtvp_pat_abc_def", None),
-        ("Bearer \tdtvp_pat_abc_def ", None),
+        ("Bearer mosa_pat_abc_def", None),
+        ("Bearer  mosa_pat_abc_def", None),
+        ("Bearer \tmosa_pat_abc_def ", None),
     ],
 )
 def test_access_tokens_are_never_forwarded_to_dependency_track(header, expected):
@@ -332,7 +333,7 @@ def test_group_task_route_does_not_forward_an_access_token(client, enabled, mock
     )
     mock_dt_client.__aenter__.return_value = mock_dt_client
     mock_dt_client.__aexit__.return_value = None
-    with patch("dtvp.main.DTClient", return_value=mock_dt_client) as dt_client_cls:
+    with patch("mosa.main.DTClient", return_value=mock_dt_client) as dt_client_cls:
         response = client.post(
             "/api/tasks/group-vulns?name=X",
             headers={"Authorization": f"Bearer  {plain}"},

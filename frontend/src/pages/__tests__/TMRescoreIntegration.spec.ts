@@ -28,9 +28,9 @@ describe('TMRescore integration via api.ts', () => {
         vi.clearAllMocks()
         vi.resetModules()
         ;(window as any).__env__ = {
-            DTVP_CONTEXT_PATH: '/',
-            DTVP_API_URL: '',
-            DTVP_FRONTEND_URL: '',
+            MOSA_CONTEXT_PATH: '/',
+            MOSA_API_URL: '',
+            MOSA_FRONTEND_URL: '',
         }
     })
 

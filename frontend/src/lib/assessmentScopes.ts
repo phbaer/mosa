@@ -3,7 +3,7 @@ import { parseVersionOverride } from './assessment-helpers'
 import { stripSsvcDetails } from './ssvc'
 
 // Assessment scopes of a vulnerability (ADR 0010). A port of the server's
-// dtvp/assessment_scopes.py; both are tested against
+// mosa/assessment_scopes.py; both are tested against
 // __tests__/fixtures/assessment_scope_cases.json.
 
 export const BASE_SCOPE = 'base'

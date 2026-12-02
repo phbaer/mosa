@@ -11,15 +11,16 @@ import threading
 import time
 import zipfile
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
-from dtvp.backup import container, export, schemas, sqlite_source
-from dtvp.backup.errors import DumpError
-from dtvp.backup.export import export_dump
-from dtvp.backup.manifest import sanitize_dependency_track_url
-from dtvp.backup.verify import verify_dump
-from dtvp.instance_stores import resolve_instance_stores, try_lock_exclusive, unlock
+from mosa.backup import container, export, schemas, sqlite_source
+from mosa.backup.errors import DumpError
+from mosa.backup.export import export_dump
+from mosa.backup.manifest import sanitize_dependency_track_url
+from mosa.backup.verify import verify_dump
+from mosa.instance_stores import resolve_instance_stores, try_lock_exclusive, unlock
 from tests.backup_instance import P1, P2, configure_instance, populate
 
 
@@ -67,10 +68,10 @@ def test_every_record_and_the_manifest_validate(instance):
     assert manifest["excluded"] == ["access_tokens"]
     assert manifest["reason"] == "manual"
     assert result.records["assessment"] == 7
-    assert os.path.basename(result.path).startswith("dtvp-")
-    assert result.path.endswith(".dtvp-dump.zip")
+    assert os.path.basename(result.path).startswith("mosa-")
+    assert result.path.endswith(".mosa-dump.zip")
     assert stat.S_IMODE(os.stat(result.path).st_mode) == 0o600
-    sidecar = open(result.sidecar).read()
+    sidecar = Path(result.sidecar).read_text(encoding="utf-8")
     assert sidecar.endswith(f"  {os.path.basename(result.path)}\n")
     assert stat.S_IMODE(os.stat(result.sidecar).st_mode) == 0o600
 
@@ -329,8 +330,8 @@ def test_taken_names_get_a_suffix(instance, monkeypatch):
     monkeypatch.setattr(export, "datetime", Frozen)
     first = export_dump(label="nightly")
     second = export_dump(label="nightly")
-    assert os.path.basename(first.path) == "nightly-20261120T120000Z.dtvp-dump.zip"
-    assert os.path.basename(second.path) == "nightly-20261120T120000Z-2.dtvp-dump.zip"
+    assert os.path.basename(first.path) == "nightly-20261120T120000Z.mosa-dump.zip"
+    assert os.path.basename(second.path) == "nightly-20261120T120000Z-2.mosa-dump.zip"
 
 
 def test_a_name_another_export_reserved_is_not_taken(instance, monkeypatch):
@@ -347,10 +348,10 @@ def test_a_name_another_export_reserved_is_not_taken(instance, monkeypatch):
     backups = instance.root / "backups"
     backups.mkdir(exist_ok=True)
     # Another export has reserved the first name and is still writing.
-    reserved = backups / "nightly-20261120T120000Z.dtvp-dump.zip"
+    reserved = backups / "nightly-20261120T120000Z.mosa-dump.zip"
     reserved.write_bytes(b"")
     result = export_dump(label="nightly", directory=str(backups))
-    assert os.path.basename(result.path) == "nightly-20261120T120000Z-2.dtvp-dump.zip"
+    assert os.path.basename(result.path) == "nightly-20261120T120000Z-2.mosa-dump.zip"
     assert reserved.read_bytes() == b""  # left to its owner
 
 
@@ -382,7 +383,7 @@ def test_snapshot_directories_are_private_and_removed(instance, monkeypatch, tmp
     stale.mkdir()
     (stale / "main.sqlite").write_bytes(b"old")
     # Another instance's directory (or one of an older version) is not ours.
-    foreign = backups / ".dtvp-dump-tmp-0123456789abcdef-live"
+    foreign = backups / ".mosa-dump-tmp-0123456789abcdef-live"
     foreign.mkdir()
     seen = []
     original = sqlite_source.snapshot_store
@@ -562,7 +563,7 @@ def test_e5_export_lock_held(instance):
 
 
 def test_e6_restore_journal_present(instance):
-    (instance.dt_cache / ".dtvp-restore-x.json").write_text("{}")
+    (instance.dt_cache / ".mosa-restore-x.json").write_text("{}")
     _refused("E6")
 
 
@@ -580,8 +581,8 @@ def test_failed_export_leaves_no_file(instance, monkeypatch):
 
 def test_the_package_does_not_open_the_running_instance():
     code = (
-        "import dtvp.backup.__main__, sys; "
-        "assert not {'dtvp.main', 'dtvp.dt_cache', 'dtvp.boot', 'dtvp.app_wiring'} "
+        "import mosa.backup.__main__, sys; "
+        "assert not {'mosa.main', 'mosa.dt_cache', 'mosa.boot', 'mosa.app_wiring'} "
         "& set(sys.modules)"
     )
     subprocess.run([sys.executable, "-c", code], check=True)

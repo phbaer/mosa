@@ -1,13 +1,14 @@
 """Version override tags (ADR 0010, step 4): a field of the finding that
 every writer keeps, and that a save cannot change."""
 
+from contextlib import closing
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from dtvp import main
-from dtvp.assessment_model import (
+from mosa import main
+from mosa.assessment_model import (
     RESERVED_DETAIL_PATTERN,
     canonical_assessment_text,
     parse_assessment,
@@ -16,10 +17,10 @@ from dtvp.assessment_model import (
     version_override,
     with_version_override,
 )
-from dtvp.assessment_outbox_services import AssessmentOutboxStore
-from dtvp.bulk_workflows.assessment_repair import _with_rescoring
-from dtvp.bulk_workflows.incomplete_sync import _keep_finding_values
-from dtvp.logic import process_assessment_details, remove_assessment_blocks
+from mosa.assessment_outbox_services import AssessmentOutboxStore
+from mosa.bulk_workflows.assessment_repair import _with_rescoring
+from mosa.bulk_workflows.incomplete_sync import _keep_finding_values
+from mosa.logic import process_assessment_details, remove_assessment_blocks
 from tests.test_mcp_server import ARGS, _token, project, service  # noqa: F401
 
 LTS = {"label": "LTS 2.x", "reason": "Backported fix"}
@@ -163,7 +164,7 @@ async def test_an_mcp_save_keeps_the_stored_marker(service):
 
 
 async def test_a_save_cannot_change_the_marker(service):
-    from dtvp.assessment_use_cases import (
+    from mosa.assessment_use_cases import (
         AssessmentRequest,
         AssessmentValidationError,
         _validate_version_override_change,
@@ -198,19 +199,19 @@ def _later():
 
 
 def test_the_fields_table_has_the_marker(tmp_path):
-    store = AssessmentOutboxStore(str(tmp_path / "dtvp.sqlite3"))
+    store = AssessmentOutboxStore(str(tmp_path / "mosa.sqlite3"))
     store.reconcile_remote(
         {KEY: {"state": "NOT_AFFECTED", "details": GENERAL, "suppressed": False}},
         fetched_at=_later(),
     )
     assert store.get_fields(KEY)["version_override"] is None
-    with sqlite3.connect(tmp_path / "dtvp.sqlite3") as connection:
+    with closing(sqlite3.connect(tmp_path / "mosa.sqlite3")) as connection, connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(assessment_fields)")}
     assert {"version_override", "version_override_reason"} <= columns
 
 
 def test_an_adopted_value_with_a_marker_is_reviewed(tmp_path):
-    store = AssessmentOutboxStore(str(tmp_path / "dtvp.sqlite3"))
+    store = AssessmentOutboxStore(str(tmp_path / "mosa.sqlite3"))
     source = {"state": "NOT_AFFECTED", "details": TAGGED, "suppressed": False}
 
     outcomes = store.reconcile_remote({KEY: source}, fetched_at=_later())
@@ -228,7 +229,7 @@ def test_an_adopted_value_with_a_marker_is_reviewed(tmp_path):
 
 
 def test_an_adopted_value_without_a_marker_is_not_reviewed(tmp_path):
-    store = AssessmentOutboxStore(str(tmp_path / "dtvp.sqlite3"))
+    store = AssessmentOutboxStore(str(tmp_path / "mosa.sqlite3"))
     store.reconcile_remote(
         {KEY: {"state": "NOT_AFFECTED", "details": GENERAL, "suppressed": False}},
         fetched_at=_later(),

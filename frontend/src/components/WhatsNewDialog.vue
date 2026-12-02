@@ -24,6 +24,7 @@ const props = defineProps<{
     releases: Release[]
     // The version the user had before, for the heading.
     previousVersion?: string | null
+    embedded?: boolean
 }>()
 
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -78,11 +79,11 @@ const showFullList = computed(() => props.mode !== 'compact' || expanded.value)
 const title = computed(() => {
     if (props.mode === 'browse') return "What's new"
     return props.mode === 'major'
-        ? `DTVP ${props.currentVersion}`
-        : `What's new in DTVP ${props.currentVersion}`
+        ? `mosa ${props.currentVersion}`
+        : `What's new in mosa ${props.currentVersion}`
 })
 const subtitle = computed(() => {
-    if (props.mode === 'browse') return `You are running DTVP ${props.currentVersion}.`
+    if (props.mode === 'browse') return `You are running mosa ${props.currentVersion}.`
     if (props.previousVersion) return `Changes since ${props.previousVersion}.`
     return ''
 })
@@ -128,6 +129,7 @@ const showAll = async () => {
 }
 
 onMounted(async () => {
+    if (props.embedded) return
     restoreFocus = document.activeElement as HTMLElement | null
     document.addEventListener('keydown', onKeydown)
     await nextTick()
@@ -135,6 +137,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+    if (props.embedded) return
     document.removeEventListener('keydown', onKeydown)
     restoreFocus?.focus?.()
 })
@@ -142,21 +145,22 @@ onBeforeUnmount(() => {
 
 <template>
     <div
-        class="fixed inset-0 bg-black/80 flex items-center justify-center p-4"
-        style="z-index: 10000"
-        data-testid="whats-new-backdrop"
+        :class="embedded ? 'flex h-full min-h-0 flex-col' : 'fixed inset-0 mosa-modal-overlay flex items-center justify-center p-4'"
+        :style="embedded ? undefined : 'z-index: 10000'"
+        :data-testid="embedded ? 'whats-new-embedded' : 'whats-new-backdrop'"
         @click.self="emit('close')"
     >
         <div
             ref="root"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="whats-new-title"
+            :role="embedded ? 'region' : 'dialog'"
+            :aria-modal="embedded ? undefined : 'true'"
+            :aria-labelledby="embedded ? undefined : 'whats-new-title'"
             :data-testid="`whats-new-${mode}`"
-            :class="['bg-gray-800 border border-gray-700 rounded-lg shadow-2xl w-full max-h-[85vh] flex flex-col', dialogWidth]"
+            :class="embedded ? 'flex min-h-0 flex-1 flex-col text-gray-100' : ['bg-gray-800 border border-gray-700 rounded-lg shadow-2xl w-full max-h-[85vh] flex flex-col', dialogWidth]"
         >
             <!-- Header -->
             <div
+                v-if="!embedded"
                 :class="[
                     'border-b border-gray-700 flex justify-between items-start gap-4',
                     mode === 'major' ? 'p-6 bg-gradient-to-r from-blue-900/60 to-gray-800 rounded-t-lg' : 'p-4',
@@ -176,7 +180,7 @@ onBeforeUnmount(() => {
                 </div>
                 <button
                     type="button"
-                    class="text-gray-400 hover:text-white transition-colors"
+                    class="text-gray-400 hover:text-gray-100 transition-colors"
                     aria-label="Close what's new"
                     @click="emit('close')"
                 >
@@ -205,8 +209,8 @@ onBeforeUnmount(() => {
                         @click="selectedKey = releaseKey(release)"
                     >
                         <span class="font-medium">{{ releaseLabel(release) }}</span>
-                        <span v-if="release.prerelease" class="ml-1 text-[10px] uppercase text-amber-300">pre</span>
-                        <span v-if="release.date" class="block text-[11px] text-gray-500">{{ release.date }}</span>
+                        <span v-if="release.prerelease" class="ml-1 text-micro uppercase text-amber-300">pre</span>
+                        <span v-if="release.date" class="block text-xs text-gray-500">{{ release.date }}</span>
                     </button>
                 </nav>
 
@@ -217,9 +221,9 @@ onBeforeUnmount(() => {
                             <li v-for="(entry, index) in compactEntries" :key="index" class="text-sm text-gray-200">
                                 <span
                                     v-if="entry.breaking"
-                                    class="mr-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300"
+                                    class="mr-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-micro font-bold uppercase text-amber-300"
                                 >Action needed</span>
-                                <span v-if="entry.scope" class="mr-1 rounded bg-gray-700 px-1.5 py-0.5 text-[10px] text-gray-300">{{ entry.scope }}</span>
+                                <span v-if="entry.scope" class="mr-1 rounded bg-gray-700 px-1.5 py-0.5 text-micro text-gray-300">{{ entry.scope }}</span>
                                 {{ entry.text }}
                                 <a
                                     v-if="entry.pr"
@@ -259,7 +263,7 @@ onBeforeUnmount(() => {
                                     ]"
                                 >
                                     <li v-for="(entry, index) in groups[group]" :key="index" class="text-sm text-gray-200">
-                                        <span v-if="entry.scope" class="mr-1 rounded bg-gray-700 px-1.5 py-0.5 text-[10px] text-gray-300">{{ entry.scope }}</span>
+                                        <span v-if="entry.scope" class="mr-1 rounded bg-gray-700 px-1.5 py-0.5 text-micro text-gray-300">{{ entry.scope }}</span>
                                         {{ entry.text }}
                                         <a
                                             v-if="entry.pr"
@@ -268,7 +272,7 @@ onBeforeUnmount(() => {
                                             rel="noopener noreferrer"
                                             class="ml-1 text-xs text-blue-300 hover:text-blue-200"
                                         >#{{ entry.pr }}</a>
-                                        <span v-if="severalVersions && entry.version" class="ml-1 text-[10px] text-gray-500">v{{ entry.version }}</span>
+                                        <span v-if="severalVersions && entry.version" class="ml-1 text-micro text-gray-500">v{{ entry.version }}</span>
                                         <p v-if="entry.note" class="mt-0.5 text-xs text-amber-200/80">{{ entry.note }}</p>
                                     </li>
                                 </ul>
@@ -279,7 +283,7 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- Footer -->
-            <div class="p-4 border-t border-gray-700 flex items-center justify-end gap-3">
+            <div v-if="!embedded || (mode === 'compact' && !expanded && total > 0)" class="p-4 border-t border-gray-700 flex items-center justify-end gap-3">
                 <button
                     v-if="mode === 'compact' && !expanded && total > 0"
                     type="button"
@@ -290,6 +294,7 @@ onBeforeUnmount(() => {
                     Show all
                 </button>
                 <button
+                    v-if="!embedded"
                     type="button"
                     data-autofocus
                     class="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded-md font-medium transition-colors shadow-lg active:scale-95"

@@ -2,16 +2,17 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import VulnGroupCardHeader from '../VulnGroupCardHeader.vue'
 
-const mountHeader = (displayState: string, affected_versions: any[] = []) => mount(VulnGroupCardHeader, {
+const mountHeader = (displayState: string, affected_versions: any[] = [], metadata: Record<string, any> = {}, headerProps: Record<string, any> = {}) => mount(VulnGroupCardHeader, {
     props: {
         group: {
             id: 'CVE-TEST', tags: ['Team A', 'Team B'], affected_versions,
-            list_metadata: { lifecycle: displayState, assessed_teams: ['Team A'] },
+            list_metadata: { lifecycle: displayState, assessed_teams: ['Team A'], ...metadata },
         },
         displayState, technicalState: 'NOT_AFFECTED',
         normalizedTags: ['Team A', 'Team B'], assessedTeams: new Set(['Team A']),
         expanded: false, canApprove: false, isPendingReview: false,
         dependencyRelationship: 'UNKNOWN',
+        ...headerProps,
     },
 })
 
@@ -39,6 +40,125 @@ describe('lifecycle presentation', () => {
 })
 
 describe('new findings', () => {
+    it.each([
+        ['CRITICAL', 'critical'], ['HIGH', 'high'], ['MEDIUM', 'medium'], ['LOW', 'low'], ['INFO', 'info'],
+    ])('shows a distinct %s severity icon before both scores', (severity, iconName) => {
+        const wrapper = mountHeader('OPEN', [], {}, { originalSeverity: severity })
+        const originalIcon = wrapper.get('[data-testid="original-severity-icon"]')
+        const currentIcon = wrapper.get('[data-testid="current-severity-icon"]')
+        expect(originalIcon.attributes('data-severity-icon')).toBe(iconName)
+        expect(currentIcon.attributes('data-severity-icon')).toBe(iconName)
+        expect(originalIcon.element.compareDocumentPosition(wrapper.get('[data-testid="base-score-value"]').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(currentIcon.element.compareDocumentPosition(wrapper.get('[data-testid="current-score-value"]').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(originalIcon.element.tagName.toLowerCase()).toBe('svg')
+        wrapper.unmount()
+    })
+
+    it('uses visibly different critical and info icon shapes', () => {
+        const critical = mountHeader('OPEN', [], {}, { originalSeverity: 'CRITICAL' })
+        const info = mountHeader('OPEN', [], {}, { originalSeverity: 'INFO' })
+        expect(critical.get('[data-testid="original-severity-icon"] path').attributes('d'))
+            .not.toBe(info.get('[data-testid="original-severity-icon"] path').attributes('d'))
+        critical.unmount()
+        info.unmount()
+    })
+
+    it('uses visibly different low and info icon shapes', () => {
+        const low = mountHeader('OPEN', [], {}, { originalSeverity: 'LOW' })
+        const info = mountHeader('OPEN', [], {}, { originalSeverity: 'INFO' })
+        expect(low.get('[data-testid="original-severity-icon"]').element.innerHTML)
+            .not.toBe(info.get('[data-testid="original-severity-icon"]').element.innerHTML)
+        low.unmount()
+        info.unmount()
+    })
+
+    it('uses visibly different low and critical icon shapes', () => {
+        const low = mountHeader('OPEN', [], {}, { originalSeverity: 'LOW' })
+        const critical = mountHeader('OPEN', [], {}, { originalSeverity: 'CRITICAL' })
+        expect(low.get('[data-testid="original-severity-icon"]').element.innerHTML)
+            .not.toBe(critical.get('[data-testid="original-severity-icon"]').element.innerHTML)
+        low.unmount()
+        critical.unmount()
+    })
+
+    it.each([
+        ['EXPLOITABLE', 'lucide-bug'],
+        ['IN_TRIAGE', 'lucide-clock-3'],
+        ['FALSE_POSITIVE', 'lucide-circle-slash-2'],
+        ['RESOLVED', 'lucide-check'],
+        ['NOT_AFFECTED', 'lucide-shield-check'],
+        ['NOT_SET', 'lucide-circle-help'],
+    ])('shows the %s verdict icon before its label', (state, iconClass) => {
+        const wrapper = mountHeader('OPEN', [], {}, { technicalState: state })
+        const icon = wrapper.get('[data-testid="effective-verdict-icon"]')
+        const label = wrapper.get('[data-testid="effective-verdict-label"]')
+        expect(icon.classes()).toContain(iconClass)
+        expect(wrapper.get('[data-testid="analysis-state-badge"]').classes()).toEqual(expect.arrayContaining(['inline-flex', 'items-center', 'whitespace-nowrap']))
+        expect(icon.element.compareDocumentPosition(label.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        wrapper.unmount()
+    })
+
+    it('does not repeat missing teams in a separate text label', () => {
+        const wrapper = mountHeader('INCOMPLETE')
+        expect(wrapper.find('[data-testid="missing-team-assessments"]').exists()).toBe(false)
+        expect(wrapper.text()).not.toContain('Missing assessments:')
+        wrapper.unmount()
+    })
+
+    it('places the package summary below the vulnerability ID in smaller text', () => {
+        const wrapper = mountHeader('OPEN', [{
+            project_version: '1.0.0', components: [{ component_name: 'ffmpeg' }],
+        }])
+        const id = wrapper.get('[data-testid="vuln-primary-id"]')
+        const component = wrapper.get('[data-testid="component-summary"]')
+
+        expect(id.element.compareDocumentPosition(component.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(component.classes()).toContain('text-xs')
+        wrapper.unmount()
+    })
+
+    it('falls back to finding publication dates when summary cutoff metadata is empty', () => {
+        const published = Date.UTC(2026, 2, 1)
+        const wrapper = mountHeader('OPEN', [{
+            project_version: '1.0.0',
+            components: [{ component_name: 'ffmpeg', published_ms: published }],
+        }], { cutoff_dates: { published: { by_version: {}, unknown: ['1.0.0'] } } })
+        const date = wrapper.get('[data-testid="vulnerability-dates"] time')
+        expect(date.attributes('title')).toBe('Published 2026-03-01')
+        expect(date.text()).toContain('Published')
+        expect(date.text()).toContain('9mo')
+        expect(date.text()).not.toContain('2026-03-01')
+        wrapper.unmount()
+    })
+
+    it('shows publication and attribution ages in the card, with exact dates in tooltips', () => {
+        const published = Date.UTC(2026, 2, 1)
+        const attributed = Date.UTC(2026, 2, 5)
+        const wrapper = mount(VulnGroupCardHeader, {
+            props: {
+                group: {
+                    id: 'CVE-TEST', tags: [], affected_versions: [{
+                        project_version: '1.0.0', components: [{ component_name: 'ffmpeg', published_ms: published }],
+                    }],
+                } as any,
+                displayState: 'OPEN', technicalState: 'NOT_SET', normalizedTags: [], assessedTeams: new Set<string>(),
+                expanded: false, compact: true, canApprove: false, isPendingReview: false,
+                dependencyRelationship: 'UNKNOWN', oldestAttributedOnMsOverride: attributed,
+            },
+        })
+        const dates = wrapper.get('[data-testid="vulnerability-dates"]')
+        expect(dates.findAll('time')).toHaveLength(2)
+        expect(dates.findAll('time')[0].text()).toContain('Published')
+        expect(dates.findAll('time')[0].text()).toContain('9mo')
+        expect(dates.findAll('time')[0].text()).not.toContain('2026-03-01')
+        expect(dates.findAll('time')[0].attributes('title')).toBe('Published 2026-03-01')
+        expect(dates.findAll('time')[1].text()).toContain('Discovered')
+        expect(dates.findAll('time')[1].text()).toContain('8mo')
+        expect(dates.findAll('time')[1].text()).not.toContain('2026-03-05')
+        expect(dates.findAll('time')[1].attributes('title')).toBe('Discovered 2026-03-05')
+        wrapper.unmount()
+    })
+
     it('counts findings added after the assessment and names their version', () => {
         const wrapper = mountHeader('INCOMPLETE', [
             { project_version: '7.1.0', components: [{ component_name: 'ffmpeg', component_version: '7.1.1' }] },
@@ -51,7 +171,8 @@ describe('new findings', () => {
             },
         ])
         const chip = wrapper.get('[data-testid="new-findings-chip"]')
-        expect(chip.text()).toBe('1 new')
+        expect(chip.text()).toBe('+1')
+        expect(wrapper.get('[data-testid="instance-count"]').text()).toContain('findings+1')
         expect(chip.attributes('title')).toContain('version 7.1.2')
         expect(chip.attributes('title')).toContain('first reported 2026-11-18')
         wrapper.unmount()

@@ -33,7 +33,9 @@ export interface FilterState {
     awaitingReviewOnly?: boolean
     /** First-seen cutoff (ADR 0015): `YYYY-MM-DD`, `<N>d`, or ''. */
     cutoff: string
-    cutoffMode: 'before' | 'after'
+    cutoffMode: 'before' | 'after' | 'between'
+    cutoffStart?: string
+    cutoffEnd?: string
     /** Which date the cutoff compares: published (default) or first attributed. */
     cutoffBasis: 'published' | 'attributed'
 }
@@ -65,7 +67,7 @@ export interface FilterPreset {
  * and every filter under More filters.
  */
 export const FILTER_PRESETS: readonly FilterPreset[] = [
-    { key: 'needs-assessment', label: 'Needs my assessment', detail: 'Open or incomplete; with teams selected, theirs is missing' },
+    { key: 'needs-assessment', label: 'Mine', detail: 'Open or incomplete; with teams selected, theirs is missing' },
     { key: 'awaiting-review', label: 'Awaiting review', detail: 'Submitted, not yet approved' },
     { key: 'conflicting', label: 'Conflicting', detail: 'Assessments disagree or need repair' },
     { key: 'new-findings', label: 'New findings', detail: 'Reported after the assessment' },

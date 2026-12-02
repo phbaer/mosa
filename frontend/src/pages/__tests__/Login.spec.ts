@@ -17,14 +17,16 @@ vi.mock('../../lib/api', () => ({
 describe('Login.vue', () => {
     it('renders login button', () => {
         const wrapper = mount(Login)
-        const button = wrapper.find('button')
+        const button = wrapper.findAll('button').find(button => button.text().includes('Sign in with SSO'))!
         expect(button.exists()).toBe(true)
         expect(button.text()).toContain('Sign in with SSO')
+        expect(wrapper.get('[data-testid="login-logo"]').text()).toBe('mosa')
+        expect(wrapper.get('[data-testid="login-logo"][role="img"]').attributes('aria-label')).toBe('mosa')
     })
 
     it('calls login on button click', async () => {
         const wrapper = mount(Login)
-        const button = wrapper.find('button')
+        const button = wrapper.findAll('button').find(button => button.text().includes('Sign in with SSO'))!
 
         await button.trigger('click')
 
@@ -36,7 +38,7 @@ describe('Login.vue', () => {
 
         const wrapper = mount(Login)
 
-        expect(wrapper.text()).toContain('Your DTVP session ended')
+        expect(wrapper.text()).toContain('Your mosa session ended')
         route.query = {}
     })
 })

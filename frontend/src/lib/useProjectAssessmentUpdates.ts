@@ -24,7 +24,7 @@ interface UseProjectAssessmentUpdatesOptions {
 export const applyAssessmentDataToGroup = (group: GroupedVuln, data: any): GroupedVuln => {
     // A save describes one new value for every finding it touched, and what
     // it leaves out is cleared. Other changes (a deletion, a settled
-    // conflict) differ per finding and only carry `dtvp_results`; what they
+    // conflict) differ per finding and only carry `mosa_results`; what they
     // do not mention stays as it is.
     const isSave = 'analysis_state' in data || 'analysis_details' in data
     const updated: GroupedVuln = {
@@ -35,12 +35,12 @@ export const applyAssessmentDataToGroup = (group: GroupedVuln, data: any): Group
         affected_versions: group.affected_versions.map(version => ({
             ...version,
             components: version.components.map(instance => {
-                const persistenceResult = data.dtvp_results?.find(
+                const persistenceResult = data.mosa_results?.find(
                     // A finding without a key matches no result: two findings
                     // must never take the same result because both keys are empty.
                     (result: any) => Boolean(instance.finding_uuid) && result.uuid === instance.finding_uuid,
                 )
-                if (data.dtvp_results && !persistenceResult) return instance
+                if (data.mosa_results && !persistenceResult) return instance
                 return {
                     ...instance,
                     analysis_state: persistenceResult?.new_state ?? data.analysis_state,
@@ -49,11 +49,11 @@ export const applyAssessmentDataToGroup = (group: GroupedVuln, data: any): Group
                         ? data.is_suppressed
                         : persistenceResult?.suppressed ?? instance.is_suppressed,
                     justification: isSave ? data.justification : instance.justification,
-                    dtvp_revision: persistenceResult?.revision ?? instance.dtvp_revision,
-                    dtvp_sync_status: persistenceResult?.sync_status
-                        || (persistenceResult?.queued ? 'pending' : instance.dtvp_sync_status),
-                    dtvp_update_id: persistenceResult?.update_id ?? instance.dtvp_update_id,
-                    dtvp_sync_error: persistenceResult ? null : instance.dtvp_sync_error,
+                    mosa_revision: persistenceResult?.revision ?? instance.mosa_revision,
+                    mosa_sync_status: persistenceResult?.sync_status
+                        || (persistenceResult?.queued ? 'pending' : instance.mosa_sync_status),
+                    mosa_update_id: persistenceResult?.update_id ?? instance.mosa_update_id,
+                    mosa_sync_error: persistenceResult ? null : instance.mosa_sync_error,
                     sync_status: persistenceResult?.sync_status
                         || (persistenceResult?.queued ? 'pending' : instance.sync_status),
                     source_assessment: persistenceResult

@@ -9,10 +9,10 @@ from unittest.mock import patch
 
 import pytest
 
-from dtvp import main
-from dtvp.assessment_model import canonical_assessment_text, parse_assessment
-from dtvp.bulk_workflows.base import BulkWorkflowContext
-from dtvp.bulk_workflows.team_assessment_restore import (
+from mosa import main
+from mosa.assessment_model import canonical_assessment_text, parse_assessment
+from mosa.bulk_workflows.base import BulkWorkflowContext
+from mosa.bulk_workflows.team_assessment_restore import (
     REVIEW_LOOSE_MATCH,
     REVIEW_NO_ASSESSMENT,
     REVIEW_WORSE_STATE,
@@ -20,11 +20,11 @@ from dtvp.bulk_workflows.team_assessment_restore import (
     build_team_assessment_restore_preview,
     create_team_assessment_restore_workflow,
 )
-from dtvp.cyclonedx_export import build_vdr
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
-from dtvp.logic import calculate_aggregated_state, parse_assessment_blocks
-from dtvp.team_assessment_restore_services import (
-    DTVP_EXPORT_MESSAGE,
+from mosa.cyclonedx_export import build_vdr
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.logic import calculate_aggregated_state, parse_assessment_blocks
+from mosa.team_assessment_restore_services import (
+    MOSA_EXPORT_MESSAGE,
     RestoreSourceError,
     RestoreSourceStore,
     append_blocks,
@@ -196,7 +196,7 @@ def test_what_is_not_a_dependency_track_export_is_rejected(content, message):
         read_dependency_track_vdr(content)
 
 
-def test_dtvp_s_own_export_is_rejected():
+def test_mosa_s_own_export_is_rejected():
     document = build_vdr(
         SCHEMA_BOM,
         [_finding({"uuid": "c1", "name": "lib-a", "version": "1.0"}, "CVE-2099-0003")],
@@ -205,7 +205,7 @@ def test_dtvp_s_own_export_is_rejected():
     )
     with pytest.raises(RestoreSourceError) as raised:
         read_dependency_track_vdr(json.dumps(document).encode())
-    assert str(raised.value) == DTVP_EXPORT_MESSAGE
+    assert str(raised.value) == MOSA_EXPORT_MESSAGE
 
 
 def test_analyses_without_team_blocks_are_counted():
@@ -336,7 +336,7 @@ def test_an_entry_without_a_finding_in_view_is_unmatched():
 
 def _fields(team, state="NOT_AFFECTED", text="Not reachable.", **tags):
     [block] = parse_assessment_blocks(_block(team, state, text, **tags))[1]
-    from dtvp.assessment_model import team_from_block
+    from mosa.assessment_model import team_from_block
 
     return team_from_block(block)
 
@@ -633,7 +633,7 @@ def test_the_restored_block_is_exported_as_a_historical_assessment():
     [entry] = document["vulnerabilities"]
     [historical] = [
         json.loads(item["value"]) for item in entry["properties"]
-        if item["name"] == "dtvp:historical_assessment"
+        if item["name"] == "mosa:historical_assessment"
     ]
     assert historical["team"] == "TeamB" and historical["ticket"] == "ABC-1"
     assert historical["assessed_by"] == "bob"
@@ -675,7 +675,7 @@ def test_the_store_is_per_user_bounded_and_expires():
 @pytest.fixture
 def reviewer():
     main.app.dependency_overrides[main.get_current_user] = lambda: "rita"
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         yield
     main.app.dependency_overrides.pop(main.get_current_user, None)
 
@@ -717,7 +717,7 @@ def _route_group():
 def test_the_upload_is_for_reviewers_only(client):
     main.app.dependency_overrides[main.get_current_user] = lambda: "alice"
     try:
-        with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+        with patch("mosa.main.get_user_role", return_value="ANALYST"):
             response = _upload(client, _route_export())
     finally:
         main.app.dependency_overrides.pop(main.get_current_user, None)
@@ -725,17 +725,17 @@ def test_the_upload_is_for_reviewers_only(client):
 
 
 def test_an_upload_above_the_limit_is_refused(client, reviewer, monkeypatch):
-    from dtvp import team_assessment_restore_services
+    from mosa import team_assessment_restore_services
 
     monkeypatch.setattr(team_assessment_restore_services, "TEAM_RESTORE_MAX_UPLOAD_BYTES", 10)
     assert _upload(client, _route_export()).status_code == 413
 
 
-def test_a_dtvp_export_upload_is_refused(client, reviewer):
+def test_a_mosa_export_upload_is_refused(client, reviewer):
     document = build_vdr(SCHEMA_BOM, [], [], generated_at=datetime(2030, 1, 1, tzinfo=UTC))
     response = _upload(client, json.dumps(document).encode())
     assert response.status_code == 422
-    assert response.json()["detail"] == DTVP_EXPORT_MESSAGE
+    assert response.json()["detail"] == MOSA_EXPORT_MESSAGE
 
 
 def _wait(client, operation_id):
@@ -747,7 +747,7 @@ def _wait(client, operation_id):
 
 
 def _store(*instances):
-    """What DTVP has stored for the findings, as the task snapshot shows it."""
+    """What mosa has stored for the findings, as the task snapshot shows it."""
     for instance in instances:
         main.cache_manager._save_project_cache(
             main.cache_manager._findings_path(instance["project_uuid"]),
@@ -892,7 +892,7 @@ def _teams(text):
 
 
 def test_a_team_save_keeps_the_restored_block_of_that_team():
-    from dtvp.logic import process_assessment_details
+    from mosa.logic import process_assessment_details
 
     text = _restored_text()
     saved, state = process_assessment_details(
@@ -924,7 +924,7 @@ def test_a_team_save_keeps_the_restored_block_of_that_team():
 
 
 def test_deleting_a_team_assessment_keeps_its_restored_block():
-    from dtvp.logic import remove_assessment_blocks
+    from mosa.logic import remove_assessment_blocks
 
     text = _restored_text().replace("[Team: TeamU]", "[Team: TeamT]")
     remaining = remove_assessment_blocks(text, "TeamT")
@@ -934,7 +934,7 @@ def test_deleting_a_team_assessment_keeps_its_restored_block():
 
 
 def test_a_restored_block_survives_repair_and_the_next_save():
-    from dtvp.logic import process_assessment_details
+    from mosa.logic import process_assessment_details
     from tests.test_bulk_workflows import _repair, _repair_group
 
     text = _restored_text()
@@ -996,7 +996,7 @@ VECTOR = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
 
 
 def _grouped(details):
-    from dtvp.logic import group_vulnerabilities
+    from mosa.logic import group_vulnerabilities
 
     finding = {
         "component": {"uuid": "c-1", "name": "lib-a", "version": "1.0"},
@@ -1031,7 +1031,7 @@ def test_a_restored_block_does_not_rescore_the_finding():
 
 
 def test_the_finding_s_own_rescoring_still_counts_beside_a_restored_block():
-    from dtvp.logic import without_historical_blocks
+    from mosa.logic import without_historical_blocks
 
     own = f"[Rescored: 2.5] [Rescored Vector: {VECTOR}]\n\n{_block('TeamA')}"
     restored = append_blocks(own, [restored_block(_fields("TeamB", Rescored="9.8"))])
@@ -1072,7 +1072,7 @@ def _restore_context():
 
 
 def test_a_restore_that_would_change_the_state_is_skipped(monkeypatch):
-    from dtvp.bulk_workflows import team_assessment_restore
+    from mosa.bulk_workflows import team_assessment_restore
 
     finding, context = _restore_context()
     states = iter(["NOT_AFFECTED", "EXPLOITABLE"] * 4)
@@ -1087,7 +1087,7 @@ def test_a_restore_that_would_change_the_state_is_skipped(monkeypatch):
 
 
 def test_a_restore_onto_an_unreadable_text_is_skipped(monkeypatch):
-    from dtvp.bulk_workflows import team_assessment_restore
+    from mosa.bulk_workflows import team_assessment_restore
 
     def unreadable(*_args):
         raise ValueError("unreadable")
@@ -1121,7 +1121,7 @@ def test_a_finding_saved_after_the_preview_is_left_out():
 
 def test_a_save_between_preview_and_write_is_not_overwritten(client, reviewer, mock_dt_client):
     """The apply loads the finding, a save lands, then the write: the save stays."""
-    from dtvp.bulk_workflows import team_assessment_restore
+    from mosa.bulk_workflows import team_assessment_restore
 
     group = _route_group()
     instance = group["affected_versions"][0]["components"][0]
@@ -1164,7 +1164,7 @@ def test_a_save_between_preview_and_write_is_not_overwritten(client, reviewer, m
 def test_a_save_during_a_repair_apply_is_not_overwritten(client, reviewer, mock_dt_client):
     """Every workflow's payloads carry the revision they are based on, not
     only the restore's: a save that lands while a repair applies stays."""
-    from dtvp.bulk_workflows import base
+    from mosa.bulk_workflows import base
 
     general = _block(
         "General", "NOT_AFFECTED", "Approved.", Assessed_By="rev",

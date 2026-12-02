@@ -1,6 +1,6 @@
 // "What's new": which releases a user has not seen yet, and how prominently
 // to show them. The backend turns the changelog into releases
-// (dtvp/release_notes.py); this module decides when and what to show.
+// (mosa/release_notes.py); this module decides when and what to show.
 
 export type ReleaseGroup = 'breaking' | 'new' | 'faster' | 'fixed'
 
@@ -34,8 +34,8 @@ export const GROUP_ORDER: ReleaseGroup[] = ['breaking', 'new', 'faster', 'fixed'
 export const PULL_REQUEST_URL = 'https://git.baer.one/phbaer/dtvp/pulls/'
 
 // The browser-wide key of earlier versions; read once as a starting point.
-const LEGACY_KEY = 'dtvp_last_seen_version'
-const keyFor = (username: string) => `dtvp_whats_new:${username}`
+const LEGACY_KEY = 'mosa_last_seen_version'
+const keyFor = (username: string) => `mosa_whats_new:${username}`
 
 interface ParsedVersion {
     numbers: [number, number, number]

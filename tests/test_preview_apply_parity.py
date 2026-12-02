@@ -2,8 +2,8 @@
 sync, must compute the same items: the apply refuses a group only when the
 data changed."""
 
-from dtvp.bulk_workflows.assessment_repair import build_assessment_repair_preview
-from dtvp.bulk_workflows.base import BulkWorkflowContext
+from mosa.bulk_workflows.assessment_repair import build_assessment_repair_preview
+from mosa.bulk_workflows.base import BulkWorkflowContext
 from tests.test_bulk_workflows import _group_with_new_version
 
 
@@ -33,8 +33,8 @@ def test_including_the_new_findings_at_apply_changes_the_item_the_preview_showed
 
 
 def test_an_apply_that_includes_the_new_findings_accepts_the_preview_as_shown():
-    from dtvp.bulk_workflows.base import build_preview_token, group_fingerprints, preview_as_shown
-    from dtvp.general_api_routes import BulkWorkflowApplyRequest, check_preview
+    from mosa.bulk_workflows.base import build_preview_token, group_fingerprints, preview_as_shown
+    from mosa.general_api_routes import BulkWorkflowApplyRequest, check_preview
 
     class Plugin:
         id = "assessment-repair"
@@ -66,7 +66,7 @@ def test_the_item_does_not_depend_on_the_time_of_the_build(monkeypatch):
     """The repair stage takes the clock for the dates it writes; the item the
     reviewer sees must not move with it (a preview and an apply run at
     different times)."""
-    import dtvp.bulk_workflows.assessment_repair as repair
+    import mosa.bulk_workflows.assessment_repair as repair
 
     group = _group_with_new_version()
     first = build_assessment_repair_preview(_context(group), lambda: {})["items"]

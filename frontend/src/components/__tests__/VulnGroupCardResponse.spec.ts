@@ -4,7 +4,7 @@ import { ref } from 'vue'
 import VulnGroupCard from '../VulnGroupCard.vue'
 import VulnGroupAssessmentDetails from '../VulnGroupAssessmentDetails.vue'
 import CustomSelect from '../CustomSelect.vue'
-import ssvcModel from '../../../../dtvp/resources/ssvc/deployer-1.0.0.json'
+import ssvcModel from '../../../../mosa/resources/ssvc/deployer-1.0.0.json'
 
 vi.mock('../../lib/api', async () => {
     // The server renders the stored text from the fields a save sends.

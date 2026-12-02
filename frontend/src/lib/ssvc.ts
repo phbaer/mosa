@@ -62,7 +62,7 @@ export interface SsvcModel {
 // The server and client consume the same immutable resources. Include historical
 // versions so saved metadata can be validated without duplicating decision rules.
 const bundledModels = Object.values(import.meta.glob<SsvcModel>(
-    '../../../dtvp/resources/ssvc/*.json', { eager: true, import: 'default' },
+    '../../../mosa/resources/ssvc/*.json', { eager: true, import: 'default' },
 ));
 const findModel = (selection: Pick<SsvcSelection, 'model' | 'version'>) => bundledModels.find(
     model => ssvcModelId(model) === selection.model && model.version === selection.version,

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { AlertTriangle, RefreshCw, Trash2, Upload } from '@lucide/vue'
+import { useI18n } from 'vue-i18n'
 import { discardExports, exportAssessments, getExportQueue, getExportTexts, type ExportTexts } from '../lib/api'
 import type { ExportQueue, ExportQueueItem } from '../lib/api'
 
 const queue = ref<ExportQueue | null>(null)
+const { t, locale } = useI18n()
 const loading = ref(false)
 const exporting = ref('')
 const error = ref('')
@@ -25,40 +27,36 @@ const waitingSince = (item: ExportQueueItem): string => {
     const queued = new Date(item.queued_at).getTime()
     if (Number.isNaN(queued)) return ''
     const hours = Math.floor((Date.now() - queued) / 3_600_000)
-    if (hours < 1) return 'waiting less than an hour'
-    if (hours < 48) return `waiting ${hours} h`
-    return `waiting ${Math.floor(hours / 24)} days`
+    if (hours < 1) return t('exportQueue.waitingLessThanHour')
+    if (hours < 48) return t('exportQueue.waitingHours', { hours })
+    return t('exportQueue.waitingDays', { days: Math.floor(hours / 24) })
 }
 
 const failureHint = (item: ExportQueueItem): string => {
     if (!item.project_known) {
-        return 'This project is no longer in Dependency-Track. The export cannot succeed; discard it.'
+        return t('exportQueue.projectGoneHint')
     }
     if (item.attempts >= STUCK_ATTEMPTS) {
-        return `Failed ${item.attempts} times. Check the error; discard the export if it cannot succeed.`
+        return t('exportQueue.failedAttempts', { count: item.attempts })
     }
     return ''
 }
 
 const discard = async (items: ExportQueueItem[]) => {
     if (exporting.value || items.length === 0) return
-    const what = items.length === 1
-        ? `the export for ${items[0]!.vulnerability_id || 'this finding'}`
-        : `${items.length} exports`
-    if (!window.confirm(
-        `Discard ${what}? The change will not be sent to Dependency-Track. `
-        + 'Where the previous value is known, the assessment in DTVP goes back to it; '
-        + 'the discarded version stays in the history.',
-    )) return
+    const confirmation = items.length === 1
+        ? t('exportQueue.confirmDiscardSingle', { finding: items[0]!.vulnerability_id || t('exportQueue.finding') })
+        : t('exportQueue.confirmDiscardMultiple', { count: items.length })
+    if (!window.confirm(confirmation)) return
     exporting.value = items.length === 1 ? `discard:${items[0]!.update_id}` : 'discard:all'
     error.value = ''
     notice.value = ''
     try {
         const result = await discardExports(items.map(item => item.update_id))
-        notice.value = `${result.discarded} discarded.`
+        notice.value = t('exportQueue.discardedCount', { count: result.discarded })
         await load(true)
     } catch (err: any) {
-        error.value = errorMessage(err, 'The exports could not be discarded')
+        error.value = errorMessage(err, t('exportQueue.couldNotDiscard'))
     } finally {
         exporting.value = ''
     }
@@ -66,9 +64,9 @@ const discard = async (items: ExportQueueItem[]) => {
 
 const statusLabel = (item: ExportQueueItem): string => {
     if (item.status === 'error') {
-        return item.attempts >= STUCK_ATTEMPTS || !item.project_known ? 'Stuck' : 'Failed, will retry'
+        return item.attempts >= STUCK_ATTEMPTS || !item.project_known ? t('exportQueue.stuck') : t('exportQueue.failedRetry')
     }
-    return 'Waiting'
+    return t('exportQueue.waiting')
 }
 
 const findingLabel = (item: ExportQueueItem): string => {
@@ -78,7 +76,7 @@ const findingLabel = (item: ExportQueueItem): string => {
 }
 
 const formatDate = (value: string | null): string =>
-    value ? new Date(value).toLocaleString() : ''
+    value ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : ''
 
 // The list carries no texts; an entry's are loaded when it is opened.
 const texts = ref<Record<string, ExportTexts | 'loading' | 'failed'>>({})
@@ -94,10 +92,10 @@ const loadTexts = async (id: string) => {
 
 const textOf = (id: string, side: 'local' | 'source'): string => {
     const entry = texts.value[id]
-    if (entry === undefined || entry === 'loading') return 'Loading…'
-    if (entry === 'failed') return 'The text could not be loaded.'
-    if (side === 'source' && !entry.source) return 'Not known'
-    return entry[side]?.analysisDetails || '(No details)'
+    if (entry === undefined || entry === 'loading') return t('exportQueue.textLoading')
+    if (entry === 'failed') return t('exportQueue.textLoadFailed')
+    if (side === 'source' && !entry.source) return t('exportQueue.notKnown')
+    return entry[side]?.analysisDetails || t('exportQueue.noDetails')
 }
 
 const toggle = (id: string) => {
@@ -119,7 +117,7 @@ const load = async (keepMessages = false) => {
     try {
         queue.value = await getExportQueue()
     } catch (err: any) {
-        error.value = errorMessage(err, 'Failed to load the export queue')
+        error.value = errorMessage(err, t('exportQueue.queueLoadFailed'))
     } finally {
         loading.value = false
     }
@@ -132,16 +130,16 @@ const runExport = async (item?: ExportQueueItem) => {
     notice.value = ''
     try {
         const result = await exportAssessments(item ? [item.update_id] : undefined)
-        const parts = [`${result.exported} exported`]
-        if (result.dropped > 0) parts.push(`${result.dropped} no longer in Dependency-Track`)
+        const parts = [t('exportQueue.exportedCount', { count: result.exported })]
+        if (result.dropped > 0) parts.push(t('exportQueue.droppedCount', { count: result.dropped }))
         const failed = result.failed
-        if (failed.length > 0) parts.push(`${failed.length} failed`)
+        if (failed.length > 0) parts.push(t('exportQueue.failedCount', { count: failed.length }))
         notice.value = parts.join(', ') + '.'
         if (failed.length > 0 && failed[0]?.error) error.value = failed[0].error
         // Reload the queue but keep the outcome of this export on screen.
         await load(true)
     } catch (err: any) {
-        error.value = errorMessage(err, 'The export failed')
+        error.value = errorMessage(err, t('exportQueue.exportFailed'))
     } finally {
         exporting.value = ''
     }
@@ -156,15 +154,17 @@ onMounted(() => load())
             <div>
                 <h3 class="text-xl font-bold text-gray-200 flex items-center gap-2">
                     <Upload :size="18" aria-hidden="true" />
-                    Export to Dependency-Track
+                    {{ t('exportQueue.title') }}
                 </h3>
                 <p v-if="queue" class="mt-1 text-sm text-gray-400" data-testid="export-mode">
                     <template v-if="queue.mode === 'manual'">
-                        Manual export is on: assessments stay in DTVP until a reviewer exports them here.
+                        {{ t('exportQueue.manualMode') }}
+                    </template>
+                    <template v-else-if="queue.mode === 'disabled'">
+                        {{ t('exportQueue.disabledMode') }}
                     </template>
                     <template v-else>
-                        Assessments are exported automatically shortly after they are saved.
-                        What is listed here is still waiting or failed.
+                        {{ t('exportQueue.automaticMode') }}
                     </template>
                 </p>
             </div>
@@ -176,7 +176,7 @@ onMounted(() => load())
                     @click="load()"
                 >
                     <RefreshCw :size="14" :class="{ 'animate-spin': loading }" aria-hidden="true" />
-                    Refresh
+                    {{ t('exportQueue.refresh') }}
                 </button>
                 <button
                     v-if="failing.length > 0"
@@ -187,17 +187,17 @@ onMounted(() => load())
                     @click="discard(failing)"
                 >
                     <Trash2 :size="14" aria-hidden="true" />
-                    Discard failing ({{ failing.length }})
+                    {{ t('exportQueue.discardFailing', { count: failing.length }) }}
                 </button>
                 <button
                     type="button"
                     class="inline-flex items-center gap-2 rounded bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-                    :disabled="exportable.length === 0 || exporting !== ''"
+                    :disabled="queue?.mode === 'disabled' || exportable.length === 0 || exporting !== ''"
                     data-testid="export-all"
                     @click="runExport()"
                 >
                     <Upload :size="14" aria-hidden="true" />
-                    {{ exporting === 'all' ? 'Exporting…' : `Export all (${exportable.length})` }}
+                    {{ queue?.mode === 'disabled' ? t('exportQueue.exportDisabled') : exporting === 'all' ? t('exportQueue.exporting') : t('exportQueue.exportAll', { count: exportable.length }) }}
                 </button>
             </div>
         </div>
@@ -209,21 +209,21 @@ onMounted(() => load())
             {{ error }}
         </div>
 
-        <p v-if="loading && !queue" class="text-sm text-gray-400">Loading the export queue…</p>
+        <p v-if="loading && !queue" class="text-sm text-gray-400">{{ t('exportQueue.loading') }}</p>
         <p v-else-if="queue && queue.pending.length === 0" class="text-sm text-gray-400" data-testid="export-empty">
-            Nothing is waiting. Dependency-Track has every assessment made here.
+            {{ t('exportQueue.empty') }}
         </p>
 
         <div v-else-if="queue" class="overflow-x-auto">
             <table class="w-full text-left text-sm text-gray-300">
                 <thead class="text-xs uppercase text-gray-500">
                     <tr>
-                        <th class="py-2 pr-4">Vulnerability</th>
-                        <th class="py-2 pr-4">Finding</th>
-                        <th class="py-2 pr-4">Change</th>
-                        <th class="py-2 pr-4">By</th>
-                        <th class="py-2 pr-4">Status</th>
-                        <th class="py-2"><span class="sr-only">Actions</span></th>
+                        <th class="py-2 pr-4">{{ t('exportQueue.vulnerability') }}</th>
+                        <th class="py-2 pr-4">{{ t('exportQueue.finding') }}</th>
+                        <th class="py-2 pr-4">{{ t('exportQueue.change') }}</th>
+                        <th class="py-2 pr-4">{{ t('exportQueue.by') }}</th>
+                        <th class="py-2 pr-4">{{ t('exportQueue.status') }}</th>
+                        <th class="py-2"><span class="sr-only">{{ t('exportQueue.actions') }}</span></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -235,7 +235,7 @@ onMounted(() => load())
                             <td class="py-2 pr-4">
                                 {{ findingLabel(item) }}
                                 <span v-if="!item.project_known" class="block text-xs text-amber-300" data-testid="export-project-gone">
-                                    {{ item.project_name ? 'Project deleted in Dependency-Track' : 'Unknown project, deleted in Dependency-Track' }}<template v-if="item.project_last_seen_at">, last seen {{ formatDate(item.project_last_seen_at) }}</template>
+                                    {{ item.project_name ? t('exportQueue.projectDeleted') : t('exportQueue.unknownProjectDeleted') }}<template v-if="item.project_last_seen_at">, {{ t('exportQueue.lastSeen', { date: formatDate(item.project_last_seen_at) }) }}</template>
                                 </span>
                             </td>
                             <td class="py-2 pr-4 whitespace-nowrap">
@@ -244,7 +244,7 @@ onMounted(() => load())
                                 <span class="text-gray-100">{{ item.local.analysisState }}</span>
                             </td>
                             <td class="py-2 pr-4">
-                                {{ item.author || 'unknown' }}
+                                {{ item.author || t('exportQueue.unknown') }}
                                 <span class="block text-xs text-gray-500">{{ formatDate(item.updated_at) }}</span>
                             </td>
                             <td class="py-2 pr-4">
@@ -252,7 +252,7 @@ onMounted(() => load())
                                     :class="item.status === 'error' ? 'text-red-400' : 'text-gray-300'"
                                 >{{ statusLabel(item) }}</span>
                                 <span class="block text-xs text-gray-500">
-                                    {{ waitingSince(item) }}<template v-if="item.attempts > 0"> · {{ item.attempts }} {{ item.attempts === 1 ? 'attempt' : 'attempts' }}</template>
+                                    {{ waitingSince(item) }}<template v-if="item.attempts > 0"> · {{ item.attempts }} {{ t(item.attempts === 1 ? 'exportQueue.attempt' : 'exportQueue.attempts') }}</template>
                                 </span>
                             </td>
                             <td class="py-2 text-right whitespace-nowrap">
@@ -263,26 +263,26 @@ onMounted(() => load())
                                     data-testid="export-toggle"
                                     @click="toggle(item.update_id)"
                                 >
-                                    {{ expanded.has(item.update_id) ? 'Hide text' : 'Show text' }}
+                                    {{ t(expanded.has(item.update_id) ? 'exportQueue.hideText' : 'exportQueue.showText') }}
                                 </button>
                                 <button
                                     type="button"
                                     class="mr-2 rounded border border-blue-700 px-2 py-1 text-xs text-blue-200 hover:bg-blue-900/40 disabled:opacity-50"
-                                    :disabled="exporting !== ''"
+                                    :disabled="queue?.mode === 'disabled' || exporting !== ''"
                                     data-testid="export-one"
                                     @click="runExport(item)"
                                 >
-                                    {{ exporting === item.update_id ? 'Exporting…' : 'Export' }}
+                                    {{ queue?.mode === 'disabled' ? t('exportQueue.disabled') : exporting === item.update_id ? t('exportQueue.exporting') : t('exportQueue.export') }}
                                 </button>
                                 <button
                                     type="button"
                                     class="rounded border border-red-900 px-2 py-1 text-xs text-red-300 hover:bg-red-950/60 disabled:opacity-50"
                                     :disabled="exporting !== ''"
-                                    :aria-label="`Discard the export for ${item.vulnerability_id || 'this finding'}`"
+                                    :aria-label="t('exportQueue.confirmDiscardSingle', { finding: item.vulnerability_id || t('exportQueue.finding') })"
                                     data-testid="export-discard"
                                     @click="discard([item])"
                                 >
-                                    {{ exporting === `discard:${item.update_id}` ? 'Discarding…' : 'Discard' }}
+                                    {{ t(exporting === `discard:${item.update_id}` ? 'exportQueue.discarding' : 'exportQueue.discard') }}
                                 </button>
                             </td>
                         </tr>
@@ -292,18 +292,18 @@ onMounted(() => load())
                                     <AlertTriangle :size="12" aria-hidden="true" />
                                     {{ failureHint(item) }}
                                 </p>
-                                <p v-if="item.last_error" class="mt-1 whitespace-pre-wrap break-words font-mono text-[11px] text-red-300/90">{{ item.last_error }}</p>
+                                <p v-if="item.last_error" class="mt-1 whitespace-pre-wrap break-words font-mono text-xs text-red-300/90">{{ item.last_error }}</p>
                             </td>
                         </tr>
                         <tr v-if="expanded.has(item.update_id)" class="border-t border-gray-800" data-testid="export-detail">
                             <td colspan="6" class="pb-3">
                                 <div class="grid gap-3 md:grid-cols-2">
                                     <div>
-                                        <h5 class="mb-1 text-xs font-bold uppercase text-gray-500">Last known in Dependency-Track</h5>
+                                        <h5 class="mb-1 text-xs font-bold uppercase text-gray-500">{{ t('exportQueue.sourceValue') }}</h5>
                                         <pre class="max-h-48 overflow-auto whitespace-pre-wrap rounded border border-gray-700 bg-gray-900 p-2 text-xs text-gray-300">{{ textOf(item.update_id, 'source') }}</pre>
                                     </div>
                                     <div>
-                                        <h5 class="mb-1 text-xs font-bold uppercase text-gray-500">Will be exported</h5>
+                                        <h5 class="mb-1 text-xs font-bold uppercase text-gray-500">{{ t('exportQueue.localValue') }}</h5>
                                         <pre class="max-h-48 overflow-auto whitespace-pre-wrap rounded border border-gray-700 bg-gray-900 p-2 text-xs text-gray-100">{{ textOf(item.update_id, 'local') }}</pre>
                                     </div>
                                 </div>

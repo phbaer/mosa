@@ -5,19 +5,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from dtvp import dt_cache
-from dtvp.assessment_review import (
+from mosa import dt_cache
+from mosa.assessment_review import (
     REQUEST_CHANGES_ORIGIN,
     WITHDRAW_CHANGES_ORIGIN,
     changes_requests,
 )
-from dtvp.assessment_services import (
+from mosa.assessment_services import (
     AssessmentServiceDeps,
     build_assessment_payloads,
     collect_assessment_conflicts,
     fetch_current_assessment_analyses,
 )
-from dtvp.assessment_use_cases import (
+from mosa.assessment_use_cases import (
     AssessmentConflictError,
     AssessmentPermissionError,
     AssessmentRequest,
@@ -26,7 +26,7 @@ from dtvp.assessment_use_cases import (
     save_assessment,
     seen_assessments,
 )
-from dtvp.logic import calculate_aggregated_state, process_assessment_details
+from mosa.logic import calculate_aggregated_state, process_assessment_details
 
 INSTANCE = {
     "project_uuid": "p1",
@@ -347,7 +347,7 @@ async def test_stale_revision_is_a_conflict(deps):
 
     stale = _request(
         details="Second opinion",
-        original_analysis={"f1": {"dtvpRevision": 0}},
+        original_analysis={"f1": {"mosaRevision": 0}},
     )
     with pytest.raises(AssessmentConflictError) as excinfo:
         await save_assessment(deps, stale, user="bob", client=None)
@@ -367,7 +367,7 @@ def test_the_value_an_edit_was_made_on_is_taken_from_the_request():
         original_analysis={
             "f1": {"analysisState": "IN_TRIAGE", "analysisDetails": "Seen", "isSuppressed": True},
             # Only a revision: says nothing about the text the author saw.
-            "f2": {"dtvpRevision": 0},
+            "f2": {"mosaRevision": 0},
         },
     )
 
@@ -532,13 +532,13 @@ async def test_a_text_cannot_forge_or_remove_the_response(deps):
 
 
 def _evidence_store(tmp_path):
-    from dtvp.code_evidence_services import CodeEvidenceStore
+    from mosa.code_evidence_services import CodeEvidenceStore
 
     return CodeEvidenceStore(path_provider=lambda: str(tmp_path / "evidence.sqlite"))
 
 
 def _add_evidence(store, *, project="TestApp", vulnerability_uuid="v1", finding_uuid="f1"):
-    from dtvp.code_evidence_services import normalize_evidence_input
+    from mosa.code_evidence_services import normalize_evidence_input
 
     record, _created = store.add(
         project_name=project,
@@ -617,7 +617,7 @@ async def test_code_evidence_applications_are_recorded_after_the_save(deps, tmp_
 
 # --- A save never drops another team's block ------------------------------
 
-from dtvp.assessment_model import parse_assessment, render_assessment  # noqa: E402
+from mosa.assessment_model import parse_assessment, render_assessment  # noqa: E402
 
 _TEAM_B_STORED = {
     "team": "TeamB", "state": "EXPLOITABLE", "assessed_by": "bob",
@@ -662,7 +662,7 @@ def _teams(instance=INSTANCE):
 
 async def test_a_team_save_without_another_teams_block_keeps_it_as_historical(deps):
     await _store(deps, _TEAM_B_STORED)
-    revision = _stored()["dtvpRevision"]
+    revision = _stored()["mosaRevision"]
 
     # TeamA's form did not show TeamB's block.
     await save_assessment(
@@ -683,7 +683,7 @@ async def test_a_team_save_without_another_teams_block_keeps_it_as_historical(de
     assert teams["TeamA"]["historical"] is False
     # TeamB no longer counts: the finding has TeamA's state.
     assert _stored()["analysisState"] == "NOT_AFFECTED"
-    assert _stored()["dtvpRevision"] == revision + 1
+    assert _stored()["mosaRevision"] == revision + 1
 
 
 async def test_a_reviewers_whole_text_without_a_block_keeps_it_as_historical(deps):
@@ -950,7 +950,7 @@ async def test_a_merge_save_that_only_assigns_keeps_assessor_and_date(deps):
 
 # --- Only an explicit approval removes pending review ----------------------
 
-from dtvp.assessment_use_cases import delete_assessment  # noqa: E402
+from mosa.assessment_use_cases import delete_assessment  # noqa: E402
 
 _PENDING = "[Status: Pending Review]"
 
@@ -1005,7 +1005,7 @@ async def test_an_explicit_approval_removes_pending_review(deps, client_says_pen
 
 async def test_only_a_reviewer_can_approve(deps):
     await _store(deps, _TEAM_A_STORED)
-    revision = _stored()["dtvpRevision"]
+    revision = _stored()["mosaRevision"]
 
     with pytest.raises(AssessmentPermissionError):
         await save_assessment(
@@ -1015,7 +1015,7 @@ async def test_only_a_reviewer_can_approve(deps):
             user="alice", role="ANALYST", client=None,
         )
 
-    assert _stored()["dtvpRevision"] == revision
+    assert _stored()["mosaRevision"] == revision
     assert _PENDING in _stored()["analysisDetails"]
 
 
@@ -1078,7 +1078,7 @@ _RACING = {
 
 @pytest.mark.parametrize("request_options", [
     {"force": True, "original_analysis": {}},
-    {"force": True, "original_analysis": {"f1": {"dtvpRevision": 0}}},
+    {"force": True, "original_analysis": {"f1": {"mosaRevision": 0}}},
     {"force": False},
 ], ids=["forced", "forced-with-a-stale-view", "no-view-given"])
 async def test_a_save_without_a_view_fails_when_another_save_lands_first(
@@ -1107,7 +1107,7 @@ async def test_a_forced_save_without_a_race_overwrites_a_stale_view(deps):
 
     await _reviewer_save(
         deps, team="TeamA", state="NOT_AFFECTED", force=True,
-        original_analysis={"f1": {"dtvpRevision": 0}},
+        original_analysis={"f1": {"mosaRevision": 0}},
         fields={"pending_review": True,
                 "teams": [{**_TEAM_A_STORED, "details": "Overwrites."}]},
     )
@@ -1150,7 +1150,7 @@ _GENERAL_PENDING = {"team": "General", "state": "NOT_AFFECTED", "assessed_by": "
 async def test_approval_of_an_incomplete_vulnerability_is_refused(deps):
     # TeamB has no assessment and no General decision covers it: Incomplete.
     await _store(deps, _TEAM_A_STORED, instance=_TEAMS_INSTANCE)
-    revision = _stored()["dtvpRevision"]
+    revision = _stored()["mosaRevision"]
 
     with pytest.raises(AssessmentValidationError, match="ready for approval"):
         await _reviewer_save(
@@ -1158,7 +1158,7 @@ async def test_approval_of_an_incomplete_vulnerability_is_refused(deps):
             fields={"pending_review": False, "teams": [_GENERAL_PENDING, _TEAM_A_STORED]},
         )
 
-    assert _stored()["dtvpRevision"] == revision
+    assert _stored()["mosaRevision"] == revision
     assert _PENDING in _stored()["analysisDetails"]
 
 
@@ -1179,7 +1179,7 @@ async def _request_changes(deps, instances, team="TeamA", rationale="Check the p
     return await request_assessment_changes(
         deps, instances, team=team, rationale=rationale, user="rita",
         revisions=revisions if revisions is not None else {
-            instance["finding_uuid"]: (_stored(instance) or {}).get("dtvpRevision", 0)
+            instance["finding_uuid"]: (_stored(instance) or {}).get("mosaRevision", 0)
             for instance in instances
         },
         **options,
@@ -1227,7 +1227,7 @@ async def test_explicit_resubmit_checks_scope_and_displayed_revisions(deps):
     await _store(deps, _TEAM_A_STORED, _TEAM_B_STORED, instance=_TEAMS_INSTANCE)
     deps.get_user_role = lambda _user: "REVIEWER"
     await _request_changes(deps, [_TEAMS_INSTANCE])
-    stale_revision = _stored()["dtvpRevision"]
+    stale_revision = _stored()["mosaRevision"]
     await _request_changes(deps, [_TEAMS_INSTANCE], team="TeamB")
 
     request = {
@@ -1246,11 +1246,11 @@ async def test_explicit_resubmit_checks_scope_and_displayed_revisions(deps):
     request.update(review_task_id="task", review_group_id="group")
     with pytest.raises(AssessmentConflictError):
         await save_assessment(
-            deps, _request(**request, original_analysis={"f1": {"dtvpRevision": stale_revision}}),
+            deps, _request(**request, original_analysis={"f1": {"mosaRevision": stale_revision}}),
             user="alice", role="ANALYST", client=None, approval_instances=[_TEAMS_INSTANCE],
         )
     await save_assessment(
-        deps, _request(**request, original_analysis={"f1": {"dtvpRevision": _stored()["dtvpRevision"]}}),
+        deps, _request(**request, original_analysis={"f1": {"mosaRevision": _stored()["mosaRevision"]}}),
         user="alice", role="ANALYST", client=None, approval_instances=[_TEAMS_INSTANCE],
     )
     assert [feedback["team"] for feedback in changes_requests(_stored()["analysisDetails"])] == ["TeamB"]
@@ -1292,7 +1292,7 @@ async def test_approval_revision_guard_covers_an_unwritten_sibling(deps):
 
 
 async def test_reviewer_global_rationale_is_stored_as_general_without_rewriting_team_rationales(deps):
-    from dtvp.logic import global_decision, parse_assessment_blocks
+    from mosa.logic import global_decision, parse_assessment_blocks
 
     await _store(deps, _TEAM_A_FIELDS, _TEAM_B_STORED)
     before = _stored()['analysisDetails']
@@ -1325,7 +1325,7 @@ async def test_legacy_evidence_selection_requires_standalone_rationale(deps, tmp
 
 @pytest.mark.parametrize('how', ['fields', 'replace', 'merge'])
 async def test_approval_stamps_all_active_blocks_separately_from_assessor_and_history(deps, monkeypatch, how):
-    from dtvp.logic import parse_assessment_blocks
+    from mosa.logic import parse_assessment_blocks
 
     historical = {**_TEAM_A_STORED, 'historical': True, 'details': 'Earlier decision.',
                   'reviewed_by': 'former-reviewer', 'reviewed_at_ms': 1700000000000}
@@ -1334,7 +1334,7 @@ async def test_approval_stamps_all_active_blocks_separately_from_assessor_and_hi
     before = next(team for team in parse_assessment(_stored()['analysisState'], _stored()['analysisDetails'], False)['teams']
                   if team['team'] == 'TeamA' and not team['historical'])
     now = 1800000000123
-    monkeypatch.setattr('dtvp.assessment_services.time.time', lambda: now / 1000)
+    monkeypatch.setattr('mosa.assessment_services.time.time', lambda: now / 1000)
     current = parse_assessment(_stored()['analysisState'], _stored()['analysisDetails'], False)
     args = dict(team='TeamA', state='NOT_AFFECTED', approve=True)
     if how == 'fields':

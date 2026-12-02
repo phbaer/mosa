@@ -45,11 +45,11 @@ describe('api.ts initialization', () => {
         Object.defineProperty(window, 'location', { value: originalLocation });
     })
 
-    it('DTVP_API_URL takes priority over frontend origin for API requests', async () => {
+    it('MOSA_API_URL takes priority over frontend origin for API requests', async () => {
         vi.doMock('../env', () => ({
             getRuntimeConfig: (key: string, def: string) => {
-                if (key === 'DTVP_API_URL') return 'http://localhost:5173';
-                if (key === 'DTVP_FRONTEND_URL') return 'http://localhost:8000';
+                if (key === 'MOSA_API_URL') return 'http://localhost:5173';
+                if (key === 'MOSA_FRONTEND_URL') return 'http://localhost:8000';
                 return def;
             }
         }))
@@ -73,7 +73,7 @@ describe('api.ts initialization', () => {
     it('respects custom FRONTEND_URL when runtime origin is empty', async () => {
         vi.doMock('../env', () => ({
             getRuntimeConfig: (key: string, def: string) => {
-                if (key === 'DTVP_FRONTEND_URL') return 'https://custom-domain.com'
+                if (key === 'MOSA_FRONTEND_URL') return 'https://custom-domain.com'
                 return def
             }
         }))
@@ -97,9 +97,9 @@ describe('api.ts initialization', () => {
     it('handles context path with leading slash when runtime origin is empty', async () => {
         vi.doMock('../env', () => ({
             getRuntimeConfig: (key: string, def: string) => {
-                if (key === 'DTVP_CONTEXT_PATH') return '/my-app'
+                if (key === 'MOSA_CONTEXT_PATH') return '/my-app'
                 // Default FRONTEND_URL fallback
-                if (key === 'DTVP_FRONTEND_URL') return 'http://localhost:8000'
+                if (key === 'MOSA_FRONTEND_URL') return 'http://localhost:8000'
                 return def
             }
         }))
@@ -125,8 +125,8 @@ describe('api.ts initialization', () => {
     it('does not duplicate context path if FRONTEND_URL already contains it when runtime origin is empty', async () => {
         vi.doMock('../env', () => ({
             getRuntimeConfig: (key: string, def: string) => {
-                if (key === 'DTVP_CONTEXT_PATH') return '/my-app'
-                if (key === 'DTVP_FRONTEND_URL') return 'http://localhost:8000/my-app'
+                if (key === 'MOSA_CONTEXT_PATH') return '/my-app'
+                if (key === 'MOSA_FRONTEND_URL') return 'http://localhost:8000/my-app'
                 return def
             }
         }))
@@ -151,8 +151,8 @@ describe('api.ts initialization', () => {
     it('normalizes context path missing leading slash when runtime origin is empty', async () => {
         vi.doMock('../env', () => ({
             getRuntimeConfig: (key: string, def: string) => {
-                if (key === 'DTVP_CONTEXT_PATH') return 'my-app' // Missing slash
-                if (key === 'DTVP_FRONTEND_URL') return 'http://localhost:8000'
+                if (key === 'MOSA_CONTEXT_PATH') return 'my-app' // Missing slash
+                if (key === 'MOSA_FRONTEND_URL') return 'http://localhost:8000'
                 return def
             }
         }))

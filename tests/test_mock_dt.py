@@ -13,6 +13,18 @@ def pkce_challenge(code_verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
+def test_local_mock_includes_published_dates_for_card_age_demo():
+    versions = [mock_dt.PROJECT_UUID, mock_dt.PROJECT_V2_1_UUID]
+    published = {
+        item["vulnId"]: item.get("published")
+        for project_uuid in versions
+        for item in mock_dt.get_vulns(project_uuid)
+    }
+
+    assert published["CVE-2021-44228"] == "2021-12-10T00:00:00Z"
+    assert published["CVE-2025-NEW-03"] == "2026-11-01T00:00:00Z"
+
+
 def test_mock_dt_can_override_analysis_state():
     client = TestClient(mock_dt.app)
     params = {

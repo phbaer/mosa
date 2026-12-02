@@ -1,4 +1,4 @@
-"""The team mapping report (dtvp.team_mapping_report): what falls to ``*``,
+"""The team mapping report (mosa.team_mapping_report): what falls to ``*``,
 under which project roots and top-level components, findings per entry,
 the inventory, and the background service with its cache."""
 
@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from dtvp.team_mapping_report import (
+from mosa.team_mapping_report import (
     FLAG_ROOT,
     FLAG_TOP_LEVEL,
     TeamMappingReportService,
@@ -366,7 +366,7 @@ def test_a_failed_build_is_reported_and_not_retried_for_the_same_inputs():
 
 @pytest.fixture
 def report_route():
-    from dtvp import main
+    from mosa import main
 
     calls = []
 
@@ -384,20 +384,20 @@ def report_route():
 def test_everyone_reads_the_report_and_only_reviewers_rebuild(client, report_route, monkeypatch):
     main, calls = report_route
     main.app.dependency_overrides[main.get_current_user] = lambda: "analyst"
-    monkeypatch.setattr("dtvp.main.get_user_role", lambda user: "ANALYST")
+    monkeypatch.setattr("mosa.main.get_user_role", lambda user: "ANALYST")
     response = client.get("/api/settings/mapping/report")
     assert response.status_code == 200
     assert response.json()["status"] == "ready"
     assert client.get("/api/settings/mapping/report?refresh=true").status_code == 403
 
-    monkeypatch.setattr("dtvp.main.get_user_role", lambda user: "REVIEWER")
+    monkeypatch.setattr("mosa.main.get_user_role", lambda user: "REVIEWER")
     assert client.get("/api/settings/mapping/report?refresh=true").status_code == 200
     assert calls == [False, True]
 
 
 # -- near duplicates, the tree and the preview ---------------------------
 
-from dtvp.team_mapping_report import (  # noqa: E402
+from mosa.team_mapping_report import (  # noqa: E402
     VersionModel,
     near_duplicate_disagreements,
     preview_mapping_change,
@@ -552,7 +552,7 @@ def test_the_service_serves_tree_and_preview():
 
 
 def test_tree_and_preview_routes(client, monkeypatch):
-    from dtvp import main
+    from mosa import main
 
     async def fake_tree(project_uuid, ref, draft=None):
         if project_uuid == "missing":
@@ -572,7 +572,7 @@ def test_tree_and_preview_routes(client, monkeypatch):
     monkeypatch.setattr(main.mapping_report_service, "preview", fake_preview)
     main.app.dependency_overrides[main.get_current_user] = lambda: "someone"
     try:
-        monkeypatch.setattr("dtvp.main.get_user_role", lambda user: "ANALYST")
+        monkeypatch.setattr("mosa.main.get_user_role", lambda user: "ANALYST")
         assert client.get("/api/settings/mapping/tree?project_uuid=v1&ref=a").json() == {
             "project_uuid": "v1",
             "ref": "a",
@@ -582,7 +582,7 @@ def test_tree_and_preview_routes(client, monkeypatch):
         assert client.post("/api/settings/mapping/preview", json=body).status_code == 403
         draft_body = {"project_uuid": "v1", "ref": "a", **body}
         assert client.post("/api/settings/mapping/tree", json=draft_body).status_code == 403
-        monkeypatch.setattr("dtvp.main.get_user_role", lambda user: "REVIEWER")
+        monkeypatch.setattr("mosa.main.get_user_role", lambda user: "REVIEWER")
         assert client.post("/api/settings/mapping/preview", json=body).json() == {"changed": 1}
         # The team format reaches the engine as selectors.
         assert seen["args"] == ({"project::P": "Core"}, None)

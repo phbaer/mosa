@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from dtvp.startup_services import (
+from mosa.startup_services import (
     StartupServiceDeps,
     start_application_runtime,
     stop_application_runtime,
@@ -50,11 +50,11 @@ async def test_start_application_runtime_logs_runtime_and_environment_details():
         runtime_details_provider=lambda: {
             "runtime": {
                 "python": "3.14.0",
-                "hostname": "dtvp-test",
+                "hostname": "mosa-test",
                 "container": "docker",
             },
             "environment": {
-                "context_path": "/dtvp",
+                "context_path": "/mosa",
                 "dependency_track": "configured",
             },
         },
@@ -70,31 +70,31 @@ async def test_start_application_runtime_logs_runtime_and_environment_details():
     runtime_tasks = await start_application_runtime(deps)
     try:
         assert console_lines[:3] == [
-            "DTVP startup: name=DTVP, version=1.2.3, build=abc123",
-            "DTVP runtime: python=3.14.0, hostname=dtvp-test, container=docker",
-            "DTVP environment: context_path=/dtvp, dependency_track=configured",
+            "mosa startup: name=mosa, version=1.2.3, build=abc123",
+            "mosa runtime: python=3.14.0, hostname=mosa-test, container=docker",
+            "mosa environment: context_path=/mosa, dependency_track=configured",
         ]
         assert any(
-            line.startswith("DTVP startup step completed: tmrescore cache loaded")
+            line.startswith("mosa startup step completed: tmrescore cache loaded")
             for line in console_lines
         )
         assert any(
             line.startswith(
-                "DTVP startup step completed: Dependency-Track cache initialized"
+                "mosa startup step completed: Dependency-Track cache initialized"
             )
             for line in console_lines
         )
         assert any(
-            line.startswith("DTVP startup ready: runtime tasks starting")
+            line.startswith("mosa startup ready: runtime tasks starting")
             for line in console_lines
         )
         joined_logs = "\n".join(logger.messages)
-        assert "Starting DTVP version 1.2.3 (build abc123)" in joined_logs
-        assert "DTVP runtime: python=3.14.0, hostname=dtvp-test, container=docker" in joined_logs
-        assert "DTVP environment: context_path=/dtvp, dependency_track=configured" in joined_logs
-        assert "DTVP startup step completed: tmrescore cache loaded" in joined_logs
-        assert "DTVP startup step completed: Dependency-Track cache initialized" in joined_logs
-        assert "DTVP startup ready: runtime tasks starting" in joined_logs
+        assert "Starting mosa version 1.2.3 (build abc123)" in joined_logs
+        assert "mosa runtime: python=3.14.0, hostname=mosa-test, container=docker" in joined_logs
+        assert "mosa environment: context_path=/mosa, dependency_track=configured" in joined_logs
+        assert "mosa startup step completed: tmrescore cache loaded" in joined_logs
+        assert "mosa startup step completed: Dependency-Track cache initialized" in joined_logs
+        assert "mosa startup ready: runtime tasks starting" in joined_logs
         assert analysis_queue.reset is True
         assert cache == {"Project": {"session": "fresh"}}
     finally:

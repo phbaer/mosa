@@ -1,4 +1,4 @@
-"""Mock Code Analysis service for local DTVP testing.
+"""Mock Code Analysis service for local mosa testing.
 
 Implements the same API surface as the real Code Analysis service:
   POST /assess           – submit an async or sync assessment
@@ -193,7 +193,7 @@ def _service_configuration() -> Dict[str, Any]:
         "config_dir": "test_setup",
         "repos_config_path": "test_setup/mock-repositories.yaml",
         "repositories": {
-            "workspace_dir": "/tmp/dtvp-mock-code-analysis",
+            "workspace_dir": "/tmp/mosa-mock-code-analysis",
             "component_count": 3,
             "components": ["owned-service", "owned-worker", "owned-ui"],
             "aliases": ["libA", "libB"],
@@ -238,7 +238,7 @@ def _backend_information(
             "supports_model_override": True,
         },
         "repositories": {
-            "workspace_dir": "/tmp/dtvp-mock-code-analysis",
+            "workspace_dir": "/tmp/mosa-mock-code-analysis",
             "reuse_strategy": "mock-fixtures",
             "update_strategy": "none",
             "parallel_safety": "thread-lock",
@@ -879,7 +879,7 @@ async def ui():
                     <head><title>Mock Code Analysis</title></head>
           <body style="font-family: sans-serif; padding: 2rem; background: #111827; color: #f3f4f6;">
                         <h1>Mock Code Analysis</h1>
-            <p>In-memory mock agentic vulnerability analyzer for local DTVP testing.</p>
+            <p>In-memory mock agentic vulnerability analyzer for local mosa testing.</p>
             <ul>
               <li>Jobs: {job_count}</li>
               <li>Health: <a href="/health" style="color: #60a5fa;">/health</a></li>

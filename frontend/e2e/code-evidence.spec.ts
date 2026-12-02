@@ -116,7 +116,7 @@ test.describe('Code evidence from agents', () => {
             body: '[]',
         }));
         await page.addInitScript(() => {
-            window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+            window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
         });
     });
 

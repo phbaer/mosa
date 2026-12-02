@@ -1,7 +1,7 @@
 // What the team mapping editor shows about entries: what a selector
 // matches in the stored components (the report's inventory), whether a
 // more specific entry overrides it, and its weak spots. The report is
-// built by the server (dtvp/team_mapping_report.py); matching uses the
+// built by the server (mosa/team_mapping_report.py); matching uses the
 // same engine as the server (./team-mapping.ts).
 import {
     findTeamMappingMatch,
@@ -290,7 +290,7 @@ export const canonicalSelector = (key: string): string => {
     ].join('\u0000')
 }
 
-/** Mirrors ``_loose_token`` (dtvp/team_mapping_report.py): the name with
+/** Mirrors ``_loose_token`` (mosa/team_mapping_report.py): the name with
  * case and separators ignored, a purl read as its package name. */
 export const looseToken = (key: string): string => {
     const selector = parseTeamMappingKey(key)
@@ -396,7 +396,7 @@ export interface SuggestedEntry {
 
 /** The entry that would own a node of the coverage browser: the project for
  * a root, the package its purl names, ``group:name``, or the name scoped
- * to the project. Mirrors ``suggest_key`` (dtvp/team_mapping_report.py). */
+ * to the project. Mirrors ``suggest_key`` (mosa/team_mapping_report.py). */
 export const suggestEntry = (
     node: { name: string; group: string; purl: string; root?: boolean },
     project: string,

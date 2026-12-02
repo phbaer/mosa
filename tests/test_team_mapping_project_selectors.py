@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from dtvp.logic import BOMAnalysisCache, group_vulnerabilities
-from dtvp.settings_files import validate_settings_document
-from dtvp.team_mapping import (
+from mosa.logic import BOMAnalysisCache, group_vulnerabilities
+from mosa.settings_files import validate_settings_document
+from mosa.team_mapping import (
     ComponentIdentity,
     find_team_mapping_match,
     parse_team_mapping_key,
@@ -86,13 +86,13 @@ def test_saving_rejects_invalid_keys():
 def test_put_mapping_with_an_invalid_key_is_refused(client, tmp_path):
     from unittest.mock import patch
 
-    from dtvp import main
+    from mosa import main
 
     main.app.dependency_overrides[main.get_current_user] = lambda: "reviewer"
     target = tmp_path / "mapping.json"
     try:
-        with patch("dtvp.main.get_team_mapping_path", return_value=str(target)), patch(
-            "dtvp.main.get_user_role", return_value="REVIEWER"
+        with patch("mosa.main.get_team_mapping_path", return_value=str(target)), patch(
+            "mosa.main.get_user_role", return_value="REVIEWER"
         ):
             response = client.put("/api/settings/mapping", json={"nope::core": "A"})
     finally:
@@ -176,7 +176,7 @@ def test_resolve_owner_kinds():
 
 
 def test_grouping_passes_the_project_name_to_the_matcher(monkeypatch):
-    monkeypatch.setattr("dtvp.logic.load_team_mapping", lambda: MAPPING)
+    monkeypatch.setattr("mosa.logic.load_team_mapping", lambda: MAPPING)
     finding = {
         "component": {"uuid": "zlib", "name": "zlib", "version": "1"},
         "vulnerability": {"vulnId": "CVE-2026-0001", "severity": "HIGH"},

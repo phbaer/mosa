@@ -3,14 +3,14 @@ import logging
 
 import pytest
 
-from dtvp.grouped_vuln_services import (
+from mosa.grouped_vuln_services import (
     GroupedVulnServiceDeps,
     _build_grouped_vuln_task_artifacts,
     collect_version_snapshots,
     process_grouped_vulns_task,
     summarize_grouped_vulnerabilities,
 )
-from dtvp.task_group_query_services import (
+from mosa.task_group_query_services import (
     build_task_group_query_index,
     decode_task_group_cursor,
     query_task_groups,

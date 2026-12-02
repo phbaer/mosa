@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, useId } from 'vue'
-import { LayoutList, Copy } from '@lucide/vue'
+import { ref, computed, useId, nextTick } from 'vue'
+import { ChevronDown, LayoutList } from '@lucide/vue'
 import CustomSelect from './CustomSelect.vue'
 import TeamFilter from './TeamFilter.vue'
 import CutoffFilter from './CutoffFilter.vue'
@@ -64,7 +64,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     'update:filters': [filters: FilterState]
-    'copy-filter-url': []
     'reset-filters': []
 }>()
 
@@ -80,10 +79,19 @@ function togglePriorityFilter(key: 'originalSeverityFilters' | 'ssvcFilters' | '
 
 const assessmentHelpId = useId()
 const activeTab = ref<'scope-search' | 'statistics'>('scope-search')
-const copiedStats = ref(false)
 
 const updateFilter = <K extends keyof FilterState>(key: K, value: FilterState[K]) => {
     emit('update:filters', { ...props.filters, [key]: value })
+}
+
+const updateCutoffSelection = (selection: { cutoff: string; mode: FilterState['cutoffMode']; startDate: string; endDate: string }) => {
+    emit('update:filters', {
+        ...props.filters,
+        cutoff: selection.cutoff,
+        cutoffMode: selection.mode,
+        cutoffStart: selection.startDate,
+        cutoffEnd: selection.endDate,
+    })
 }
 
 const toggleDependencyFilter = (value: 'DIRECT' | 'TRANSITIVE' | 'UNKNOWN') => {
@@ -156,12 +164,19 @@ const moreActiveCount = computed(() => [
 ].filter(Boolean).length + legacyActiveCount.value)
 
 const chipClass = (active: boolean, activeClass: string) => [
-    'px-3 py-1 rounded-full text-[10px] font-medium uppercase tracking-tight transition-all border focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400 active:scale-95 inline-flex items-center gap-1.5',
-    active ? activeClass : 'bg-white/5 text-gray-400 border-white/10 hover:bg-white/10 hover:text-white',
+    'mosa-filter-chip px-3 py-1 rounded-full text-micro font-medium uppercase tracking-tight transition-all border focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400 active:scale-95 inline-flex items-center gap-1.5',
+    active ? activeClass : 'bg-gray-700/30 text-gray-400 border-gray-600/50 hover:bg-gray-700/60 hover:text-gray-100',
 ]
 
 const versionSearch = ref('')
 const versionSearchInput = ref<HTMLInputElement | null>(null)
+const toggleVersionDropdown = (toggle: () => void, isOpen: boolean) => {
+    toggle()
+    if (!isOpen) {
+        versionSearch.value = ''
+        void nextTick(() => versionSearchInput.value?.focus({ preventScroll: true }))
+    }
+}
 const selectedVersions = computed(() => props.filters.versionFilterInput
     .split(',').map(v => v.trim()).filter(Boolean))
 const isVersionSelected = (version: string) =>
@@ -392,114 +407,66 @@ const teamGroupTreeEntries = computed<TeamGroupTreeEntry[]>(() => {
 
 const cutoffCount = computed(() => facets.value.cutoff ?? props.resultCounts.total)
 
-const statsText = computed(() => {
-    if (props.countsUpdating) return 'Updating vulnerability counts…'
-    const lines = [
-        `Vulnerabilities: ${props.resultCounts.total}`,
-        `Direct: ${props.resultCounts.dependency_relationship.direct}`,
-        `Transitive: ${props.resultCounts.dependency_relationship.transitive}`,
-        `Unknown: ${props.resultCounts.dependency_relationship.unknown}`
-    ]
-
-    if (teamGroupTreeEntries.value.length) {
-        lines.push('Per Group:')
-        teamGroupTreeEntries.value.forEach(entry => {
-            const indent = '  '.repeat(entry.depth + 1)
-            const type = entry.kind === 'group' ? 'Group' : 'Team'
-            lines.push(`${indent}${entry.team} (${type}): Open ${entry.open}, Assessed ${entry.assessed}`)
-        })
-    }
-
-    if (!hasConfiguredTeamGroups.value && filteredTeamTagList.value.length) {
-        lines.push('Per Team:')
-        filteredTeamTagList.value.forEach(entry => {
-            const aliasText = entry.aliases?.length
-                ? ` (aliases: ${entry.aliases.join(', ')})`
-                : ''
-            lines.push(`  ${entry.team}${aliasText}: Open ${entry.open}, Assessed ${entry.assessed}`)
-        })
-    }
-
-    return lines.join('\n')
-})
-
-const copyStatistics = async () => {
-    try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(statsText.value)
-        } else {
-            const textarea = document.createElement('textarea')
-            document.body.appendChild(textarea)
-            textarea.value = statsText.value
-            textarea.select()
-            document.execCommand('copy')
-            document.body.removeChild(textarea)
-        }
-
-        copiedStats.value = true
-        setTimeout(() => {
-            copiedStats.value = false
-        }, 2000)
-    } catch (e) {
-        console.error('Failed to copy statistics', e)
-    }
-}
-
-const handleCopy = () => {
-    if (activeTab.value === 'scope-search') {
-        emit('copy-filter-url')
-    } else {
-        copyStatistics()
-    }
-}
 </script>
 
 <template>
-    <div class="w-full min-w-0 flex-shrink-0 space-y-3" data-testid="stats-sidebar">
-        <div class="shadow-xl bg-white/2 border border-white/5 rounded-2xl backdrop-blur-sm overflow-hidden">
-            <div class="flex items-center gap-2 px-3 py-3">
+    <div class="flex h-full min-h-0 w-full min-w-0 flex-shrink-0 flex-col rounded-2xl" data-testid="stats-sidebar">
+        <div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-gray-600/30">
+            <div class="flex shrink-0 items-end gap-2 border-b border-gray-600/40 px-3 pt-2" role="tablist" aria-label="Filter sidebar">
                 <button
                     type="button"
+                    role="tab"
+                    :aria-selected="activeTab === 'scope-search'"
                     @click="activeTab = 'scope-search'"
                     :class="[
-                        'flex-1 min-w-0 h-10 px-3 text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-colors rounded-2xl',
+                        'flex-1 min-w-0 px-3 py-2.5 text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-colors border-b-2',
                         activeTab === 'scope-search'
-                            ? 'bg-slate-900/30 text-white border border-white/15 shadow-sm shadow-slate-900/20'
-                            : 'bg-slate-900/5 text-slate-400 hover:bg-slate-900/10 hover:text-white border border-transparent'
+                            ? 'border-blue-400 text-white'
+                            : 'border-transparent text-slate-400 hover:text-gray-100'
                     ]"
                 >
                     Filters
                 </button>
                 <button
                     type="button"
+                    role="tab"
+                    :aria-selected="activeTab === 'statistics'"
                     @click="activeTab = 'statistics'"
                     :class="[
-                        'flex-1 min-w-0 h-10 px-3 text-xs font-semibold uppercase tracking-wider transition-colors rounded-2xl',
+                        'flex-1 min-w-0 px-3 py-2.5 text-xs font-semibold uppercase tracking-wider transition-colors border-b-2',
                         activeTab === 'statistics'
-                            ? 'bg-slate-900/30 text-white border border-white/15 shadow-sm shadow-slate-900/20'
-                            : 'bg-slate-900/5 text-slate-400 hover:bg-slate-900/10 hover:text-white border border-transparent'
+                            ? 'border-blue-400 text-white'
+                            : 'border-transparent text-slate-400 hover:text-gray-100'
                     ]"
                 >
                     Results
                 </button>
-                <slot v-if="activeTab === 'scope-search'" name="header-actions" />
-                <button
-                    type="button"
-                    @click="handleCopy"
-                    :title="activeTab === 'scope-search' ? 'Copy current filter URL' : 'Copy statistics'"
-                    class="flex-none h-10 w-10 inline-flex items-center justify-center text-slate-200 hover:text-white rounded-full border border-white/10 bg-slate-900/10 hover:bg-slate-900/20 transition-colors"
-                >
-                    <Copy :size="14" />
-                    <span class="sr-only">{{ activeTab === 'scope-search' ? 'Copy filter URL' : 'Copy statistics' }}</span>
-                </button>
             </div>
-            <div class="p-3.5 space-y-3 relative">
+            <div class="min-h-0 flex-1 overflow-y-auto p-3.5 pb-3.5 relative">
                 <div v-if="activeTab === 'scope-search'" class="space-y-3">
-                    <section class="shadow-xl bg-white/2 border border-white/5 rounded-2xl p-3 backdrop-blur-sm" aria-labelledby="filter-presets-legend">
-                        <h3 id="filter-presets-legend" class="mb-1.5 text-[10px] font-medium text-gray-500 uppercase tracking-widest">Quick views</h3>
+                    <section class="mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm" aria-labelledby="filter-presets-legend">
+                        <h3 id="filter-presets-legend" class="mb-1.5 text-micro font-medium text-gray-500 uppercase tracking-widest">Quick views</h3>
                         <div class="grid grid-cols-2 gap-1.5">
+                            <slot name="quick-views-actions" />
+                        </div>
+                        <div class="mt-1.5 grid grid-cols-2 gap-1.5">
                             <button
-                                v-for="preset in FILTER_PRESETS"
+                                type="button"
+                                data-testid="filter-preset-all"
+                                :aria-pressed="activePreset === 'all'"
+                                :title="FILTER_PRESETS.find(preset => preset.key === 'all')?.detail"
+                                @click="applyPreset('all')"
+                                :class="[
+                                    'min-h-9 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400',
+                                    activePreset === 'all'
+                                        ? 'border-blue-400/50 bg-blue-500/15 text-white'
+                                        : 'border-gray-600/50 bg-gray-700/20 text-gray-300 hover:border-gray-500 hover:bg-gray-700/30'
+                                ]"
+                            >
+                                All
+                            </button>
+                            <button
+                                v-for="preset in FILTER_PRESETS.filter(preset => preset.key !== 'all')"
                                 :key="preset.key"
                                 type="button"
                                 :data-testid="`filter-preset-${preset.key}`"
@@ -508,59 +475,75 @@ const handleCopy = () => {
                                 @click="applyPreset(preset.key)"
                                 :class="[
                                     'min-h-9 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400',
-                                    preset.key === 'all' ? 'col-span-2' : '',
                                     activePreset === preset.key
                                         ? 'border-blue-400/50 bg-blue-500/15 text-white'
-                                        : 'border-white/10 bg-white/3 text-gray-300 hover:border-white/25 hover:bg-white/5'
+                                        : 'border-gray-600/50 bg-gray-700/20 text-gray-300 hover:border-gray-500 hover:bg-gray-700/30'
                                 ]"
                             >
                                 {{ preset.label }}
                             </button>
                         </div>
-                        <p class="mt-1.5 text-[10px] text-gray-500">
-                            {{ activePreset ? FILTER_PRESETS.find(preset => preset.key === activePreset)?.detail : 'Custom selection' }}. Search, teams, versions and More filters stay.
-                        </p>
                     </section>
 
-                    <section class="shadow-xl bg-white/2 border border-white/5 rounded-2xl p-3 backdrop-blur-sm space-y-3">
+                    <section class="mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm space-y-3">
+                        <div class="grid gap-2 grid-cols-[1fr_auto]">
+                            <div class="flex flex-col gap-1">
+                                <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Sort by</label>
+                                <CustomSelect
+                                    :modelValue="props.filters.sortBy"
+                                    @update:modelValue="(value) => updateFilter('sortBy', value)"
+                                    :options="[...props.sortOptions]"
+                                />
+                            </div>
+                            <div class="flex flex-col gap-1">
+                                <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Order</label>
+                                <button
+                                    type="button"
+                                    @click="updateFilter('sortOrder', props.filters.sortOrder === 'asc' ? 'desc' : 'asc')"
+                                    class="bg-gray-950/30 border border-gray-600/50 rounded-xl px-2 h-10 text-sm hover:bg-gray-700/30 transition-colors font-medium text-blue-400 border-dashed"
+                                    :title="props.filters.sortOrder === 'asc' ? 'Ascending' : 'Descending'"
+                                >
+                                    {{ props.filters.sortOrder === 'asc' ? 'ASC' : 'DESC' }}
+                                </button>
+                            </div>
+                        </div>
                         <div class="space-y-1.5">
-                            <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Team</label>
+                            <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Team</label>
                             <TeamFilter :modelValue="filters.teamFilters || (filters.tagFilter ? [filters.tagFilter] : [])"
                                 :options="teamOptions" :aliases="teamAliases"
                                 @update:modelValue="value => updateFilter('teamFilters', value)" />
-                            <label class="block text-[10px] text-gray-400">
+                            <label class="block text-micro text-gray-400">
                                 Their assessment
-                                <select aria-label="Assessment for selected teams" data-testid="team-assessment-filter"
-                                    :value="filters.teamAssessmentFilter || 'ANY'"
+                                <CustomSelect
+                                    :modelValue="filters.teamAssessmentFilter || 'ANY'"
+                                    :options="[
+                                        { value: 'ANY', label: 'Any' },
+                                        { value: 'MISSING', label: `Not recorded${hasTeamSelection ? ` (${countLabel(facets.team_assessment?.MISSING)})` : ''}` },
+                                        { value: 'DOCUMENTED', label: `Recorded${hasTeamSelection ? ` (${countLabel(facets.team_assessment?.DOCUMENTED)})` : ''}` },
+                                    ]"
                                     :disabled="!hasTeamSelection"
+                                    aria-label="Assessment for selected teams"
                                     :aria-describedby="assessmentHelpId"
-                                    @change="updateFilter('teamAssessmentFilter', ($event.target as HTMLSelectElement).value)"
-                                    class="mt-1 block w-full rounded border border-gray-700 bg-gray-900 px-2 py-1.5 text-sm text-gray-200 disabled:opacity-50">
-                                    <option value="ANY">Any</option>
-                                    <option value="MISSING">Not recorded{{ hasTeamSelection ? ` (${countLabel(facets.team_assessment?.MISSING)})` : '' }}</option>
-                                    <option value="DOCUMENTED">Recorded{{ hasTeamSelection ? ` (${countLabel(facets.team_assessment?.DOCUMENTED)})` : '' }}</option>
-                                </select>
+                                    data-testid="team-assessment-filter"
+                                    class="mt-1"
+                                    @update:modelValue="value => updateFilter('teamAssessmentFilter', value)"
+                                />
                             </label>
-                            <p :id="assessmentHelpId" class="text-[10px] text-gray-500">{{ hasTeamSelection ? 'Recorded includes pending approval. Not recorded: a selected responsible team has none.' : 'Select a team first.' }}</p>
+                            <p :id="assessmentHelpId" class="text-micro text-gray-500">{{ hasTeamSelection ? 'Recorded includes pending approval. Not recorded: a selected responsible team has none.' : 'Select a team first.' }}</p>
                         </div>
 
                         <div class="space-y-1.5">
-                            <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Status</label>
+                            <label class="block text-micro font-medium text-gray-500 uppercase tracking-widest">Status</label>
                             <button
                                 type="button"
                                 data-testid="filter-awaiting-review"
                                 :aria-pressed="!!filters.awaitingReviewOnly"
                                 title="Submitted for review and not yet approved: Ready for approval, a team's submission while other teams are open, and proposals saved pending review"
                                 @click="updateFilter('awaitingReviewOnly', !filters.awaitingReviewOnly)"
-                                :class="[
-                                    'flex w-full min-h-9 items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400',
-                                    filters.awaitingReviewOnly
-                                        ? 'border-violet-400/50 bg-violet-500/20 text-white'
-                                        : 'border-white/10 bg-white/3 text-gray-300 hover:border-white/25 hover:bg-white/5'
-                                ]"
+                                :class="chipClass(!!filters.awaitingReviewOnly, 'border-violet-400/50 bg-violet-500/20 text-white')"
                             >
                                 <span>Awaiting review only</span>
-                                <span class="rounded-md bg-black/20 px-1.5 py-0.5 text-[10px] tabular-nums">{{ countLabel(facets.awaiting_review) }}</span>
+                                <span class="rounded-md bg-gray-950/20 px-1.5 py-0.5 text-micro tabular-nums">{{ countLabel(facets.awaiting_review) }}</span>
                             </button>
                             <div class="flex flex-wrap gap-1.5 items-center">
                                 <button
@@ -573,7 +556,7 @@ const handleCopy = () => {
                                     :class="chipClass(props.filters.lifecycleFilters.includes(opt.value), `${opt.color} text-white border-transparent`)"
                                 >
                                     {{ opt.label }}
-                                    <span class="px-1.5 py-0.5 rounded-md text-[9px] bg-black/20">
+                                    <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">
                                         {{ countLabel(opt.value === 'INCOMPLETE' ? (facets.lifecycle.INCOMPLETE || 0) + (facets.lifecycle.INCONSISTENT || 0) : facets.lifecycle[opt.value]) }}
                                     </span>
                                 </button>
@@ -581,7 +564,7 @@ const handleCopy = () => {
                         </div>
 
                         <div class="space-y-1.5">
-                            <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Analysis state</label>
+                            <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Analysis state</label>
                             <div class="flex flex-wrap gap-1.5 items-center">
                                 <button
                                     v-for="opt in props.analysisOptions"
@@ -592,89 +575,85 @@ const handleCopy = () => {
                                     :class="chipClass(props.filters.analysisFilters.includes(opt.value), `${opt.color} text-white border-transparent`)"
                                 >
                                     {{ opt.label }}
-                                    <span class="px-1.5 py-0.5 rounded-md text-[9px] bg-black/20">{{ countLabel(facets.analysis[opt.value]) }}</span>
+                                    <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.analysis[opt.value]) }}</span>
                                 </button>
                             </div>
                         </div>
 
                         <div class="space-y-1.5" data-testid="version-filter">
-                            <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Project versions</label>
+                            <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Project versions</label>
                             <CustomSelect modelValue="" :options="[]">
-                                <template #trigger="{ open }">
-                                    <div class="flex flex-wrap items-center gap-1 bg-black/40 border border-white/10 rounded-xl px-2 min-h-[2.5rem] cursor-text focus-within:border-blue-500/50"
-                                         @focusin="open" @click="versionSearchInput?.focus()">
-                                        <span v-for="version in selectedVersions" :key="version" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-200 text-[11px] font-medium">
-                                            {{ version }}
-                                            <button type="button" :aria-label="`Remove version ${version}`" @click.stop="toggleVersion(version)" class="hover:text-white text-blue-300/70 leading-none">&times;</button>
-                                        </span>
+                                <template #trigger="{ toggle, isOpen, opensAbove, menuId, registerTrigger }">
+                                    <button
+                                        :ref="registerTrigger"
+                                        type="button"
+                                        :aria-expanded="isOpen"
+                                        :aria-controls="isOpen ? menuId : undefined"
+                                        aria-haspopup="listbox"
+                                        aria-label="Project versions"
+                                        :title="selectedVersions.join(', ') || 'All versions'"
+                                        :data-connected-dropdown-trigger="isOpen ? (opensAbove ? 'above' : 'below') : undefined"
+                                        class="flex min-h-10 w-full items-center justify-between rounded-lg border border-gray-600/50 bg-gray-950/30 px-3 text-sm font-medium text-gray-200 outline-none transition-colors hover:border-gray-600/60 hover:bg-gray-950/40 focus:border-[var(--mosa-action)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400"
+                                        @click="toggleVersionDropdown(toggle, isOpen)"
+                                    >
+                                        <span class="min-w-0 truncate text-left">{{ selectedVersions.length ? selectedVersions.join(', ') : 'All versions' }}</span>
+                                        <ChevronDown :size="14" class="ml-2 shrink-0 text-gray-400 transition-transform" :class="isOpen ? 'rotate-180' : ''" aria-hidden="true" />
+                                    </button>
+                                </template>
+                                <template #menu>
+                                    <div class="flex max-h-52 min-h-0 flex-col overflow-hidden">
                                         <input
                                             ref="versionSearchInput"
                                             v-model="versionSearch"
-                                            type="text"
+                                            type="search"
                                             aria-label="Search project versions"
-                                            :placeholder="selectedVersions.length ? '' : 'All versions'"
-                                            class="flex-1 min-w-[5rem] bg-transparent border-none outline-none text-sm text-gray-200 placeholder:text-gray-500 h-8 px-1"
+                                            placeholder="Search versions…"
+                                            class="h-10 w-full shrink-0 border-0 border-b border-gray-600/30 bg-transparent px-3 text-sm text-gray-200 outline-none placeholder:text-gray-500 focus:bg-gray-800/40"
                                         />
-                                    </div>
-                                </template>
-                                <template #menu>
-                                    <div class="divide-y divide-white/5">
-                                        <button
-                                            v-for="version in versionOptions" :key="version"
-                                            type="button"
-                                            @mousedown.prevent="toggleVersion(version)"
-                                            :class="['w-full text-left px-3 py-1.5 text-sm flex items-center justify-between', isVersionSelected(version) ? 'bg-blue-500/15 text-blue-200' : 'text-gray-300 hover:bg-white/5']"
-                                        >
-                                            {{ version }}
-                                            <span v-if="isVersionSelected(version)" class="text-blue-400 text-xs">&#10003;</span>
-                                        </button>
+                                        <div class="min-h-0 overflow-y-auto overscroll-contain" role="listbox" aria-label="Project versions" aria-multiselectable="true">
+                                            <button
+                                                v-for="version in versionOptions" :key="version"
+                                                type="button"
+                                                role="option"
+                                                :aria-selected="isVersionSelected(version)"
+                                                @click="toggleVersion(version)"
+                                                :class="[
+                                                    'flex min-h-8 w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm transition-colors',
+                                                    isVersionSelected(version) ? 'bg-blue-500/15 text-blue-200' : 'text-gray-300 hover:bg-gray-700/30',
+                                                ]"
+                                            >
+                                                <span class="min-w-0 flex-1 truncate">{{ version }}</span>
+                                                <span v-if="isVersionSelected(version)" class="shrink-0 text-blue-400" aria-hidden="true">&#10003;</span>
+                                            </button>
+                                            <div v-if="!versionOptions.length" class="px-3 py-2 text-sm text-gray-400">No matching versions</div>
+                                        </div>
                                     </div>
                                 </template>
                             </CustomSelect>
                         </div>
 
                         <div class="space-y-1.5">
-                            <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Cutoff</label>
+                            <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Cutoff</label>
                             <CutoffFilter
                                 :cutoff="props.filters.cutoff"
                                 :mode="props.filters.cutoffMode"
                                 :basis="props.filters.cutoffBasis"
+                                :start-date="props.filters.cutoffStart"
+                                :end-date="props.filters.cutoffEnd"
                                 :count="props.countsUpdating ? undefined : cutoffCount"
                                 :unknown-count="props.countsUpdating ? undefined : props.resultCounts.cutoff_unknown"
-                                @update:cutoff="updateFilter('cutoff', $event)"
-                                @update:mode="updateFilter('cutoffMode', $event)"
                                 @update:basis="updateFilter('cutoffBasis', $event)"
+                                @update:selection="updateCutoffSelection"
                             />
                         </div>
 
-                        <div class="grid gap-2 grid-cols-[1fr_auto]">
-                            <div class="flex flex-col gap-1">
-                                <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Sort by</label>
-                                <CustomSelect
-                                    :modelValue="props.filters.sortBy"
-                                    @update:modelValue="(value) => updateFilter('sortBy', value)"
-                                    :options="[...props.sortOptions]"
-                                />
-                            </div>
-                            <div class="flex flex-col gap-1">
-                                <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Order</label>
-                                <button
-                                    type="button"
-                                    @click="updateFilter('sortOrder', props.filters.sortOrder === 'asc' ? 'desc' : 'asc')"
-                                    class="bg-black/40 border border-white/10 rounded-xl px-2 h-10 text-sm hover:bg-white/5 transition-colors font-medium text-blue-400 border-dashed"
-                                    :title="props.filters.sortOrder === 'asc' ? 'Ascending' : 'Descending'"
-                                >
-                                    {{ props.filters.sortOrder === 'asc' ? 'ASC' : 'DESC' }}
-                                </button>
-                            </div>
-                        </div>
                     </section>
 
-                    <details class="shadow-xl bg-white/2 border border-white/5 rounded-2xl p-3 backdrop-blur-sm group" data-testid="more-filters">
-                        <summary class="cursor-pointer text-sm text-gray-200"><span>More filters</span><span v-if="moreActiveCount" class="ml-2 rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] text-blue-200">{{ moreActiveCount }} active</span></summary>
+                    <details class="mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm group" data-testid="more-filters">
+                        <summary class="cursor-pointer text-sm text-gray-200"><span>More filters</span><span v-if="moreActiveCount" class="ml-2 rounded-full bg-blue-500/20 px-2 py-0.5 text-micro text-blue-200">{{ moreActiveCount }} active</span></summary>
                         <div class="mt-3 space-y-3">
                             <div class="space-y-1">
-                                <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Conflict reason</label>
+                                <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Conflict reason</label>
                                 <div class="flex flex-wrap gap-1.5 items-center">
                                     <button
                                         v-for="opt in props.inconsistencyReasonOptions"
@@ -686,13 +665,13 @@ const handleCopy = () => {
                                         :class="chipClass((props.filters.inconsistencyReasonFilters || []).includes(opt.value as InconsistencyReason), 'bg-indigo-500/20 text-indigo-200 border-indigo-400/30')"
                                     >
                                         {{ opt.label }}
-                                        <span class="px-1.5 py-0.5 rounded-md text-[9px] bg-black/20">{{ countLabel(facets.inconsistency_reason?.[opt.value as InconsistencyReason]) }}</span>
+                                        <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.inconsistency_reason?.[opt.value as InconsistencyReason]) }}</span>
                                     </button>
                                 </div>
                             </div>
 
                             <div class="space-y-1">
-                                <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Findings and CVSS</label>
+                                <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Findings and CVSS</label>
                                 <div class="flex flex-wrap gap-1.5">
                                     <button
                                         type="button"
@@ -703,7 +682,7 @@ const handleCopy = () => {
                                         :class="chipClass(!!props.filters.newFindingsOnly, 'bg-emerald-500/15 text-emerald-300 border-emerald-500/20')"
                                     >
                                         New findings
-                                        <span class="px-1.5 py-0.5 rounded-md text-[9px] bg-black/20">{{ countLabel(facets.new_findings) }}</span>
+                                        <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.new_findings) }}</span>
                                     </button>
                                     <button
                                         type="button"
@@ -713,7 +692,7 @@ const handleCopy = () => {
                                         :class="chipClass(!!props.filters.notRescoredOnly, 'bg-orange-500/15 text-orange-300 border-orange-500/20')"
                                     >
                                         Not rescored
-                                        <span class="px-1.5 py-0.5 rounded-md text-[9px] bg-black/20">{{ countLabel(facets.not_rescored) }}</span>
+                                        <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.not_rescored) }}</span>
                                     </button>
                                     <button
                                         type="button"
@@ -723,23 +702,23 @@ const handleCopy = () => {
                                         :class="chipClass(props.filters.cvssVersionMismatchOnly, 'bg-orange-500/15 text-orange-300 border-orange-500/20')"
                                     >
                                         CVSS version mismatch
-                                        <span class="px-1.5 py-0.5 rounded-md text-[9px] bg-black/20">{{ countLabel(facets.cvss_version_mismatch) }}</span>
+                                        <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.cvss_version_mismatch) }}</span>
                                     </button>
                                 </div>
                             </div>
 
                             <div v-for="facet in priorityFacets" :key="facet.key" class="space-y-1" :data-testid="facet.key">
-                                <h4 class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">{{ facet.label }} <span class="normal-case tracking-normal text-gray-600">· none selected = all</span></h4>
-                                <p v-if="facet.countKey === 'evidence'" class="text-[10px] text-gray-400">Cached sources; either selected source matches. CISA is checked when opening the global SSVC calculator. Unchecked is not “no data”; stale matches remain included. Other filters still apply.</p>
+                                <h4 class="text-micro font-medium text-gray-500 uppercase tracking-widest">{{ facet.label }} <span class="normal-case tracking-normal text-gray-600">· none selected = all</span></h4>
+                                <p v-if="facet.countKey === 'evidence'" class="text-micro text-gray-400">Cached sources; either selected source matches. CISA is checked when opening the global SSVC calculator. Unchecked is not “no data”; stale matches remain included. Other filters still apply.</p>
                                 <div class="flex flex-wrap gap-1.5">
-                                    <button v-for="value in facet.values" :key="value" type="button" :aria-pressed="(props.filters[facet.key] || []).includes(value)" class="rounded-full border px-2 py-1 text-[10px]" :class="(props.filters[facet.key] || []).includes(value) ? 'border-purple-400/50 bg-purple-500/20 text-purple-200' : 'border-white/10 text-gray-400'" @click="togglePriorityFilter(facet.key, value)">
+                                    <button v-for="value in facet.values" :key="value" type="button" :aria-pressed="(props.filters[facet.key] || []).includes(value)" class="mosa-filter-chip rounded-full border px-2 py-1 text-micro" :class="(props.filters[facet.key] || []).includes(value) ? 'border-purple-400/50 bg-purple-500/20 text-purple-200' : 'border-gray-600/50 text-gray-400'" @click="togglePriorityFilter(facet.key, value)">
                                         {{ facet.countKey === 'evidence' ? evidenceLabel(value) : ssvcLabel(value) }} <span class="text-gray-500">{{ countLabel(facets[facet.countKey]?.[value]) }}</span>
                                     </button>
                                 </div>
                             </div>
 
                             <div class="space-y-1">
-                                <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Dependency</label>
+                                <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Dependency</label>
                                 <div class="flex flex-wrap gap-1.5">
                                     <button
                                         v-for="opt in props.dependencyOptions"
@@ -750,17 +729,17 @@ const handleCopy = () => {
                                         :class="chipClass(props.filters.dependencyFilter.includes(opt.value as 'DIRECT' | 'TRANSITIVE' | 'UNKNOWN'), opt.value === 'DIRECT' ? 'bg-red-600/15 text-red-300 border-red-500/20' : opt.value === 'TRANSITIVE' ? 'bg-purple-600/10 text-purple-300 border-purple-600/20' : 'bg-slate-700/20 text-slate-300 border-slate-600/20')"
                                     >
                                         {{ opt.label }}
-                                        <span class="px-1.5 py-0.5 rounded-md text-[9px] bg-black/20">{{ countLabel(facets.dependency_relationship[opt.value === 'DIRECT' ? 'direct' : opt.value === 'TRANSITIVE' ? 'transitive' : 'unknown']) }}</span>
+                                        <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.dependency_relationship[opt.value === 'DIRECT' ? 'direct' : opt.value === 'TRANSITIVE' ? 'transitive' : 'unknown']) }}</span>
                                     </button>
                                 </div>
                             </div>
 
-                            <details class="rounded-xl border border-dashed border-white/10 p-2" data-testid="legacy-filters">
-                                <summary class="cursor-pointer text-xs text-gray-400">Legacy analysis filters<span v-if="legacyActiveCount" class="ml-2 rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] text-blue-200">{{ legacyActiveCount }} active</span></summary>
-                                <p class="mt-1 text-[10px] text-gray-500">Threat-model rescoring and automatic assessments are removed in 2.1.0.</p>
+                            <details class="rounded-xl border border-dashed border-gray-600/50 p-2" data-testid="legacy-filters">
+                                <summary class="cursor-pointer text-xs text-gray-400">Legacy analysis filters<span v-if="legacyActiveCount" class="ml-2 rounded-full bg-blue-500/20 px-2 py-0.5 text-micro text-blue-200">{{ legacyActiveCount }} active</span></summary>
+                                <p class="mt-1 text-micro text-gray-500">Threat-model rescoring and automatic assessments are removed in 2.1.0.</p>
                                 <div class="mt-2 space-y-3">
                                     <div class="space-y-1">
-                                        <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Threat-model proposal</label>
+                                        <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Threat-model proposal</label>
                                         <div class="flex flex-wrap gap-1.5">
                                             <button
                                                 v-for="opt in props.tmrescoreOptions"
@@ -771,13 +750,13 @@ const handleCopy = () => {
                                                 :class="chipClass(props.filters.tmrescoreFilter.includes(opt.value as 'WITH_PROPOSAL' | 'WITHOUT_PROPOSAL'), opt.value === 'WITH_PROPOSAL' ? 'bg-blue-500 text-white border-blue-500' : 'bg-amber-500 text-white border-amber-500')"
                                             >
                                                 {{ opt.label }}
-                                                <span class="px-1.5 py-0.5 rounded-md text-[9px] bg-black/20">{{ countLabel(facets.tmrescore?.[opt.value as 'WITH_PROPOSAL' | 'WITHOUT_PROPOSAL']) }}</span>
+                                                <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.tmrescore?.[opt.value as 'WITH_PROPOSAL' | 'WITHOUT_PROPOSAL']) }}</span>
                                             </button>
                                         </div>
                                     </div>
 
                                     <div class="space-y-1">
-                                        <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Automatic Assessment</label>
+                                        <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Automatic Assessment</label>
                                         <div class="flex flex-wrap gap-1.5">
                                             <button
                                                 v-for="opt in props.automaticAssessmentOptions"
@@ -788,13 +767,13 @@ const handleCopy = () => {
                                                 :class="chipClass(props.filters.automaticAssessmentFilter.includes(opt.value as 'WITH_AUTOMATIC_ASSESSMENT' | 'WITHOUT_AUTOMATIC_ASSESSMENT'), opt.value === 'WITH_AUTOMATIC_ASSESSMENT' ? 'bg-cyan-500 text-white border-cyan-500' : 'bg-slate-600/60 text-white border-slate-500')"
                                             >
                                                 {{ opt.label }}
-                                                <span class="px-1.5 py-0.5 rounded-md text-[9px] bg-black/20">{{ countLabel(facets.automatic_assessment?.[opt.value as 'WITH_AUTOMATIC_ASSESSMENT' | 'WITHOUT_AUTOMATIC_ASSESSMENT']) }}</span>
+                                                <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.automatic_assessment?.[opt.value as 'WITH_AUTOMATIC_ASSESSMENT' | 'WITHOUT_AUTOMATIC_ASSESSMENT']) }}</span>
                                             </button>
                                         </div>
                                     </div>
 
                                     <div class="space-y-1">
-                                        <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Auto analysis outcome</label>
+                                        <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Auto analysis outcome</label>
                                         <div class="flex flex-wrap gap-1.5" data-testid="automatic-assessment-outcome-filters">
                                             <button
                                                 v-for="opt in props.automaticAssessmentOutcomeOptions"
@@ -805,13 +784,13 @@ const handleCopy = () => {
                                                 :class="chipClass(props.filters.automaticAssessmentOutcomeFilter.includes(opt.value as AutomaticAssessmentOutcome), opt.value === 'AFFECTED' ? 'bg-red-600/80 text-white border-red-500' : opt.value === 'PROBABLY_AFFECTED' ? 'bg-orange-500/80 text-white border-orange-400' : opt.value === 'NOT_AFFECTED' ? 'bg-emerald-600/80 text-white border-emerald-500' : 'bg-amber-600/70 text-white border-amber-500')"
                                             >
                                                 {{ opt.label }}
-                                                <span class="px-1.5 py-0.5 rounded-md text-[9px] bg-black/20">{{ countLabel(facets.automatic_assessment_outcome?.[opt.value as AutomaticAssessmentOutcome]) }}</span>
+                                                <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.automatic_assessment_outcome?.[opt.value as AutomaticAssessmentOutcome]) }}</span>
                                             </button>
                                         </div>
                                     </div>
 
                                     <div class="space-y-1">
-                                        <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Auto analysis rescore</label>
+                                        <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Auto analysis rescore</label>
                                         <div class="flex flex-wrap gap-1.5" data-testid="automatic-assessment-rescore-filters">
                                             <button
                                                 v-for="opt in props.automaticAssessmentRescoreOptions"
@@ -822,7 +801,7 @@ const handleCopy = () => {
                                                 :class="chipClass(props.filters.automaticAssessmentRescoreFilter.includes(opt.value as AutomaticAssessmentRescoreState), 'bg-blue-600/80 text-white border-blue-500')"
                                             >
                                                 {{ opt.label }}
-                                                <span class="px-1.5 py-0.5 rounded-md text-[9px] bg-black/20">{{ countLabel(facets.automatic_assessment_rescore?.[opt.value as AutomaticAssessmentRescoreState]) }}</span>
+                                                <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.automatic_assessment_rescore?.[opt.value as AutomaticAssessmentRescoreState]) }}</span>
                                             </button>
                                         </div>
                                     </div>
@@ -836,48 +815,49 @@ const handleCopy = () => {
                         data-testid="sidebar-reset-filters"
                         :disabled="!props.hasCustomFilters"
                         @click="emit('reset-filters')"
-                        class="w-full rounded-xl border border-white/10 bg-slate-950/30 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-gray-300 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-40 disabled:hover:bg-slate-950/30"
+                        class="w-full rounded-xl border border-gray-600/50 bg-slate-950/30 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-gray-300 transition-colors hover:bg-gray-700/60 hover:text-gray-100 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-slate-950/30"
                     >
                         Reset filters
                     </button>
                 </div>
 
                 <div v-else class="space-y-3" data-testid="stats-sidebar-results">
-                    <div class="relative shadow-xl bg-white/2 border border-white/5 rounded-2xl p-3 backdrop-blur-sm">
-                        <span v-if="copiedStats" class="absolute top-3 right-3 text-[10px] text-green-300">Copied!</span>
-                        <div class="text-[10px] font-medium uppercase tracking-widest text-gray-500">Statistics</div>
+                    <div class="space-y-3" data-testid="stats-sidebar-summary">
+                    <div class="relative mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm">
+                        <div class="text-micro font-medium uppercase tracking-widest text-gray-500">Statistics</div>
                         <div class="flex items-center gap-2 px-3 py-1.5 my-2 bg-blue-500/10 border border-blue-500/20 rounded-lg">
                             <LayoutList :size="12" class="text-blue-400" />
-                            <span class="text-[10px] font-black text-blue-400 uppercase tracking-widest">{{ props.countsUpdating ? 'Updating…' : `${props.resultCounts.total} Vulnerabilities` }}</span>
+                            <span class="text-micro font-black text-blue-400 uppercase tracking-widest">{{ props.countsUpdating ? 'Updating…' : `${props.resultCounts.total} Vulnerabilities` }}</span>
                         </div>
                         <div class="flex flex-col gap-1">
                             <div class="flex justify-between items-center px-2 py-0.5 rounded bg-green-500/10">
-                                <span class="text-[10px] text-green-300">Direct</span>
-                                <span class="text-[10px] font-bold text-green-200">{{ countLabel(props.resultCounts.dependency_relationship.direct) }}</span>
+                                <span class="text-micro text-green-300">Direct</span>
+                                <span class="text-micro font-bold text-green-200">{{ countLabel(props.resultCounts.dependency_relationship.direct) }}</span>
                             </div>
                             <div class="flex justify-between items-center px-2 py-0.5 rounded bg-purple-500/10">
-                                <span class="text-[10px] text-purple-300">Transitive</span>
-                                <span class="text-[10px] font-bold text-purple-200">{{ countLabel(props.resultCounts.dependency_relationship.transitive) }}</span>
+                                <span class="text-micro text-purple-300">Transitive</span>
+                                <span class="text-micro font-bold text-purple-200">{{ countLabel(props.resultCounts.dependency_relationship.transitive) }}</span>
                             </div>
                             <div class="flex justify-between items-center px-2 py-0.5 rounded bg-gray-500/10">
-                                <span class="text-[10px] text-gray-400">Unknown</span>
-                                <span class="text-[10px] font-bold text-gray-300">{{ countLabel(props.resultCounts.dependency_relationship.unknown) }}</span>
+                                <span class="text-micro text-gray-400">Unknown</span>
+                                <span class="text-micro font-bold text-gray-300">{{ countLabel(props.resultCounts.dependency_relationship.unknown) }}</span>
                             </div>
                         </div>
                     </div>
 
-                    <div class="shadow-xl bg-white/2 border border-white/5 rounded-2xl p-3 backdrop-blur-sm">
-                        <h3 class="text-[10px] uppercase tracking-widest text-gray-500 mb-3">Severity distribution</h3>
+                    <div class="mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm">
+                        <h3 class="text-micro uppercase tracking-widest text-gray-500 mb-3">Severity distribution</h3>
                         <DonutChart title="Filtered severity distribution" :segments="severitySegments" :updating="props.countsUpdating" compact />
                     </div>
-                    <div class="shadow-xl bg-white/2 border border-white/5 rounded-2xl p-3 backdrop-blur-sm">
-                        <h3 class="text-[10px] uppercase tracking-widest text-gray-500 mb-3">Analysis states</h3>
+                    <div class="mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm">
+                        <h3 class="text-micro uppercase tracking-widest text-gray-500 mb-3">Analysis states</h3>
                         <DonutChart title="Filtered analysis states" :segments="analysisSegments" :updating="props.countsUpdating" compact />
                     </div>
-                    <div v-if="teamChartScope" class="shadow-xl bg-white/2 border border-white/5 rounded-2xl p-3 backdrop-blur-sm" data-testid="team-assessment-chart">
-                        <label :for="teamChartScopeId" class="block text-[10px] uppercase tracking-widest text-gray-500 mb-2">Team / group assessment</label>
+                    </div>
+                    <div v-if="teamChartScope" class="mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm" data-testid="team-assessment-chart">
+                        <label :for="teamChartScopeId" class="block text-micro uppercase tracking-widest text-gray-500 mb-2">Team / group assessment</label>
                         <select :id="teamChartScopeId" :value="teamChartScope.key" :disabled="props.countsUpdating"
-                            class="w-full min-w-0 rounded-lg border border-white/10 bg-gray-900 px-2 py-1.5 text-xs text-gray-200 mb-3"
+                            class="w-full min-w-0 rounded-lg border border-gray-600/50 bg-gray-900 px-2 py-1.5 text-xs text-gray-200 mb-3"
                             @change="selectedTeamChartKey = ($event.target as HTMLSelectElement).value">
                             <option v-for="scope in teamChartScopes" :key="scope.key" :value="scope.key">{{ scope.label }}</option>
                         </select>
@@ -886,14 +866,14 @@ const handleCopy = () => {
 
                     <div
                         v-if="teamGroupTreeEntries.length > 0"
-                        class="shadow-xl bg-white/2 border border-white/5 rounded-2xl p-3 backdrop-blur-sm"
+                        class="mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm"
                         data-testid="per-group-statistics"
                     >
-                        <div class="text-[10px] uppercase tracking-widest text-gray-500 mb-2">Per Group</div>
+                        <div class="text-micro uppercase tracking-widest text-gray-500 mb-2">Per Group</div>
                         <div class="overflow-y-auto max-h-[20rem]">
-                            <table class="min-w-full table-auto text-left text-[10px] text-gray-300 border-separate border-spacing-0">
-                                <thead class="border-b border-white/10 sticky top-0 bg-white/5">
-                                    <tr class="text-gray-400 uppercase text-[9px] tracking-widest">
+                            <table class="min-w-full table-auto text-left text-micro text-gray-300 border-separate border-spacing-0">
+                                <thead class="border-b border-gray-600/50 sticky top-0 bg-gray-700/30">
+                                    <tr class="text-gray-400 uppercase text-micro tracking-widest">
                                         <th class="px-2 py-1">Group / member</th>
                                         <th class="px-2 py-1 text-right">Open</th>
                                         <th class="px-2 py-1 text-right">Assessed</th>
@@ -904,8 +884,8 @@ const handleCopy = () => {
                                         v-for="entry in teamGroupTreeEntries"
                                         :key="entry.key"
                                         :class="[
-                                            'border-t border-white/5',
-                                            entry.kind === 'group' ? 'bg-white/[0.025]' : ''
+                                            'border-t border-gray-600/30',
+                                            entry.kind === 'group' ? 'bg-gray-700/20' : ''
                                         ]"
                                         data-testid="team-group-stat-row"
                                         :data-entry-kind="entry.kind"
@@ -913,7 +893,7 @@ const handleCopy = () => {
                                         :data-entry-depth="entry.depth"
                                     >
                                         <td
-                                            class="py-1 pr-2 text-[10px] text-gray-200"
+                                            class="py-1 pr-2 text-micro text-gray-200"
                                             :style="{ paddingLeft: `${8 + entry.depth * 14}px` }"
                                         >
                                             <div class="flex min-w-0 items-center gap-1.5">
@@ -926,13 +906,13 @@ const handleCopy = () => {
                                                 <span :class="entry.kind === 'group' ? 'font-semibold text-violet-200' : 'text-gray-300'">
                                                     {{ entry.team }}
                                                 </span>
-                                                <span class="text-[8px] uppercase tracking-wider text-gray-600">
+                                                <span class="text-micro uppercase tracking-wider text-gray-600">
                                                     {{ entry.kind }}
                                                 </span>
                                             </div>
                                         </td>
-                                        <td class="px-2 py-0.5 text-right text-[10px] tabular-nums text-orange-200">{{ entry.open }}</td>
-                                        <td class="px-2 py-0.5 text-right text-[10px] tabular-nums text-cyan-200">{{ entry.assessed }}</td>
+                                        <td class="px-2 py-0.5 text-right text-micro tabular-nums text-orange-200">{{ entry.open }}</td>
+                                        <td class="px-2 py-0.5 text-right text-micro tabular-nums text-cyan-200">{{ entry.assessed }}</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -941,14 +921,14 @@ const handleCopy = () => {
 
                     <div
                         v-if="!hasConfiguredTeamGroups && filteredTeamTagList.length > 0"
-                        class="shadow-xl bg-white/2 border border-white/5 rounded-2xl p-3 backdrop-blur-sm"
+                        class="mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm"
                         data-testid="per-team-statistics"
                     >
-                        <div class="text-[10px] uppercase tracking-widest text-gray-500 mb-2">Per Team</div>
+                        <div class="text-micro uppercase tracking-widest text-gray-500 mb-2">Per Team</div>
                         <div class="overflow-y-auto max-h-[20rem]">
-                            <table class="min-w-full table-auto text-left text-[10px] text-gray-300 border-separate border-spacing-0">
-                                <thead class="border-b border-white/10 sticky top-0 bg-white/5">
-                                    <tr class="text-gray-400 uppercase text-[9px] tracking-widest">
+                            <table class="min-w-full table-auto text-left text-micro text-gray-300 border-separate border-spacing-0">
+                                <thead class="border-b border-gray-600/50 sticky top-0 bg-gray-700/30">
+                                    <tr class="text-gray-400 uppercase text-micro tracking-widest">
                                         <th class="px-2 py-1">Team</th>
                                         <th class="px-2 py-1 text-right">Open</th>
                                         <th class="px-2 py-1 text-right">Assessed</th>
@@ -958,20 +938,20 @@ const handleCopy = () => {
                                     <tr
                                         v-for="entry in filteredTeamTagList"
                                         :key="entry.team"
-                                        class="border-t border-white/5"
+                                        class="border-t border-gray-600/30"
                                     >
-                                        <td class="px-2 py-1 text-[10px] text-gray-200">
+                                        <td class="px-2 py-1 text-micro text-gray-200">
                                             <div>{{ entry.team }}</div>
                                             <div
                                                 v-if="entry.aliases?.length"
-                                                class="mt-0.5 text-[9px] leading-tight text-gray-600"
+                                                class="mt-0.5 text-micro leading-tight text-gray-600"
                                                 :data-testid="`team-aliases-${entry.team}`"
                                             >
                                                 {{ entry.aliases.join(' · ') }}
                                             </div>
                                         </td>
-                                        <td class="px-2 py-0.5 text-right text-[10px] text-orange-200">{{ entry.open }}</td>
-                                        <td class="px-2 py-0.5 text-right text-[10px] text-cyan-200">{{ entry.assessed }}</td>
+                                        <td class="px-2 py-0.5 text-right text-micro text-orange-200">{{ entry.open }}</td>
+                                        <td class="px-2 py-0.5 text-right text-micro text-cyan-200">{{ entry.assessed }}</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -979,17 +959,17 @@ const handleCopy = () => {
                     </div>
 
                     <div
-                        class="shadow-xl bg-white/2 border border-white/5 rounded-2xl p-3 backdrop-blur-sm"
+                        class="mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm"
                         :title="props.cacheStatusTooltip"
                     >
-                        <div class="text-[10px] font-medium uppercase tracking-widest text-gray-500 mb-2">Cache Status</div>
+                        <div class="text-micro font-medium uppercase tracking-widest text-gray-500 mb-2">Cache Status</div>
                         <div
                             class="flex items-center gap-3 px-3 py-1.5 rounded-lg border"
                             :class="[
                                 props.cacheStatusState === 'cached' ? 'bg-emerald-500/10 border-emerald-300/20 text-emerald-200' :
                                 props.cacheStatusState === 'partial' ? 'bg-amber-500/10 border-amber-300/20 text-amber-200' :
                                 props.cacheStatusState === 'loading' ? 'bg-sky-500/10 border-sky-300/20 text-sky-200' :
-                                'bg-gray-500/10 border-white/10 text-gray-300'
+                                'bg-gray-500/10 border-gray-600/50 text-gray-300'
                             ]"
                         >
                             <span :class="[
@@ -1000,11 +980,11 @@ const handleCopy = () => {
                                 'bg-slate-400'
                             ]"></span>
                             <div class="flex flex-col gap-0.5 truncate">
-                                <span class="text-[10px] font-black uppercase tracking-widest truncate">{{ props.cacheStatusLabel }}</span>
-                                <span class="text-[10px] text-gray-400 truncate">{{ props.cacheStatusAge }}</span>
+                                <span class="text-micro font-black uppercase tracking-widest truncate">{{ props.cacheStatusLabel }}</span>
+                                <span class="text-micro text-gray-400 truncate">{{ props.cacheStatusAge }}</span>
                             </div>
                         </div>
-                        <div v-if="props.cacheStatusDetail" class="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[10px]">
+                        <div v-if="props.cacheStatusDetail" class="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-micro">
                             <div class="flex justify-between">
                                 <span class="text-gray-500">Projects</span>
                                 <span class="text-gray-300 font-medium tabular-nums">{{ props.cacheStatusDetail.projects }}</span>

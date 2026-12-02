@@ -3,7 +3,7 @@ per scope is tested with the shared cases in test_assessment_comparison.py."""
 
 import pytest
 
-from dtvp.assessment_scopes import (
+from mosa.assessment_scopes import (
     AMBIGUOUS,
     BASE,
     assessment_scopes,
@@ -12,8 +12,8 @@ from dtvp.assessment_scopes import (
     resolved_marker,
     version_scope,
 )
-from dtvp.grouped_vuln_services import refresh_new_finding_flags
-from dtvp.logic import calculate_statistics
+from mosa.grouped_vuln_services import refresh_new_finding_flags
+from mosa.logic import calculate_statistics
 
 NA = "--- [Team: TeamB] [State: NOT_AFFECTED] [Assessed By: bob] [Justification: CODE_NOT_PRESENT] ---\nNot shipped."
 EX = "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Justification: NOT_SET] ---\nShips it."

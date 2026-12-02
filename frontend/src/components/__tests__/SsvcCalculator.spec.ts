@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import model from '../../../../dtvp/resources/ssvc/deployer-1.0.0.json'
+import model from '../../../../mosa/resources/ssvc/deployer-1.0.0.json'
 import SsvcCalculator from '../SsvcCalculator.vue'
 import { getSsvcExploitation, getSsvcModels } from '../../lib/api'
 import type { SsvcEnrichment, SsvcSelection } from '../../lib/ssvc'

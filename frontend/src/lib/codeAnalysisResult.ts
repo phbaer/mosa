@@ -8,7 +8,7 @@ export const isCodeAnalysisApplicable = (result: CodeAnalysisAssessResponse | nu
 
 const requireApplicable = (result: CodeAnalysisAssessResponse): void => {
     if (!isCodeAnalysisApplicable(result)) {
-        throw new Error('Analyzer result is unverified or ineligible; rerun analysis before applying it.')
+        throw new Error('Analyser result is unverified or ineligible; rerun analysis before applying it.')
     }
 }
 
@@ -278,8 +278,8 @@ const buildAssessmentInformationLines = (
 
     appendSection(lines, seenValues, 'Assessment mapping', [], [
         `Affected: ${booleanText(assessment.affected)}`,
-        assessment.analysis ? `Analyzer state: ${assessment.analysis}` : '',
-        assessment.justification ? `Analyzer justification: ${assessment.justification}` : '',
+        assessment.analysis ? `Analyser state: ${assessment.analysis}` : '',
+        assessment.justification ? `Analyser justification: ${assessment.justification}` : '',
         assessment.response ? `Suggested response: ${assessment.response}` : '',
     ])
 

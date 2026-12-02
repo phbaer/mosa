@@ -1,13 +1,14 @@
 """Reviewing and exporting the queue of local assessments."""
 
+from contextlib import closing
 from datetime import datetime
 from unittest.mock import patch
 
 import pytest
 
-from dtvp import main
-from dtvp.access_token_services import access_token_store
-from dtvp.dt_cache import get_export_mode
+from mosa import main
+from mosa.access_token_services import access_token_store
+from mosa.dt_cache import get_export_mode
 from tests.helpers import wait_for_grouped_task
 
 
@@ -47,8 +48,8 @@ def queued(client, mock_dt_client):
         "analysisDetails": "From the source",
         "isSuppressed": False,
     }
-    with patch("dtvp.main.DTClient", return_value=mock_dt_client), patch(
-        "dtvp.main.get_user_role", return_value="REVIEWER"
+    with patch("mosa.main.DTClient", return_value=mock_dt_client), patch(
+        "mosa.main.get_user_role", return_value="REVIEWER"
     ):
         task_id = client.post(
             "/api/tasks/group-vulns?name=TestApp&response_mode=summary"
@@ -68,21 +69,21 @@ def queued(client, mock_dt_client):
 
 
 def test_export_mode_defaults_to_automatic(monkeypatch):
-    monkeypatch.delenv("DTVP_EXPORT_MODE", raising=False)
+    monkeypatch.delenv("MOSA_EXPORT_MODE", raising=False)
     assert get_export_mode() == "auto"
-    monkeypatch.setenv("DTVP_EXPORT_MODE", " Manual ")
+    monkeypatch.setenv("MOSA_EXPORT_MODE", " Manual ")
     assert get_export_mode() == "manual"
-    monkeypatch.setenv("DTVP_EXPORT_MODE", "sometimes")
+    monkeypatch.setenv("MOSA_EXPORT_MODE", "sometimes")
     assert get_export_mode() == "auto"
 
 
 async def test_background_export_waits_in_manual_mode(queued, monkeypatch):
-    monkeypatch.setenv("DTVP_EXPORT_MODE", "manual")
+    monkeypatch.setenv("MOSA_EXPORT_MODE", "manual")
     assert await main.cache_manager.export_if_automatic(queued) is False
     queued.update_analysis.assert_not_awaited()
     assert main.cache_manager.get_cache_status()["pending_updates"] == 2
 
-    monkeypatch.setenv("DTVP_EXPORT_MODE", "auto")
+    monkeypatch.setenv("MOSA_EXPORT_MODE", "auto")
     assert await main.cache_manager.export_if_automatic(queued) is True
     assert queued.update_analysis.await_count == 2
 
@@ -90,7 +91,7 @@ async def test_background_export_waits_in_manual_mode(queued, monkeypatch):
 def test_queue_shows_what_would_be_exported_and_what_it_replaces(
     client, queued, monkeypatch
 ):
-    monkeypatch.setenv("DTVP_EXPORT_MODE", "manual")
+    monkeypatch.setenv("MOSA_EXPORT_MODE", "manual")
 
     body = client.get("/api/export").json()
 
@@ -150,12 +151,12 @@ def test_failed_exports_are_reported_with_their_error(client, queued):
 
 
 def test_only_reviewers_export(client, queued, monkeypatch):
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         assert client.post("/api/export", json={}).status_code == 403
         assert client.get("/api/export").status_code == 200
     queued.update_analysis.assert_not_awaited()
 
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
     main.app.dependency_overrides.pop(main.get_current_user)
     _record, plain = access_token_store.create(
         username="rita", name="bot", scopes=["read", "write"]
@@ -192,7 +193,7 @@ def test_failures_are_counted_and_stuck_exports_can_be_discarded(client, queued)
     pending = client.get("/api/export").json()["pending"]
     assert all(item["project_known"] is True and item["attempts"] == 1 for item in pending)
 
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         assert client.post(
             "/api/export/discard", json={"update_ids": [pending[0]["update_id"]]}
         ).status_code == 403
@@ -207,7 +208,7 @@ def test_failures_are_counted_and_stuck_exports_can_be_discarded(client, queued)
     # The local assessment is back at the value the source holds.
     overlay = main.cache_manager.get_assessment_overlay("p1", "component-1", "vuln-1")
     assert overlay["analysisDetails"] == "From the source"
-    assert overlay["dtvpSyncStatus"] == "synced"
+    assert overlay["mosaSyncStatus"] == "synced"
     history = client.get(
         "/api/assessments/history",
         params={"project_uuid": "p1", "component_uuid": "component-1", "vulnerability_uuid": "vuln-1"},
@@ -225,7 +226,7 @@ def test_failures_are_counted_and_stuck_exports_can_be_discarded(client, queued)
 
 def test_an_access_token_cannot_discard_exports(client, queued, monkeypatch):
     pending = client.get("/api/export").json()["pending"]
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
     main.app.dependency_overrides.pop(main.get_current_user)
     _record, plain = access_token_store.create(
         username="rita", name="bot", scopes=["read", "write"]
@@ -266,7 +267,7 @@ def test_vdr_carries_the_local_assessments_not_yet_exported(client, queued, monk
             {"bom-ref": "component-2", "name": "library-a", "version": "2.0"},
         ],
     }
-    with patch("dtvp.main.DTClient", return_value=queued):
+    with patch("mosa.main.DTClient", return_value=queued):
         response = client.get("/api/project/p1/cyclonedx", params={"variant": "vdr"})
         named = client.get(
             "/api/cyclonedx",
@@ -287,12 +288,12 @@ def test_vdr_carries_the_local_assessments_not_yet_exported(client, queued, monk
     entries = {entry["id"]: entry for entry in document["vulnerabilities"]}
     assert set(entries) == {"CVE-2026-0001", "CVE-2026-0002"}
     first = entries["CVE-2026-0001"]
-    # DTVP's value, although Dependency-Track does not hold it yet.
+    # mosa's value, although Dependency-Track does not hold it yet.
     # When the General assessment was saved.
     assert first["analysis"].pop("lastUpdated").startswith("20")
     assert first["analysis"] == {"state": "not_affected", "detail": "Decision 1"}
     assert first["affects"] == [{"ref": "component-1"}]
-    assert {"name": "dtvp:assessed_by", "value": "rita"} in first["properties"]
+    assert {"name": "mosa:assessed_by", "value": "rita"} in first["properties"]
     assert "[Team:" not in response.text
 
     assert named.status_code == 200
@@ -329,10 +330,10 @@ def test_vdr_uses_vulnerability_records_ticket_keys_and_the_team_mapping(
             "recommendation": "Upgrade.",
         }
     ]
-    monkeypatch.setenv("DTVP_CYCLONEDX_TICKET_PREFIXES", "EXP, SEC")
-    with patch("dtvp.main.DTClient", return_value=queued), patch(
-        "dtvp.main.get_user_role", return_value="REVIEWER"
-    ), patch("dtvp.app_wiring.load_team_mapping", return_value={"*": "Unknown"}):
+    monkeypatch.setenv("MOSA_CYCLONEDX_TICKET_PREFIXES", "EXP, SEC")
+    with patch("mosa.main.DTClient", return_value=queued), patch(
+        "mosa.main.get_user_role", return_value="REVIEWER"
+    ), patch("mosa.app_wiring.load_team_mapping", return_value={"*": "Unknown"}):
         # The component has no team: the fallback name of the mapping.
         saved = client.post(
             "/api/assessment",
@@ -368,28 +369,28 @@ def test_vdr_uses_vulnerability_records_ticket_keys_and_the_team_mapping(
     assert first["updated"] == "2026-04-25T19:17:14+00:00"
     assert first["recommendation"] == "Upgrade."
     properties = {item["name"]: item["value"] for item in first["properties"]}
-    assert properties["dtvp:spr"] == "EXP-12"
-    assert "dtvp:team_state" not in properties
+    assert properties["mosa:spr"] == "EXP-12"
+    assert "mosa:team_state" not in properties
     [annotation] = document["annotations"]
     assert annotation["annotator"] == {"individual": {"name": "rita"}}
     assert annotation["text"] == "See EXP-12."
     metadata = {item["name"]: item["value"] for item in document["metadata"]["properties"]}
-    assert metadata["dtvp:export_ticket_prefixes"] == "EXP, SEC"
-    assert metadata["dtvp:export_text_only_tickets"] == "1"
-    assert "dtvp:export_advisory_records" not in metadata
+    assert metadata["mosa:export_ticket_prefixes"] == "EXP, SEC"
+    assert metadata["mosa:export_text_only_tickets"] == "1"
+    assert "mosa:export_advisory_records" not in metadata
     # When the findings were last read from Dependency-Track.
-    assert datetime.fromisoformat(metadata["dtvp:export_findings_read_at"]).tzinfo is not None
+    assert datetime.fromisoformat(metadata["mosa:export_findings_read_at"]).tzinfo is not None
 
     # The request names other keys than the configuration.
     assert requested.json()["metadata"]["properties"][-2:] == [
-        {"name": "dtvp:export_ticket_prefixes", "value": "ABC"},
-        {"name": "dtvp:export_text_only_tickets", "value": "0"},
+        {"name": "mosa:export_ticket_prefixes", "value": "ABC"},
+        {"name": "mosa:export_text_only_tickets", "value": "0"},
     ]
     assert bad.status_code == 422
 
     # Without the vulnerability records the document says so.
     assert without.status_code == 200
-    assert {"name": "dtvp:export_advisory_records", "value": "unavailable"} in (
+    assert {"name": "mosa:export_advisory_records", "value": "unavailable"} in (
         without.json()["metadata"]["properties"]
     )
 
@@ -404,7 +405,7 @@ async def test_gone_findings_are_listed_per_version_and_by_name(client, queued):
     queued.get_vulnerabilities.return_value = [_finding(1)]
     await main.cache_manager.get_vulnerabilities(queued, "p1", refresh=True)
 
-    with patch("dtvp.main.DTClient", return_value=queued):
+    with patch("mosa.main.DTClient", return_value=queued):
         one = client.get("/api/project/p1/gone-findings")
         named = client.get("/api/gone-findings", params={"name": "TestApp"})
         unknown = client.get("/api/project/nothing/gone-findings")
@@ -455,7 +456,7 @@ async def test_gone_findings_are_acknowledged_for_everyone(client, queued):
         json={"project_uuid": "p1", "findings": [ref], "acknowledged": False},
     )
     [withdrawn] = client.get("/api/project/p1/gone-findings").json()["findings"]
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         analyst = client.post(
             "/api/gone-findings/acknowledge", json={"project_uuid": "p1", "findings": [ref]}
         )
@@ -505,7 +506,7 @@ async def test_a_gone_cve_is_applied_to_its_reported_advisory_by_a_reviewer(clie
         "vulnerability_uuid": "vuln-1", "alias_vulnerability_uuid": "vuln-g",
     }
 
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         assert client.post("/api/gone-findings/apply-to-alias", json=request).status_code == 403
     applied = client.post("/api/gone-findings/apply-to-alias", json=request)
     assert applied.status_code == 200, applied.text
@@ -589,7 +590,7 @@ async def test_a_row_for_an_old_record_is_named_and_gets_its_alias(client, queue
     queued.get_vulnerabilities.return_value = [_advisory_of_1(), _finding(2)]
     await main.cache_manager.get_vulnerabilities(queued, "p1", refresh=True)
     lifecycle = main.cache_manager.finding_lifecycle
-    with sqlite3.connect(lifecycle.path) as connection:
+    with closing(sqlite3.connect(lifecycle.path)) as connection, connection:
         connection.execute(
             "UPDATE finding_presence SET vuln_id = NULL, predates_tracking = 1 "
             "WHERE vulnerability_uuid = 'vuln-1'"

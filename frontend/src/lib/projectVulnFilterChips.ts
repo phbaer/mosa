@@ -75,8 +75,10 @@ export interface BuildActiveFilterChipsInput {
     newFindingsOnly?: boolean
     awaitingReviewOnly?: boolean
     cutoff: string
-    cutoffMode: 'before' | 'after'
+    cutoffMode: 'before' | 'after' | 'between'
     cutoffBasis?: 'published' | 'attributed'
+    cutoffStart?: string
+    cutoffEnd?: string
 }
 
 export interface HasCustomProjectVulnFilterStateInput {
@@ -98,6 +100,8 @@ export interface HasCustomProjectVulnFilterStateInput {
     newFindingsOnly?: boolean
     awaitingReviewOnly?: boolean
     cutoff: string
+    cutoffStart?: string
+    cutoffEnd?: string
     sortBy: string
     sortOrder: 'asc' | 'desc'
     lifecycleFilters: readonly string[]
@@ -184,6 +188,8 @@ export function buildActiveFilterChips({
     cutoff,
     cutoffMode,
     cutoffBasis = 'published',
+    cutoffStart = '',
+    cutoffEnd = '',
 }: BuildActiveFilterChipsInput): ActiveFilterChip[] {
     const chips: ActiveFilterChip[] = []
     if (awaitingReviewOnly) chips.push({ key: 'awaitingReview', label: 'Awaiting review' })
@@ -221,7 +227,13 @@ export function buildActiveFilterChips({
     }
     if (notRescoredOnly) chips.push({ key: 'notRescored', label: 'CVSS: not rescored' })
     if (cvssVersionMismatchOnly) chips.push({ key: 'cvss', label: 'CVSS: version mismatch' })
-    if (cutoff) chips.push({ key: 'cutoff', label: cutoffLabel(cutoff, cutoffMode, cutoffBasis), title: `${cutoffLabel(cutoff, cutoffMode, cutoffBasis)}: ${cutoffPurpose(cutoffBasis)} (according to the FDA guidance)` })
+    if (cutoffMode === 'between' && cutoffStart && cutoffEnd) {
+        const label = `${cutoffBasis === 'attributed' ? 'First attributed' : 'Published'} between ${cutoffStart} and ${cutoffEnd}`
+        chips.push({ key: 'cutoff', label, title: `${label}: ${cutoffPurpose(cutoffBasis)} (according to the FDA guidance)` })
+    } else if (cutoff) {
+        const label = cutoffLabel(cutoff, cutoffMode, cutoffBasis)
+        chips.push({ key: 'cutoff', label, title: `${label}: ${cutoffPurpose(cutoffBasis)} (according to the FDA guidance)` })
+    }
 
     // Legacy, removed in 2.1.0 (#342).
     if (tmrescoreFilters.length !== tmrescoreOptions.length) {
@@ -263,6 +275,8 @@ export function hasCustomProjectVulnFilterState({
     awaitingReviewOnly,
     defaultAwaitingReviewOnly = false,
     cutoff,
+    cutoffStart = '',
+    cutoffEnd = '',
     sortBy,
     sortOrder,
     lifecycleFilters,
@@ -297,7 +311,7 @@ export function hasCustomProjectVulnFilterState({
         || notRescoredOnly
         || newFindingsOnly
         || !!awaitingReviewOnly !== defaultAwaitingReviewOnly
-        || !!cutoff
+        || !!cutoff || !!cutoffStart || !!cutoffEnd
         || sortBy !== 'rescored-severity'
         || sortOrder !== 'desc'
         || !sameStringSet(lifecycleFilters, defaultLifecycleFilters)

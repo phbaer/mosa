@@ -7,9 +7,9 @@
 | :--- | :--- |
 | Status | Format, export, inspect, verify, restore and recover: implemented; see [Implementation status](#implementation-status) |
 | Owner | Repository owner |
-| Verified | 2026-11-20 against `dtvp/backup/`, `dtvp/resources/dump-schemas/1/` and `tests/test_dump_schemas.py`, `tests/test_backup_*.py` |
+| Verified | 2026-11-20 against `mosa/backup/`, `mosa/resources/dump-schemas/1/` and `tests/test_dump_schemas.py`, `tests/test_backup_*.py` |
 
-An instance dump is a logical copy of everything DTVP keeps as its record:
+An instance dump is a logical copy of everything mosa keeps as its record:
 assessments with their history and sync state, the export queue, source
 data, known projects, the access-token audit log (and, on request, the token
 digests), code-analysis runs, threat-model proposals and the settings files.
@@ -20,7 +20,7 @@ version or storage engine. The per-project archive is not a backup.
 - [How to export and verify a dump](#how-to-export-and-verify-a-dump)
 - [How to restore a dump](#how-to-restore-a-dump)
 - [How to recover an interrupted restore](#how-to-recover-an-interrupted-restore)
-- [Reference: format `dtvp.dump/1`](#reference-format-dtvpdump1)
+- [Reference: format `mosa.dump/1`](#reference-format-mosadump1)
   - [File and container](#file-and-container)
   - [Manifest](#manifest)
   - [Value conventions](#value-conventions)
@@ -40,7 +40,7 @@ version or storage engine. The per-project archive is not a backup.
 | Scheduled dumps and `prune` | Implemented |
 
 A cold copy of the whole data directory, taken while the backend was
-stopped, remains a fallback for the same DTVP version; see
+stopped, remains a fallback for the same mosa version; see
 [Deployment](deployment.md).
 
 ## How To Export And Verify A Dump
@@ -49,15 +49,15 @@ Run the commands where the backend runs, with the same environment and
 working directory, so they resolve the same files. With Compose:
 
 ```bash
-docker compose exec dtvp python -m dtvp.backup export
-docker compose exec dtvp python -m dtvp.backup verify data/backups/<file>.dtvp-dump.zip
+docker compose exec mosa python -m mosa.backup export
+docker compose exec mosa python -m mosa.backup verify data/backups/<file>.mosa-dump.zip
 ```
 
 | Command | What it does |
 | :--- | :--- |
-| `python -m dtvp.backup export [--out FILE\|-] [--dir DIR] [--label L] [--include-access-tokens] [--without-source] [--tmp-dir DIR]` | Writes a dump while the backend keeps running. Without `--out`, a new file goes to `--dir`, by default `DTVP_BACKUP_PATH` (`data/backups`). Prints the file name |
-| `python -m dtvp.backup inspect FILE [--json]` | Checks the container and the manifest and prints a summary; reads no record |
-| `python -m dtvp.backup verify FILE` | Checks every record and the rules below (C, F, S, R, W) |
+| `python -m mosa.backup export [--out FILE\|-] [--dir DIR] [--label L] [--include-access-tokens] [--without-source] [--tmp-dir DIR]` | Writes a dump while the backend keeps running. Without `--out`, a new file goes to `--dir`, by default `MOSA_BACKUP_PATH` (`data/backups`). Prints the file name |
+| `python -m mosa.backup inspect FILE [--json]` | Checks the container and the manifest and prints a summary; reads no record |
+| `python -m mosa.backup verify FILE` | Checks every record and the rules below (C, F, S, R, W) |
 
 Exit codes: 0 done (warnings go to standard error), 1 refused or failed,
 2 usage error.
@@ -65,10 +65,10 @@ Exit codes: 0 done (warnings go to standard error), 1 refused or failed,
 What export does:
 
 1. Refuses while a restore journal exists (E6) or another export or a restore
-   holds `data/dt_cache/.dtvp-export.lock` (E5). It does not take the
+   holds `data/dt_cache/.mosa-export.lock` (E5). It does not take the
    instance lock: the backend keeps working.
 2. Snapshots each database into a private temporary directory
-   (`.dtvp-dump-tmp-<instance>-*`, mode 0700, files 0600) in `--tmp-dir`,
+   (`.mosa-dump-tmp-<instance>-*`, mode 0700, files 0600) in `--tmp-dir`,
    or beside the output file, or in `data/dt_cache` for standard output. It
    needs about 1.1 times the space the databases use (E7). `<instance>` is
    a digest of the instance's export lock path: directories left by an
@@ -81,7 +81,7 @@ What export does:
      between, within 300 s (E8).
    - Without `--include-access-tokens` the token rows are deleted from the
      copy at once.
-3. Refuses a database whose migrations differ from this DTVP version's
+3. Refuses a database whose migrations differ from this mosa version's
    (E1): start the matching backend once, or use the matching version.
 4. Streams the records from the copies, validating each against its schema
    and checking the referential rules as it goes; reads each settings file
@@ -95,7 +95,7 @@ assessments, history, export queue, source data, known projects, tokens and
 the audit log, so they come from one moment.
 
 `--include-access-tokens` adds the token digests: anyone holding the dump
-can use those tokens against a DTVP with the same data. The file name gets
+can use those tokens against a mosa with the same data. The file name gets
 `-with-credentials` and the manifest the required feature `credentials`.
 Sessions are not in a dump.
 
@@ -106,8 +106,8 @@ with mode 0600 and has no encryption of its own. Encrypt it when it leaves
 the host, for example with [age](https://age-encryption.org):
 
 ```bash
-docker compose exec -T dtvp python -m dtvp.backup export --out - \
-  | age -r age1examplepublickey... > dtvp-$(date -u +%Y%m%dT%H%M%SZ).dtvp-dump.zip.age
+docker compose exec -T mosa python -m mosa.backup export --out - \
+  | age -r age1examplepublickey... > mosa-$(date -u +%Y%m%dT%H%M%SZ).mosa-dump.zip.age
 ```
 
 Decrypt to a file before `verify` or `inspect`; both need a seekable file.
@@ -116,11 +116,11 @@ Decrypt to a file before `verify` or `inspect`; both need a seekable file.
 
 Two equal ways; use one of them.
 
-**In the backend.** Set `DTVP_BACKUP_INTERVAL_SECONDS` (off at `0`, the
+**In the backend.** Set `MOSA_BACKUP_INTERVAL_SECONDS` (off at `0`, the
 default; at least 3600). After each interval the backend exports to
-`DTVP_BACKUP_PATH` with the label `DTVP_BACKUP_LABEL`, verifies the new
-file, and keeps the newest `DTVP_BACKUP_RETENTION_COUNT` dumps of that
-label. `DTVP_BACKUP_INCLUDE_ACCESS_TOKENS` and `DTVP_BACKUP_INCLUDE_SOURCE`
+`MOSA_BACKUP_PATH` with the label `MOSA_BACKUP_LABEL`, verifies the new
+file, and keeps the newest `MOSA_BACKUP_RETENTION_COUNT` dumps of that
+label. `MOSA_BACKUP_INCLUDE_ACCESS_TOKENS` and `MOSA_BACKUP_INCLUDE_SOURCE`
 choose what goes in; see [Configuration](configuration.md#backup). A run is
 skipped while another export or a restore runs. The outcome (time, file
 name, size, duration, last error; no paths) is the `backup` block of
@@ -130,18 +130,18 @@ name, size, duration, last error; no paths) is the `backup` block of
 
 ```cron
 # m h dom mon dow  command
-15 2 * * *  cd /srv/dtvp && docker compose exec -T dtvp python -m dtvp.backup export --dir /app/data/backups && docker compose exec -T dtvp python -m dtvp.backup prune /app/data/backups --keep 7
+15 2 * * *  cd /srv/mosa && docker compose exec -T mosa python -m mosa.backup export --dir /app/data/backups && docker compose exec -T mosa python -m mosa.backup prune /app/data/backups --keep 7
 ```
 
-`python -m dtvp.backup prune DIR --keep N [--label L]` deletes the oldest
+`python -m mosa.backup prune DIR --keep N [--label L]` deletes the oldest
 dumps beyond N, each with its sidecar. It considers only files named
 exactly as an export names a dump of that label,
-`<label>-<yyyymmddTHHMMSSZ>[-with-credentials][-N].dtvp-dump.zip`, whose
+`<label>-<yyyymmddTHHMMSSZ>[-with-credentials][-N].mosa-dump.zip`, whose
 container and manifest check out, orders them by the manifest's
 `created_at` (never by file time) and never deletes another file. A dump
-labelled `dtvp-before-upgrade` therefore never counts toward the label
-`dtvp`. Manual exports with the default label `dtvp` do share the
-scheduler's retention (when `DTVP_BACKUP_LABEL` is `dtvp`); give a dump
+labelled `mosa-before-upgrade` therefore never counts toward the label
+`mosa`. Manual exports with the default label `mosa` do share the
+scheduler's retention (when `MOSA_BACKUP_LABEL` is `mosa`); give a dump
 you want to keep its own label. Instances sharing one backup directory
 should still use different labels, because each one prunes every dump of its
 label. Two exports of one label in the same second never overwrite each
@@ -159,23 +159,23 @@ offline: stop the backend first. Run it with the backend's environment and
 working directory so it resolves the same files; with Compose:
 
 ```bash
-docker compose stop dtvp
-docker compose run --rm dtvp python -m dtvp.backup verify --deep /app/data/backups/<file>.dtvp-dump.zip
-docker compose run --rm dtvp python -m dtvp.backup restore /app/data/backups/<file>.dtvp-dump.zip --dry-run
-docker compose run --rm dtvp python -m dtvp.backup restore /app/data/backups/<file>.dtvp-dump.zip
-docker compose start dtvp
+docker compose stop mosa
+docker compose run --rm mosa python -m mosa.backup verify --deep /app/data/backups/<file>.mosa-dump.zip
+docker compose run --rm mosa python -m mosa.backup restore /app/data/backups/<file>.mosa-dump.zip --dry-run
+docker compose run --rm mosa python -m mosa.backup restore /app/data/backups/<file>.mosa-dump.zip
+docker compose start mosa
 ```
 
-`python -m dtvp.backup restore FILE [--dry-run] [--replace] [--new-instance]
+`python -m mosa.backup restore FILE [--dry-run] [--replace] [--new-instance]
 [--accept-dt-url-change] [--accept-pruning] [--accept-path-change]
 [--allow-unknown]`:
 
 1. Takes the instance locks and the export lock and holds them to the end
    (T1: the backend or an export is running). The instance locks are
-   `.dtvp-instance.lock` in `data/dt_cache` and in every other directory
+   `.mosa-instance.lock` in `data/dt_cache` and in every other directory
    holding a record database, the proposals file or a cache (by default
    `data/`), the same files a running backend holds. A backend of another
-   `DTVP_DT_CACHE_PATH` whose results or proposals resolve to the same
+   `MOSA_DT_CACHE_PATH` whose results or proposals resolve to the same
    directory therefore blocks the restore too. Refuses while a restore
    journal exists (T2). Checks that the backend recorded the same paths
    (T6, `--accept-path-change`) and that a backend has run here at all (T7,
@@ -187,7 +187,7 @@ docker compose start dtvp
    refuses a target that already holds records (T3, `--replace`), a
    different Dependency-Track (T4, `--accept-dt-url-change`) and restored
    code-analysis results that this instance's
-   `DTVP_CODE_ANALYSIS_RESULTS_MAX_RECORDS` or `RETENTION_DAYS` would delete
+   `MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS` or `RETENTION_DAYS` would delete
    (T5, `--accept-pruning`). Settings files on the target do not count as
    records (the image ships `data/rescore_rules.json`); they are moved aside
    and reported. Nothing is written before this point.
@@ -199,13 +199,13 @@ docker compose start dtvp
    an export would and compares every record, setting and sequence with the
    dump (P2), and makes sure no side file is left (P3). A failure here
    removes the staged files and leaves the instance untouched.
-4. Writes the journal `data/dt_cache/.dtvp-restore-<dump id>.json` and moves
+4. Writes the journal `data/dt_cache/.mosa-restore-<dump id>.json` and moves
    each file into place: the original goes to
    `<file>.pre-restore-<dump id>-<UTC yyyymmddTHHMMSSZ of this restore>`,
    the staged file takes its name. Restoring the same dump again therefore
    keeps the data replaced by that run under a new name. A database's
    `-wal`, `-shm` and `-journal` files go to the database's new name plus
-   their suffix (`dtvp.sqlite3.pre-restore-<run>-wal`), so SQLite opens the
+   their suffix (`mosa.sqlite3.pre-restore-<run>-wal`), so SQLite opens the
    moved-aside database with its last committed transactions and rolls back
    an unfinished one. Caches (the grouped summary index,
    the SSVC cache, the code-analysis diagnostics) are moved aside and rebuilt
@@ -222,15 +222,15 @@ After a restore:
   cleanly.
 - Access tokens exist only if the dump included them. With `--replace`, the
   target's own tokens are in the moved-aside database.
-- Browser sessions stay valid only if `DTVP_SESSION_SECRET_KEY` is the same
+- Browser sessions stay valid only if `MOSA_SESSION_SECRET_KEY` is the same
   as on the source.
 - The first background sync reloads the project list from
   Dependency-Track.
-- DTVP never deletes `*.pre-restore-*` files. Remove them once the
+- mosa never deletes `*.pre-restore-*` files. Remove them once the
   restored instance has been checked. To open a moved-aside database, keep
   its `-wal` and `-journal` files beside it under their names.
 
-`python -m dtvp.backup verify FILE --deep` stages a dump in a temporary
+`python -m mosa.backup verify FILE --deep` stages a dump in a temporary
 directory, without a target or a lock, and proves the round trip (P1-P3).
 
 ## How To Recover An Interrupted Restore
@@ -240,23 +240,23 @@ process), the journal stays and the backend refuses to start. Run, with
 the backend stopped:
 
 ```bash
-docker compose run --rm dtvp python -m dtvp.backup recover --resume   # finish the restore
-docker compose run --rm dtvp python -m dtvp.backup recover --abort    # put the original back
+docker compose run --rm mosa python -m mosa.backup recover --resume   # finish the restore
+docker compose run --rm mosa python -m mosa.backup recover --abort    # put the original back
 ```
 
 Both repeat safely. `--abort` returns every file to its original state;
 staged files remain and are removed by the next restore. If a file was
-changed by something other than DTVP in between, recovery stops and prints
+changed by something other than mosa in between, recovery stops and prints
 the action to fix by hand.
 
-## Reference: Format `dtvp.dump/1`
+## Reference: Format `mosa.dump/1`
 
 ### File And Container
 
 A dump is a ZIP file named
-`<label>-<UTC yyyymmddTHHMMSSZ>[-with-credentials].dtvp-dump.zip`, with mode
+`<label>-<UTC yyyymmddTHHMMSSZ>[-with-credentials].mosa-dump.zip`, with mode
 0600, and a sidecar `<file>.sha256` in `sha256sum` format. The label
-defaults to `dtvp`; a taken or reserved name gets a `-N` suffix. Written to standard
+defaults to `mosa`; a taken or reserved name gets a `-N` suffix. Written to standard
 output, there is no sidecar.
 
 Members:
@@ -282,19 +282,19 @@ manifest.json                           written last
   There is no signature and no encryption; encrypt the file at rest.
 
 Reader limits: at most 10,000 members; at most
-`DTVP_DUMP_MAX_UNCOMPRESSED_BYTES` (default 16 GiB) declared uncompressed in
+`MOSA_DUMP_MAX_UNCOMPRESSED_BYTES` (default 16 GiB) declared uncompressed in
 total; at most 256 MiB per line. Every member must be listed in the manifest
 and every listed member must exist. A member that produces more bytes than it
 declares is refused.
 
 ### Manifest
 
-Schema: `dtvp/resources/dump-schemas/1/manifest.schema.json`
-(`dtvp.dump.manifest/1`). Unknown fields are refused.
+Schema: `mosa/resources/dump-schemas/1/manifest.schema.json`
+(`mosa.dump.manifest/1`). Unknown fields are refused.
 
 | Field | Content |
 | :--- | :--- |
-| `format` | `"dtvp.dump"` |
+| `format` | `"mosa.dump"` |
 | `format_version` | `1`; a reader accepts only its major version |
 | `format_minor` | `2` (evidence supporting material); `1` added saved views |
 | `required_features` | Features a reader must know. Known: `"credentials"` (the dump holds access-token digests) |
@@ -303,10 +303,10 @@ Schema: `dtvp/resources/dump-schemas/1/manifest.schema.json`
 | `created_by` | The operating-system user, or `"scheduler"` |
 | `reason` | `manual` or `scheduled` |
 | `scope` | `{kind}`; only `"instance"` in version 1. `"projects"` is reserved for the project archive |
-| `dtvp` | `{version, build_commit}` of the writer; provenance only |
+| `mosa` | `{version, build_commit}` of the writer; provenance only |
 | `source` | `{dependency_track_url}`: scheme, host, port and path of the Dependency-Track URL, without user information, query or fragment. The API key is never written |
 | `stores[]` | Per SQLite file: `{name, namespaces[], migrations[{namespace, version, name, checksum}], snapshot_at, snapshot_method}`; the method is `vacuum-into`, `backup-api` or `absent` |
-| `entities{}` | Per entity: `{schema: "dtvp.dump.<entity>/<n>", records, parts[{path, sha256, bytes, records}]}`; every entity is listed |
+| `entities{}` | Per entity: `{schema: "mosa.dump.<entity>/<n>", records, parts[{path, sha256, bytes, records}]}`; every entity is listed |
 | `config{}` | Per settings file: `{absent: true}` or `{absent: false, path, sha256, bytes}` |
 | `excluded[]` | `"source"` (written with `--without-source`) and `"access_tokens"` (the default) |
 | `contains_credentials` | True exactly when `required_features` holds `"credentials"` |
@@ -334,8 +334,8 @@ Schema: `dtvp/resources/dump-schemas/1/manifest.schema.json`
 ### Entities
 
 One JSON Schema (Draft 2020-12) per entity in
-`dtvp/resources/dump-schemas/1/<entity>.schema.json`, with `$id`
-`urn:dtvp:dump:1:<entity>`; shared definitions are in
+`mosa/resources/dump-schemas/1/<entity>.schema.json`, with `$id`
+`urn:mosa:dump:1:<entity>`; shared definitions are in
 `common.schema.json`. Unknown fields are refused, also in nested objects.
 Entities are written in this order, each sorted as listed:
 
@@ -355,11 +355,11 @@ Entities are written in this order, each sorted as listed:
 | `access_token` | `access_tokens`; only with the `credentials` feature | `token_id` | `token_id, username, name, token_hash, scopes[]` (`read`, `write`), `created_at, expires_at, last_used_at, revoked_at` |
 | `code_analysis_result` | `code_analysis_results` | `analysis_run_id` | `analysis_run_id, payload (an object) or payload_raw` |
 | `code_analysis_application` | `code_analysis_result_applications` | run, finding | `analysis_run_id, finding_uuid, group_id_lower, workflow_id, status` (`applied`, `queued`, `failed`), `applied_by, applied_at, payload_fingerprint` |
-| `code_evidence` | `code_evidence` and `code_evidence_vuln_ids` | `evidence_id` | `evidence_id, schema_version, source, project_name, vuln_id, vuln_ids[]` (the lower-case ids and aliases it is found under), `scope` (`vulnerability`, `components`, `findings`), `targets, title, body_markdown, references, suggested_state, suggested_justification, confidence` (`low`, `medium`, `high` or null), `author_username, token_id, agent_label, authority, idempotency_key, created_at, withdrawn_at, withdrawn_by, withdrawn_reason`. Agent code evidence is record data: withdrawn entries are kept, and analyzer retention never prunes it |
+| `code_evidence` | `code_evidence` and `code_evidence_vuln_ids` | `evidence_id` | `evidence_id, schema_version, source, project_name, vuln_id, vuln_ids[]` (the lower-case ids and aliases it is found under), `scope` (`vulnerability`, `components`, `findings`), `targets, title, body_markdown, references, suggested_state, suggested_justification, confidence` (`low`, `medium`, `high` or null), `author_username, token_id, agent_label, authority, idempotency_key, created_at, withdrawn_at, withdrawn_by, withdrawn_reason`. Agent code evidence is record data: withdrawn entries are kept, and analyser retention never prunes it |
 | `code_evidence_application` | `code_evidence_applications` | evidence, finding | `evidence_id, finding_uuid, workflow_id, status` (`applied`, `queued`, `failed`), `applied_by, applied_at` |
-| `finding_presence` | `finding_presence` (namespace `finding_lifecycle`, in the assessment records' file) | finding key | `key, vuln_id, component_name, component_version, component_purl, component_identity, first_seen_at, status` (`reported`, `gone`), `gone_at, last_seen_at, gone_reason` (`replaced`, `component_removed`, `no_longer_matched`, `undetermined`, `missing_at_export` or null), `successor_component_uuid, carry_over` (`carried`, `conflict`, `own_assessment`, `undetermined` or null), `returned_at`; optional `acknowledged_by, acknowledged_at`, present only for an acknowledged gone finding; optional `gone_cause` ("CPE changed from … to …"), present only when the stored BOMs told why; optional `predates_tracking` (`true`), present only for a finding followed from an assessment record older than finding tracking, whose `first_seen_at` is then empty. DTVP's record of findings the source stopped reporting; it cannot be read from the source again. These optional fields were added within dump version 1 and the schema allows no other fields, so a release from before them refuses to restore a dump that has them: restore such a dump with this release or later |
+| `finding_presence` | `finding_presence` (namespace `finding_lifecycle`, in the assessment records' file) | finding key | `key, vuln_id, component_name, component_version, component_purl, component_identity, first_seen_at, status` (`reported`, `gone`), `gone_at, last_seen_at, gone_reason` (`replaced`, `component_removed`, `no_longer_matched`, `undetermined`, `missing_at_export` or null), `successor_component_uuid, carry_over` (`carried`, `conflict`, `own_assessment`, `undetermined` or null), `returned_at`; optional `acknowledged_by, acknowledged_at`, present only for an acknowledged gone finding; optional `gone_cause` ("CPE changed from … to …"), present only when the stored BOMs told why; optional `predates_tracking` (`true`), present only for a finding followed from an assessment record older than finding tracking, whose `first_seen_at` is then empty. mosa's record of findings the source stopped reporting; it cannot be read from the source again. These optional fields were added within dump version 1 and the schema allows no other fields, so a release from before them refuses to restore a dump that has them: restore such a dump with this release or later |
 | `finding_read` | `finding_reads` | `project_uuid` | `project_uuid, read_at, went` (counts by reason; `went_raw` when not a JSON object), `returned, carried_over, not_carried` |
-| `session_version` | `session_versions` (in the access-token file) | `username` | `username, version, revoked_at`. Not a credential, so it is in every dump; it keeps logouts and revocations effective after a restore. A restore writes each version one higher: every restored user signs in again, and no session revoked before or after the dump comes back. Users without a version keep any session signed with the same key; to end every session after a restore, rotate `DTVP_SESSION_SECRET_KEY` |
+| `session_version` | `session_versions` (in the access-token file) | `username` | `username, version, revoked_at`. Not a credential, so it is in every dump; it keeps logouts and revocations effective after a restore. A restore writes each version one higher: every restored user signs in again, and no session revoked before or after the dump comes back. Users without a version keep any session signed with the same key; to end every session after a restore, rotate `MOSA_SESSION_SECRET_KEY` |
 | `saved_view` | `saved_views` (namespace `saved_views`, in the main database) | `code` | `code, scope` (`personal`, `global`), `name`, `project` (null for any project), `query` (the canonical filter query), `owner, created_at, updated_at, updated_by`. Saved views; the code is the short link ([ADR 0015](adr/0015-saved-views-cutoff-and-short-links.md)). Added in format minor 1 |
 | `saved_view_default` | `saved_view_defaults` (namespace `saved_views`) | `subject_kind, subject, project` | `subject_kind` (`user`, `role`), `subject` (user name or role), `project` (`""` for all projects), `code, updated_at, updated_by`. Default views of users and roles. Added in format minor 1 |
 | `tmrescore_proposal` | `tmrescore_proposals.json` | `project_name` | `project_name, snapshot` (an object), as stored |
@@ -367,7 +367,7 @@ Entities are written in this order, each sorted as listed:
 
 ### Settings Files
 
-`config/` holds the five settings files of `dtvp/settings_files.py` byte for
+`config/` holds the five settings files of `mosa/settings_files.py` byte for
 byte: `team_mapping`, `team_groups`, `user_roles`, `rescore_rules`,
 `auto_analysis_guidance`. A file that does not exist is recorded as absent,
 and a restore leaves it absent: without `user_roles.json` every user is a
@@ -387,7 +387,7 @@ these files.
 | Migration bookkeeping | `schema_migrations` (listed in the manifest), `store_metadata.legacy_json_import`, `assessment_outbox_metadata`, `finding_lifecycle_metadata` (the one-time presence backfill), `code_analysis_result_meta`, `sqlite_sequence` (in `cut_point`) | A restore builds the schema with the target's own migrations and writes "done" markers |
 | Files | Project archives and uploads, the expanded archive tree, the legacy JSON and SQLite inputs, the backup directory | Not records of this instance |
 | Process state | In-memory task registries; the live-update event stream of ADR 0004 (its events live only in memory) | Clients resynchronise after a restart; only the reserved high-water mark is kept |
-| Secrets | The Dependency-Track API key, `DTVP_SESSION_SECRET_KEY`, the OIDC client secret, SSH keys | They belong to the deployment definition |
+| Secrets | The Dependency-Track API key, `MOSA_SESSION_SECRET_KEY`, the OIDC client secret, SSH keys | They belong to the deployment definition |
 
 `tests/test_backup_coverage.py` fails when a table or column is neither in
 the dump nor listed here.
@@ -407,17 +407,17 @@ Three axes are versioned separately.
    restores with none; a release from before them refuses to restore a
    minor 1 dump unless `--allow-unknown` drops the saved views. A future major version ships a pure upcaster from version 1 and
    keeps the version 1 reader for at least one release line.
-2. **Entity schema** (`dtvp.dump.<entity>/<n>`). An added optional field
+2. **Entity schema** (`mosa.dump.<entity>/<n>`). An added optional field
    changes nothing. A rename, a change of meaning (including the markup of
    `details`) and a new value in a closed enum raise `n` and need an
-   upcaster (`dtvp/backup/upcasters.py`) with frozen fixtures. The reader
+   upcaster (`mosa/backup/upcasters.py`) with frozen fixtures. The reader
    upcasts first and validates after; it refuses a newer `n` or a gap in
    the chain.
 3. **Database schema and application version** are provenance only. A
    restore builds the target's schema with the target's migrations and
    writes the records through the current code. Every migration that
    changes rows (`INSERT`, `UPDATE`, `DELETE`) needs an entry in
-   `dtvp/backup/migration_effects.py`: applied before dump/1 (`Baseline`),
+   `mosa/backup/migration_effects.py`: applied before dump/1 (`Baseline`),
    no effect on dumped records, or an upcaster. A test enforces it.
    (`assessment_outbox` 0009, the version override columns, only rebuilds
    the derived fields tables. Its `import-review` revisions are ordinary
@@ -443,7 +443,7 @@ reported.
 | C9 | A line over the maximum | Refused |
 | C10 | Damaged ZIP, bad CRC or a member larger than declared | Refused |
 | C11 | A line that is not a JSON object | Refused |
-| F1 | `format` is not `dtvp.dump` | Refused |
+| F1 | `format` is not `mosa.dump` | Refused |
 | F2 | Unknown major version | Refused |
 | F3 | Unknown required feature | Refused |
 | F4 | `scope.kind` is not `instance` | Refused |
@@ -481,7 +481,7 @@ reported.
 | T4 | Restore: the Dependency-Track URL differs from the dump's | Refused without `--accept-dt-url-change` |
 | T5 | Restore: this instance's code-analysis retention would delete restored results | Refused without `--accept-pruning` |
 | T6 | Restore: the backend recorded other paths than the command resolves | Refused without `--accept-path-change` |
-| T7 | Restore: no backend has run here (no `.dtvp-instance.json`) | Refused without `--new-instance` |
+| T7 | Restore: no backend has run here (no `.mosa-instance.json`) | Refused without `--new-instance` |
 | T8 | Restore: not enough free space beside the targets | Refused |
 | T9 | Restore: a file this run would move an original to exists already | Refused |
 | P1 | Staging: `integrity_check` or `foreign_key_check` fails | Refused; target untouched |
@@ -505,4 +505,4 @@ The required feature `evidence-supporting-material` prevents older readers
 from silently discarding material or revision attribution. New readers still
 restore legacy dumps. Export and verification check attachment size, content
 hash and version chains. Restore keeps all bytes and historical associations,
-including withdrawn evidence; analyzer retention never removes this material.
+including withdrawn evidence; analyser retention never removes this material.

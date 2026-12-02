@@ -4,14 +4,14 @@ its audit trail)."""
 
 from unittest.mock import AsyncMock, patch
 
-from dtvp import main
-from dtvp.bulk_workflows.team_assessment_restore import (
+from mosa import main
+from mosa.bulk_workflows.team_assessment_restore import (
     build_team_assessment_restore_payloads,
     build_team_assessment_restore_preview,
 )
-from dtvp.dt_client import DTClient
-from dtvp.ports import AssessmentHistorySource
-from dtvp.team_assessment_restore_services import (
+from mosa.dt_client import DTClient
+from mosa.ports import AssessmentHistorySource
+from mosa.team_assessment_restore_services import (
     HISTORY_TOOL,
     read_assessment_history,
 )
@@ -193,7 +193,7 @@ def test_the_history_task_is_for_reviewers_only(client, mock_dt_client):
     task_id = _task([_group("CVE-1", _instance("c-1", "v-1"))])
     main.app.dependency_overrides[main.get_current_user] = lambda: "rita"
     try:
-        with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+        with patch("mosa.main.get_user_role", return_value="ANALYST"):
             response = client.post(
                 "/api/bulk-workflows/sources/history-task", json={"task_id": task_id}
             )
@@ -205,7 +205,7 @@ def test_the_history_task_is_for_reviewers_only(client, mock_dt_client):
 
 
 def test_too_many_findings_are_refused(client, reviewer, monkeypatch):
-    from dtvp import general_api_routes
+    from mosa import general_api_routes
 
     monkeypatch.setattr(general_api_routes, "HISTORY_SOURCE_MAX_FINDINGS", 1)
     task_id = _task([_group("CVE-1", _instance("c-1", "v-1"), _instance("c-2", "v-1"))])

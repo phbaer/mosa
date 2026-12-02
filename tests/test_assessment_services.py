@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from dtvp.assessment_services import (
+from mosa.assessment_services import (
     AssessmentServiceDeps,
     apply_assessment_payloads,
     fetch_current_assessment_analyses,
@@ -57,7 +57,7 @@ async def test_assessment_reads_use_the_shared_io_limit(monkeypatch):
             active -= 1
             return {"analysisState": identity["vulnerability_uuid"]}
 
-    monkeypatch.setenv("DTVP_ASSESSMENT_IO_CONCURRENCY", "2")
+    monkeypatch.setenv("MOSA_ASSESSMENT_IO_CONCURRENCY", "2")
     request = SimpleNamespace(
         instances=[
             {

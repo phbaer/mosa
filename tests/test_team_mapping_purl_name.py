@@ -2,8 +2,8 @@
 names when nothing matches its own name (a BOM may name a component
 differently from its package)."""
 
-from dtvp.logic import BOMAnalysisCache
-from dtvp.team_mapping import get_team_mapping_tags
+from mosa.logic import BOMAnalysisCache
+from mosa.team_mapping import get_team_mapping_tags
 
 MAPPING = {
     "vp-stats-app": "Core",

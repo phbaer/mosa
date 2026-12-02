@@ -1,4 +1,4 @@
-"""The published JSON Schemas of dtvp.dump/1, the frozen fixture, and the
+"""The published JSON Schemas of mosa.dump/1, the frozen fixture, and the
 enums the schemas share with the code."""
 
 import copy
@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from dtvp import access_token_services, assessment_outbox_services
-from dtvp.backup import schemas
-from dtvp.bundle_io import jsonl_line
+from mosa import access_token_services, assessment_outbox_services
+from mosa.backup import schemas
+from mosa.bundle_io import jsonl_line
 from tests.dump_helpers import FIXTURE_V1, fixture_manifest, fixture_records
 
 REPO = Path(__file__).resolve().parent.parent
@@ -28,7 +28,7 @@ def test_every_schema_is_a_valid_draft_2020_12_schema():
     for name in names:
         schema = schemas.load_schema(name)
         Draft202012Validator.check_schema(schema)
-        assert schema["$id"] == f"urn:dtvp:dump:1:{name}"
+        assert schema["$id"] == f"urn:mosa:dump:1:{name}"
         assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
 
 
@@ -205,7 +205,7 @@ def _manifest_negatives():
         "unknown required feature": changed(
             lambda m: m["required_features"].append("encryption")
         ),
-        "wrong format": changed(lambda m: m.update(format="dtvp.archive")),
+        "wrong format": changed(lambda m: m.update(format="mosa.archive")),
         "major version 2": changed(lambda m: m.update(format_version=2)),
         "missing entity": changed(lambda m: m["entities"].pop("revision")),
         "unknown excluded": changed(lambda m: m["excluded"].append("history")),
@@ -241,10 +241,10 @@ def test_sync_status_enum_matches_the_code():
         if name.startswith("SYNC_") and isinstance(value, str)
     }
     sources = "\n".join(
-        path.read_text(encoding="utf-8") for path in (REPO / "dtvp").rglob("*.py")
+        path.read_text(encoding="utf-8") for path in (REPO / "mosa").rglob("*.py")
     ) + "\n".join(
         path.read_text(encoding="utf-8")
-        for path in (REPO / "dtvp" / "migrations").rglob("*.sql")
+        for path in (REPO / "mosa" / "migrations").rglob("*.sql")
     )
     literals = set(re.findall(r"sync_status\s*=\s*'([a-z_]+)'", sources))
     # Values written by the migrations of an older model and converted by
@@ -258,11 +258,11 @@ def test_sync_status_enum_matches_the_code():
 def test_origin_is_an_open_string():
     origin = schemas.load_schema("revision")["properties"]["origin"]
     assert "enum" not in origin and "const" not in origin
-    assert origin == {"$ref": "urn:dtvp:dump:1:common#/$defs/non_empty_string"}
+    assert origin == {"$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"}
 
 
 def test_application_status_enum_matches_the_code():
-    source = (REPO / "dtvp" / "code_analysis_result_services.py").read_text()
+    source = (REPO / "mosa" / "code_analysis_result_services.py").read_text()
     match = re.search(r"normalized_status not in (\{[^}]+\})", source)
     allowed = set(eval(match.group(1)))  # noqa: S307 - a literal set from our source
     assert allowed == _schema_enum(
@@ -276,7 +276,7 @@ def test_token_scope_enum_matches_the_code():
 
 
 def test_state_enum_matches_the_states_the_code_knows():
-    from dtvp.logic import STATE_PRIORITY
+    from mosa.logic import STATE_PRIORITY
 
     states = set(schemas.load_schema("common")["$defs"]["analysis_state"]["enum"])
     assert set(STATE_PRIORITY) <= states | {"NOT_SET"}

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('vue-router', () => ({
     useRouter: () => ({ resolve: (location: { path: string, query?: Record<string, string> }) => ({
-        href: `/dtvp${location.path}${location.query?.project ? `?project=${location.query.project}` : ''}`,
+        href: `/mosa${location.path}${location.query?.project ? `?project=${location.query.project}` : ''}`,
     }) }),
 }))
 vi.mock('../../lib/api', () => ({
@@ -47,7 +47,7 @@ describe('SavedViewsMenu', () => {
 
     const open = async (props: Record<string, unknown> = {}) => {
         const wrapper = mount(SavedViewsMenu, {
-            props: { project: 'App', currentQuery: 'q=aaaaaaaa', currentUrl: 'http://dtvp/project/App?q=aaaaaaaa', ...props },
+            props: { project: 'App', currentQuery: 'q=aaaaaaaa', currentUrl: 'http://mosa/project/App?q=aaaaaaaa', ...props },
             attachTo: document.body,
         })
         await wrapper.get('[data-testid="saved-views-trigger"]').trigger('click')
@@ -71,11 +71,12 @@ describe('SavedViewsMenu', () => {
 
     it('saves the current filters, copies their full link and a view\'s short link', async () => {
         vi.mocked(api.createSavedView).mockResolvedValue(view('cccccccc') as any)
-        const wrapper = await open({ currentQuery: 'cutoff=2026-03-01', currentUrl: 'http://dtvp/project/App?cutoff=2026-03-01' })
+        const wrapper = await open({ currentQuery: 'cutoff=2026-03-01', currentUrl: 'http://mosa/project/App?cutoff=2026-03-01' })
         const name = el('saved-view-name') as HTMLInputElement
         name.value = 'Release 7.2'
         name.dispatchEvent(new Event('input'))
         ;(el('saved-view-all-projects') as HTMLInputElement).click()
+        await wrapper.vm.$nextTick()
         el('saved-view-save').click()
         await flushPromises()
         expect(api.createSavedView).toHaveBeenCalledWith({
@@ -84,16 +85,16 @@ describe('SavedViewsMenu', () => {
         // Unsaved filters: the full link.
         el('copy-link').click()
         await flushPromises()
-        expect(writeText).toHaveBeenCalledWith('http://dtvp/project/App?cutoff=2026-03-01')
+        expect(writeText).toHaveBeenCalledWith('http://mosa/project/App?cutoff=2026-03-01')
         expect(el('saved-views-notice').textContent).toContain('Link copied')
         el('saved-view-link-aaaaaaaa').click()
         await flushPromises()
-        expect(writeText).toHaveBeenLastCalledWith(`${window.location.origin}/dtvp/v/aaaaaaaa`)
+        expect(writeText).toHaveBeenLastCalledWith(`${window.location.origin}/mosa/v/aaaaaaaa`)
         expect(el('saved-views-notice').textContent).toContain('Short link copied')
         // An any-project view's link names the current project.
         el('saved-view-link-bbbbbbbb').click()
         await flushPromises()
-        expect(writeText).toHaveBeenLastCalledWith(`${window.location.origin}/dtvp/v/bbbbbbbb?project=App`)
+        expect(writeText).toHaveBeenLastCalledWith(`${window.location.origin}/mosa/v/bbbbbbbb?project=App`)
         wrapper.unmount()
     })
 

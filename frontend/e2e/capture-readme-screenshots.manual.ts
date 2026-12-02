@@ -1,7 +1,9 @@
+import { mkdirSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { mockTeamMappingApi } from './helpers/team-mapping'
 import { routeMappingTeams } from './helpers/mapping-teams'
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' }
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' }
 
 const mockProjects = [
     { name: 'TestProject', uuid: 'p1', version: '2.0.0', classifier: 'APPLICATION' },
@@ -97,7 +99,13 @@ const mockCodeAnalysisResults = [
     },
 ]
 
-const README_CAPTURE_BACKGROUND = '#0f172a'
+const DOCS_THEME = process.env.MOSA_DOCS_THEME === 'light' ? 'light' : 'dark'
+const DOCS_SCREENSHOTS_DIR = DOCS_THEME === 'light' ? '../docs/screenshots/light' : '../docs/screenshots'
+const README_CAPTURE_BACKGROUND = DOCS_THEME === 'light' ? '#e6e3dc' : '#26282c'
+
+function docsScreenshot(name: string) {
+    return `${DOCS_SCREENSHOTS_DIR}/${name}.png`
+}
 
 const docsAgentEvidence = {
     kind: 'agent',
@@ -106,7 +114,7 @@ const docsAgentEvidence = {
     vuln_id: 'CVE-2024-9999',
     scope: 'components',
     targets: [
-        { component: 'platform-gateway', component_version: '2.5.0', project_version: '2.0.0', finding_uuid: 'docs-f2' },
+        { component: 'platform-gateway', component_version: '2.5.0', project_version: '2.0.0', finding_uuid: 'f3' },
     ],
     title: 'Parser initialization is reachable only behind authentication',
     body_markdown: [
@@ -136,6 +144,7 @@ async function captureWithPadding(
     locator: Locator,
     path: string,
     padding = 24,
+    extraBottomSpace = 0,
 ) {
     await locator.waitFor({ state: 'visible', timeout: 10000 })
     const ssvc = locator.getByTestId('ssvc-calculator')
@@ -143,13 +152,14 @@ async function captureWithPadding(
         await expect(ssvc.getByText(/^CERT\/CC /)).toBeVisible()
     }
     await locator.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined)
-    await locator.evaluate((element, { background, capturePadding }) => {
+    await locator.evaluate((element, { background, capturePadding, extraBottomSpace }) => {
         const htmlElement = element as HTMLElement
         htmlElement.dataset.docsOriginalStyle = htmlElement.getAttribute('style') ?? ''
         htmlElement.style.border = `${capturePadding}px solid ${background}`
         htmlElement.style.boxSizing = 'content-box'
         htmlElement.style.backgroundClip = 'padding-box'
-    }, { background: README_CAPTURE_BACKGROUND, capturePadding: padding })
+        if (extraBottomSpace > 0) htmlElement.style.paddingBottom = `${extraBottomSpace}px`
+    }, { background: README_CAPTURE_BACKGROUND, capturePadding: padding, extraBottomSpace })
 
     try {
         await locator.screenshot({ path, timeout: 20000 })
@@ -301,7 +311,7 @@ async function mockCodeAnalysisDashboardStatus(page: Page) {
             job_id: 'agentyzer-job-42',
             progress: runningProgress,
             logs: [
-                '2026-05-02T12:11:03Z INFO DTVP: Submitted scan to Agentyzer job agentyzer-job-42',
+                '2026-05-02T12:11:03Z INFO mosa: Submitted scan to Agentyzer job agentyzer-job-42',
                 '2026-05-02T12:11:11Z RUN RepositoryAgent: Indexed 148 source files and 19 manifests',
                 '2026-05-02T12:11:36Z WAIT Analyzer: Waiting for the single LLM backend slot',
                 '2026-05-02T12:12:08Z RUN ReachabilityAgent: Tracing request entrypoints and guard conditions',
@@ -320,7 +330,7 @@ async function mockCodeAnalysisDashboardStatus(page: Page) {
             submitted_at: '2026-05-02T12:09:00Z',
             status: 'queued',
             position: 1,
-            logs: ['2026-05-02T12:09:00Z WAIT DTVP: Queued behind running analysis docs-dashboard-running'],
+            logs: ['2026-05-02T12:09:00Z WAIT mosa: Queued behind running analysis docs-dashboard-running'],
         },
         {
             queue_id: 'docs-dashboard-completed',
@@ -388,7 +398,7 @@ async function mockCodeAnalysisDashboardStatus(page: Page) {
             capacity: 1,
             running_count: 1,
             available_slots: 0,
-            dtvp_worker_busy: true,
+            mosa_worker_busy: true,
             waiting_for_slot: true,
             counts_by_status: { running: 1, queued: 1, completed: 1 },
             counts_by_source: { automatic: 2, manual: 1 },
@@ -673,7 +683,7 @@ async function mockCommonShell(page: Page) {
             contentType: 'application/json',
             body: JSON.stringify([
                 {
-                    filename: 'TestProject-2026-05-02.dtvp-project-archive.zip',
+                    filename: 'TestProject-2026-05-02.mosa-project-archive.zip',
                     size: 245760,
                     modified_at: '2026-05-02T12:00:00Z',
                     project_name: 'TestProject',
@@ -681,7 +691,7 @@ async function mockCommonShell(page: Page) {
                     version_count: 3,
                 },
                 {
-                    filename: 'BillingAPI-2026-05-01.dtvp-project-archive.zip',
+                    filename: 'BillingAPI-2026-05-01.mosa-project-archive.zip',
                     size: 184320,
                     modified_at: '2026-05-01T18:30:00Z',
                     project_name: 'BillingAPI',
@@ -1055,6 +1065,7 @@ async function mockCommonShell(page: Page) {
                     },
                     {
                         id: 'CVE-2024-4002',
+                        code_assessment_status: 'auto',
                         title: 'Incomplete assessment — RuntimeTeam has not yet assessed',
                         description: 'Some teams have assessed this vulnerability but others have not, leaving it in an incomplete state.',
                         severity: 'MEDIUM',
@@ -1418,7 +1429,7 @@ async function mockCommonShell(page: Page) {
     })
 
     await page.addInitScript(() => {
-        globalThis.localStorage.setItem('dtvp_last_seen_version', '1.0.0')
+        globalThis.localStorage.setItem('mosa_last_seen_version', '1.0.0')
     })
 
     await mockAnalysisQueue(page, { items: [] })
@@ -1458,7 +1469,14 @@ const routeSelfContradictingConflict = async (page: Page) => {
 }
 
 test.describe('Capture README screenshots', () => {
+    test.beforeAll(() => {
+        mkdirSync(resolve(process.cwd(), DOCS_SCREENSHOTS_DIR), { recursive: true })
+    })
+
     test.beforeEach(async ({ page }) => {
+        await page.addInitScript((theme) => {
+            localStorage.setItem('mosa_theme', theme)
+        }, DOCS_THEME)
         await mockCommonShell(page)
     })
 
@@ -1466,7 +1484,21 @@ test.describe('Capture README screenshots', () => {
         await page.goto('/login')
         await expect(page.getByRole('button', { name: 'Sign in with SSO' })).toBeVisible()
 
-        await captureWithPadding(page.locator('.min-h-screen > .bg-gray-800').first(), '../docs/screenshots/login.png', 16)
+        await captureWithPadding(page.getByTestId('login-card'), docsScreenshot('login'), 16)
+    })
+
+    test('capture about mosa dialog screenshot', async ({ page }) => {
+        await page.goto('/')
+        await page.waitForLoadState('networkidle')
+        await page.getByTestId('footer-about').click()
+        const dialog = page.getByTestId('about-dialog')
+        await expect(dialog).toBeVisible()
+        await expect(dialog.getByTestId('about-version')).toContainText('mosa v1.0.0 (build docs)')
+        await expect(dialog.getByTestId('about-backend-sbom')).toHaveAttribute('href', '/api/sbom/backend')
+        await expect(dialog.getByTestId('about-frontend-sbom')).toHaveAttribute('href', '/api/sbom/frontend')
+        await expect(dialog.getByTestId('about-melo')).toBeVisible()
+        await expect(dialog.getByTestId('about-ecosystem')).toBeVisible()
+        await captureWithPadding(dialog, docsScreenshot('about-mosa'))
     })
 
     test('capture dashboard screenshot', async ({ page }) => {
@@ -1476,7 +1508,7 @@ test.describe('Capture README screenshots', () => {
         await expect(page.getByRole('link', { name: 'BillingAPI' }).first()).toBeVisible({ timeout: 10000 })
         await expect(page.getByText('LIBRARY')).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/dashboard.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('dashboard'))
     })
 
     test('capture project view screenshot', async ({ page }) => {
@@ -1499,7 +1531,7 @@ test.describe('Capture README screenshots', () => {
         if (await chainsButton.count() > 0) await chainsButton.click()
         await expect(page.getByText('platform-gateway').first()).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/project-view.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('project-view'))
 
         const morePathsButton = page.locator('button').filter({ hasText: /^\+\d+ more$/ }).first()
         if (await morePathsButton.count() > 0) {
@@ -1508,13 +1540,13 @@ test.describe('Capture README screenshots', () => {
             await expect(page.getByText('gateway-facade').first()).toBeVisible({ timeout: 10000 })
         }
 
-        await captureWithPadding(card, '../docs/screenshots/vuln-card-overview.png')
+        await captureWithPadding(card.getByRole('tabpanel').first(), docsScreenshot('vuln-card-overview'))
 
         // Which findings differ, and in which fields.
         await card.getByTestId('finding-matrix-row-toggle').first().click()
         await card.getByTestId('card-differences-open').click()
         await expect(card.getByTestId('finding-differences')).toBeVisible({ timeout: 10000 })
-        await captureWithPadding(card.getByTestId('where-found'), '../docs/screenshots/assessment-differences.png')
+        await captureWithPadding(card.getByTestId('where-found'), docsScreenshot('assessment-differences'))
     })
 
     test('capture global review CVSS and rescoring screenshot', async ({ page }) => {
@@ -1528,7 +1560,7 @@ test.describe('Capture README screenshots', () => {
         await expect(card.getByRole('heading', { name: 'CVSS & SSVC', exact: true })).toBeVisible({ timeout: 10000 })
         await expect(card.locator('#cvss-vector-input')).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(card, '../docs/screenshots/vuln-card-cvss-rescoring.png')
+        await captureWithPadding(card.getByRole('tabpanel').last(), docsScreenshot('vuln-card-cvss-rescoring'))
     })
 
     test('capture assessment workspace screenshot', async ({ page }) => {
@@ -1548,7 +1580,7 @@ test.describe('Capture README screenshots', () => {
         await expect(workspace.getByTestId('assessment-team-scope')).toContainText('Other teams are hidden')
         await expect(workspace.getByTestId('workspace-context-pane').getByTestId('where-found')).toBeVisible()
 
-        await captureWorkspace(workspace, '../docs/screenshots/assessment-workspace.png')
+        await captureWorkspace(workspace, docsScreenshot('assessment-workspace'))
     })
 
     test('capture assessment workspace approval screenshot', async ({ page }) => {
@@ -1565,7 +1597,7 @@ test.describe('Capture README screenshots', () => {
         await expect(evidence).toContainText('EdgeTeam')
         await expect(evidence).toBeInViewport()
 
-        await captureWorkspace(workspace, '../docs/screenshots/assessment-workspace-approval.png')
+        await captureWorkspace(workspace, docsScreenshot('assessment-workspace-approval'))
     })
 
     test('capture assessment workspace differences screenshot', async ({ page }) => {
@@ -1579,7 +1611,7 @@ test.describe('Capture README screenshots', () => {
         await workspace.getByTestId('card-differences-open').click()
         await expect(workspace.getByTestId('finding-differences')).toBeVisible({ timeout: 10000 })
 
-        await captureWorkspace(workspace, '../docs/screenshots/assessment-workspace-differences.png')
+        await captureWorkspace(workspace, docsScreenshot('assessment-workspace-differences'))
     })
 
     test('capture statistics screenshot', async ({ page }) => {
@@ -1587,7 +1619,7 @@ test.describe('Capture README screenshots', () => {
         await page.waitForLoadState('networkidle')
         await expect(page.getByText('Stacked vulnerability totals by severity (per version) for v1')).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/statistics.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('statistics'))
     })
 
     test('capture settings screenshot', async ({ page }) => {
@@ -1611,7 +1643,7 @@ test.describe('Capture README screenshots', () => {
         await expect(page.getByTestId('assign-preview-result')).toContainText('change owner', { timeout: 10000 })
         await expect(page.getByTestId('team-mapping-save-bar')).toContainText('change owner', { timeout: 10000 })
 
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/settings.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('settings'))
     })
 
     test('capture settings archives screenshot', async ({ page }) => {
@@ -1623,7 +1655,7 @@ test.describe('Capture README screenshots', () => {
         await expect(page.getByText('Stored Archives')).toBeVisible({ timeout: 10000 })
         await expect(page.getByRole('cell', { name: 'TestProject' })).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/settings-archives.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('settings-archives'))
     })
 
     test('capture settings access tokens screenshot', async ({ page }) => {
@@ -1691,10 +1723,10 @@ test.describe('Capture README screenshots', () => {
         await page.getByTestId('token-name').fill('triage agent on my laptop')
         // The URL follows the capture host; show a representative deployment.
         await page.getByTestId('mcp-url').evaluate((element) => {
-            element.textContent = 'https://dtvp.example.com/dtvp/mcp'
+            element.textContent = 'https://mosa.example.com/mosa/mcp'
         })
 
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/settings-access-tokens.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('settings-access-tokens'))
     })
 
     test('capture threat-model rescoring screenshot', async ({ page }) => {
@@ -1706,7 +1738,7 @@ test.describe('Capture README screenshots', () => {
         await expect(page.getByTestId('scope-merged_versions')).toBeVisible({ timeout: 10000 })
         await expect(page.getByTestId('analysis-sbom-summary-components')).toHaveText('42', { timeout: 10000 })
 
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/tmrescore.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('tmrescore'))
     })
 
     test('capture lifecycle badges screenshot', async ({ page }) => {
@@ -1719,7 +1751,7 @@ test.describe('Capture README screenshots', () => {
 
         // Capture the full vulnerability list showing various lifecycle badges
         // (OPEN, NEEDS_APPROVAL, INCOMPLETE, INCONSISTENT, ASSESSED, rescored scores)
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/lifecycle-badges.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('lifecycle-badges'))
     })
 
     test('capture ready for approval card screenshot', async ({ page }) => {
@@ -1732,7 +1764,7 @@ test.describe('Capture README screenshots', () => {
 
         await expect(needsApprovalCard.getByTestId('workflow-state-badge')).toHaveText('Ready for approval', { timeout: 5000 })
 
-        await captureWithPadding(needsApprovalCard, '../docs/screenshots/assignee-chips-approve.png')
+        await captureWithPadding(needsApprovalCard, docsScreenshot('assignee-chips-approve'))
     })
 
     test('capture rescored CVSS display screenshot', async ({ page }) => {
@@ -1746,7 +1778,7 @@ test.describe('Capture README screenshots', () => {
         await expect(rescoredCard.getByTestId('base-score-value')).toHaveText('7.2', { timeout: 5000 })
         await expect(rescoredCard.getByTestId('rescored-value-badge')).toHaveText('4.1', { timeout: 5000 })
 
-        await captureWithPadding(rescoredCard, '../docs/screenshots/rescored-cvss.png')
+        await captureWithPadding(rescoredCard, docsScreenshot('rescored-cvss'))
     })
 
     test('capture user assignment form screenshot', async ({ page }) => {
@@ -1770,7 +1802,7 @@ test.describe('Capture README screenshots', () => {
         await page.waitForTimeout(500)
 
         // Capture with the suggestion dropdown visible
-        await captureWithPadding(card, '../docs/screenshots/user-assignment-form.png')
+        await captureWithPadding(assigneeInput.locator('xpath=../..'), docsScreenshot('user-assignment-form'), 24, 56)
     })
 
     test('capture statistics sidebar tab screenshot', async ({ page }) => {
@@ -1786,14 +1818,13 @@ test.describe('Capture README screenshots', () => {
         await statsTab.click()
         await page.waitForTimeout(500)
 
-        const sidebar = page.getByTestId('stats-sidebar')
         const resultsPanel = page.getByTestId('stats-sidebar-results')
         await expect(resultsPanel).toBeVisible({ timeout: 5000 })
         await expect(resultsPanel.getByText('7 Vulnerabilities', { exact: true })).toBeVisible({ timeout: 5000 })
         await expect(resultsPanel.getByText('Per Team')).toBeVisible({ timeout: 5000 })
         await expect(resultsPanel.getByText('Cache Status')).toBeVisible({ timeout: 5000 })
 
-        await captureWithPadding(sidebar, '../docs/screenshots/statistics-sidebar.png', 0)
+        await captureWithPadding(page.getByTestId('stats-sidebar-summary'), docsScreenshot('statistics-sidebar'), 0)
     })
 
     test('capture filter sidebar and drawer screenshots', async ({ page }) => {
@@ -1804,18 +1835,18 @@ test.describe('Capture README screenshots', () => {
         await page.waitForTimeout(500)
 
         const sidebar = page.getByTestId('stats-sidebar')
-        await captureWithPadding(sidebar, '../docs/screenshots/filter-sidebar.png', 0)
+        await captureWithPadding(sidebar, docsScreenshot('filter-sidebar'), 0)
 
         await sidebar.getByText('More filters', { exact: true }).click()
         await page.waitForTimeout(300)
-        await captureWithPadding(sidebar, '../docs/screenshots/filter-sidebar-more.png', 0)
+        await captureWithPadding(sidebar, docsScreenshot('filter-sidebar-more'), 0)
         await sidebar.getByText('More filters', { exact: true }).click()
 
         // The reviewer's preset: everything submitted and not yet approved.
         await sidebar.getByTestId('filter-preset-awaiting-review').click()
         await expect(page.getByTestId('project-toolbar').getByText('Awaiting review', { exact: true })).toBeVisible({ timeout: 10000 })
         await page.waitForTimeout(500)
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/filter-awaiting-review.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('filter-awaiting-review'))
         await sidebar.getByTestId('filter-preset-all').click()
 
         // Saved views (ADR 0015), opened from the sidebar header.
@@ -1828,7 +1859,7 @@ test.describe('Capture README screenshots', () => {
         const left = Math.min(sidebarBox.x, menuBox.x) - 16
         const top = Math.max(0, sidebarBox.y - 16)
         await page.screenshot({
-            path: '../docs/screenshots/saved-views.png',
+            path: docsScreenshot('saved-views'),
             clip: {
                 x: Math.max(0, left),
                 y: top,
@@ -1844,7 +1875,7 @@ test.describe('Capture README screenshots', () => {
         await sidebar.getByTestId('cutoff-help-toggle').click()
         await expect(sidebar.getByTestId('cutoff-help')).toBeVisible()
         await page.waitForTimeout(300)
-        await captureWithPadding(sidebar.getByTestId('cutoff-filter'), '../docs/screenshots/cutoff-help.png', 12)
+        await captureWithPadding(sidebar.getByTestId('cutoff-filter'), docsScreenshot('cutoff-help'), 12)
         await sidebar.getByTestId('cutoff-help-toggle').click()
         await sidebar.getByTestId('cutoff-clear').click()
 
@@ -1853,7 +1884,7 @@ test.describe('Capture README screenshots', () => {
         await page.getByTitle('Open filters').click()
         await expect(page.locator('aside').getByTestId('stats-sidebar')).toBeVisible({ timeout: 10000 })
         await page.waitForTimeout(300)
-        await page.screenshot({ path: '../docs/screenshots/filter-drawer.png' })
+        await page.screenshot({ path: docsScreenshot('filter-drawer') })
     })
 
     test('capture assignee filter screenshot', async ({ page }) => {
@@ -1870,7 +1901,7 @@ test.describe('Capture README screenshots', () => {
             await page.waitForTimeout(500)
         }
 
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/assignee-filter.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('assignee-filter'))
     })
 
     test('capture automatic assessment filter screenshot', async ({ page }) => {
@@ -1895,7 +1926,7 @@ test.describe('Capture README screenshots', () => {
         await expect(autoCard).toBeVisible({ timeout: 10000 })
         await page.waitForTimeout(500)
 
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/automatic-assessment-filter.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('automatic-assessment-filter'))
     })
 
     test('capture expanded card with assessment details screenshot', async ({ page }) => {
@@ -1915,7 +1946,7 @@ test.describe('Capture README screenshots', () => {
         await expect(card.getByText('PlatformTeam').first()).toBeVisible({ timeout: 10000 })
 
         await expect(card.getByTestId('card-differences-banner')).toBeVisible({ timeout: 10000 })
-        await captureWithPadding(card, '../docs/screenshots/inconsistent-assessment.png')
+        await captureWithPadding(card.getByRole('tabpanel').first(), docsScreenshot('inconsistent-assessment'))
     })
 
     test('capture CVSS calculator modal screenshot', async ({ page }) => {
@@ -1938,7 +1969,7 @@ test.describe('Capture README screenshots', () => {
 
             // Capture the modal
             const modal = page.locator('.fixed.inset-0').filter({ hasText: 'CVSS' }).first()
-            await captureWithPadding(modal, '../docs/screenshots/cvss-calculator.png')
+            await captureWithPadding(modal, docsScreenshot('cvss-calculator'))
         }
     })
 
@@ -2010,7 +2041,11 @@ test.describe('Capture README screenshots', () => {
             }),
         }))
 
+        // The partial task window can still reset the modal when grouping finishes.
+        const completedTask = page.waitForResponse(async response =>
+            new URL(response.url()).pathname === '/api/tasks/task-docs' && (await response.json()).status === 'completed')
         await page.goto('/project/TestProject?lifecycle=OPEN&lifecycle=INCOMPLETE&lifecycle=INCONSISTENT&lifecycle=READY_FOR_APPROVAL&lifecycle=ASSESSED')
+        await completedTask
         await page.waitForLoadState('networkidle')
         await expect(page.locator('.vuln-card').first()).toBeVisible({ timeout: 20000 })
 
@@ -2020,7 +2055,7 @@ test.describe('Capture README screenshots', () => {
         await modal.getByTestId('bulk-workflow-assessment-repair').click()
         await expect(modal.getByRole('heading', { name: 'Repair Assessments' })).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(modal, '../docs/screenshots/bulk-sync-modal.png')
+        await captureWithPadding(modal, docsScreenshot('bulk-sync-modal'))
     })
 
     test('capture vulnerability repair dialog screenshot', async ({ page }) => {
@@ -2066,7 +2101,7 @@ test.describe('Capture README screenshots', () => {
         const modal = page.locator('.fixed.inset-0').filter({ hasText: 'Repair CVE-2024-5003' }).first()
         await expect(modal.getByTestId('bulk-workflow-apply')).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(modal.locator(':scope > div').first(), '../docs/screenshots/vulnerability-repair.png')
+        await captureWithPadding(modal.locator(':scope > div').first(), docsScreenshot('vulnerability-repair'))
     })
 
     test('capture conflict resolution modal screenshot', async ({ page }) => {
@@ -2125,7 +2160,7 @@ test.describe('Capture README screenshots', () => {
 
         const dialog = modalOverlay.locator(':scope > div').first()
         await expect(dialog).toBeVisible({ timeout: 10000 })
-        await captureWithPadding(dialog, '../docs/screenshots/conflict-resolution.png')
+        await captureWithPadding(dialog, docsScreenshot('conflict-resolution'))
     })
 
     test('capture review context screenshot', async ({ page }) => {
@@ -2138,7 +2173,7 @@ test.describe('Capture README screenshots', () => {
         await expect(card.getByText('Review Context')).toBeVisible({ timeout: 10000 })
         await expect(card.getByTestId('ticket-requirement-badge')).toHaveText('Required', { timeout: 10000 })
 
-        await captureWithPadding(card, '../docs/screenshots/vuln-card-review-context.png')
+        await captureWithPadding(card.getByTestId('review-context'), docsScreenshot('vuln-card-review-context'))
     })
 
     test('capture team overview screenshot', async ({ page }) => {
@@ -2154,7 +2189,7 @@ test.describe('Capture README screenshots', () => {
         await expect(overview.getByTestId('team-overview-row')).toHaveCount(2)
         await expect(overview.locator('[data-disagrees="true"]')).toHaveCount(2)
 
-        await captureWithPadding(card.getByTestId('assessment-scope'), '../docs/screenshots/team-overview.png')
+        await captureWithPadding(card.getByTestId('assessment-scope'), docsScreenshot('team-overview'))
     })
 
     test('capture team assessment tab screenshot', async ({ page }) => {
@@ -2171,7 +2206,7 @@ test.describe('Capture README screenshots', () => {
         await selectDetailTab(card, 'Assessment')
         await expect(card.getByTestId('assessment-decision-section')).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(card, '../docs/screenshots/vuln-card-team-assessment.png')
+        await captureWithPadding(card.getByRole('tabpanel').last(), docsScreenshot('vuln-card-team-assessment'))
     })
 
     test('capture clear assessment dialog screenshot', async ({ page }) => {
@@ -2191,7 +2226,7 @@ test.describe('Capture README screenshots', () => {
         const dialog = page.getByTestId('clear-assessment-modal').locator(':scope > div').first()
         await expect(dialog).toContainText('Only the PlatformTeam assessment')
 
-        await captureWithPadding(dialog, '../docs/screenshots/clear-assessment.png')
+        await captureWithPadding(dialog, docsScreenshot('clear-assessment'))
     })
 
     test('capture assessment cleanup dialog screenshot', async ({ page }) => {
@@ -2229,7 +2264,7 @@ test.describe('Capture README screenshots', () => {
         await modal.getByTestId('cleanup-preview-button').click()
         await expect(modal.getByTestId('cleanup-preview-row')).toHaveCount(2)
 
-        await captureWithPadding(modal.locator(':scope > div').first(), '../docs/screenshots/assessment-cleanup.png')
+        await captureWithPadding(modal.locator(':scope > div').first(), docsScreenshot('assessment-cleanup'))
     })
 
     test('capture code analysis dashboard screenshot', async ({ page }) => {
@@ -2238,14 +2273,14 @@ test.describe('Capture README screenshots', () => {
         await page.waitForLoadState('networkidle')
 
         await expect(page.getByRole('heading', { name: 'Code Analysis' })).toBeVisible({ timeout: 10000 })
-        await expect(page.getByText('DTVP Queue')).toBeVisible({ timeout: 10000 })
+        await expect(page.getByText('mosa Queue')).toBeVisible({ timeout: 10000 })
         await expect(page.getByText('Analyzer Configuration')).toBeVisible({ timeout: 10000 })
 
         await page.getByTestId('queue-log-toggle-docs-dashboard-running').click()
         await expect(page.getByTestId('queue-log-panel-docs-dashboard-running')).toBeVisible({ timeout: 10000 })
         await expect(page.getByText('ReachabilityAgent', { exact: true }).first()).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(page.locator('main > div').first(), '../docs/screenshots/code-analysis-dashboard.png')
+        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('code-analysis-dashboard'))
     })
 
     test('capture code analysis running screenshot', async ({ page }) => {
@@ -2293,7 +2328,7 @@ test.describe('Capture README screenshots', () => {
         await expect(card.getByText('Analyzing…')).toBeVisible({ timeout: 10000 })
         await expect(card.getByText('running', { exact: true })).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(card, '../docs/screenshots/code-analysis-running.png')
+        await captureWithPadding(card.getByTestId('code-evidence-panel'), docsScreenshot('code-analysis-running'))
     })
 
     test('capture code analysis result screenshot', async ({ page }) => {
@@ -2364,7 +2399,7 @@ test.describe('Capture README screenshots', () => {
         await card.getByRole('button', { name: /Pipeline Evidence/ }).click()
         await expect(card.getByText('Reachability scan')).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(card, '../docs/screenshots/code-analysis-result.png')
+        await captureWithPadding(card.getByTestId('code-evidence-panel'), docsScreenshot('code-analysis-result'))
     })
 
     test('capture code evidence reader screenshot', async ({ page }) => {
@@ -2381,7 +2416,7 @@ test.describe('Capture README screenshots', () => {
         await expect(reader.getByRole('heading', { name: 'What I checked' })).toBeVisible({ timeout: 10000 })
         await expect(reader.getByTestId('evidence-apply-box')).toBeVisible()
 
-        await captureWithPadding(card.getByTestId('code-evidence-panel'), '../docs/screenshots/code-evidence-reader.png')
+        await captureWithPadding(card.getByTestId('code-evidence-panel'), docsScreenshot('code-evidence-reader'))
     })
 
     test('capture analysis queue dropdown screenshot', async ({ page }) => {
@@ -2467,6 +2502,6 @@ test.describe('Capture README screenshots', () => {
         await dropdown.getByText('CVE-2024-4002').click()
         await expect(dropdown.getByText('The vulnerable parser-wrapper path is limited to a disabled batch import pipeline.')).toBeVisible({ timeout: 10000 })
 
-        await captureWithPadding(dropdown, '../docs/screenshots/analysis-queue-dropdown.png')
+        await captureWithPadding(dropdown, docsScreenshot('analysis-queue-dropdown'))
     })
 })

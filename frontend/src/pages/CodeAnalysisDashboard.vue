@@ -107,7 +107,7 @@ const featureEntries = computed(() =>
 const statusCountEntries = computed(() =>
     Object.entries(asRecord(jobsBackend.value?.status_counts) || {})
 )
-const dtvpAvailableSlots = computed(() => status.value?.queue.available_slots ?? 0)
+const mosaAvailableSlots = computed(() => status.value?.queue.available_slots ?? 0)
 const analyzerCapacity = computed(() =>
     status.value?.external.capacity ?? jobsBackend.value?.max_concurrent_jobs ?? null
 )
@@ -289,7 +289,7 @@ const inferLogSource = (message: string, explicitSource?: string) => {
     if (explicitSource) return explicitSource
     const sourceMatch = message.match(/^([A-Za-z][\w.-]{1,40}):\s+(.+)$/)
     if (sourceMatch) return sourceMatch[1]
-    if (/^dtvp\b/i.test(message) || /submitting scan|abort/i.test(message)) return 'DTVP'
+    if (/^mosa\b/i.test(message) || /submitting scan|abort/i.test(message)) return 'mosa'
     if (/^analyzer\b|assessment|repository|pipeline|job/i.test(message)) return 'analyzer'
     return 'scan'
 }
@@ -506,17 +506,17 @@ onBeforeUnmount(() => {
 
         <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
             <div class="rounded border border-gray-800 bg-gray-900/70 p-3">
-                <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-gray-500">
-                    <span>DTVP Worker</span>
+                <div class="flex items-center justify-between text-micro font-bold uppercase tracking-widest text-gray-500">
+                    <span>mosa Worker</span>
                     <Zap :size="14" class="text-cyan-400" />
                 </div>
-                <div class="mt-3 text-2xl font-bold text-white">{{ status?.queue.dtvp_worker_busy ? 'Busy' : 'Idle' }}</div>
+                <div class="mt-3 text-2xl font-bold text-white">{{ status?.queue.mosa_worker_busy ? 'Busy' : 'Idle' }}</div>
                 <div class="mt-1 text-xs text-gray-500">
-                    {{ dtvpAvailableSlots }} free of {{ status?.queue.capacity || 1 }}
+                    {{ mosaAvailableSlots }} free of {{ status?.queue.capacity || 1 }}
                 </div>
             </div>
             <div class="rounded border border-gray-800 bg-gray-900/70 p-3">
-                <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                <div class="flex items-center justify-between text-micro font-bold uppercase tracking-widest text-gray-500">
                     <span>Queue</span>
                     <Clock :size="14" class="text-yellow-400" />
                 </div>
@@ -524,18 +524,18 @@ onBeforeUnmount(() => {
                 <div class="mt-1 text-xs text-gray-500">{{ status?.queue.waiting_for_slot ? 'waiting for slot' : 'no wait' }}</div>
             </div>
             <div class="rounded border border-gray-800 bg-gray-900/70 p-3">
-                <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                <div class="flex items-center justify-between text-micro font-bold uppercase tracking-widest text-gray-500">
                     <span>External</span>
                     <Server :size="14" class="text-blue-400" />
                 </div>
                 <div class="mt-3 text-2xl font-bold text-white">{{ status?.external.busy ? 'Busy' : status?.configured ? 'Ready' : 'Off' }}</div>
                 <div class="mt-1 truncate text-xs text-gray-500">
-                    <template v-if="analyzerCapacity !== null">{{ analyzerAvailableSlots ?? 0 }} analyzer slots free</template>
+                    <template v-if="analyzerCapacity !== null">{{ analyzerAvailableSlots ?? 0 }} analyser slots free</template>
                     <template v-else>{{ status?.external.health_error || status?.external.jobs_error || 'healthy' }}</template>
                 </div>
             </div>
             <div class="rounded border border-gray-800 bg-gray-900/70 p-3">
-                <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                <div class="flex items-center justify-between text-micro font-bold uppercase tracking-widest text-gray-500">
                     <span>Model</span>
                     <Activity :size="14" class="text-purple-400" />
                 </div>
@@ -543,7 +543,7 @@ onBeforeUnmount(() => {
                 <div class="mt-1 text-xs text-gray-500">{{ status?.model_source || 'not_reported' }}</div>
             </div>
             <div class="rounded border border-gray-800 bg-gray-900/70 p-3">
-                <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                <div class="flex items-center justify-between text-micro font-bold uppercase tracking-widest text-gray-500">
                     <span>LLM Backend</span>
                     <Cpu :size="14" class="text-emerald-400" />
                 </div>
@@ -559,7 +559,7 @@ onBeforeUnmount(() => {
                 <div class="rounded border border-gray-800 bg-gray-900/60 xl:col-span-2">
                     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-800 px-4 py-3">
                         <div>
-                            <h3 class="text-sm font-bold uppercase tracking-wider text-gray-200">DTVP Queue</h3>
+                            <h3 class="text-sm font-bold uppercase tracking-wider text-gray-200">mosa Queue</h3>
                             <div class="mt-1 text-xs text-gray-500">
                                 {{ runningCount }} running, {{ queuedCount }} queued, {{ terminalCount }} finished
                             </div>
@@ -587,7 +587,7 @@ onBeforeUnmount(() => {
                     </div>
                     <div class="overflow-x-auto">
                         <table class="min-w-full text-left text-xs">
-                            <thead class="border-b border-gray-800 text-[10px] uppercase tracking-widest text-gray-500">
+                            <thead class="border-b border-gray-800 text-micro uppercase tracking-widest text-gray-500">
                                 <tr>
                                     <th class="px-4 py-2 font-semibold">State</th>
                                     <th class="px-4 py-2 font-semibold">Vulnerability</th>
@@ -605,22 +605,22 @@ onBeforeUnmount(() => {
                                 <template v-for="item in queueItems" :key="item.queue_id">
                                     <tr class="align-top">
                                         <td class="px-4 py-3">
-                                            <span class="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-bold uppercase" :class="stateClass(item.status)">
+                                            <span class="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-micro font-bold uppercase" :class="stateClass(item.status)">
                                                 <component :is="statusIcon(item.status)" :size="11" :class="{ 'animate-spin': item.status === 'running' }" />
                                                 {{ item.status }}
                                             </span>
-                                            <div v-if="item.abort_requested" class="mt-1 text-[10px] text-yellow-300">abort requested</div>
-                                            <div v-if="item.abort_error" class="mt-1 max-w-[180px] text-[10px] text-red-300">{{ item.abort_error }}</div>
-                                            <div v-if="item.status === 'queued' && item.position" class="mt-1 text-[10px] text-yellow-300">#{{ item.position }}</div>
+                                            <div v-if="item.abort_requested" class="mt-1 text-micro text-yellow-300">abort requested</div>
+                                            <div v-if="item.abort_error" class="mt-1 max-w-[180px] text-micro text-red-300">{{ item.abort_error }}</div>
+                                            <div v-if="item.status === 'queued' && item.position" class="mt-1 text-micro text-yellow-300">#{{ item.position }}</div>
                                         </td>
                                         <td class="px-4 py-3 font-mono text-gray-200">{{ item.vuln_id }}</td>
                                         <td class="px-4 py-3">
                                             <div class="font-mono text-gray-300">{{ item.component_name }}</div>
                                             <CodeAnalysisJobDiagnostics :job-id="item.job_id" :status="item.status" :report-markdown="item.result?.assessment?.report_markdown" :error-details="item.error_details" />
-                                            <div v-if="item.project_name" class="mt-1 truncate text-[10px] text-gray-500">{{ item.project_name }}</div>
+                                            <div v-if="item.project_name" class="mt-1 truncate text-micro text-gray-500">{{ item.project_name }}</div>
                                         </td>
                                         <td class="px-4 py-3">
-                                            <span class="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-[10px] font-bold uppercase text-gray-300">{{ item.source || 'manual' }}</span>
+                                            <span class="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-micro font-bold uppercase text-gray-300">{{ item.source || 'manual' }}</span>
                                         </td>
                                         <td class="px-4 py-3">
                                             <div v-if="item.progress" class="min-w-[160px]">
@@ -628,19 +628,19 @@ onBeforeUnmount(() => {
                                                     <div class="h-1.5 flex-1 overflow-hidden rounded bg-gray-800">
                                                         <div class="h-full rounded bg-cyan-400" :style="{ width: formatPercent(item.progress.percent) }"></div>
                                                     </div>
-                                                    <span class="font-mono text-[10px] text-cyan-300">{{ formatPercent(item.progress.percent) }}</span>
+                                                    <span class="font-mono text-micro text-cyan-300">{{ formatPercent(item.progress.percent) }}</span>
                                                 </div>
-                                                <div class="mt-1 truncate text-[10px] text-gray-500">{{ item.progress.current_activity || item.progress.current_title }}</div>
+                                                <div class="mt-1 truncate text-micro text-gray-500">{{ item.progress.current_activity || item.progress.current_title }}</div>
                                             </div>
                                             <span v-else class="text-gray-600">-</span>
-                                            <div v-if="queueLogEntries(item).length" class="mt-1 text-[10px] text-gray-500">{{ queueLogEntries(item).length }} log lines</div>
+                                            <div v-if="queueLogEntries(item).length" class="mt-1 text-micro text-gray-500">{{ queueLogEntries(item).length }} log lines</div>
                                         </td>
                                         <td class="px-4 py-3 text-gray-500">{{ formatTimestamp(item.submitted_at) }}</td>
                                         <td class="px-4 py-3 text-right">
                                             <div class="flex flex-wrap justify-end gap-2">
                                                 <router-link
                                                     :to="queueItemVulnRoute(item)"
-                                                    class="inline-flex h-7 items-center gap-1 rounded border border-blue-700/50 bg-blue-900/20 px-2 text-[10px] font-bold uppercase text-blue-100 transition-colors hover:bg-blue-900/35"
+                                                    class="inline-flex h-7 items-center gap-1 rounded border border-blue-700/50 bg-blue-900/20 px-2 text-micro font-bold uppercase text-blue-100 transition-colors hover:bg-blue-900/35"
                                                     :data-testid="`queue-open-vuln-${item.queue_id}`"
                                                 >
                                                     <ExternalLink :size="12" />
@@ -648,7 +648,7 @@ onBeforeUnmount(() => {
                                                 </router-link>
                                                 <button
                                                     type="button"
-                                                    class="inline-flex h-7 items-center gap-1 rounded border border-cyan-700/50 bg-cyan-900/20 px-2 text-[10px] font-bold uppercase text-cyan-100 transition-colors hover:bg-cyan-900/35"
+                                                    class="inline-flex h-7 items-center gap-1 rounded border border-cyan-700/50 bg-cyan-900/20 px-2 text-micro font-bold uppercase text-cyan-100 transition-colors hover:bg-cyan-900/35"
                                                     :aria-expanded="isQueueLogExpanded(item.queue_id)"
                                                     :data-testid="`queue-log-toggle-${item.queue_id}`"
                                                     @click="toggleQueueLog(item.queue_id)"
@@ -659,7 +659,7 @@ onBeforeUnmount(() => {
                                                 <button
                                                     v-if="item.status === 'queued' || item.status === 'running'"
                                                     type="button"
-                                                    class="inline-flex h-7 items-center gap-1 rounded border border-red-700/50 bg-red-900/20 px-2 text-[10px] font-bold uppercase text-red-100 transition-colors hover:bg-red-900/35 disabled:cursor-wait disabled:opacity-50"
+                                                    class="inline-flex h-7 items-center gap-1 rounded border border-red-700/50 bg-red-900/20 px-2 text-micro font-bold uppercase text-red-100 transition-colors hover:bg-red-900/35 disabled:cursor-wait disabled:opacity-50"
                                                     :disabled="actionBusy === `cancel-${item.queue_id}`"
                                                     @click="cancelItem(item)"
                                                 >
@@ -669,7 +669,7 @@ onBeforeUnmount(() => {
                                                 <button
                                                     v-else
                                                     type="button"
-                                                    class="inline-flex h-7 items-center gap-1 rounded border border-gray-700 bg-gray-900 px-2 text-[10px] font-bold uppercase text-gray-200 transition-colors hover:bg-gray-800 disabled:cursor-wait disabled:opacity-50"
+                                                    class="inline-flex h-7 items-center gap-1 rounded border border-gray-700 bg-gray-900 px-2 text-micro font-bold uppercase text-gray-200 transition-colors hover:bg-gray-800 disabled:cursor-wait disabled:opacity-50"
                                                     :disabled="actionBusy === `cancel-${item.queue_id}`"
                                                     @click="cancelItem(item)"
                                                 >
@@ -690,7 +690,7 @@ onBeforeUnmount(() => {
                                                         <Terminal :size="14" class="text-cyan-400" />
                                                         Scan Log
                                                     </div>
-                                                    <div class="font-mono text-[10px] text-gray-500">
+                                                    <div class="font-mono text-micro text-gray-500">
                                                         {{ item.component_name }} / {{ item.vuln_id }}
                                                     </div>
                                                 </div>
@@ -704,7 +704,7 @@ onBeforeUnmount(() => {
                                                     :data-testid="`queue-log-scroll-${item.queue_id}`"
                                                 >
                                                     <div class="min-w-[760px]">
-                                                        <div class="grid grid-cols-[9rem_5rem_8rem_minmax(0,1fr)] gap-3 px-3 text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                                                        <div class="grid grid-cols-[9rem_5rem_8rem_minmax(0,1fr)] gap-3 px-3 text-micro font-bold uppercase tracking-widest text-gray-500">
                                                             <div>Time</div>
                                                             <div>Level</div>
                                                             <div>Source</div>
@@ -713,12 +713,12 @@ onBeforeUnmount(() => {
                                                         <div
                                                             v-for="entry in queueLogEntries(item)"
                                                             :key="entry.key"
-                                                            class="grid grid-cols-[9rem_5rem_8rem_minmax(0,1fr)] gap-3 px-3 py-1.5 font-mono text-[11px] leading-relaxed"
+                                                            class="grid grid-cols-[9rem_5rem_8rem_minmax(0,1fr)] gap-3 px-3 py-1.5 font-mono text-xs leading-relaxed"
                                                             :data-testid="`queue-log-entry-${item.queue_id}`"
                                                             :data-log-level="entry.level"
                                                         >
                                                             <div class="text-gray-400">{{ formatLogTimestamp(entry.timestamp) }}</div>
-                                                            <div class="text-[10px] font-bold uppercase" :class="logLevelClass(entry.level)">{{ entry.levelLabel }}</div>
+                                                            <div class="text-micro font-bold uppercase" :class="logLevelClass(entry.level)">{{ entry.levelLabel }}</div>
                                                             <div class="truncate text-gray-300">{{ entry.source }}</div>
                                                             <div class="whitespace-pre-wrap break-words" :class="logMessageClass(entry.level)">{{ entry.message }}</div>
                                                         </div>
@@ -740,7 +740,7 @@ onBeforeUnmount(() => {
                     </div>
                     <div class="overflow-x-auto">
                         <table class="min-w-full text-left text-xs">
-                            <thead class="border-b border-gray-800 text-[10px] uppercase tracking-widest text-gray-500">
+                            <thead class="border-b border-gray-800 text-micro uppercase tracking-widest text-gray-500">
                                 <tr>
                                     <th class="px-4 py-2 font-semibold">Verdict</th>
                                     <th class="px-4 py-2 font-semibold">Vulnerability</th>
@@ -756,25 +756,25 @@ onBeforeUnmount(() => {
                                 </tr>
                                 <tr v-for="record in recentResults" :key="record.analysis_run_id" class="align-top">
                                     <td class="px-4 py-3">
-                                        <span class="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-bold uppercase" :class="record.summary?.affected ? stateClass('failed') : stateClass('completed')">
+                                        <span class="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-micro font-bold uppercase" :class="record.summary?.affected ? stateClass('failed') : stateClass('completed')">
                                             <component :is="record.summary?.affected ? AlertTriangle : CheckCircle" :size="11" />
                                             {{ record.summary?.verdict || record.status || 'saved' }}
                                         </span>
-                                        <div v-if="record.summary?.confidence" class="mt-1 text-[10px] text-gray-500">{{ record.summary.confidence }} confidence</div>
+                                        <div v-if="record.summary?.confidence" class="mt-1 text-micro text-gray-500">{{ record.summary.confidence }} confidence</div>
                                     </td>
                                     <td class="px-4 py-3 font-mono text-gray-200">{{ record.vuln_id }}</td>
                                     <td class="px-4 py-3">
                                         <div class="font-mono text-gray-300">{{ record.component_name }}</div>
-                                        <div v-if="record.project_name" class="mt-1 truncate text-[10px] text-gray-500">{{ record.project_name }}</div>
+                                        <div v-if="record.project_name" class="mt-1 truncate text-micro text-gray-500">{{ record.project_name }}</div>
                                     </td>
                                     <td class="px-4 py-3">
-                                        <span class="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-[10px] font-bold uppercase text-gray-300">{{ record.source || 'manual' }}</span>
+                                        <span class="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-micro font-bold uppercase text-gray-300">{{ record.source || 'manual' }}</span>
                                     </td>
                                     <td class="px-4 py-3 text-gray-500">{{ formatTimestamp(record.finished_at || record.recorded_at) }}</td>
                                     <td class="px-4 py-3 text-right">
                                         <router-link
                                             :to="resultVulnRoute(record)"
-                                            class="inline-flex h-7 items-center gap-1 rounded border border-blue-700/50 bg-blue-900/20 px-2 text-[10px] font-bold uppercase text-blue-100 transition-colors hover:bg-blue-900/35"
+                                            class="inline-flex h-7 items-center gap-1 rounded border border-blue-700/50 bg-blue-900/20 px-2 text-micro font-bold uppercase text-blue-100 transition-colors hover:bg-blue-900/35"
                                             :data-testid="`result-open-vuln-${record.analysis_run_id}`"
                                         >
                                             <ExternalLink :size="12" />
@@ -794,7 +794,7 @@ onBeforeUnmount(() => {
                     </div>
                     <div class="overflow-x-auto">
                         <table class="min-w-full text-left text-xs">
-                            <thead class="border-b border-gray-800 text-[10px] uppercase tracking-widest text-gray-500">
+                            <thead class="border-b border-gray-800 text-micro uppercase tracking-widest text-gray-500">
                                 <tr>
                                     <th class="px-4 py-2 font-semibold">State</th>
                                     <th class="px-4 py-2 font-semibold">Job</th>
@@ -811,7 +811,7 @@ onBeforeUnmount(() => {
                                 </tr>
                                 <tr v-for="job in externalJobs" :key="job.job_id" class="align-top">
                                     <td class="px-4 py-3">
-                                        <span class="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-bold uppercase" :class="stateClass(job.status)">
+                                        <span class="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-micro font-bold uppercase" :class="stateClass(job.status)">
                                             <component :is="statusIcon(job.status)" :size="11" :class="{ 'animate-spin': job.status === 'running' }" />
                                             {{ job.status }}
                                         </span>
@@ -819,12 +819,12 @@ onBeforeUnmount(() => {
                                     <td class="px-4 py-3"><CodeAnalysisJobDiagnostics :job-id="job.job_id" :status="job.status" :error-details="job.error_details" /></td>
                                     <td class="px-4 py-3">
                                         <div class="font-mono text-gray-300">{{ job.request?.component_name || '-' }}</div>
-                                        <div class="mt-1 font-mono text-[10px] text-gray-500">{{ job.request?.vuln_id || job.model || '' }}</div>
+                                        <div class="mt-1 font-mono text-micro text-gray-500">{{ job.request?.vuln_id || job.model || '' }}</div>
                                     </td>
                                     <td class="px-4 py-3">
                                         <div v-if="job.progress">
                                             <span class="text-cyan-300">{{ formatPercent(job.progress.percent) }}</span>
-                                            <div class="mt-1 max-w-[220px] truncate text-[10px] text-gray-500">
+                                            <div class="mt-1 max-w-[220px] truncate text-micro text-gray-500">
                                                 {{ job.progress.current_activity || job.progress.current_title }}
                                             </div>
                                         </div>
@@ -844,7 +844,7 @@ onBeforeUnmount(() => {
                 <div class="rounded border border-gray-800 bg-gray-900/60 p-4">
                     <div class="flex items-start justify-between gap-3">
                         <div class="min-w-0">
-                            <h3 class="text-sm font-bold uppercase tracking-wider text-gray-200">Analyzer Configuration</h3>
+                            <h3 class="text-sm font-bold uppercase tracking-wider text-gray-200">Analyser Configuration</h3>
                             <div class="mt-1 truncate text-xs text-gray-500">
                                 {{ serviceName }} / {{ serviceVersion }}
                             </div>
@@ -853,44 +853,44 @@ onBeforeUnmount(() => {
                     </div>
                     <dl class="mt-4 grid grid-cols-2 gap-3 text-xs">
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Components</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Components</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(repositoryConfiguration?.component_count) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Template</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Template</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(repositoryConfiguration?.default_template_configured) }}</dd>
                         </div>
                         <div class="col-span-2">
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Config dir</dt>
-                            <dd class="mt-1 break-all font-mono text-[11px] text-gray-300">{{ formatDisplayValue(serviceConfiguration?.config_dir) }}</dd>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Config dir</dt>
+                            <dd class="mt-1 break-all font-mono text-xs text-gray-300">{{ formatDisplayValue(serviceConfiguration?.config_dir) }}</dd>
                         </div>
                         <div class="col-span-2">
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Repos config</dt>
-                            <dd class="mt-1 break-all font-mono text-[11px] text-gray-300">{{ formatDisplayValue(serviceConfiguration?.repos_config_path) }}</dd>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Repos config</dt>
+                            <dd class="mt-1 break-all font-mono text-xs text-gray-300">{{ formatDisplayValue(serviceConfiguration?.repos_config_path) }}</dd>
                         </div>
                         <div class="col-span-2">
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Workspace</dt>
-                            <dd class="mt-1 break-all font-mono text-[11px] text-gray-300">{{ formatDisplayValue(repositoryConfiguration?.workspace_dir) }}</dd>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Workspace</dt>
+                            <dd class="mt-1 break-all font-mono text-xs text-gray-300">{{ formatDisplayValue(repositoryConfiguration?.workspace_dir) }}</dd>
                         </div>
                     </dl>
                     <div v-if="featureEntries.length" class="mt-3 flex flex-wrap gap-1.5">
                         <span
                             v-for="entry in featureEntries"
                             :key="entry[0]"
-                            class="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-[10px] text-gray-300"
+                            class="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-micro text-gray-300"
                         >
                             {{ formatLabel(entry[0]) }}: {{ formatDisplayValue(entry[1]) }}
                         </span>
                     </div>
                     <div v-if="!serviceConfiguration" class="mt-3 rounded border border-gray-800 bg-gray-950 px-3 py-2 text-xs text-gray-500">
-                        No analyzer configuration reported
+                        No analyser configuration reported
                     </div>
                 </div>
 
                 <div class="rounded border border-gray-800 bg-gray-900/60 p-4">
                     <div class="flex items-start justify-between gap-3">
                         <div class="min-w-0">
-                            <h3 class="text-sm font-bold uppercase tracking-wider text-gray-200">Analyzer Backend</h3>
+                            <h3 class="text-sm font-bold uppercase tracking-wider text-gray-200">Analyser Backend</h3>
                             <div class="mt-1 truncate text-xs text-gray-500">
                                 {{ formatDisplayValue(llmInfo?.provider || status?.llm_provider) }}
                             </div>
@@ -899,59 +899,59 @@ onBeforeUnmount(() => {
                     </div>
                     <dl class="mt-4 grid grid-cols-2 gap-3 text-xs">
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">LLM Backend</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">LLM Backend</dt>
                             <dd class="mt-1 truncate text-gray-300">{{ formatDisplayValue(llmInfo?.backend || status?.llm_backend) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Healthy</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Healthy</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(llmInfo?.healthy) }}</dd>
                         </div>
                         <div class="col-span-2">
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Host</dt>
-                            <dd class="mt-1 break-all font-mono text-[11px] text-gray-300">{{ formatDisplayValue(llmInfo?.host) }}</dd>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Host</dt>
+                            <dd class="mt-1 break-all font-mono text-xs text-gray-300">{{ formatDisplayValue(llmInfo?.host) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Model</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Model</dt>
                             <dd class="mt-1 truncate text-gray-300">{{ modelLabel }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Override</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Override</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(llmInfo?.supports_model_override) }}</dd>
                         </div>
                         <div class="col-span-2">
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Repository backend</dt>
-                            <dd class="mt-1 break-all font-mono text-[11px] text-gray-300">{{ formatDisplayValue(repositoryBackend?.workspace_dir) }}</dd>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Repository backend</dt>
+                            <dd class="mt-1 break-all font-mono text-xs text-gray-300">{{ formatDisplayValue(repositoryBackend?.workspace_dir) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Reuse</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Reuse</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(repositoryBackend?.reuse_strategy) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Update</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Update</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(repositoryBackend?.update_strategy) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Job store</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Job store</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(jobsBackend?.job_store) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Known jobs</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Known jobs</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(jobsBackend?.known_jobs) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Capacity</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Capacity</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(analyzerCapacity) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Slots free</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Slots free</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(analyzerAvailableSlots) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Running jobs</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Running jobs</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(analyzerRunningJobs) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Queued jobs</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Queued jobs</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(analyzerQueuedJobs) }}</dd>
                         </div>
                     </dl>
@@ -959,7 +959,7 @@ onBeforeUnmount(() => {
                         <span
                             v-for="entry in statusCountEntries"
                             :key="entry[0]"
-                            class="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-[10px] text-gray-300"
+                            class="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-micro text-gray-300"
                         >
                             {{ formatLabel(entry[0]) }}: {{ entry[1] }}
                         </span>
@@ -984,24 +984,24 @@ onBeforeUnmount(() => {
                     </div>
                     <dl class="mt-4 grid grid-cols-2 gap-3 text-xs">
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Max records</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Max records</dt>
                             <dd class="mt-1 text-gray-300">{{ formatDisplayValue(resultCache?.max_records) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Retention</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Retention</dt>
                             <dd class="mt-1 text-gray-300">{{ resultCache?.retention_days ? `${resultCache.retention_days} days` : 'unlimited' }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Freshness</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Freshness</dt>
                             <dd class="mt-1 text-gray-300">{{ resultCache?.freshness_days ? `${resultCache.freshness_days} days` : 'fingerprint only' }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Guidance</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Guidance</dt>
                             <dd class="mt-1 text-gray-300">{{ resultCache?.store_guidance === false ? 'redacted' : 'stored' }}</dd>
                         </div>
                         <div class="col-span-2">
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Path</dt>
-                            <dd class="mt-1 break-all font-mono text-[11px] text-gray-300">{{ formatDisplayValue(resultCache?.path) }}</dd>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Path</dt>
+                            <dd class="mt-1 break-all font-mono text-xs text-gray-300">{{ formatDisplayValue(resultCache?.path) }}</dd>
                         </div>
                     </dl>
                 </div>
@@ -1026,19 +1026,19 @@ onBeforeUnmount(() => {
                     </div>
                     <dl class="mt-4 grid grid-cols-2 gap-3 text-xs">
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Last started</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Last started</dt>
                             <dd class="mt-1 text-gray-300">{{ formatTimestamp(status?.auto_sweep.last_started_at) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Last finished</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Last finished</dt>
                             <dd class="mt-1 text-gray-300">{{ formatTimestamp(status?.auto_sweep.last_finished_at) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Last queued</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Last queued</dt>
                             <dd class="mt-1 text-gray-300">{{ status?.auto_sweep.last_queued_count ?? '-' }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[10px] font-bold uppercase tracking-widest text-gray-500">Next run</dt>
+                            <dt class="text-micro font-bold uppercase tracking-widest text-gray-500">Next run</dt>
                             <dd class="mt-1 text-gray-300">{{ formatTimestamp(status?.auto_sweep.next_run_at) }}</dd>
                         </div>
                     </dl>
@@ -1058,9 +1058,9 @@ onBeforeUnmount(() => {
                         >
                             <div class="flex items-center justify-between gap-3">
                                 <span class="truncate text-xs font-bold text-gray-200">{{ agent.title || agent.step }}</span>
-                                <span class="shrink-0 rounded border border-blue-700/40 bg-blue-900/20 px-2 py-0.5 text-[10px] font-bold uppercase text-blue-200">{{ agent.status }}</span>
+                                <span class="shrink-0 rounded border border-blue-700/40 bg-blue-900/20 px-2 py-0.5 text-micro font-bold uppercase text-blue-200">{{ agent.status }}</span>
                             </div>
-                            <div class="mt-1 truncate text-[10px] text-gray-500">{{ agent.agent }}</div>
+                            <div class="mt-1 truncate text-micro text-gray-500">{{ agent.agent }}</div>
                             <div v-if="agent.activity" class="mt-1 text-xs text-gray-400">{{ agent.activity }}</div>
                         </div>
                     </div>

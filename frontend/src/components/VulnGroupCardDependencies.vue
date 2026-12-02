@@ -2,7 +2,7 @@
 import { computed, ref, toRefs, inject, type Ref } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import DependencyChainViewer from './DependencyChainViewer.vue'
-import { cutoffDate, findingCutoffDate, isAfterCutoff, type CutoffBasis } from '../lib/cutoff'
+import { cutoffDate, cutoffEndMs, findingCutoffDate, isAfterCutoff, type CutoffBasis, type CutoffMode } from '../lib/cutoff'
 import { updateTeamMapping } from '../lib/api'
 import {
   findTeamMappingEntryForComponent,
@@ -25,13 +25,24 @@ const user = inject<any>('user', { role: 'ANALYST' })
 // The first-seen cutoff of the list (ADR 0015): findings first seen after it
 // stay in the vulnerability and are marked.
 type DatedInstance = { first_seen_ms?: number | null, published_ms?: number | null }
-const filterCutoff = inject<Ref<{ cutoff: string, mode: 'before' | 'after', basis?: CutoffBasis }>>('filterCutoff', ref({ cutoff: '', mode: 'before' }))
+const filterCutoff = inject<Ref<{ cutoff: string, mode: CutoffMode, basis?: CutoffBasis, startDate?: string, endDate?: string }>>('filterCutoff', ref({ cutoff: '', mode: 'before' }))
 const cutoffBasis = () => filterCutoff.value.basis || 'published'
-const isAfterFilterCutoff = (inst: DatedInstance) =>
-  filterCutoff.value.mode === 'before' && isAfterCutoff(findingCutoffDate(inst, cutoffBasis()), filterCutoff.value.cutoff)
+const isAfterFilterCutoff = (inst: DatedInstance) => {
+  const cutoff = filterCutoff.value
+  const value = findingCutoffDate(inst, cutoffBasis())
+  if (cutoff.mode === 'between' && cutoff.startDate && cutoff.endDate && value != null) {
+    const start = Date.parse(`${cutoff.startDate}T00:00:00Z`)
+    const end = cutoffEndMs(cutoff.endDate)
+    return value < start || (end != null && value >= end)
+  }
+  return cutoff.mode === 'before' && isAfterCutoff(value, cutoff.cutoff)
+}
 const afterCutoffTitle = (inst: DatedInstance) => {
   const value = findingCutoffDate(inst, cutoffBasis())
   const what = cutoffBasis() === 'attributed' ? 'First attributed in this project' : 'Published'
+  if (filterCutoff.value.mode === 'between') {
+    return `${what} on ${value ? new Date(value).toISOString().slice(0, 10) : 'an unknown date'}, outside the selected date range ${filterCutoff.value.startDate} to ${filterCutoff.value.endDate}; it is not hidden, and a save or bulk change includes it`
+  }
   return `${what} on ${value ? new Date(value).toISOString().slice(0, 10) : 'an unknown date'}, after the cutoff ${cutoffDate(filterCutoff.value.cutoff)}; it is not hidden, and a save or bulk change includes it`
 }
 const teamMapping = inject<Ref<Record<string, string | string[]>>>('teamMapping', ref({}))
@@ -307,9 +318,9 @@ const isChainExpanded = (id: string) => {
     <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
       <div>
         <h5 class="text-xs font-bold uppercase tracking-wider text-gray-400">Component Team Mapping</h5>
-        <p class="mt-1 text-[10px] text-gray-500">Reviewer-only ownership tags for components seen in this vulnerability.</p>
+        <p class="mt-1 text-micro text-gray-500">Reviewer-only ownership tags for components seen in this vulnerability.</p>
       </div>
-      <span class="text-[10px] font-semibold text-gray-500">{{ vulnScopedComponents.length }} component{{ vulnScopedComponents.length === 1 ? '' : 's' }}</span>
+      <span class="text-micro font-semibold text-gray-500">{{ vulnScopedComponents.length }} component{{ vulnScopedComponents.length === 1 ? '' : 's' }}</span>
     </div>
 
     <div v-if="showMappingControls" class="space-y-3">
@@ -322,21 +333,21 @@ const isChainExpanded = (id: string) => {
         >
           <div class="flex flex-wrap items-center gap-2">
             <span class="min-w-0 flex-1 truncate font-mono text-xs text-gray-200">{{ component.label }}</span>
-            <span class="text-[9px] text-gray-500">Team:</span>
-            <span class="rounded border border-blue-800/40 bg-blue-950/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-blue-300">
+            <span class="text-micro text-gray-500">Team:</span>
+            <span class="rounded border border-blue-800/40 bg-blue-950/20 px-1.5 py-0.5 text-micro font-semibold uppercase text-blue-300">
               {{ getCurrentMainTag(component.name, component.group, component.groupKnown, component.purl) || 'none' }}
             </span>
             <button
               type="button"
               @click.stop="beginTagEdit(component.key, component.name, component.group, component.groupKnown, component.purl)"
-              class="text-[10px] font-semibold text-blue-400 transition-colors hover:text-blue-300"
+              class="text-micro font-semibold text-blue-400 transition-colors hover:text-blue-300"
             >
               Edit tag
             </button>
           </div>
           <div v-if="editingComponentKey === component.key" class="mt-2 grid gap-2 md:grid-cols-[1fr_auto] items-end">
             <div>
-              <label class="text-[9px] text-gray-400">Main team tag</label>
+              <label class="text-micro text-gray-400">Main team tag</label>
               <input
                 v-model="tagInput"
                 class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-xs text-gray-100"
@@ -376,7 +387,7 @@ const isChainExpanded = (id: string) => {
   </div>
 
   <div v-else :class="[props.embedded !== false ? 'mt-4 pt-2 border-t border-gray-800/50' : '']">
-    <div v-if="props.showTitle !== false" class="text-[10px] font-bold text-gray-600 uppercase tracking-widest mb-2">
+    <div v-if="props.showTitle !== false" class="text-micro font-bold text-gray-600 uppercase tracking-widest mb-2">
       Dependencies
     </div>
     <template v-for="(rel, relIdx) in [partitionByRelationship(instances)]" :key="relIdx">
@@ -385,20 +396,20 @@ const isChainExpanded = (id: string) => {
           <div class="flex flex-col gap-2">
             <div class="flex items-center gap-1.5">
               <span class="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0"></span>
-              <span class="text-[10px] font-mono font-semibold text-gray-200">
+              <span class="text-micro font-mono font-semibold text-gray-200">
                 {{ inst.component_name }}<span class="text-gray-500">@{{ inst.component_version }}</span>
               </span>
-              <span class="px-1 py-0 text-[8px] font-black uppercase text-red-400 bg-red-600/15 rounded border border-red-600/25">Direct</span>
-              <span v-if="inst.is_new_finding" data-testid="new-finding-badge" class="px-1 py-0 text-[8px] font-bold uppercase text-emerald-300 bg-emerald-600/15 rounded border border-emerald-600/30" title="Added after this vulnerability was assessed; not assessed yet">New</span>
-              <span v-if="isAfterFilterCutoff(inst)" data-testid="after-cutoff-badge" class="px-1 py-0 text-[8px] font-bold uppercase text-amber-300 bg-amber-600/15 rounded border border-amber-600/30" :title="afterCutoffTitle(inst)">After cutoff</span>
+              <span class="px-1 py-0 text-micro font-black uppercase text-red-400 bg-red-600/15 rounded border border-red-600/25">Direct</span>
+              <span v-if="inst.is_new_finding" data-testid="new-finding-badge" class="px-1 py-0 text-micro font-bold uppercase text-emerald-300 bg-emerald-600/15 rounded border border-emerald-600/30" title="Added after this vulnerability was assessed; not assessed yet">New</span>
+              <span v-if="isAfterFilterCutoff(inst)" data-testid="after-cutoff-badge" class="px-1 py-0 text-micro font-bold uppercase text-amber-300 bg-amber-600/15 rounded border border-amber-600/30" :title="afterCutoffTitle(inst)">After cutoff</span>
               <div class="ml-auto flex items-center gap-2">
-                <span class="text-[9px] text-gray-400">Team:</span>
-                <span class="text-[9px] font-semibold uppercase text-blue-300">
+                <span class="text-micro text-gray-400">Team:</span>
+                <span class="text-micro font-semibold uppercase text-blue-300">
                   {{ getAssignedTeams(inst) || 'none' }}
                 </span>
                 <button
                   @click.stop="toggleChainForComponent(getComponentKey('d', inst))"
-                  class="text-[9px] text-blue-500 hover:text-blue-400 font-semibold flex items-center gap-0.5 shrink-0"
+                  class="text-micro text-blue-500 hover:text-blue-400 font-semibold flex items-center gap-0.5 shrink-0"
                   title="Show dependency chains"
                 >
                   <ChevronDown :size="10" :class="isChainExpanded(getComponentKey('d', inst)) ? 'rotate-180' : ''" class="transition-transform" />
@@ -421,20 +432,20 @@ const isChainExpanded = (id: string) => {
           <div class="flex flex-col gap-2">
             <div class="flex items-center gap-1.5">
               <span class="w-1.5 h-1.5 rounded-full bg-purple-500/60 shrink-0"></span>
-              <span class="text-[10px] font-mono text-gray-400">
+              <span class="text-micro font-mono text-gray-400">
                 {{ inst.component_name }}<span class="text-gray-600">@{{ inst.component_version }}</span>
               </span>
-              <span class="px-1 py-0 text-[8px] font-bold uppercase text-purple-400/70 bg-purple-600/10 rounded border border-purple-600/20">Transitive</span>
-              <span v-if="inst.is_new_finding" data-testid="new-finding-badge" class="px-1 py-0 text-[8px] font-bold uppercase text-emerald-300 bg-emerald-600/15 rounded border border-emerald-600/30" title="Added after this vulnerability was assessed; not assessed yet">New</span>
-              <span v-if="isAfterFilterCutoff(inst)" data-testid="after-cutoff-badge" class="px-1 py-0 text-[8px] font-bold uppercase text-amber-300 bg-amber-600/15 rounded border border-amber-600/30" :title="afterCutoffTitle(inst)">After cutoff</span>
+              <span class="px-1 py-0 text-micro font-bold uppercase text-purple-400/70 bg-purple-600/10 rounded border border-purple-600/20">Transitive</span>
+              <span v-if="inst.is_new_finding" data-testid="new-finding-badge" class="px-1 py-0 text-micro font-bold uppercase text-emerald-300 bg-emerald-600/15 rounded border border-emerald-600/30" title="Added after this vulnerability was assessed; not assessed yet">New</span>
+              <span v-if="isAfterFilterCutoff(inst)" data-testid="after-cutoff-badge" class="px-1 py-0 text-micro font-bold uppercase text-amber-300 bg-amber-600/15 rounded border border-amber-600/30" :title="afterCutoffTitle(inst)">After cutoff</span>
               <div class="ml-auto flex items-center gap-2">
-                <span class="text-[9px] text-gray-400">Team:</span>
-                <span class="text-[9px] font-semibold uppercase text-blue-300">
+                <span class="text-micro text-gray-400">Team:</span>
+                <span class="text-micro font-semibold uppercase text-blue-300">
                   {{ getAssignedTeams(inst) || 'none' }}
                 </span>
                 <button
                   @click.stop="toggleChainForComponent(getComponentKey('t', inst))"
-                  class="text-[9px] text-blue-500 hover:text-blue-400 font-semibold flex items-center gap-0.5 shrink-0"
+                  class="text-micro text-blue-500 hover:text-blue-400 font-semibold flex items-center gap-0.5 shrink-0"
                   title="Show dependency chains"
                 >
                   <ChevronDown :size="10" :class="isChainExpanded(getComponentKey('t', inst)) ? 'rotate-180' : ''" class="transition-transform" />
@@ -457,20 +468,20 @@ const isChainExpanded = (id: string) => {
           <div class="flex flex-col gap-2">
             <div class="flex items-center gap-1.5">
               <span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0"></span>
-              <span class="text-[10px] font-mono text-gray-500">
+              <span class="text-micro font-mono text-gray-500">
                 {{ inst.component_name }}<span class="text-gray-600">@{{ inst.component_version }}</span>
               </span>
-              <span class="px-1 py-0 text-[8px] font-bold uppercase text-gray-500 bg-gray-700/20 rounded border border-gray-600/25">Unknown</span>
-              <span v-if="inst.is_new_finding" data-testid="new-finding-badge" class="px-1 py-0 text-[8px] font-bold uppercase text-emerald-300 bg-emerald-600/15 rounded border border-emerald-600/30" title="Added after this vulnerability was assessed; not assessed yet">New</span>
-              <span v-if="isAfterFilterCutoff(inst)" data-testid="after-cutoff-badge" class="px-1 py-0 text-[8px] font-bold uppercase text-amber-300 bg-amber-600/15 rounded border border-amber-600/30" :title="afterCutoffTitle(inst)">After cutoff</span>
+              <span class="px-1 py-0 text-micro font-bold uppercase text-gray-500 bg-gray-700/20 rounded border border-gray-600/25">Unknown</span>
+              <span v-if="inst.is_new_finding" data-testid="new-finding-badge" class="px-1 py-0 text-micro font-bold uppercase text-emerald-300 bg-emerald-600/15 rounded border border-emerald-600/30" title="Added after this vulnerability was assessed; not assessed yet">New</span>
+              <span v-if="isAfterFilterCutoff(inst)" data-testid="after-cutoff-badge" class="px-1 py-0 text-micro font-bold uppercase text-amber-300 bg-amber-600/15 rounded border border-amber-600/30" :title="afterCutoffTitle(inst)">After cutoff</span>
               <div class="ml-auto flex items-center gap-2">
-                <span class="text-[9px] text-gray-400">Team:</span>
-                <span class="text-[9px] font-semibold uppercase text-blue-300">
+                <span class="text-micro text-gray-400">Team:</span>
+                <span class="text-micro font-semibold uppercase text-blue-300">
                   {{ getAssignedTeams(inst) || 'none' }}
                 </span>
                 <button
                   @click.stop="toggleChainForComponent(getComponentKey('u', inst))"
-                  class="text-[9px] text-blue-500 hover:text-blue-400 font-semibold flex items-center gap-0.5 shrink-0"
+                  class="text-micro text-blue-500 hover:text-blue-400 font-semibold flex items-center gap-0.5 shrink-0"
                   title="Show dependency chains"
                 >
                   <ChevronDown :size="10" :class="isChainExpanded(getComponentKey('u', inst)) ? 'rotate-180' : ''" class="transition-transform" />

@@ -4,23 +4,23 @@
 // ('after') are listed; the basis says which date: 'published' (by the
 // source, earliest across aliases; the default) or 'attributed' (first
 // attributed to the component in any version of the project). The server
-// (dtvp/first_seen.py) decides; these helpers format, parse and mirror it for
+// (mosa/first_seen.py) decides; these helpers format, parse and mirror it for
 // the list without a task.
 
-export type CutoffMode = 'before' | 'after'
+export type CutoffMode = 'before' | 'after' | 'between'
 export type CutoffBasis = 'published' | 'attributed'
 
 export const CUTOFF_BASIS_OPTIONS: ReadonlyArray<{ value: CutoffBasis, label: string, purpose: string, detail: string, help: string }> = [
     {
         value: 'published',
-        label: 'Published (premarket)',
+        label: 'Published',
         purpose: 'premarket: what was publicly known by the date',
         detail: 'When the source published the vulnerability (earliest across aliases): for a release or submission, what was publicly known by the date',
         help: 'FDA premarket guidance (Feb 2026, §V.A.4): a submission should identify all known vulnerabilities of the device and its software components. Use to scope a release or submission by publication date.',
     },
     {
         value: 'attributed',
-        label: 'First attributed (postmarket)',
+        label: 'First attributed',
         purpose: 'postmarket: since when monitoring knows of it',
         detail: 'When Dependency-Track first attributed it to the component in any version of the project: since when monitoring knows of it, which starts the 30/60-day clocks',
         help: 'FDA postmarket guidance (Dec 2016, §VI.B): for uncontrolled risk, communicate within 30 days and fix within 60 days of learning of a vulnerability. Use to track what monitoring found after a date.',
@@ -29,7 +29,7 @@ export const CUTOFF_BASIS_OPTIONS: ReadonlyArray<{ value: CutoffBasis, label: st
 
 /** Shown with the control and in the docs. */
 export const CUTOFF_NOTE = 'A cutoff is a planning aid, not a compliance boundary: before a submission, review with the cutoff at the submission date or without one.'
-export const CUTOFF_DISCLAIMER = 'According to the FDA guidance; DTVP supports these processes, it is not regulatory advice.'
+export const CUTOFF_DISCLAIMER = 'According to the FDA guidance; mosa supports these processes, it is not regulatory advice.'
 export const CUTOFF_DOCS_URL = 'https://git.baer.one/phbaer/dtvp/src/branch/main/docs/review-workflows.md#cutoff-and-the-fda-guidance'
 
 /** The purpose of a basis, for titles (the chip). */
@@ -55,8 +55,18 @@ export const normalizeCutoff = (value: unknown): string => {
     return text
 }
 
+/** A calendar range endpoint is an absolute ISO date, never a rolling cutoff. */
+export const normalizeCutoffRangeDate = (value: unknown): string => {
+    const text = String(value ?? '').trim()
+    if (!DATE_PATTERN.test(text)) return ''
+    const parsed = new Date(`${text}T00:00:00Z`)
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === text ? text : ''
+}
+
 export const normalizeCutoffMode = (value: unknown): CutoffMode =>
-    String(value ?? '').toLowerCase() === 'after' ? 'after' : 'before'
+    String(value ?? '').toLowerCase() === 'after' ? 'after'
+        : String(value ?? '').toLowerCase() === 'between' ? 'between'
+            : 'before'
 
 /** The retired attribution-age parameters as a cutoff. */
 export const legacyCutoff = (days: unknown, mode: unknown): { cutoff: string; cutoffMode: CutoffMode; cutoffBasis: CutoffBasis } | null => {
@@ -112,10 +122,10 @@ export const isAfterCutoff = (firstSeenMs: number | null | undefined, cutoff: st
 /**
  * Whether a vulnerability passes the cutoff, from its list metadata: 'known'
  * when a finding in scope matches, 'unknown' when only an undated one does,
- * null when it is hidden. Mirrors dtvp/first_seen.py:cutoff_match.
+ * null when it is hidden. Mirrors mosa/first_seen.py:cutoff_match.
  */
 export const cutoffMatch = (
-    byVersion: Record<string, readonly number[]> | undefined,
+    byVersion: Record<string, readonly (number | readonly number[])[]> | undefined,
     unknownVersions: readonly string[] | undefined,
     cutoff: string,
     mode: CutoffMode,
@@ -128,7 +138,32 @@ export const cutoffMatch = (
     for (const [label, bounds] of Object.entries(byVersion || {})) {
         if (scope && !scope.has(label.toLowerCase())) continue
         const [low, high] = bounds
-        if (mode === 'after' ? (high ?? -Infinity) >= end : (low ?? Infinity) < end) return 'known'
+        if (typeof low === 'number' && typeof high === 'number'
+            && (mode === 'after' ? high >= end : low < end)) return 'known'
+    }
+    return (unknownVersions || []).some(label => !scope || scope.has(label.toLowerCase())) ? 'unknown' : null
+}
+
+/** Whether a vulnerability has a dated finding in an inclusive date range. */
+export const cutoffRangeMatch = (
+    byVersion: Record<string, readonly (number | readonly number[])[]> | undefined,
+    unknownVersions: readonly string[] | undefined,
+    start: string,
+    end: string,
+    versions: readonly string[] = [],
+): 'known' | 'unknown' | null => {
+    const startMs = Date.parse(`${start}T00:00:00Z`)
+    const endMs = cutoffEndMs(end)
+    if (!Number.isFinite(startMs) || endMs == null || start > end) return 'known'
+    const scope = versions.length ? new Set(versions.map(version => version.toLowerCase())) : null
+    for (const [label, bounds] of Object.entries(byVersion || {})) {
+        if (scope && !scope.has(label.toLowerCase())) continue
+        const [low, high, dates] = bounds
+        if (Array.isArray(dates)) {
+            if (dates.some(value => typeof value === 'number' && value >= startMs && value < endMs)) return 'known'
+            continue
+        }
+        if (typeof low === 'number' && typeof high === 'number' && low < endMs && high >= startMs) return 'known'
     }
     return (unknownVersions || []).some(label => !scope || scope.has(label.toLowerCase())) ? 'unknown' : null
 }

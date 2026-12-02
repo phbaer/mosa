@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from dtvp.code_analysis_benchmark_services import (
+from mosa.code_analysis_benchmark_services import (
     _as_dict,
     _normalize_state,
     _recommendation,

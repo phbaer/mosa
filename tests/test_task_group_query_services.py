@@ -4,10 +4,10 @@ from array import array
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
-from dtvp import general_api_routes
-from dtvp import task_group_query_services as query_services
-from dtvp.general_api_routes import _query_task_group_window, _task_for_user
-from dtvp.ssvc_enrichment_services import SOURCES, SsvcEnrichmentService
+from mosa import general_api_routes
+from mosa import task_group_query_services as query_services
+from mosa.general_api_routes import _query_task_group_window, _task_for_user
+from mosa.ssvc_enrichment_services import SOURCES, SsvcEnrichmentService
 
 
 def _group(index: int) -> dict:
@@ -369,8 +369,8 @@ def test_group_window_reuses_dynamic_context_until_metadata_changes(monkeypatch)
 
 
 def test_query_cache_uses_packed_indices_and_entry_budget(monkeypatch):
-    monkeypatch.setenv("DTVP_GROUP_QUERY_CACHE_ENTRIES", "2")
-    monkeypatch.setenv("DTVP_GROUP_QUERY_CACHE_BYTES", "1000000")
+    monkeypatch.setenv("MOSA_GROUP_QUERY_CACHE_ENTRIES", "2")
+    monkeypatch.setenv("MOSA_GROUP_QUERY_CACHE_BYTES", "1000000")
     query_index = query_services.build_task_group_query_index(
         [_group(index) for index in range(10)]
     )
@@ -392,8 +392,8 @@ def test_query_cache_uses_packed_indices_and_entry_budget(monkeypatch):
 
 
 def test_query_cache_evicts_old_entries_over_byte_budget(monkeypatch):
-    monkeypatch.setenv("DTVP_GROUP_QUERY_CACHE_ENTRIES", "32")
-    monkeypatch.setenv("DTVP_GROUP_QUERY_CACHE_BYTES", "1")
+    monkeypatch.setenv("MOSA_GROUP_QUERY_CACHE_ENTRIES", "32")
+    monkeypatch.setenv("MOSA_GROUP_QUERY_CACHE_BYTES", "1")
     query_index = query_services.build_task_group_query_index(
         [_group(index) for index in range(10)]
     )
@@ -573,7 +573,7 @@ def test_filtered_team_statistics_use_coverage_and_reviewer_closure_across_all_p
 
 
 def test_team_and_version_filters_require_ownership_in_the_same_release():
-    from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
+    from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 
     groups = [_group(i) for i in range(4)]
     for group, first_tags in zip(groups, [["Platform"], ["SEC"], ["Security", "Platform"], []]):
@@ -865,7 +865,7 @@ def _review_group(vuln_id: str, tags: list[str], details: list[str]) -> dict:
 
 
 def test_awaiting_review_covers_every_submission_not_yet_approved():
-    from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
+    from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 
     pending = "\n[Status: Pending Review]"
     team_a = "--- [Team: TeamA] [State: NOT_AFFECTED] ---\nNot reachable."

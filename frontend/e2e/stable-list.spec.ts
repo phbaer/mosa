@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockGroupedVulnTask } from './helpers/grouped-task';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 
 const makeGroup = (index: number) => {
     const id = `CVE-2026-${String(index).padStart(4, '0')}`;
@@ -52,7 +52,7 @@ export async function mockProject(page: Page, groups: any[]) {
         json: { project_name: 'TestProject', session_id: '', scope: 'merged_versions', latest_version: '1.0', analyzed_versions: [], proposals: {} },
     }));
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 
@@ -108,9 +108,9 @@ const listRequestsOf = (page: Page) => {
     return requests;
 };
 
-const row = (page: Page, id: string) => page.getByTestId('vuln-list-scroll').locator(`.vuln-card[data-group-id="${id}"]`);
+const row = (page: Page, id: string) => page.locator(`.vuln-card[data-group-id="${id}"]`);
 const rowOffset = (page: Page, id: string) => row(page, id).evaluate(element => {
-    const list = element.closest('[data-testid="vuln-list-scroll"]')!;
+    const list = document.querySelector('[data-testid="vuln-list-scroll"]')!;
     return element.getBoundingClientRect().top - list.getBoundingClientRect().top;
 });
 // The n-th row inside the list viewport (the virtual window also renders
@@ -124,6 +124,74 @@ const visibleRowId = (page: Page, n: number) => page.getByTestId('vuln-list-scro
 const listScrollTop = (page: Page) => page.getByTestId('vuln-list-scroll').evaluate(element => element.scrollTop);
 
 test.describe('Stable vulnerability list', () => {
+    test('aligns wide card columns and reserves the assessed corner while team tags wrap', async ({ page }, testInfo) => {
+        const groups = Array.from({ length: 3 }, (_, index) => makeGroup(index));
+        Object.assign(groups[1]!.list_metadata, { lifecycle: 'ASSESSED', is_pending: false, is_open: false, is_approval_ready: false });
+        groups[1]!.affected_versions[0]!.components[0]!.analysis_details = '--- [Team: Core] [State: NOT_AFFECTED] ---\nNot reachable.';
+        groups[2]!.tags = Array.from({ length: 16 }, (_, index) => `Long team name ${index}`);
+        await mockProject(page, groups);
+        await mockDetails(page, groups);
+        await page.setViewportSize({ width: 1900, height: 1000 });
+        await page.goto('/project/TestProject?awaiting_review=false');
+        await expect(row(page, groups[2]!.id)).toBeVisible({ timeout: 30000 });
+        let columns: number[] | undefined;
+        let baseHeight = 0;
+        for (const group of groups) {
+            const card = row(page, group.id);
+            const positions = await card.evaluate(el => ['.vuln-header-status', '.vuln-header-verdict', '.vuln-header-original-severity', '.vuln-header-current-severity', '[data-testid="reload-vulnerability"]'].map(selector => el.querySelector(selector)!.getBoundingClientRect().x));
+            if (columns) positions.forEach((value, index) => expect(value).toBeCloseTo(columns![index]!));
+            else columns = positions;
+            await expect(card.locator('.vuln-severity-arrow')).toBeHidden();
+            await expect(card.getByTestId('header-cvss-block')).toHaveCSS('text-align', 'left');
+            const height = (await card.boundingBox())!.height;
+            expect(height).toBeLessThan(130);
+            if (!baseHeight) baseHeight = height;
+            if (group !== groups[2]) expect(Math.abs(height - baseHeight)).toBeLessThanOrEqual(4);
+        }
+        const assessed = row(page, groups[1]!.id);
+        const corner = (await assessed.getByTestId('assessed-corner').boundingBox())!;
+        const reload = (await assessed.getByTestId('reload-vulnerability').boundingBox())!;
+        expect(reload.x + reload.width).toBeLessThanOrEqual(corner.x);
+        await page.screenshot({ path: testInfo.outputPath('wide-card-columns.png') });
+    });
+
+    test('reaches the last card of a long variable-height list and reveals the selection on request', async ({ page }) => {
+        test.setTimeout(60000);
+        const groups = Array.from({ length: 160 }, (_, index) => {
+            const group = makeGroup(index);
+            if (index % 3 === 0) group.tags = ['Core', 'Platform', 'Payments', 'Identity', 'Infrastructure', 'Security', 'Operations', 'Applications'];
+            return group;
+        });
+        await mockProject(page, groups);
+        await mockDetails(page, groups);
+        await page.setViewportSize({ width: 1900, height: 1000 });
+        await page.goto('/project/TestProject');
+        await expect(row(page, groups[0]!.id)).toBeVisible({ timeout: 30000 });
+        await row(page, groups[1]!.id).click({ position: { x: 20, y: 20 } });
+        const inspector = page.getByTestId('vuln-detail-inspector');
+        await expect(inspector).toBeVisible();
+        const scroller = page.getByTestId('vuln-list-scroll');
+        for (const width of [1900, 1440]) {
+            await page.setViewportSize({ width, height: 1000 });
+            // Real scrolling takes control from any pending selection-layout correction.
+            await scroller.hover();
+            await page.mouse.wheel(0, 600);
+            await expect.poll(async () => {
+                await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
+                const last = row(page, groups.at(-1)!.id);
+                if (!await last.count()) return false;
+                const card = (await last.boundingBox())!, list = (await scroller.boundingBox())!;
+                return card.y >= list.y && card.y + card.height <= list.y + list.height;
+            }, { timeout: 20000 }).toBe(true);
+            // End remains stable after ResizeObserver measures the final cards.
+            await page.waitForTimeout(300);
+            await expect(row(page, groups.at(-1)!.id)).toBeInViewport({ ratio: 1 });
+            await expect(inspector.getByTestId('minimal-vulnerability-status')).toBeVisible();
+            await inspector.getByTestId('show-vulnerability-in-list').click();
+            await expect(row(page, groups[1]!.id)).toBeInViewport({ ratio: 1 });
+        }
+    });
+
     test('selecting a vulnerability neither reloads nor scrolls the list', async ({ page }) => {
         const groups = Array.from({ length: 40 }, (_, index) => makeGroup(index));
         await mockProject(page, groups);
@@ -135,8 +203,7 @@ test.describe('Stable vulnerability list', () => {
         await page.goto('/project/TestProject');
         await expect(row(page, 'CVE-2026-0000')).toBeVisible({ timeout: 30000 });
 
-        // The first selection opens the detail pane and narrows the list
-        // column; the clicked row stays where it was.
+        // The selected row stays in its original list position.
         const firstOffset = await rowOffset(page, 'CVE-2026-0001');
         await row(page, 'CVE-2026-0001').click({ position: { x: 20, y: 20 } });
         await expect(page.getByTestId('vuln-detail-inspector')).toBeVisible({ timeout: 10000 });
@@ -193,7 +260,6 @@ test.describe('Stable vulnerability list', () => {
         const nextId = `CVE-2026-${String(Number(selectedId.slice(-4)) + 1).padStart(4, '0')}`;
         await selected.click({ position: { x: 20, y: 20 } });
         await expect(selected).toHaveAttribute('aria-selected', 'true');
-        const offset = await rowOffset(page, selectedId);
 
         const inspector = page.getByTestId('vuln-detail-inspector');
         const approve = inspector.getByTestId('assessment-approve-button');
@@ -201,6 +267,7 @@ test.describe('Stable vulnerability list', () => {
         if ((await approve.textContent())?.includes('Review')) await approve.click();
         await expect(approve).toHaveText('Approve', { timeout: 10000 });
         await expect(approve).toBeEnabled({ timeout: 10000 });
+        const offset = await rowOffset(page, selectedId);
         await approve.click();
 
         await expect(row(page, selectedId)).toHaveCount(0, { timeout: 15000 });

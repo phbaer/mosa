@@ -6,7 +6,7 @@ test.describe('Project navigation with mocked backend', () => {
     test.beforeEach(async ({ page }) => {
         // Bypass ChangelogModal by setting last seen version
         await page.addInitScript(() => {
-            window.localStorage.setItem('dtvp_last_seen_version', '1.0.4');
+            window.localStorage.setItem('mosa_last_seen_version', '1.0.4');
         });
 
         // Catch-all for any unmocked API/auth requests to prevent proxy errors
@@ -256,7 +256,7 @@ test.describe('Project navigation with mocked backend', () => {
 
     test('Dashboard loads and displays projects from Mock DT', async ({ page }) => {
         // 1. Wait for projects to load
-        await page.getByPlaceholder('Filter projects...').fill('Vuln');
+        await page.getByRole('searchbox', { name: 'Search projects' }).fill('Vuln');
         // Search button is gone, filtering is instant
         // await page.getByRole('button', { name: 'Search' }).click();
 
@@ -265,7 +265,7 @@ test.describe('Project navigation with mocked backend', () => {
         await expect(projectLink).toBeVisible({ timeout: 15000 });
 
         // 3. Verify version 1.0.0 is present on the card
-        const projectCard = page.locator('div.bg-gray-800.border.border-gray-700.rounded').filter({
+        const projectCard = page.getByRole('article').filter({
             has: projectLink,
         }).first();
         await expect(projectCard.getByText('v1.0.0')).toBeVisible({ timeout: 10000 });
@@ -276,8 +276,21 @@ test.describe('Project navigation with mocked backend', () => {
             if (msg.text().includes('[DEBUG]')) console.log(`BROWSER: ${msg.text()}`);
         });
         // 1. Perform Search to find project
-        await page.getByPlaceholder('Filter projects...').fill('Vuln');
+        await page.getByRole('searchbox', { name: 'Search projects' }).fill('Vuln');
         // await page.getByRole('button', { name: 'Search' }).click();
+
+        // Hold the initial Awaiting review response while changing the preset.
+        let releaseInitialWindow!: () => void;
+        const initialWindow = new Promise<void>(resolve => { releaseInitialWindow = resolve; });
+        await page.route('**/api/tasks/task-123/groups?**', async route => {
+            const awaitingReview = new URL(route.request().url()).searchParams.get('awaiting_review');
+            if (awaitingReview === 'true') await initialWindow;
+            await route.fallback();
+        });
+        const initialRequest = page.waitForRequest(request =>
+            request.url().includes('/api/tasks/task-123/groups?')
+            && new URL(request.url()).searchParams.get('awaiting_review') === 'true',
+        );
 
         // 2. Click on the project name to navigate
         const projectLink = page.getByRole('link', { name: 'Vulnerable Project' }).first();
@@ -304,7 +317,9 @@ test.describe('Project navigation with mocked backend', () => {
         await expect(page).toHaveURL(/.*\/project\/Vulnerable%20Project/, { timeout: 15000 });
 
         // Reviewers start on Awaiting review; All shows every status.
+        await initialRequest;
         await page.getByTestId('filter-preset-all').click();
+        releaseInitialWindow();
         await expect(page.getByText('CVE-2021-44228')).toBeVisible({ timeout: 30000 });
         await expect(page.getByText('CVE-2025-INCOMPLETE')).toBeVisible();
         await expect(page.locator('.vuln-card').filter({ hasText: 'CVE-2025-INCOMPLETE' }).getByTestId('lifecycle-badge')).toHaveText('Incomplete');

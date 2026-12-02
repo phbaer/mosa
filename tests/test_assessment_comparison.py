@@ -10,17 +10,17 @@ from pathlib import Path
 
 import pytest
 
-from dtvp.bulk_workflows.assessment_repair import (
+from mosa.bulk_workflows.assessment_repair import (
     build_assessment_repair_payloads,
     build_assessment_repair_preview,
 )
-from dtvp.bulk_workflows.base import BulkWorkflowContext
-from dtvp.bulk_workflows.incomplete_sync import build_incomplete_sync_payloads
-from dtvp.grouped_vuln_services import (
+from mosa.bulk_workflows.base import BulkWorkflowContext
+from mosa.bulk_workflows.incomplete_sync import build_incomplete_sync_payloads
+from mosa.grouped_vuln_services import (
     comparable_assessment_text,
     summarize_grouped_vulnerabilities,
 )
-from dtvp.logic import calculate_aggregated_state, parse_assessment_blocks
+from mosa.logic import calculate_aggregated_state, parse_assessment_blocks
 
 # Read by the web client's tests as well (assessmentScopeCases.spec.ts). The
 # file stays inside the frontend tree: the Docker image builds the frontend

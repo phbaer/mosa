@@ -140,6 +140,7 @@ jobs:
         env:
           PLAYWRIGHT_HTML_OPEN: never
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/results.json
+          PLAYWRIGHT_WORKERS: 2
         run: npx playwright test --reporter=line,html,json
       - name: Summarize results
         if: always()
@@ -186,20 +187,20 @@ jobs:
       - name: Extract Version
         id: get_version
         run: |
-          DTVP_VERSION=$(uv version | awk '{print $2}')
-          echo "VERSION=$DTVP_VERSION" >> $GITHUB_OUTPUT
-          echo "TAG=v$DTVP_VERSION" >> $GITHUB_OUTPUT
-          echo "Release version: $DTVP_VERSION"
+          MOSA_VERSION=$(uv version | awk '{print $2}')
+          echo "VERSION=$MOSA_VERSION" >> $GITHUB_OUTPUT
+          echo "TAG=v$MOSA_VERSION" >> $GITHUB_OUTPUT
+          echo "Release version: $MOSA_VERSION"
       - name: Check Git Tag
         id: check_tag
         run: |
           TAG=${{ steps.get_version.outputs.TAG }}
           VERSION=${{ steps.get_version.outputs.VERSION }}
           if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
-            TAG_DTVP_VERSION=$(git show "$TAG:pyproject.toml" | awk -F'"' '/^version = "/ {print $2; exit}')
-            if [[ "$TAG_DTVP_VERSION" != "$VERSION" ]]; then
-              echo "Git tag $TAG does not contain DTVP package version $VERSION." >&2
-              echo "Tagged version: DTVP=$TAG_DTVP_VERSION; expected $VERSION." >&2
+            TAG_MOSA_VERSION=$(git show "$TAG:pyproject.toml" | awk -F'"' '/^version = "/ {print $2; exit}')
+            if [[ "$TAG_MOSA_VERSION" != "$VERSION" ]]; then
+              echo "Git tag $TAG does not contain mosa package version $VERSION." >&2
+              echo "Tagged version: mosa=$TAG_MOSA_VERSION; expected $VERSION." >&2
               exit 1
             fi
             echo "Git tag ${TAG} already exists — skipping release tag creation."
@@ -286,7 +287,7 @@ jobs:
           uv run --frozen cyclonedx-py environment \
             --short-PURLs \
             --output-reproducible \
-            -o sbom/dtvp-backend-cyclonedx.json \
+            -o sbom/mosa-backend-cyclonedx.json \
             --sv 1.6 \
             --mc-type application \
             --pyproject pyproject.toml
@@ -298,36 +299,36 @@ jobs:
             --omit dev \
             --mc-type application \
             --output-reproducible \
-            -o ../sbom/dtvp-frontend-cyclonedx.json \
+            -o ../sbom/mosa-frontend-cyclonedx.json \
             --ignore-npm-errors \
             --package-lock-only package.json
       - name: Upload SBOM artifacts
         uses: actions/upload-artifact@v3
         with:
-          name: dtvp-sbom
+          name: mosa-sbom
           path: sbom/*.json
 
       - name: Extract Version
         id: get_version
         run: |
-          DTVP_VERSION=$(uv version | awk '{print $2}')
+          MOSA_VERSION=$(uv version | awk '{print $2}')
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             RELEASE_VERSION="${GITHUB_REF#refs/tags/v}"
-            if [[ "$RELEASE_VERSION" != "$DTVP_VERSION" ]]; then
-              echo "Release tag v$RELEASE_VERSION does not match packaged version $DTVP_VERSION." >&2
+            if [[ "$RELEASE_VERSION" != "$MOSA_VERSION" ]]; then
+              echo "Release tag v$RELEASE_VERSION does not match packaged version $MOSA_VERSION." >&2
               exit 1
             fi
             VERSION="v$RELEASE_VERSION"
           else
-            VERSION="v$DTVP_VERSION"
+            VERSION="v$MOSA_VERSION"
           fi
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
       - name: Generate CHANGELOG.md and CHANGELOG.json for Docker
         run: |
           uv run git-cliff -o CHANGELOG.md
-          # The commits' parts for the "What's new" dialog (dtvp/release_notes.py).
+          # The commits' parts for the "What's new" dialog (mosa/release_notes.py).
           uv run git-cliff --context -o CHANGELOG.json
-      - name: Build and Push DTVP (free-threaded)
+      - name: Build and Push mosa (free-threaded)
         env:
           REGISTRY: ${{ vars.RUNNER_PACKAGE_PUSH_HOST }}
           REGISTRY_USER: ${{ vars.RUNNER_PACKAGE_PUSH_USER }}
@@ -341,7 +342,7 @@ jobs:
           # vfs storage, chroot isolation and host networking are the modes
           # that work inside an unprivileged job container.
           buildah() { command buildah --storage-driver vfs "$@"; }
-          repository="$REGISTRY/$REGISTRY_USER/dtvp"
+          repository="$REGISTRY/$REGISTRY_USER/mosa"
           tags=()
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             tags+=("pr-$PR_NUMBER")
@@ -454,7 +455,7 @@ jobs:
           curl -s -X POST \
             -H "Authorization: token ${{ secrets.RUNNER_PACKAGE_PUSH_TOKEN }}" \
             -H "Content-Type: application/json" \
-            "https://${{ vars.RUNNER_PACKAGE_PUSH_HOST }}/api/v1/repos/${{ vars.RUNNER_PACKAGE_PUSH_USER }}/dtvp/releases" \
+            "https://${{ vars.RUNNER_PACKAGE_PUSH_HOST }}/api/v1/repos/${{ vars.RUNNER_PACKAGE_PUSH_USER }}/mosa/releases" \
             -d "$(jq -n \
               --arg tag "${{ steps.version.outputs.TAG }}" \
               --arg name "Release ${{ steps.version.outputs.TAG }}" \
@@ -477,7 +478,7 @@ jobs:
       - name: Delete PR Image Tag
         run: |-
           VERSION="pr-${{ github.event.pull_request.number }}"
-          echo "Deleting version $VERSION for dtvp"
+          echo "Deleting version $VERSION for mosa"
           curl -fsS -X DELETE \
             -H "Authorization: token ${{ secrets.RUNNER_PACKAGE_PUSH_TOKEN }}" \
-            "https://${{ vars.RUNNER_PACKAGE_PUSH_HOST }}/api/v1/packages/${{ vars.RUNNER_PACKAGE_PUSH_USER }}/container/dtvp/$VERSION" || true
+            "https://${{ vars.RUNNER_PACKAGE_PUSH_HOST }}/api/v1/packages/${{ vars.RUNNER_PACKAGE_PUSH_USER }}/container/mosa/$VERSION" || true

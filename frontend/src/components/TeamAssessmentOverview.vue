@@ -74,7 +74,7 @@ const day = (timestamp?: number) => (timestamp ? new Date(timestamp).toLocaleDat
 const rowTitle = (row: TeamOverviewRow) => [
     row.disagreesWithGlobal ? 'Differs from the Global decision.' : row.disagrees ? 'Differs from the other teams.' : '',
     row.source === 'draft' ? 'Shows an unsaved edit of this team.' : '',
-    row.source === 'automatic' ? 'No team assessment yet; the state is the analyzer proposal.' : '',
+    row.source === 'automatic' ? 'No team assessment yet; the state is the analyser proposal.' : '',
     row.required ? '' : 'Not required for this vulnerability any more.',
 ].filter(Boolean).join(' ')
 </script>
@@ -82,12 +82,12 @@ const rowTitle = (row: TeamOverviewRow) => [
 <template>
     <div
         data-testid="team-assessment-overview"
-        class="mt-2 rounded border border-gray-700/70 bg-gray-950/30 text-[11px]"
+        class="mt-2 rounded border border-gray-700/70 bg-gray-950/30 text-xs"
     >
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-700/60 px-2 py-1.5">
             <span
                 class="inline-flex cursor-help items-center gap-1 font-semibold text-gray-300"
-                title="Team assessments take precedence; an analyzer proposal is shown only for a missing team. Highlighted rows differ from the other teams or from the Global decision."
+                title="Team assessments take precedence; an analyser proposal is shown only for a missing team. Highlighted rows differ from the other teams or from the Global decision."
             >
                 Teams
                 <Info :size="11" aria-hidden="true" />
@@ -98,7 +98,7 @@ const rowTitle = (row: TeamOverviewRow) => [
                 <button
                     type="button"
                     data-testid="use-effective-assessment-summary"
-                    class="rounded bg-purple-700/70 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-purple-600"
+                    class="rounded bg-purple-700/70 px-2 py-0.5 text-micro font-bold text-white hover:bg-purple-600"
                     title="Fill the Global form with the worst team decision and a summary of all teams; nothing is saved."
                     @click="emit('use-worst')"
                 >
@@ -130,7 +130,7 @@ const rowTitle = (row: TeamOverviewRow) => [
                     <button
                         type="button"
                         data-testid="team-overview-use-worst"
-                        class="rounded border border-purple-600/60 px-2 py-0.5 text-[10px] font-bold text-purple-200 hover:bg-purple-900/40"
+                        class="rounded border border-purple-600/60 px-2 py-0.5 text-micro font-bold text-purple-200 hover:bg-purple-900/40"
                         title="Fill the Global form with the worst team decision; nothing is saved."
                         @click="emit('use-worst')"
                     >
@@ -160,14 +160,14 @@ const rowTitle = (row: TeamOverviewRow) => [
                         <template v-if="row.state !== 'NOT_SET'">
                             <span :class="['font-semibold', stateClass(row.state)]">{{ stateLabel(row.state) }}</span>
                             <span v-if="row.justification !== 'NOT_SET'" class="text-gray-500"> · {{ stateLabel(row.justification) }}</span>
-                            <span v-if="row.source === 'automatic'" class="text-cyan-300"> (analyzer)</span>
+                            <span v-if="row.source === 'automatic'" class="text-cyan-300"> (analyser)</span>
                             <span v-else-if="row.source === 'draft'" class="text-amber-300"> (unsaved)</span>
                         </template>
                         <span v-else class="italic text-gray-600">—</span>
                     </span>
                     <span
                         data-testid="team-overview-status"
-                        :class="['shrink-0 rounded border px-1 text-[10px]', statusClass(row)]"
+                        :class="['shrink-0 rounded border px-1 text-micro', statusClass(row)]"
                     >{{ statusLabel(row.status) }}</span>
                     <span v-if="row.user || row.timestamp" class="shrink-0 text-gray-500">
                         {{ [row.user, day(row.timestamp)].filter(Boolean).join(', ') }}

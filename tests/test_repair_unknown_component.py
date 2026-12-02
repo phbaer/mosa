@@ -1,20 +1,20 @@
 """Repair Assessments carries the assessment of a gone finding whose component
-DTVP never knew to the finding of the same vulnerability reported now in the
+mosa never knew to the finding of the same vulnerability reported now in the
 same version (CVE-2024-28863 on ViewPoint 7.2.0, 2026-11-23): only when that
 is unambiguous and the gone records agree; never onto a finding saved since
 the preview; a second run changes nothing."""
 
 from types import SimpleNamespace
 
-from dtvp.bulk_workflows.assessment_repair import (
+from mosa.bulk_workflows.assessment_repair import (
     build_assessment_repair_preview,
     create_assessment_repair_workflow,
 )
-from dtvp.bulk_workflows.base import CHANGED_SINCE_PREVIEW, BulkWorkflowContext
-from dtvp.finding_lifecycle_services import ORIGIN_CARRIED_OVER_BY_SAME_ISSUE
-from dtvp.general_api_routes import _persist_local_assessment_payloads
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
-from dtvp.same_issue import unknown_component_records
+from mosa.bulk_workflows.base import CHANGED_SINCE_PREVIEW, BulkWorkflowContext
+from mosa.finding_lifecycle_services import ORIGIN_CARRIED_OVER_BY_SAME_ISSUE
+from mosa.general_api_routes import _persist_local_assessment_payloads
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.same_issue import unknown_component_records
 
 TEXT = (
     "--- [Team: General] [State: NOT_AFFECTED] [Assessed By: rita] [Justification: CODE_NOT_REACHABLE] ---\n"

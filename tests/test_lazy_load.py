@@ -3,10 +3,10 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from dtvp import main
-from dtvp.dt_client import DTClient
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
-from dtvp.task_group_query_services import build_task_group_query_index
+from mosa import main
+from mosa.dt_client import DTClient
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.task_group_query_services import build_task_group_query_index
 
 
 @pytest.fixture
@@ -173,7 +173,7 @@ def test_get_assessment_details_refreshes_grouped_task_snapshot(api_client, mock
 
 
 def test_update_assessment_conflict(api_client, mock_client, monkeypatch):
-    monkeypatch.setenv("DTVP_ASSESSMENT_STRICT_DT_CONFLICTS", "true")
+    monkeypatch.setenv("MOSA_ASSESSMENT_STRICT_DT_CONFLICTS", "true")
     mock_client.get_analysis.return_value = {
         "analysisState": "EXPLOITABLE",
         "analysisDetails": "Server changed this",

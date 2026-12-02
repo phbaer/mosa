@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import CodeAnalysisReport from './CodeAnalysisReport.vue'
 import CodeAnalysisJobDiagnostics from './CodeAnalysisJobDiagnostics.vue'
-import { ref, computed, watch, onMounted, onBeforeUnmount, inject } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, inject, nextTick } from 'vue'
 import type { Ref } from 'vue'
-import { Zap, Loader2, CheckCircle, XCircle, Clock, ClipboardCheck, Eye, Ban, Trash2, MoreHorizontal, RefreshCw } from '@lucide/vue'
+import { Zap, Loader2, CheckCircle, XCircle, Clock, ClipboardCheck, Eye, Ban, Trash2, MoreHorizontal, RefreshCw, ChevronDown } from '@lucide/vue'
 import {
     codeAnalysisCleanupVulnerability,
     codeAnalysisGetResult,
@@ -73,6 +73,10 @@ const currentUsername = computed(() => String(sessionUser?.value?.username || ''
 const userGuidance = ref('')
 const runFormOpen = ref(false)
 const moreOpen = ref(false)
+const moreMenuOpensAbove = ref(false)
+const moreMenuExtendSide = ref<'left' | 'right' | ''>('')
+const moreButton = ref<HTMLButtonElement | null>(null)
+const moreMenuStyle = ref<Record<string, string>>({})
 const agentEvidence = ref<CodeEvidence[]>([])
 const evidenceLoading = ref(false)
 const evidenceFilter = ref<EvidenceFilter>('all')
@@ -332,7 +336,7 @@ const statusLabel = computed(() => {
     switch (queueStatus.value) {
         case 'idle': return result.value ? 'Complete' : ''
         case 'queued': return queuePosition.value > 0 ? `Queue #${queuePosition.value}` : 'Queued…'
-        case 'running': return 'Analyzing…'
+        case 'running': return 'Analysing…'
         default: return ''
     }
 })
@@ -650,7 +654,7 @@ const loadPersistedResults = async (options: LoadPersistedResultsOptions = {}) =
 
 const applyResult = () => {
     if (!isCodeAnalysisApplicable(result.value)) {
-        error.value = "Analyzer result is unverified or ineligible; rerun analysis before applying it."
+        error.value = "Analyser result is unverified or ineligible; rerun analysis before applying it."
         return
     }
     if (result.value) {
@@ -909,7 +913,7 @@ const applyAllResults = async () => {
         }
 
         if (!runs.every(run => isCodeAnalysisApplicable(run.result))) {
-            throw new Error("Some analyzer results are unverified or ineligible; rerun analysis.")
+            throw new Error("Some analyser results are unverified or ineligible; rerun analysis.")
         }
         emit('apply-all-results', runs)
     } catch (err: any) {
@@ -1164,7 +1168,7 @@ const cleanupVulnerability = async () => {
     if (cleanupBusy.value || (!cleanupAssessments.value && !cleanupRuns.value)) return
     const selected = [
         cleanupAssessments.value ? 'saved assessments' : '',
-        cleanupRuns.value ? 'DTVP and Agentyzer run records' : '',
+        cleanupRuns.value ? 'mosa and Agentyzer run records' : '',
     ].filter(Boolean).join(' and ')
     const activeNotice = cleanupRuns.value && cleanupActive.value
         ? ' Active runs will be cancelled.'
@@ -1195,7 +1199,7 @@ const cleanupVulnerability = async () => {
         collectedResults.value = []
         cleanupMessage.value = [
             `${cleanup.removed.assessments} assessment${cleanup.removed.assessments === 1 ? '' : 's'}`,
-            `${cleanup.removed.dtvp_runs} DTVP run${cleanup.removed.dtvp_runs === 1 ? '' : 's'}`,
+            `${cleanup.removed.mosa_runs} mosa run${cleanup.removed.mosa_runs === 1 ? '' : 's'}`,
             `${cleanup.removed.agentyzer_jobs} Agentyzer job${cleanup.removed.agentyzer_jobs === 1 ? '' : 's'}`,
         ].join(', ') + ' removed.'
         const issues = [
@@ -1229,7 +1233,7 @@ const sourceLabel = (source?: string | null) => {
 }
 
 
-// -- one evidence list: analyzer runs and agent evidence --------------------
+// -- one evidence list: analyser runs and agent evidence --------------------
 
 const analyzerConfigured = computed(() => {
     const status = (analysisQueueStore as any).sweepStatus?.value
@@ -1237,9 +1241,9 @@ const analyzerConfigured = computed(() => {
 })
 
 const scopeLine = computed(() => {
+    if (!props.teamScope) return ''
     const count = uniqueComponents.value.length
-    if (props.teamScope) return `${props.teamScope} · ${count} component${count === 1 ? '' : 's'}`
-    return 'All components'
+    return `${props.teamScope} · ${count} component${count === 1 ? '' : 's'}`
 })
 
 /** Resets the list's disclosures when the scope changes. */
@@ -1291,8 +1295,8 @@ const statusOfComponent = (component: string): RunFormComponentStatus => {
 const startLabel = computed(() => {
     if (submitting.value) return 'Submitting...'
     if (hasReusableAnalysis.value) return 'Run Again'
-    if (activeQueueItems.value.length > 0) return 'Analyze More'
-    return `Analyze ${selectedComponents.value.size || ''}`.trim()
+    if (activeQueueItems.value.length > 0) return 'Analyse More'
+    return `Analyse ${selectedComponents.value.size || ''}`.trim()
 })
 
 const loadAgentEvidence = async () => {
@@ -1396,6 +1400,54 @@ const removeEvidenceRun = async (row: EvidenceRow) => {
     if (row.record) await removePersistedResult(row.record)
 }
 
+const updateMoreMenuPosition = () => {
+    const rect = moreButton.value?.getBoundingClientRect()
+    if (!rect) return
+
+    const viewport = window.visualViewport
+    const leftEdge = viewport?.offsetLeft ?? 0
+    const topEdge = viewport?.offsetTop ?? 0
+    const viewportWidth = viewport?.width ?? window.innerWidth
+    const viewportHeight = viewport?.height ?? window.innerHeight
+    const margin = 8
+    const width = Math.min(208, viewportWidth - margin * 2)
+    const extendsLeft = width > rect.width + 1
+    moreMenuExtendSide.value = extendsLeft ? 'left' : ''
+    const availableBelow = Math.max(0, topEdge + viewportHeight - rect.bottom - margin)
+    const availableAbove = Math.max(0, rect.top - topEdge - margin)
+    const openAbove = availableBelow < 96 && availableAbove > availableBelow
+    moreMenuOpensAbove.value = openAbove
+    const maxHeight = Math.max(48, Math.min(160, openAbove ? availableAbove : availableBelow))
+    const left = Math.min(
+        Math.max(leftEdge + margin, rect.right - width),
+        leftEdge + viewportWidth - width - margin,
+    )
+
+    moreMenuStyle.value = {
+        position: 'fixed',
+        left: `${left}px`,
+        width: `${width}px`,
+        '--mosa-dropdown-trigger-width': `${rect.width}px`,
+        maxHeight: `${maxHeight}px`,
+        zIndex: '11000',
+        ...(openAbove
+            ? { bottom: `${window.innerHeight - rect.top}px` }
+            : { top: `${rect.bottom}px` }),
+    }
+}
+
+const toggleMore = async () => {
+    moreOpen.value = !moreOpen.value
+    if (moreOpen.value) {
+        await nextTick()
+        updateMoreMenuPosition()
+    }
+}
+
+const updateOpenMoreMenuPosition = () => {
+    if (moreOpen.value) updateMoreMenuPosition()
+}
+
 onMounted(() => {
     void loadAgentEvidence()
     // The tab is hidden with v-show; reload agent evidence and analyzer runs
@@ -1418,10 +1470,14 @@ onMounted(() => {
 onMounted(() => {
     void loadPersistedResults()
     document.addEventListener('click', handleClickOutside)
+    window.addEventListener('resize', updateOpenMoreMenuPosition)
+    window.addEventListener('scroll', updateOpenMoreMenuPosition, true)
 })
 
 onBeforeUnmount(() => {
     document.removeEventListener('click', handleClickOutside)
+    window.removeEventListener('resize', updateOpenMoreMenuPosition)
+    window.removeEventListener('scroll', updateOpenMoreMenuPosition, true)
     visibilityObserver?.disconnect()
 })
 
@@ -1470,7 +1526,7 @@ watch([historyLoaded, hasReusableAnalysis], ([loaded, available]) => {
 
 function handleClickOutside(e: MouseEvent) {
     const target = e.target as HTMLElement
-    if (moreOpen.value && !target.closest('[data-panel-more]')) {
+    if (moreOpen.value && !target.closest('[data-panel-more]') && !target.closest('[data-code-evidence-more-menu]')) {
         moreOpen.value = false
     }
 }
@@ -1511,23 +1567,19 @@ watch(combinedCandidateRuns, runs => {
 
 <template>
     <div ref="panelRoot" class="flex flex-col gap-4" data-testid="code-evidence-panel">
-        <header class="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-cyan-800/40 bg-cyan-950/10 px-4 py-3">
-            <div class="min-w-0">
-                <h3 class="flex items-center gap-2 text-sm font-bold text-cyan-100">
-                    <Zap :size="14" />
-                    Code evidence
-                </h3>
-                <p class="mt-1 text-xs text-gray-400" data-testid="code-evidence-scope">{{ scopeLine }}</p>
+        <header class="flex flex-wrap items-center justify-between gap-3">
+            <div v-if="scopeLine" class="min-w-0">
+                <p class="text-xs text-gray-400" data-testid="code-evidence-scope">{{ scopeLine }}</p>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
-                <span v-if="statusLabel" class="inline-flex items-center gap-1 text-[11px] font-semibold" :class="statusClass">
+            <div class="ml-auto flex flex-wrap items-center gap-2">
+                <span v-if="statusLabel" class="inline-flex items-center gap-1 text-xs font-semibold" :class="statusClass">
                     <Loader2 v-if="queueStatus === 'running' || submitting" :size="11" class="animate-spin" />
                     <Clock v-else-if="queueStatus === 'queued'" :size="11" />
                     {{ statusLabel }}
                 </span>
                 <span
                     v-if="effectiveAssessmentStatus"
-                    class="rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+                    class="rounded border px-1.5 py-0.5 text-micro font-semibold"
                     :class="assessmentStatusClass"
                 >{{ assessmentStatusLabel }}</span>
                 <button
@@ -1541,26 +1593,6 @@ watch(combinedCandidateRuns, runs => {
                 >
                     <Zap :size="12" /> Run analysis
                 </button>
-                <div class="relative" data-panel-more>
-                    <button
-                        type="button"
-                        data-testid="code-evidence-more"
-                        aria-haspopup="menu"
-                        :aria-expanded="moreOpen ? 'true' : 'false'"
-                        class="inline-flex items-center gap-1 rounded border border-gray-700 px-2.5 py-1.5 text-xs font-semibold text-gray-300 hover:border-cyan-700/60 hover:text-cyan-200"
-                        @click="moreOpen = !moreOpen"
-                    >
-                        <MoreHorizontal :size="13" /> More
-                    </button>
-                    <div v-if="moreOpen" role="menu" class="absolute right-0 z-20 mt-1 w-52 rounded border border-gray-700 bg-gray-900 py-1 shadow-lg">
-                        <button type="button" role="menuitem" data-testid="code-evidence-refresh" class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-800" @click="refreshAll">
-                            <RefreshCw :size="12" /> Refresh
-                        </button>
-                        <button type="button" role="menuitem" data-testid="analysis-cleanup-toggle" class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-red-300 hover:bg-gray-800" @click="openCleanup">
-                            <Trash2 :size="12" /> Clean up analyzer data
-                        </button>
-                    </div>
-                </div>
             </div>
         </header>
 
@@ -1592,21 +1624,21 @@ watch(combinedCandidateRuns, runs => {
         >
             <div class="flex items-start justify-between gap-2">
                 <div>
-                    <div class="font-semibold text-red-200">Clean {{ vulnId }} analyzer data</div>
-                    <p class="mt-0.5 text-[10px] leading-relaxed text-gray-500">
+                    <div class="font-semibold text-red-200">Clean {{ vulnId }} analyser data</div>
+                    <p class="mt-0.5 text-micro leading-relaxed text-gray-500">
                         Choose either store independently, or remove both for a complete cleanup. Agent evidence is never removed here; withdraw it in its reader.
                     </p>
                 </div>
-                <button type="button" class="text-[10px] text-gray-500 hover:text-gray-200" @click="cleanupOpen = false">Close</button>
+                <button type="button" class="text-micro text-gray-500 hover:text-gray-200" @click="cleanupOpen = false">Close</button>
             </div>
-            <div class="flex flex-wrap gap-x-4 gap-y-2 text-[11px] text-gray-300">
+            <div class="flex flex-wrap gap-x-4 gap-y-2 text-xs text-gray-300">
                 <label class="inline-flex items-center gap-1.5">
                     <input v-model="cleanupAssessments" type="checkbox" class="accent-red-500" />
                     Saved assessments
                 </label>
                 <label class="inline-flex items-center gap-1.5">
                     <input v-model="cleanupRuns" type="checkbox" class="accent-red-500" />
-                    DTVP and Agentyzer runs
+                    mosa and Agentyzer runs
                 </label>
                 <label class="inline-flex items-center gap-1.5" :class="cleanupRuns ? '' : 'opacity-50'">
                     <input v-model="cleanupActive" type="checkbox" class="accent-red-500" :disabled="!cleanupRuns" />
@@ -1617,7 +1649,7 @@ watch(combinedCandidateRuns, runs => {
                 <button
                     type="button"
                     data-testid="analysis-cleanup-submit"
-                    class="inline-flex items-center gap-1 rounded bg-red-700 px-2.5 py-1.5 text-[10px] font-bold uppercase text-white hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    class="inline-flex items-center gap-1 rounded bg-red-700 px-2.5 py-1.5 text-micro font-bold uppercase text-white hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
                     :disabled="cleanupBusy || (!cleanupAssessments && !cleanupRuns)"
                     @click="cleanupVulnerability"
                 >
@@ -1625,7 +1657,7 @@ watch(combinedCandidateRuns, runs => {
                     <Trash2 v-else :size="11" />
                     Clean selected data
                 </button>
-                <span v-if="cleanupMessage" class="text-[10px] text-emerald-300">{{ cleanupMessage }}</span>
+                <span v-if="cleanupMessage" class="text-micro text-emerald-300">{{ cleanupMessage }}</span>
             </div>
         </div>
 
@@ -1637,14 +1669,14 @@ watch(combinedCandidateRuns, runs => {
         >
             <div v-for="item in activeQueueItems" :key="`active:${item.queue_id}`">
                 <div
-                    class="grid gap-2 px-3 py-2.5 text-[11px] md:grid-cols-[minmax(0,1fr)_auto]"
+                    class="grid gap-2 px-3 py-2.5 text-xs md:grid-cols-[minmax(0,1fr)_auto]"
                     :class="item.status === 'running' ? 'bg-blue-950/10' : 'bg-yellow-950/10'"
                 >
                     <div class="flex min-w-0 flex-wrap items-center gap-2">
                         <Loader2 v-if="item.status === 'running'" :size="12" class="animate-spin text-blue-400" />
                         <Clock v-else :size="12" class="text-yellow-400" />
                         <span class="min-w-0 truncate font-mono text-gray-200">{{ item.component_name }}</span>
-                        <span v-if="item.source && item.source !== 'manual'" class="text-[9px] font-semibold uppercase" :class="sourceClass(item.source)">
+                        <span v-if="item.source && item.source !== 'manual'" class="text-micro font-semibold uppercase" :class="sourceClass(item.source)">
                             {{ sourceLabel(item.source) }}
                         </span>
                         <span v-if="item.status === 'queued' && item.position > 0" class="font-bold text-yellow-400">#{{ item.position }}</span>
@@ -1653,7 +1685,7 @@ watch(combinedCandidateRuns, runs => {
                     <button
                         type="button"
                         :disabled="isQueueActionBusy(item.queue_id)"
-                        class="inline-flex items-center justify-center gap-1 rounded px-2 py-1 text-[9px] font-bold uppercase text-gray-500 hover:bg-red-950/20 hover:text-red-300 disabled:cursor-wait disabled:opacity-50"
+                        class="inline-flex items-center justify-center gap-1 rounded px-2 py-1 text-micro font-bold uppercase text-gray-500 hover:bg-red-950/20 hover:text-red-300 disabled:cursor-wait disabled:opacity-50"
                         @click="cancelQueueItem(item)"
                     >
                         <Loader2 v-if="isQueueActionBusy(item.queue_id)" :size="10" class="animate-spin" />
@@ -1664,18 +1696,18 @@ watch(combinedCandidateRuns, runs => {
                 <CodeAnalysisJobDiagnostics class="px-3 pb-2" :job-id="item.job_id" :status="item.status" :report-markdown="item.result?.assessment?.report_markdown" :error-details="item.error_details" />
             </div>
             <div v-for="item in completedQueueItems" :key="`completed:${item.queue_id}`">
-                <div class="grid gap-2 bg-green-950/10 px-3 py-2.5 text-[11px] md:grid-cols-[minmax(0,1fr)_auto]">
+                <div class="grid gap-2 bg-green-950/10 px-3 py-2.5 text-xs md:grid-cols-[minmax(0,1fr)_auto]">
                     <div class="flex min-w-0 flex-wrap items-center gap-2">
                         <CheckCircle :size="12" class="text-green-400" />
                         <span class="min-w-0 truncate font-mono text-gray-200">{{ item.component_name }}</span>
-                        <span v-if="item.source && item.source !== 'manual'" class="text-[9px] font-semibold uppercase" :class="sourceClass(item.source)">
+                        <span v-if="item.source && item.source !== 'manual'" class="text-micro font-semibold uppercase" :class="sourceClass(item.source)">
                             {{ sourceLabel(item.source) }}
                         </span>
                         <span class="font-semibold uppercase text-green-400">completed</span>
                     </div>
                     <button
                         type="button"
-                        class="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[9px] font-bold uppercase text-green-300 hover:bg-green-950/30"
+                        class="inline-flex items-center gap-1 rounded px-1.5 py-1 text-micro font-bold uppercase text-green-300 hover:bg-green-950/30"
                         :aria-expanded="selectedRunId === item.queue_id && result ? 'true' : 'false'"
                         @click="toggleCompletedResult(item)"
                     >
@@ -1738,6 +1770,42 @@ watch(combinedCandidateRuns, runs => {
             @update:show-withdrawn="showWithdrawn = $event"
             @select="selectEvidenceRow"
         >
+            <template #actions>
+                <div class="relative" data-panel-more>
+                    <button
+                        ref="moreButton"
+                        type="button"
+                        data-testid="code-evidence-more"
+                        aria-haspopup="menu"
+                        :aria-expanded="moreOpen ? 'true' : 'false'"
+                        :data-connected-dropdown-trigger="moreOpen ? (moreMenuOpensAbove ? 'above' : 'below') : undefined"
+                        class="inline-flex items-center gap-1 rounded border border-gray-700 px-2.5 py-1 text-xs font-semibold text-gray-300 hover:border-cyan-700/60 hover:text-cyan-200"
+                        @click="toggleMore"
+                    >
+                        <MoreHorizontal :size="13" /> More
+                        <ChevronDown :size="11" class="text-gray-500" aria-hidden="true" />
+                    </button>
+                </div>
+                <Teleport to="body">
+                    <div
+                        v-if="moreOpen"
+                        role="menu"
+                        data-code-evidence-more-menu
+                        :data-connected-dropdown-panel="moreMenuOpensAbove ? 'above' : 'below'"
+                        :data-connected-dropdown-extend="moreMenuExtendSide || undefined"
+                        :style="moreMenuStyle"
+                        class="mosa-dropdown-surface overflow-y-auto rounded border border-gray-700 bg-gray-900 py-1 shadow-lg"
+                        @keydown.esc.prevent.stop="moreOpen = false"
+                    >
+                        <button type="button" role="menuitem" data-testid="code-evidence-refresh" class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-800" @click="refreshAll">
+                            <RefreshCw :size="12" /> Refresh
+                        </button>
+                        <button type="button" role="menuitem" data-testid="analysis-cleanup-toggle" class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-red-300 hover:bg-gray-800" @click="openCleanup">
+                            <Trash2 :size="12" /> Clean up analyser data
+                        </button>
+                    </div>
+                </Teleport>
+            </template>
             <template #reader="{ row }">
                 <CodeEvidenceReader
                     :row="row"
@@ -1809,7 +1877,7 @@ watch(combinedCandidateRuns, runs => {
             class="space-y-2 rounded border border-gray-800 bg-gray-950/25 px-4 py-3"
         >
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <h4 class="text-xs font-bold text-gray-200">Apply all latest analyzer results</h4>
+                <h4 class="text-xs font-bold text-gray-200">Apply all latest analyser results</h4>
                 <button
                     v-if="canApplyAllResults"
                     type="button"
@@ -1838,29 +1906,29 @@ watch(combinedCandidateRuns, runs => {
             <div v-if="combinedAssessmentPreview" class="border-l-2 px-3 py-1" :class="combinedAssessmentPreviewBorderClass" data-testid="combined-assessment-preview">
                 <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-xs md:grid-cols-4" data-testid="combined-decision-summary">
                     <div>
-                        <dt class="text-[9px] font-semibold uppercase tracking-wide text-gray-600">Worst case</dt>
+                        <dt class="text-micro font-semibold uppercase tracking-wide text-gray-600">Worst case</dt>
                         <dd class="mt-0.5 font-semibold" :class="combinedAssessmentPreviewTextClass">{{ combinedAssessmentPreview.assessment.verdict }}</dd>
                     </div>
                     <div>
-                        <dt class="text-[9px] font-semibold uppercase tracking-wide text-gray-600">Confidence</dt>
+                        <dt class="text-micro font-semibold uppercase tracking-wide text-gray-600">Confidence</dt>
                         <dd class="mt-0.5 text-gray-300">{{ combinedAssessmentPreview.assessment.confidence }}</dd>
                     </div>
                     <div>
-                        <dt class="text-[9px] font-semibold uppercase tracking-wide text-gray-600">Exposure</dt>
+                        <dt class="text-micro font-semibold uppercase tracking-wide text-gray-600">Exposure</dt>
                         <dd class="mt-0.5 text-gray-300">{{ combinedAssessmentPreview.assessment.exposure }}</dd>
                     </div>
                     <div>
-                        <dt class="text-[9px] font-semibold uppercase tracking-wide text-gray-600">Scope</dt>
+                        <dt class="text-micro font-semibold uppercase tracking-wide text-gray-600">Scope</dt>
                         <dd class="mt-0.5 text-gray-300">
                             {{ combinedCandidateRuns.length }} of {{ applyAllCandidates.length }} targets loaded
                         </dd>
                     </div>
                 </dl>
-                <p v-if="combinedControllingTargets.length && !allCombinedTargetsControlDecision" class="mt-1 text-[10px] text-gray-400">
+                <p v-if="combinedControllingTargets.length && !allCombinedTargetsControlDecision" class="mt-1 text-micro text-gray-400">
                     Controlling: <span class="font-mono">{{ combinedControllingTargets.join(', ') }}</span>
                 </p>
                 <details v-if="combinedTargetResults.length" class="mt-2" data-testid="combined-target-assessments">
-                    <summary class="cursor-pointer text-[10px] font-semibold uppercase tracking-wide text-gray-500 hover:text-gray-300">
+                    <summary class="cursor-pointer text-micro font-semibold uppercase tracking-wide text-gray-500 hover:text-gray-300">
                         Target assessments ({{ combinedTargetResults.length }})
                     </summary>
                     <div class="mt-1.5 grid gap-2 xl:grid-cols-2">
@@ -1873,8 +1941,8 @@ watch(combinedCandidateRuns, runs => {
                         >
                             <header class="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-gray-800/70 pb-2">
                                 <h5 class="font-mono text-xs font-semibold text-gray-200">{{ target.component }}</h5>
-                                <span class="text-[10px] font-bold uppercase" :class="combinedTargetVerdictClass(target.assessment)">{{ target.assessment.verdict }}</span>
-                                <span class="text-[10px] text-gray-500">{{ target.assessment.confidence }} confidence · {{ target.assessment.exposure }}</span>
+                                <span class="text-micro font-bold uppercase" :class="combinedTargetVerdictClass(target.assessment)">{{ target.assessment.verdict }}</span>
+                                <span class="text-micro text-gray-500">{{ target.assessment.confidence }} confidence · {{ target.assessment.exposure }}</span>
                             </header>
                             <CodeAnalysisReport v-if="target.assessment.report_markdown?.trim()" :markdown="target.assessment.report_markdown" />
                             <ul v-else-if="combinedTargetReasons(target).length" class="mt-2 list-disc space-y-1 pl-4 text-xs leading-relaxed text-gray-400">
@@ -1885,15 +1953,15 @@ watch(combinedCandidateRuns, runs => {
                     </div>
                 </details>
             </div>
-            <div v-if="combinedHydrating" class="flex items-center gap-2 text-[11px] text-gray-500">
+            <div v-if="combinedHydrating" class="flex items-center gap-2 text-xs text-gray-500">
                 <Loader2 :size="11" class="animate-spin" /> Loading the latest target rationales
             </div>
-            <div v-if="combinedHydrationError" class="text-[11px] text-amber-300">{{ combinedHydrationError }}</div>
-            <p v-if="combinedMissingCandidates.length" class="text-[11px] text-gray-400">
+            <div v-if="combinedHydrationError" class="text-xs text-amber-300">{{ combinedHydrationError }}</div>
+            <p v-if="combinedMissingCandidates.length" class="text-xs text-gray-400">
                 Awaiting target details:
                 <span v-for="(candidate, index) in combinedMissingCandidates" :key="candidate.record.analysis_run_id" class="font-mono text-gray-300">{{ index ? ', ' : '' }}{{ candidate.component }} ({{ candidate.record.summary?.verdict || 'Completed' }})</span>
             </p>
-            <p class="text-[11px] leading-relaxed text-gray-500">
+            <p class="text-xs leading-relaxed text-gray-500">
                 {{ applyAllCandidates.length > 1
                     ? 'The draft uses the most severe target verdict and keeps each target\'s evidence and run provenance. Review it on the Assessment tab before saving.'
                     : 'Only one target has a completed result, so its result is the complete scoped draft.' }}

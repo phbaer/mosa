@@ -1,9 +1,9 @@
-import dtvp.logic as logic
+import mosa.logic as logic
 from fastapi.testclient import TestClient
 from test_setup import mock_dt
 from unittest.mock import patch
-from dtvp.logic import group_vulnerabilities, BOMAnalysisCache, sanitize_rescored_vector
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.logic import group_vulnerabilities, BOMAnalysisCache, sanitize_rescored_vector
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 
 
 def test_group_vulnerabilities_basic():
@@ -125,7 +125,7 @@ def test_sanitize_rescored_vector_correction_is_not_warning(caplog):
     orig = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
     bad = "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:U/C:H/I:H/A:H/MPR:H"
 
-    with caplog.at_level("WARNING", logger="dtvp.logic"):
+    with caplog.at_level("WARNING", logger="mosa.logic"):
         assert (
             sanitize_rescored_vector(orig, bad)
             == "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MPR:H"
@@ -592,9 +592,9 @@ def test_get_team_mapping_path_env():
 def test_get_auto_analysis_guidance_path_default():
     import os
 
-    original_env = os.environ.get("DTVP_AUTO_ANALYSIS_GUIDANCE_PATH")
-    if "DTVP_AUTO_ANALYSIS_GUIDANCE_PATH" in os.environ:
-        del os.environ["DTVP_AUTO_ANALYSIS_GUIDANCE_PATH"]
+    original_env = os.environ.get("MOSA_AUTO_ANALYSIS_GUIDANCE_PATH")
+    if "MOSA_AUTO_ANALYSIS_GUIDANCE_PATH" in os.environ:
+        del os.environ["MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"]
 
     try:
         assert (
@@ -603,22 +603,22 @@ def test_get_auto_analysis_guidance_path_default():
         )
     finally:
         if original_env:
-            os.environ["DTVP_AUTO_ANALYSIS_GUIDANCE_PATH"] = original_env
+            os.environ["MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"] = original_env
 
 
 def test_get_auto_analysis_guidance_path_env():
     import os
 
-    original_env = os.environ.get("DTVP_AUTO_ANALYSIS_GUIDANCE_PATH")
-    os.environ["DTVP_AUTO_ANALYSIS_GUIDANCE_PATH"] = "/tmp/auto-guidance.json"
+    original_env = os.environ.get("MOSA_AUTO_ANALYSIS_GUIDANCE_PATH")
+    os.environ["MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"] = "/tmp/auto-guidance.json"
 
     try:
         assert logic.get_auto_analysis_guidance_path() == "/tmp/auto-guidance.json"
     finally:
         if original_env:
-            os.environ["DTVP_AUTO_ANALYSIS_GUIDANCE_PATH"] = original_env
+            os.environ["MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"] = original_env
         else:
-            del os.environ["DTVP_AUTO_ANALYSIS_GUIDANCE_PATH"]
+            del os.environ["MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"]
 
 
 def test_load_team_mapping_file_not_found():
@@ -1482,7 +1482,7 @@ def test_tagging_metadata_component_group():
 
 # --- The analysis response in a save as text ---------------------------------
 
-from dtvp.logic import process_assessment_details  # noqa: E402
+from mosa.logic import process_assessment_details  # noqa: E402
 
 _RESPONSE_EXISTING = (
     "[Rescored: 4.0] [Response: UPDATE]\n\n"
@@ -1494,7 +1494,7 @@ _RESPONSE_EXISTING = (
 
 
 def test_a_team_save_keeps_the_response():
-    from dtvp.assessment_model import parse_assessment
+    from mosa.assessment_model import parse_assessment
 
     text, _state = process_assessment_details(
         "Still confirmed. [Response: ROLLBACK]", "bob", "ANALYST", "Core",
@@ -1509,7 +1509,7 @@ def test_a_team_save_keeps_the_response():
 
 
 def test_a_global_save_as_text_keeps_the_response_and_a_tag_in_it_changes_nothing():
-    from dtvp.assessment_model import analysis_response
+    from mosa.assessment_model import analysis_response
 
     text, _state = process_assessment_details(
         "Reachable. [Response: ROLLBACK]", "rita", "REVIEWER", None, "EXPLOITABLE",
@@ -1519,7 +1519,7 @@ def test_a_global_save_as_text_keeps_the_response_and_a_tag_in_it_changes_nothin
 
 
 def test_the_response_of_a_text_is_set_changed_and_removed():
-    from dtvp.assessment_model import analysis_response, with_response
+    from mosa.assessment_model import analysis_response, with_response
 
     changed = with_response(_RESPONSE_EXISTING, "WORKAROUND_AVAILABLE")
     assert analysis_response(changed) == "WORKAROUND_AVAILABLE"
@@ -1538,7 +1538,7 @@ def test_the_response_of_a_text_is_set_changed_and_removed():
 def test_the_response_is_not_moved_into_a_general_block_with_legacy_text():
     """Text ahead of the blocks becomes the General assessment when there is
     none; the response stays the finding's."""
-    from dtvp.assessment_model import parse_assessment
+    from mosa.assessment_model import parse_assessment
 
     text, _state = process_assessment_details(
         "Confirmed.", "bob", "ANALYST", "Core", "EXPLOITABLE",
@@ -1551,8 +1551,8 @@ def test_the_response_is_not_moved_into_a_general_block_with_legacy_text():
 
 
 def test_deleting_the_general_assessment_removes_the_response():
-    from dtvp.assessment_model import analysis_response
-    from dtvp.logic import remove_assessment_blocks
+    from mosa.assessment_model import analysis_response
+    from mosa.logic import remove_assessment_blocks
 
     without_general = remove_assessment_blocks(_RESPONSE_EXISTING, "General")
     assert analysis_response(without_general) is None
@@ -1570,7 +1570,7 @@ _OWN_RECORD = (
 
 
 def _alpha_blocks(text):
-    from dtvp.assessment_model import parse_assessment, render_assessment
+    from mosa.assessment_model import parse_assessment, render_assessment
 
     read = parse_assessment("NOT_SET", text, False)
     # A historical block beside the active one is a valid record.
@@ -1579,7 +1579,7 @@ def _alpha_blocks(text):
 
 
 def test_a_teams_save_keeps_its_own_historical_block():
-    from dtvp.logic import keep_team_records
+    from mosa.logic import keep_team_records
 
     new, state = process_assessment_details(
         "New text.", "bob", "ANALYST", team="Alpha", state="EXPLOITABLE",
@@ -1599,7 +1599,7 @@ def test_a_teams_save_keeps_its_own_historical_block():
 
 
 def test_a_save_without_its_teams_historical_block_gets_it_back():
-    from dtvp.logic import keep_team_records
+    from mosa.logic import keep_team_records
 
     # A client (web form, MCP) that sends only the team's new assessment.
     new = (
@@ -1615,7 +1615,7 @@ def test_a_save_without_its_teams_historical_block_gets_it_back():
 
 
 def test_every_historical_record_of_one_team_is_kept():
-    from dtvp.logic import keep_team_records
+    from mosa.logic import keep_team_records
 
     first = (
         "--- [Team: Old] [State: EXPLOITABLE] [Assessed By: o1] [Date: 1600000000000] "
@@ -1658,7 +1658,7 @@ def test_the_general_decision_is_never_a_historical_general_block():
 
 
 def test_deleting_a_teams_assessment_keeps_its_historical_record():
-    from dtvp.logic import remove_assessment_blocks
+    from mosa.logic import remove_assessment_blocks
 
     active = (
         "--- [Team: Alpha] [State: EXPLOITABLE] [Assessed By: bob] "
@@ -1672,7 +1672,7 @@ def test_deleting_a_teams_assessment_keeps_its_historical_record():
 def test_keep_team_records_keeps_a_current_block_current_next_to_a_sent_record():
     """A save that sends only a team's historical record does not retire
     the team's current assessment (ADR 0003)."""
-    from dtvp.logic import calculate_aggregated_state, keep_team_records, _parse_assessment_blocks
+    from mosa.logic import calculate_aggregated_state, keep_team_records, _parse_assessment_blocks
 
     live = (
         "--- [Team: TeamT] [State: NOT_AFFECTED] [Assessed By: ta] [Date: 1700000000000] "
@@ -1709,7 +1709,7 @@ def test_blocks_parse_as_the_shared_cases_say():
     import json
     from pathlib import Path
 
-    from dtvp.logic import parse_assessment_blocks
+    from mosa.logic import parse_assessment_blocks
 
     cases = json.loads(
         (
@@ -1727,7 +1727,7 @@ def test_blocks_parse_as_the_shared_cases_say():
         ]
         assert read == case["blocks"], case["name"]
         if "version_override" in case:
-            from dtvp.assessment_model import version_override
+            from mosa.assessment_model import version_override
 
             assert version_override(case["text"]) == case["version_override"], case["name"]
 
@@ -1735,7 +1735,7 @@ def test_blocks_parse_as_the_shared_cases_say():
 def test_a_takeover_retires_the_source_team_on_every_finding():
     # The client sends T's new block copied from S and S's newest block as
     # a record. A finding whose older S block differs must still retire S.
-    from dtvp.logic import calculate_aggregated_state, keep_team_records, parse_assessment_blocks
+    from mosa.logic import calculate_aggregated_state, keep_team_records, parse_assessment_blocks
 
     stored = (
         "--- [Team: S] [State: EXPLOITABLE] [Assessed By: sam] [Date: 1600000000000] "
@@ -1759,7 +1759,7 @@ def test_a_takeover_retires_the_source_team_on_every_finding():
 
 
 def test_a_text_save_keeps_another_teams_open_block():
-    from dtvp.logic import parse_assessment_blocks, process_assessment_details
+    from mosa.logic import parse_assessment_blocks, process_assessment_details
 
     existing = (
         "--- [Team: TeamX] [State: NOT_SET] [Assessed By: xena] [Justification: NOT_SET] "
@@ -1814,7 +1814,7 @@ def test_a_dependency_track_finding_without_a_uuid_gets_a_stable_unique_key():
 def test_parsed_blocks_are_the_callers_own_copies():
     """Texts are parsed once and cached: a caller changing its blocks does
     not change what the next caller reads."""
-    from dtvp.logic import parse_assessment_blocks
+    from mosa.logic import parse_assessment_blocks
 
     text = "--- [Team: Platform] [State: NOT_AFFECTED] [Assigned: ana] ---\nNot used.\n"
     _shared, first = parse_assessment_blocks(text)

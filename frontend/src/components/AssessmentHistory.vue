@@ -153,7 +153,7 @@ watch(() => props.refreshKey, () => {
             >
                 <RefreshCw :size="12" :class="{ 'animate-spin': loading }" aria-hidden="true" />
             </button>
-            <span v-if="open && truncated" class="text-[11px] text-amber-300" data-testid="assessment-history-truncated">
+            <span v-if="open && truncated" class="text-xs text-amber-300" data-testid="assessment-history-truncated">
                 Showing the first {{ loadedFindings }} of {{ eligible.length }} findings.
             </span>
         </div>
@@ -162,7 +162,7 @@ watch(() => props.refreshKey, () => {
             <p v-if="error" role="alert" class="rounded border border-red-800 bg-red-900/30 p-2 text-xs text-red-300">{{ error }}</p>
             <p v-else-if="loading && entries.length === 0" class="text-xs text-gray-500">Loading history…</p>
             <p v-else-if="entries.length === 0" class="text-xs text-gray-500" data-testid="assessment-history-empty">
-                No assessment has been recorded in DTVP for this vulnerability yet.
+                No assessment has been recorded in mosa for this vulnerability yet.
             </p>
             <ol v-else class="space-y-2">
                 <li
@@ -180,7 +180,7 @@ watch(() => props.refreshKey, () => {
                         </span>
                         <time class="text-gray-500" :datetime="entry.created_at">{{ formatDate(entry.created_at) }}</time>
                     </div>
-                    <div class="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-gray-400">
+                    <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-400">
                         <span class="rounded bg-gray-800 px-1.5 py-0.5 font-mono text-gray-200">{{ entry.analysisState }}</span>
                         <span v-if="entry.isSuppressed" class="rounded bg-gray-800 px-1.5 py-0.5">suppressed</span>
                         <span :title="entry.findings.join('\n')">
@@ -205,7 +205,7 @@ watch(() => props.refreshKey, () => {
                             class="whitespace-pre-wrap break-words text-xs text-amber-200"
                         ><strong>{{ request.team }}</strong> · {{ request.reviewer }} · {{ request.rationale }}</p>
                         <pre
-                            class="max-h-64 overflow-auto whitespace-pre-wrap rounded border border-gray-800 bg-gray-900 p-2 text-[11px] text-gray-300"
+                            class="max-h-64 overflow-auto whitespace-pre-wrap rounded border border-gray-800 bg-gray-900 p-2 text-xs text-gray-300"
                         >{{ stripTeamChangesRequests(entry.analysisDetails) || '(No assessment text)' }}</pre>
                     </div>
                 </li>

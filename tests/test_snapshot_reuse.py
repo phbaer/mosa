@@ -6,8 +6,8 @@ import logging
 
 import pytest
 
-from dtvp import main
-from dtvp.general_api_routes import (
+from mosa import main
+from mosa.general_api_routes import (
     _apply_bulk_workflow_payloads,
     _assessment_payload_from_analysis,
     _refresh_grouped_vuln_task_snapshots,

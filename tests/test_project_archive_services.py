@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from dtvp.project_archive_services import (
+from mosa.project_archive_services import (
     ARCHIVE_SCHEMA_VERSION,
     ProjectArchiveChecksumError,
     ProjectArchiveServiceDeps,
@@ -195,7 +195,7 @@ async def test_export_project_archive_contains_manifest_and_version_files(tmp_pa
 
     manifest = archive["manifest"]
     assert manifest["schema_version"] == ARCHIVE_SCHEMA_VERSION
-    assert manifest["dtvp"]["version"] == "1.2.3"
+    assert manifest["mosa"]["version"] == "1.2.3"
     assert manifest["source"]["project_name"] == PROJECT["name"]
     assert len(archive["versions"]) == 1
     version = archive["versions"][0]
@@ -215,8 +215,8 @@ async def test_export_project_archive_can_write_diffable_expanded_tree(
     monkeypatch,
 ):
     expanded_base = tmp_path / "git-tree"
-    monkeypatch.setenv("DTVP_PROJECT_ARCHIVE_EXPANDED_ENABLED", "true")
-    monkeypatch.setenv("DTVP_PROJECT_ARCHIVE_EXPANDED_PATH", str(expanded_base))
+    monkeypatch.setenv("MOSA_PROJECT_ARCHIVE_EXPANDED_ENABLED", "true")
+    monkeypatch.setenv("MOSA_PROJECT_ARCHIVE_EXPANDED_PATH", str(expanded_base))
 
     _deps, result = await create_archive(tmp_path)
 
@@ -327,7 +327,7 @@ async def test_apply_project_archive_creates_missing_and_restores_assessment(tmp
 async def test_a_restored_assessment_takes_its_response_from_the_text(
     tmp_path, monkeypatch
 ):
-    """The archive holds Dependency-Track's analysis. The response DTVP
+    """The archive holds Dependency-Track's analysis. The response mosa
     recorded is in its text; the field of its own beside it is not read."""
     monkeypatch.setitem(
         SOURCE_ANALYSIS,
@@ -385,7 +385,7 @@ async def test_apply_project_archive_update_touches_existing_versions(tmp_path):
 @pytest.mark.asyncio
 async def test_project_archive_preserves_files_and_origin_when_finding_ids_change(tmp_path):
     from dataclasses import replace
-    from dtvp.code_evidence_services import CodeEvidenceStore, normalize_evidence_input
+    from mosa.code_evidence_services import CodeEvidenceStore, normalize_evidence_input
     source = CodeEvidenceStore(path_provider=lambda: str(tmp_path / 'source.sqlite'))
     record, _ = source.add(project_name='ArchiveApp', vuln_id='CVE-2026-0001', vuln_ids=['CVE-2026-0001'], scope='findings', targets=[{
         'finding_uuid':'source-finding-1', 'project_version':'1.0.0', 'project_uuid':'source-project-1',

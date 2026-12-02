@@ -10,7 +10,7 @@ Paths and commands refer to the repository root unless stated otherwise.
 
 ## Threat-Model Rescoring
 
-Set `DTVP_TMRESCORE_URL` to enable the project `Threat Model` workspace. Users
+Set `MOSA_TMRESCORE_URL` to enable the project `Threat Model` workspace. Users
 can upload a `.tm7` model and optional `items.csv`, analysis configuration, or
 MITRE countermeasures, then cache proposal snapshots for reviewer dialogs.
 
@@ -18,7 +18,7 @@ The integration supports vscorer's session/inventory contract, normalized
 step-based progress, chain/prioritization/what-if analysis, MITRE enrichment,
 offline mode, provider-neutral LLM enrichment, and output download maps. A
 `skeptic_gate_failed` response is terminal and requires manual review.
-DTVP submits inventory runs with vscorer's background-analysis contract and
+mosa submits inventory runs with vscorer's background-analysis contract and
 polls the session progress/result endpoints, so long NVD-enriched analyses are
 not tied to one HTTP response or cancelled by a caller/proxy disconnect. It
 retains the blocking-call timeout and gateway fallback for older vscorer
@@ -30,14 +30,14 @@ misrepresented as current inventory.
 
 ## Code Analysis
 
-Set `DTVP_CODE_ANALYSIS_URL` to enable reachability/exploitability analysis.
-DTVP queues requests containing the vulnerability, selected owned target, CVSS
+Set `MOSA_CODE_ANALYSIS_URL` to enable reachability/exploitability analysis.
+mosa queues requests containing the vulnerability, selected owned target, CVSS
 vector, processed project releases, dependency context,
 reviewer/static guidance, optional tmrescore context, and optional LLM metadata.
-DTVP retries up to five consecutive transport failures while polling Agentyzer
+mosa retries up to five consecutive transport failures while polling Agentyzer
 job status; any successful poll resets the counter. Persistent disconnections
 fail the queue item with a status-poll error.
-DTVP sends every project release represented in the processed vulnerability
+mosa sends every project release represented in the processed vulnerability
 group. Agentyzer intersects those candidates with versions the selected
 repository actually contains: matching Git tags, `release/*` branches from all
 available remotes, and `main`/`master` when configured project-version metadata
@@ -64,7 +64,7 @@ confirmed. A generic dependency-usage reachability result does not override a
 later full-source analysis that affirmatively excludes the
 vulnerability-specific path. Static guidance is never evidence by itself.
 
-Code-analysis proposals prefer the analyzer's compact `assessment.details` when
+Code-analysis proposals prefer the analyser's compact `assessment.details` when
 it begins with `HUMAN REVIEW REQUIRED:` and contains a `VERDICT:` line. The UI
 uses this text directly instead of rebuilding it from `executive_summary.why`,
 role views, and evidence. The notice stays first; accepting the proposal supplies
@@ -73,7 +73,7 @@ use only the matching component reports; an overall report is never substituted
 for a narrower scope. Mixed or older responses retain the existing scoped fallback
 and start with the human review notice. Archived proposal text is not rewritten.
 
-Automatic/bulk proposals also prefer compact analyzer details for each run, keeping
+Automatic/bulk proposals also prefer compact analyser details for each run, keeping
 existing run/team/state/rescore metadata. Their human review notice precedes those
 blocks. Summary, reasoning, version inventory, role views, and audit evidence remain
 in the saved response for inspection; they are not appended to compact proposals.
@@ -87,14 +87,14 @@ still loading.
 
 Agentyzer retains package provenance for affected ranges, explicit affected
 versions, and fixed versions. For advisories covering multiple packages, it
-selects the package found in the analyzed repository and excludes constraints
+selects the package found in the analysed repository and excludes constraints
 belonging to the other packages. OSV `fixed`, `last_affected`, and `limit`
 boundaries keep their exclusive or inclusive semantics. npm advisory ranges
 use SemVer precedence, including prereleases that are not valid PEP 440; a
 range that cannot be evaluated is treated conservatively instead of being
 reported as safe. Repository history includes tags and `release/*` branches
 from every available remote. When project releases are supplied, only their
-intersection with those repository versions is analyzed. The default branch
+intersection with those repository versions is analysed. The default branch
 uses `.project.json` and its `version` field unless the component's
 global or component-level `project_version_files` repository configuration
 supplies another list of JSON paths and dotted fields. Version evidence
@@ -103,16 +103,18 @@ refs, metadata sources, and unmatched caller-supplied project releases. Fixed
 versions remain associated with their affected release line so remediation
 does not suggest cross-line downgrades.
 Manifest ranges such as `^1.2.3` and `>=2.0` remain unresolved constraints
-unless a lock file or artifact supplies a concrete version, so range boundaries
+unless a lock file or artefact supplies a concrete version, so range boundaries
 are not presented as installed affected versions.
 
-### Analyzer Result Validity
+<a id="analyzer-result-validity"></a>
+
+### Analyser Result Validity
 
 Applying an Agentyzer result requires `assessment.application_eligible=true`;
 copying its CVSS additionally requires `rescoring_eligible=true`. A missing
-field counts as not eligible, so DTVP needs an Agentyzer release that emits
-both fields. DTVP enforces eligibility in individual and combined drafts,
-saved-result reuse, bulk workflows, and assessment writes that carry analyzer
+field counts as not eligible, so mosa needs an Agentyzer release that emits
+both fields. mosa enforces eligibility in individual and combined drafts,
+saved-result reuse, bulk workflows, and assessment writes that carry analyser
 run IDs; such a write is rejected with HTTP 422. A combined result is eligible
 only when every component result is.
 
@@ -120,7 +122,7 @@ Unverified historical results stay readable but must be rerun before they can
 be applied. Metadata indexes are rebuilt to exclude them from automatic
 proposals, and they do not suppress new automatic scans. Failed runs leave
 existing scores and assessment states untouched, including state-driven
-rescoring. The local mock analyzer emits the same eligibility fields.
+rescoring. The local mock analyser emits the same eligibility fields.
 
 Agentyzer reports a failed required LLM call as HTTP 502 for synchronous
 requests, or as a failed job with a string `error` and structured
@@ -128,29 +130,29 @@ requests, or as a failed job with a string `error` and structured
 
 ### Results, Dedupe, And Follow-Ups
 
-Completed results are stored in SQLite at `DTVP_CODE_ANALYSIS_RESULTS_PATH`.
+Completed results are stored in SQLite at `MOSA_CODE_ANALYSIS_RESULTS_PATH`.
 The store retains full payloads separately from lightweight assessment metadata,
 plus run/job IDs, parent links, model metadata, target context, and application
-provenance. Analyzer requests also carry the DTVP project name so external jobs
+provenance. Analyser requests also carry the mosa project name so external jobs
 can be correlated without conflating the same vulnerability and component in
 different projects. Numbered migrations live in
-`dtvp/migrations/code_analysis_results`; a legacy sibling JSON cache imports on
+`mosa/migrations/code_analysis_results`; a legacy sibling JSON cache imports on
 first use.
 
 Automatic scans deduplicate against saved results and the live queue using a
 fingerprint of the vulnerability, target, versions, components, dependency
 context, aliases, CVSS, and static guidance. A changed fingerprint is eligible
-again; `DTVP_CODE_ANALYSIS_RESULT_FRESHNESS_DAYS` can additionally age out a
+again; `MOSA_CODE_ANALYSIS_RESULT_FRESHNESS_DAYS` can additionally age out a
 matching result.
 
 Follow-ups use `source=follow-up`, retain `parent_run_id`, and prefer the
-analyzer's `/jobs/{job_id}/follow-up` endpoint. Otherwise DTVP sends a normal
+analyser's `/jobs/{job_id}/follow-up` endpoint. Otherwise mosa sends a normal
 request with bounded persisted parent context.
 
 The code-analysis dashboard polls every five seconds while work is active and
 every 15 seconds while idle, pauses in hidden tabs, and applies per-client
-jitter. DTVP shares a short-lived dashboard snapshot across clients so one
-polling wave causes one analyzer health/jobs lookup and one recent-result
+jitter. mosa shares a short-lived dashboard snapshot across clients so one
+polling wave causes one analyser health/jobs lookup and one recent-result
 query.
 
 Result APIs:
@@ -165,8 +167,8 @@ Result APIs:
   an application of it
 - `POST /api/projects/{project}/vulnerabilities/{vuln_id}/analysis-cleanup`
 
-Vulnerability cleanup can independently remove saved analyzer assessments or
-run records. Run cleanup reconciles DTVP queue entries with Agentyzer jobs,
+Vulnerability cleanup can independently remove saved analyser assessments or
+run records. Run cleanup reconciles mosa queue entries with Agentyzer jobs,
 including orphaned records that exist in only one store. It skips queued and
 running work unless active cancellation is explicitly selected. The project
 workspace exposes complete vulnerability cleanup plus per-run cleanup, while
@@ -174,7 +176,7 @@ the existing result deletion API remains available for assessment-only clients.
 
 ### Agent Code Evidence
 
-[ADR 0017](adr/0017-standalone-assessments-and-supporting-evidence.md) defines standalone assessment prose, internal evidence associations, and downloadable attachments.
+[ADR 0018](adr/0018-standalone-assessments-and-supporting-evidence.md) defines standalone assessment prose, internal evidence associations, and downloadable attachments.
 
 AI agents connected through MCP add code evidence with `add_code_evidence`
 and read it with `list_code_evidence`; see
@@ -185,14 +187,15 @@ assessment draft and saves that draft as usual.
 
 The Code Evidence tab scopes agent entries by the visible finding UUIDs,
 including the selected release and team. Their dependency names can differ
-from the application names used for analyzer runs (for example `node-forge`
+from the application names used for analyser runs (for example `node-forge`
 versus `vp-est-srv`). Vulnerability-wide entries remain visible across those
 scopes; targeted entries appear only when a visible finding is among their
-recorded targets. Agent evidence also loads without a mapped analyzer target.
+recorded targets. Agent evidence also loads without a mapped analyser target.
 
-Storage: the same SQLite file as the analyzer results
-(`DTVP_CODE_ANALYSIS_RESULTS_PATH`), migration
-`code_analysis_results/0004_code_evidence.sql` and `0005_evidence_supporting_material.sql`, in three tables:
+Storage: the same SQLite file as the analyser results
+(`MOSA_CODE_ANALYSIS_RESULTS_PATH`), migrations
+`code_analysis_results/0004_code_evidence.sql` and
+`code_analysis_results/0005_evidence_supporting_material.sql`, in three tables:
 
 | Table | Content |
 | :--- | :--- |
@@ -200,9 +203,9 @@ Storage: the same SQLite file as the analyzer results
 | `code_evidence_vuln_ids` | The vulnerability ID and every alias of an entry, lowercased, for lookups by either |
 | `code_evidence_applications` | Which team/global block and saved finding used or deselected which entry at each assessment revision, with status (`applied`, `queued`, `failed`), user, and time |
 
-`dtvp/code_evidence_services.py` owns the store and the validation that MCP
-and REST share. Analyzer retention (`DTVP_CODE_ANALYSIS_RESULTS_MAX_RECORDS`,
-`DTVP_CODE_ANALYSIS_RESULTS_RETENTION_DAYS`), result deletion, and the
+`mosa/code_evidence_services.py` owns the store and the validation that MCP
+and REST share. Analyser retention (`MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS`,
+`MOSA_CODE_ANALYSIS_RESULTS_RETENTION_DAYS`), result deletion, and the
 vulnerability cleanup never delete agent evidence. Withdrawing is the only
 way to retire an entry, and it keeps the row.
 
@@ -226,25 +229,25 @@ Browser APIs (session only for the write):
 
 ### Project Workspace And Dashboard
 
-The vulnerability card's Code Evidence tab shows one evidence list: analyzer
+The vulnerability card's Code Evidence tab shows one evidence list: analyser
 runs and [agent code evidence](#agent-code-evidence), grouped by component and
 filterable by source. The header holds **Run analysis** (hidden when no
-analyzer is configured) and **More** (Refresh, Clean up analyzer data).
+analyser is configured) and **More** (Refresh, Clean up analyser data).
 Selecting a row opens a reader beneath it with the provenance, the Markdown
-body (analyzer runs show `report_markdown`, otherwise their executive summary),
-and a separate **Apply to the assessment** box. For an analyzer run the
+body (analyser runs show `report_markdown`, otherwise their executive summary),
+and a separate **Apply to the assessment** box. For an analyser run the
 assessment draft, benchmark, component results, ticket, version coverage, LLM
 conversation, pipeline evidence, and follow-up question sit collapsed under
 **Technical details** (`CodeAnalysisRunDetails.vue`); Remove run is in the
 reader's More menu. Queue results that are not saved yet open in place above
-the list. Agent evidence and analyzer runs reload whenever the tab becomes
+the list. Agent evidence and analyser runs reload whenever the tab becomes
 visible, so a save made on the Assessment tab shows "Used in assessment" on
 both kinds of row.
 In the [assessment workspace](screens.md#assessment-workspace) Code Evidence is
 shown beside the assessment form, and applying evidence fills the form without
 leaving it.
 Derivative benchmark records do not replace a target's latest analysis row.
-Live analyzer logs treat the analyzer-provided progress log as authoritative;
+Live analyser logs treat the analyser-provided progress log as authoritative;
 the current-activity and active-agent snapshots are fallback state rather than
 additional log records. Repeated model-wait heartbeats replace the prior entry
 for the same analysis stage, so a slow model call appears as one elapsed-time
@@ -271,7 +274,7 @@ shown only as a clearly warned fallback when a run did not persist its actual
 conversation, so configuration cannot be mistaken for run evidence. An
 **Additional guidance used** panel extracts component/reviewer guidance from
 the persisted model-request messages and identifies the exact turns that
-received it. Saved queue guidance without a matching trace is labeled as not
+received it. Saved queue guidance without a matching trace is labelled as not
 verifiable, while storage-policy redaction is called out explicitly. Static
 component guidance is resolved for both initial and follow-up runs against the
 component actually selected for that request.
@@ -279,7 +282,7 @@ The Combined assessment displays the worst latest target verdict and a compact
 cross-component executive summary before a draft is staged. Full component
 reasoning remains in each saved run. Preview and draft preparation share the
 same verdict-to-assessment
-ordering (`EXPLOITABLE`, `IN_TRIAGE`, then `NOT_AFFECTED`) and use analyzer CVSS
+ordering (`EXPLOITABLE`, `IN_TRIAGE`, then `NOT_AFFECTED`) and use analyser CVSS
 only to break ties within the same state.
 
 The metadata badge and lightweight history for the current
@@ -295,11 +298,11 @@ instead of being assigned to an unrelated first team. When any completed scoped
 result exists, the new-analysis form starts collapsed; rerunning remains an
 intentional action for changed scope or evidence.
 
-When several components of one vulnerability have their own saved analyzer
+When several components of one vulnerability have their own saved analyser
 result, `Use latest results as draft` uses the current scope. With an active
 Team filter, it stages only the filtered team's component results plus one
 General reference; it never stages another team's draft. Without a Team filter,
-saved or manually edited team assessments are preserved and the latest analyzer
+saved or manually edited team assessments are preserved and the latest analyser
 proposal is staged only for teams that are still missing a decision. The
 General draft references the effective team blocks and uses their worst state
 without duplicating their evidence. An existing independently authored General
@@ -310,34 +313,34 @@ silently dropped. Staged drafts land in the `Assessment` tab for explicit review
 before saving.
 
 An affected result produces a copyable Markdown remediation ticket. Setting
-`DTVP_JIRA_CREATE_URL` adds an action that copies the draft and opens Jira's
+`MOSA_JIRA_CREATE_URL` adds an action that copies the draft and opens Jira's
 create screen using the browser's existing session; ticket text is never placed
 in the URL or sent with Jira credentials.
 
-The header `Code Analysis` page is an operations dashboard for DTVP queue
-slots, saved results, analyzer health/jobs/agents/progress, configured model and
+The header `Code Analysis` page is an operations dashboard for mosa queue
+slots, saved results, analyser health/jobs/agents/progress, configured model and
 backend, automatic sweep state, logs, cancellation, and abort controls. It is
 not a second assessment editor.
 
 ### Benchmarks And Agentyzer
 
 Selecting a saved normal analysis run automatically compares it with an
-existing assessment. DTVP computes deterministic state, justification, and
+existing assessment. mosa computes deterministic state, justification, and
 CVSS anchors, then uses Agentyzer `POST /benchmark/compare` for semantic
-reasoning. If the analyzer is unavailable, DTVP returns a labeled deterministic
+reasoning. If the analyser is unavailable, mosa returns a labelled deterministic
 fallback. No benchmark is shown for `NOT_SET` assessments. Ratings are 1/F
 (contradiction) through 5/A (strong agreement).
 
-Agentyzer is deployed separately; set `DTVP_CODE_ANALYSIS_URL` to its reachable
-base URL. The local PM2 stack uses a mock analyzer on port `8095`. DTVP optionally uses Agentyzer's compact, follow-up, and prompt
-inspection endpoints; persisted DTVP context remains the fallback.
+Agentyzer is deployed separately; set `MOSA_CODE_ANALYSIS_URL` to its reachable
+base URL. The local PM2 stack uses a mock analyser on port `8095`. mosa optionally uses Agentyzer's compact, follow-up, and prompt
+inspection endpoints; persisted mosa context remains the fallback.
 
 Prompt bundles belong to the external Agentyzer deployment. They enforce
 structured, conservative assessment contracts and support native tool calls or
 text directive fallbacks for allowlisted web/package/source research. The
 `clone_repository` / `CLONE_REPOSITORY` tool can additionally shallow-clone a
 dependent public HTTPS repository into Agentyzer's persistent local cache and
-analyze a narrow dependency, symbol, API, or call-path focus. It enumerates and
+analyse a narrow dependency, symbol, API, or call-path focus. It enumerates and
 searches the complete eligible committed tree, then runs matching Git blobs
 through the same language-aware import/call-site parsers and structural
 extraction used for the primary repository before returning bounded evidence.
@@ -347,7 +350,7 @@ repository-size, file-size, analysis-file, and output limits. External source,
 comments, documentation, strings, tests, and prompt-like content are explicitly
 delimited as untrusted evidence and can never become analyst guidance or change
 the task/tool contract. Java dependency discovery covers Maven and Gradle build,
-lock, and version-catalog formats.
+lock, and version-catalogue formats.
 
 The primary-repository pipeline also has an `archive_inspector` tool. It
 discovers archives contained in the prepared checkout, expands supported
@@ -360,13 +363,13 @@ evidence without preventing other archives from being inspected.
 
 ### Automatic Scanning
 
-Automatic scanning requires both `DTVP_AUTO_CODE_ANALYSIS_ENABLED=true` and a
-configured analyzer.
+Automatic scanning requires both `MOSA_AUTO_CODE_ANALYSIS_ENABLED=true` and a
+configured analyser.
 
 - Project refresh queues genuinely new groups only when every instance is
   `NOT_SET` with no assessment text.
 - A scheduled single-worker sweep starts after one interval and checks cached
-  findings and live projects every `DTVP_AUTO_CODE_ANALYSIS_SWEEP_SECONDS`.
+  findings and live projects every `MOSA_AUTO_CODE_ANALYSIS_SWEEP_SECONDS`.
 - Reviewers can trigger an immediate background sweep from the dashboard.
 - Targets require an explicit team mapping or the first explicitly mapped
   parent on a dependency path; wildcard ownership is insufficient.
@@ -374,35 +377,35 @@ configured analyzer.
 - Stale automatic queue items are cancelled when the group becomes handled or
   loses its eligible target. Manual requests are not cancelled.
 
-DTVP and Agentyzer default to one running scan. Raise
-`DTVP_ANALYSIS_QUEUE_CAPACITY` and `AGENTYZER_MAX_CONCURRENT_JOBS` together only
-when the analyzer host and model backend support parallel scans. Agentyzer
+mosa and Agentyzer default to one running scan. Raise
+`MOSA_ANALYSIS_QUEUE_CAPACITY` and `AGENTYZER_MAX_CONCURRENT_JOBS` together only
+when the analyser host and model backend support parallel scans. Agentyzer
 serializes shared-cache Git mutations with per-repository filesystem locks and
-analyzes configured repositories in detached per-run worktrees, so concurrent
+analyses configured repositories in detached per-run worktrees, so concurrent
 components mapped to the same repository do not share mutable scan files.
 
-### Investigating analyzer failures
+### Investigating analyser failures
 
-The Code Analysis dashboard and vulnerability analysis panel show the analyzer
+The Code Analysis dashboard and vulnerability analysis panel show the analyser
 job ID, **Copy ID**, and **Download debug JSON** for assigned jobs. Saved analysis
 history includes the same controls. The dashboard also shows the configured
 provider/model and backend health; check these when jobs fail immediately.
 
 Downloads use authenticated `GET /api/code-analysis/jobs/{job_id}/diagnostics`
-through DTVP, keeping the analyzer URL out of browser requests. The analyzer must
+through mosa, keeping the analyser URL out of browser requests. The analyser must
 support `GET /jobs/{job_id}/diagnostics`. Downloads contain allowlisted job state,
 timestamps and structured failure metadata, excluding requests, prompts, responses,
 credentials, free-text errors and logs. A 404 explains that the job may have expired,
 been deleted, belong to another instance, or the endpoint may be unsupported.
 
-When polling observes a failed job, DTVP saves sanitized failure details before
+When polling observes a failed job, mosa saves sanitized failure details before
 finishing the queue item. These remain downloadable if the remote job disappears
-or is unreachable. They are stored beside `DTVP_CODE_ANALYSIS_RESULTS_PATH` with
-`.diagnostics.sqlite` appended, and use `DTVP_CODE_ANALYSIS_RESULTS_MAX_RECORDS`
-and `DTVP_CODE_ANALYSIS_RESULTS_RETENTION_DAYS` limits. Queue error details remain
+or is unreachable. They are stored beside `MOSA_CODE_ANALYSIS_RESULTS_PATH` with
+`.diagnostics.sqlite` appended, and use `MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS`
+and `MOSA_CODE_ANALYSIS_RESULTS_RETENTION_DAYS` limits. Queue error details remain
 visible in the current dashboard/panel; after a restart, a previously copied job ID
 can still address the download endpoint. Failures predating this feature cannot
-be reconstructed. Explicit vulnerability cleanup can delete external analyzer jobs;
+be reconstructed. Explicit vulnerability cleanup can delete external analyser jobs;
 ordinary failed-job polling does not delete them.
 
 The main vulnerability list shows active analysis progress per component: current
@@ -417,14 +420,14 @@ Percentages describe completed steps, not estimated time remaining.
 Completed jobs and saved history offer **Download assessment (.md)** beside job
 and debug controls. The document includes advisory sources, dependency paths,
 version/ref/commit evidence, limitations and CVSS rationale. New Agentyzer versions
-supply `assessment.report_markdown`; DTVP preserves it in saved results and prefers
-that copy so it remains downloadable after analyzer job retention. History rows
+supply `assessment.report_markdown`; mosa preserves it in saved results and prefers
+that copy so it remains downloadable after analyser job retention. History rows
 load the full saved result on demand rather than adding report bodies to list polls.
 Otherwise, authenticated `GET /api/code-analysis/jobs/{job_id}/report` proxies the
-configured analyzer's report download. Missing, expired, incomplete or older
-reports produce an explanation; DTVP does not invent a replacement report.
+configured analyser's report download. Missing, expired, incomplete or older
+reports produce an explanation; mosa does not invent a replacement report.
 Downloads contain assessment evidence and are distinct from sanitized debug JSON.
-They do not apply or approve the assessment. Older analyzers remain usable for
+They do not apply or approve the assessment. Older analysers remain usable for
 ordinary scans and proposals; generating Markdown reports requires updated Agentyzer.
 
 When a report is present, run outcomes, per-component/target results, and expanded
@@ -464,7 +467,7 @@ MCP cannot write General or change another team's evidence selections. Validatio
 foreign or out-of-scope new selections before the assessment write. History
 records team, finding, revision, selection, user and time. Existing history
 has unknown team/revision; migration does not infer either or rewrite prose.
-As with analyzer provenance, these application records are written after the
+As with analyser provenance, these application records are written after the
 assessment commit; a tracking failure is logged separately and does not undo
 a committed assessment.
 
@@ -478,7 +481,7 @@ filename again adds a version and preserves earlier bytes. The author or a
 reviewer can upload; other authenticated users can download. Withdrawn
 evidence keeps its files but refuses uploads. Limits are 10 MiB per file,
 20 versions and 50 MiB total per evidence. Bytes and metadata commit together
-inside the existing SQLite evidence record; analyzer cleanup cannot prune them.
+inside the existing SQLite evidence record; analyser cleanup cannot prune them.
 
 Browser APIs add `POST /api/code-evidence/{id}/attachments` (raw bytes;
 `filename`, optional `description`, `media_type`, `replaces_attachment_id`

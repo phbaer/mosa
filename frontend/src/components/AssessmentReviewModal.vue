@@ -1,14 +1,21 @@
 <template>
   <teleport to="body">
-    <div v-if="show" class="fixed inset-0 bg-black/80 flex items-center justify-center p-4 overflow-y-auto" style="z-index: 10000">
-      <div class="bg-gray-800 w-full max-w-2xl rounded-lg border border-gray-700 shadow-2xl overflow-hidden scale-in-center">
-        <div class="p-4 border-b border-gray-700 bg-gray-800 flex justify-between items-center">
-          <h3 class="font-bold text-lg text-gray-200">Review Assessment Before Submitting</h3>
-          <button @click="$emit('cancel')" class="text-gray-400 hover:text-white transition-colors cursor-pointer">✕</button>
-        </div>
+    <div v-if="show" class="fixed inset-0 mosa-modal-overlay flex items-center justify-center p-4 overflow-y-auto" style="z-index: 10000">
+      <div role="dialog" aria-modal="true" aria-labelledby="assessment-review-title" class="bg-gray-800 w-full max-w-2xl rounded-lg border border-gray-700 shadow-2xl overflow-hidden scale-in-center">
+        <MosaDialogHeader
+          title="Review Assessment Before Submitting"
+          step="Downstream · Confirm your decision"
+          :icon="ArrowDownRight"
+          tone="downstream"
+          title-id="assessment-review-title"
+        >
+          <template #actions>
+            <button @click="$emit('cancel')" aria-label="Close assessment review" class="rounded-lg p-2 text-gray-400 hover:bg-gray-700/60 hover:text-gray-100 transition-colors cursor-pointer">✕</button>
+          </template>
+        </MosaDialogHeader>
 
         <!-- Summary bar -->
-        <div class="px-4 py-2 bg-gray-900 border-b border-gray-700 flex flex-wrap items-center gap-2 text-[10px]">
+        <div class="px-4 py-2 bg-gray-900 border-b border-gray-700 flex flex-wrap items-center gap-2 text-micro">
           <span class="font-bold uppercase tracking-wider text-gray-500">State:</span>
           <span
             class="px-1.5 py-px rounded font-bold"
@@ -30,7 +37,7 @@
         <!-- Blocks display -->
         <div class="p-4 bg-gray-850 space-y-2 max-h-[50vh] overflow-y-auto">
           <div v-for="block in visibleBlocks" :key="block.team" class="rounded border border-gray-700/50 bg-gray-800/50 overflow-hidden">
-            <div class="flex items-center gap-1.5 px-3 py-1.5 border-b border-gray-700/30 bg-gray-800/80 text-[10px]">
+            <div class="flex items-center gap-1.5 px-3 py-1.5 border-b border-gray-700/30 bg-gray-800/80 text-micro">
               <span class="px-1.5 py-px rounded font-bold uppercase tracking-wider bg-blue-900/30 text-blue-300 border border-blue-800/40 shrink-0">
                 {{ block.team === 'General' ? 'Global' : block.team }}
               </span>
@@ -52,7 +59,7 @@
               <span class="flex-1"></span>
               <span v-if="block.user" class="text-gray-500 font-mono shrink-0">{{ block.user }}</span>
             </div>
-            <div v-if="block.details && block.details.trim()" class="px-3 py-2 text-[11px] text-gray-400 whitespace-pre-wrap break-words leading-snug font-mono">{{ block.details }}</div>
+            <div v-if="block.details && block.details.trim()" class="px-3 py-2 text-xs text-gray-400 whitespace-pre-wrap break-words leading-snug font-mono">{{ block.details }}</div>
           </div>
 
           <div v-if="visibleBlocks.length === 0" class="text-gray-500 text-center py-4 italic text-sm">
@@ -62,11 +69,11 @@
 
         <!-- Raw text preview (collapsed) -->
         <details class="border-t border-gray-700">
-          <summary class="px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-gray-600 hover:text-gray-400 cursor-pointer select-none">
+          <summary class="px-4 py-2 text-micro font-bold uppercase tracking-wider text-gray-600 hover:text-gray-400 cursor-pointer select-none">
             Raw details text
           </summary>
-          <div class="px-4 py-2 bg-black/20 max-h-[200px] overflow-y-auto">
-            <pre class="text-[10px] text-gray-500 font-mono whitespace-pre-wrap break-words">{{ sanitizedText }}</pre>
+          <div class="px-4 py-2 bg-gray-950/20 max-h-[200px] overflow-y-auto">
+            <pre class="text-micro text-gray-500 font-mono whitespace-pre-wrap break-words">{{ sanitizedText }}</pre>
           </div>
         </details>
 
@@ -91,6 +98,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ArrowDownRight } from '@lucide/vue'
+import MosaDialogHeader from './MosaDialogHeader.vue'
 import type { AssessmentBlock } from '../lib/assessment-helpers'
 
 const props = defineProps<{

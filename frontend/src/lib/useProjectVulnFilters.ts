@@ -5,7 +5,7 @@ import {
     normalizeFilterSelection,
     parseVulnSearchQuery,
 } from './vulnListIndex'
-import { legacyCutoff, normalizeCutoff, normalizeCutoffBasis, normalizeCutoffMode, type CutoffBasis, type CutoffMode } from './cutoff'
+import { legacyCutoff, normalizeCutoff, normalizeCutoffBasis, normalizeCutoffMode, normalizeCutoffRangeDate, type CutoffBasis, type CutoffMode } from './cutoff'
 import type { DependencyRelationship, TMRescoreProposalFilter } from './vulnListIndex'
 import type { AutomaticAssessmentFilter } from './vulnListIndex'
 import {
@@ -113,6 +113,8 @@ const FILTER_QUERY_KEYS = new Set([
     'cutoff',
     'cutoff_mode',
     'cutoff_basis',
+    'cutoff_start',
+    'cutoff_end',
     // Retired (ADR 0015): read as a relative cutoff.
     'attributed_before_days',
     'attribution_mode',
@@ -186,6 +188,8 @@ export function useProjectVulnFilters({
     const cutoff = ref('')
     const cutoffMode = ref<CutoffMode>('before')
     const cutoffBasis = ref<CutoffBasis>('published')
+    const cutoffStart = ref('')
+    const cutoffEnd = ref('')
     // The query of the effective default view; Reset returns to it.
     const defaultViewQuery = ref<string | null>(null)
     const lifecycleFilters = ref<string[]>([])
@@ -264,6 +268,8 @@ export function useProjectVulnFilters({
         cutoff.value = ''
         cutoffMode.value = 'before'
         cutoffBasis.value = 'published'
+        cutoffStart.value = ''
+        cutoffEnd.value = ''
         sortBy.value = 'rescored-severity'
         sortOrder.value = 'desc'
     }
@@ -368,15 +374,24 @@ export function useProjectVulnFilters({
             firstQueryValue(q.attributed_before_days ?? q.attribution_age_days ?? q.age_days),
             queryString(q.attribution_mode),
         )
-        const linkCutoff = normalizeCutoff(queryString(q.cutoff))
-        if (linkCutoff) {
-            cutoff.value = linkCutoff
-            cutoffMode.value = normalizeCutoffMode(queryString(q.cutoff_mode))
+        const rangeStart = normalizeCutoffRangeDate(queryString(q.cutoff_start))
+        const rangeEnd = normalizeCutoffRangeDate(queryString(q.cutoff_end))
+        if (rangeStart && rangeEnd && rangeEnd >= rangeStart) {
+            cutoffStart.value = rangeStart
+            cutoffEnd.value = rangeEnd
+            cutoffMode.value = 'between'
             cutoffBasis.value = normalizeCutoffBasis(queryString(q.cutoff_basis))
-        } else if (legacy) {
-            cutoff.value = legacy.cutoff
-            cutoffMode.value = legacy.cutoffMode
-            cutoffBasis.value = legacy.cutoffBasis
+        } else {
+            const linkCutoff = normalizeCutoff(queryString(q.cutoff))
+            if (linkCutoff) {
+                cutoff.value = linkCutoff
+                cutoffMode.value = normalizeCutoffMode(queryString(q.cutoff_mode))
+                cutoffBasis.value = normalizeCutoffBasis(queryString(q.cutoff_basis))
+            } else if (legacy) {
+                cutoff.value = legacy.cutoff
+                cutoffMode.value = legacy.cutoffMode
+                cutoffBasis.value = legacy.cutoffBasis
+            }
         }
         if (q.sort) sortBy.value = queryString(q.sort)
         if (q.order) sortOrder.value = queryString(q.order) as 'asc' | 'desc'
@@ -429,12 +444,16 @@ export function useProjectVulnFilters({
         setList('dependency', selectedDependencyFilters.value)
         setFlag('cvss_mismatch', cvssVersionMismatchOnly.value)
         setFlag('not_rescored', notRescoredOnly.value)
-        setText('cutoff', cutoff.value)
-        if (cutoff.value && cutoffMode.value === 'after') query.cutoff_mode = 'after'
+        const hasCutoffRange = cutoffMode.value === 'between' && cutoffStart.value && cutoffEnd.value
+        setText('cutoff', hasCutoffRange ? '' : cutoff.value)
+        setText('cutoff_start', hasCutoffRange ? cutoffStart.value : '')
+        setText('cutoff_end', hasCutoffRange ? cutoffEnd.value : '')
+        if (hasCutoffRange) query.cutoff_mode = 'between'
+        else if (cutoff.value && cutoffMode.value === 'after') query.cutoff_mode = 'after'
         else delete query.cutoff_mode
         // Always named with a cutoff, so links and saved views show the same
         // whatever becomes the default.
-        if (cutoff.value) query.cutoff_basis = cutoffBasis.value
+        if (cutoff.value || hasCutoffRange) query.cutoff_basis = cutoffBasis.value
         else delete query.cutoff_basis
 
         // Legacy, removed in 2.1.0 (#342).
@@ -514,6 +533,8 @@ export function useProjectVulnFilters({
         cutoff: cutoff.value,
         cutoffMode: cutoffMode.value,
         cutoffBasis: cutoffBasis.value,
+        cutoffStart: cutoffStart.value,
+        cutoffEnd: cutoffEnd.value,
     }))
 
     const handleFilterUpdate = (newFilters: FilterState) => {
@@ -554,6 +575,8 @@ export function useProjectVulnFilters({
         cutoff.value = normalizeCutoff(newFilters.cutoff)
         cutoffMode.value = normalizeCutoffMode(newFilters.cutoffMode)
         cutoffBasis.value = normalizeCutoffBasis(newFilters.cutoffBasis)
+        cutoffStart.value = normalizeCutoffRangeDate(newFilters.cutoffStart || '')
+        cutoffEnd.value = normalizeCutoffRangeDate(newFilters.cutoffEnd || '')
     }
 
     watch(currentUserRole, (role, previousRole) => {
@@ -590,6 +613,8 @@ export function useProjectVulnFilters({
         newFindingsOnly,
         awaitingReviewOnly,
         cutoff,
+        cutoffStart,
+        cutoffEnd,
         cutoffMode,
         cutoffBasis,
         sortBy,
@@ -713,6 +738,8 @@ export function useProjectVulnFilters({
         newFindingsOnly,
         awaitingReviewOnly,
         cutoff,
+        cutoffStart,
+        cutoffEnd,
         cutoffMode,
         cutoffBasis,
         lifecycleFilters,

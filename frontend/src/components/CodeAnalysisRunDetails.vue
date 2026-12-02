@@ -78,7 +78,7 @@ const conversationCopyState = ref<Record<string, 'idle' | 'copied' | 'error'>>({
 type ConversationStage = 'request' | 'tools' | 'response'
 const conversationStageOpen = ref<Record<string, boolean>>({})
 const ticketCopyState = ref<'idle' | 'copied' | 'error'>('idle')
-const jiraCreateUrl = getRuntimeConfig('DTVP_JIRA_CREATE_URL', '').trim()
+const jiraCreateUrl = getRuntimeConfig('MOSA_JIRA_CREATE_URL', '').trim()
 const benchmarkComparison = ref<CodeAnalysisBenchmarkComparison | null>(null)
 const benchmarkLoading = ref(false)
 const benchmarkError = ref<string | null>(null)
@@ -407,7 +407,7 @@ const benchmarkEvaluatorLabel = (comparison: CodeAnalysisBenchmarkComparison) =>
         const model = comparison.evaluator.model ? ` · ${comparison.evaluator.model}` : ''
         return `Agentyzer probabilistic${model}`
     }
-    return 'DTVP fallback'
+    return 'mosa fallback'
 }
 
 const benchmarkRatingClass = (tone?: string) => {
@@ -845,7 +845,7 @@ const nativeToolCallTarget = (call: Record<string, any>) => {
     return [target, focus, revision ? `ref ${revision}` : ''].filter(Boolean).join(' · ')
 }
 
-const analyzerRequiredToolLabel = (label: string) => label.replace(/^Requested\b/, 'Analyzer-required')
+const analyzerRequiredToolLabel = (label: string) => label.replace(/^Requested\b/, 'Analyser-required')
 
 const toolResultMeta = (heading: string): Pick<ConversationToolActivity, 'kind' | 'label' | 'status'> | null => {
     const normalized = heading.trim().toLowerCase()
@@ -1077,10 +1077,10 @@ const llmConversationStatistics = computed(() => {
                 : null
         )
         const requestedTools = conversation.activities.filter(activity =>
-            activity.status === 'requested' && !activity.label.startsWith('Analyzer-required'),
+            activity.status === 'requested' && !activity.label.startsWith('Analyser-required'),
         )
         const analyzerRequiredTools = conversation.activities.filter(activity =>
-            activity.status === 'requested' && activity.label.startsWith('Analyzer-required'),
+            activity.status === 'requested' && activity.label.startsWith('Analyser-required'),
         )
         return {
             key: conversation.key,
@@ -1130,7 +1130,7 @@ const llmConversationStatistics = computed(() => {
     llmConversationViewTurns.value.forEach(conversation => {
         conversation.activities.forEach(activity => {
             if (activity.status === 'requested') {
-                if (activity.label.startsWith('Analyzer-required')) {
+                if (activity.label.startsWith('Analyser-required')) {
                     uniqueAnalyzerRequests.add(activity.key)
                 } else {
                     llmToolRequests += 1
@@ -1562,7 +1562,7 @@ const evidenceQualityBadges = computed<EvidenceQualityBadge[]>(() => {
     if (externalResearch) {
         badges.push({
             label: 'External research',
-            detail: 'Advisory sources or analyzer research tool activity are present.',
+            detail: 'Advisory sources or analyser research tool activity are present.',
             tone: 'blue',
         })
     }
@@ -1570,7 +1570,7 @@ const evidenceQualityBadges = computed<EvidenceQualityBadge[]>(() => {
     if (inconclusive) {
         badges.push({
             label: 'Inconclusive',
-            detail: 'The analyzer did not produce a final affected/not-affected conclusion.',
+            detail: 'The analyser did not produce a final affected/not-affected conclusion.',
             tone: 'yellow',
         })
     }
@@ -1627,11 +1627,11 @@ watch([
 <template>
         <div class="space-y-1" data-testid="selected-analysis-supporting-evidence">
             <div v-if="presentedEvidenceQualityBadges.length" class="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pb-1" data-testid="evidence-quality-badges">
-                <span class="text-[9px] font-semibold uppercase tracking-wide text-gray-500">Evidence quality</span>
+                <span class="text-micro font-semibold uppercase tracking-wide text-gray-500">Evidence quality</span>
                 <span
                     v-for="badge in presentedEvidenceQualityBadges"
                     :key="badge.label"
-                    class="text-[9px] font-semibold uppercase tracking-wide"
+                    class="text-micro font-semibold uppercase tracking-wide"
                     :class="badge.className"
                     :title="badge.detail"
                 >{{ badge.label }}</span>
@@ -1643,18 +1643,18 @@ watch([
                         class="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-gray-950/60"
                         :aria-expanded="assessmentDraftOpen"
                     >
-                        <span class="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                        <span class="flex items-center gap-1.5 text-micro font-bold uppercase tracking-wider text-gray-400">
                             <component :is="assessmentDraftOpen ? ChevronUp : ChevronDown" :size="12" />
                             Assessment Draft
                         </span>
-                        <span class="flex flex-wrap items-center gap-2 text-[10px]">
+                        <span class="flex flex-wrap items-center gap-2 text-micro">
                             <span class="font-semibold text-amber-400">{{ assessmentDraftChangeCount }} change{{ assessmentDraftChangeCount === 1 ? '' : 's' }}</span>
                             <span class="text-cyan-300">Target {{ assessmentDraftPreview.targetTeam }}</span>
                         </span>
                     </button>
                     <div v-if="assessmentDraftOpen" data-testid="assessment-draft-body" class="overflow-x-auto border-t border-gray-800 p-3">
-                        <table class="min-w-full text-left text-[11px]">
-                            <thead class="bg-gray-950/70 text-[10px] uppercase tracking-wider text-gray-500">
+                        <table class="min-w-full text-left text-xs">
+                            <thead class="bg-gray-950/70 text-micro uppercase tracking-wider text-gray-500">
                                 <tr>
                                     <th class="w-32 px-2 py-1.5 font-bold">Field</th>
                                     <th class="min-w-48 px-2 py-1.5 font-bold">Current</th>
@@ -1673,7 +1673,7 @@ watch([
                                     </td>
                                     <td class="px-2 py-1.5">
                                         <span
-                                            class="rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase"
+                                            class="rounded border px-1.5 py-0.5 text-micro font-bold uppercase"
                                             :class="row.changed ? 'border-amber-700/40 bg-amber-950/25 text-amber-300' : 'border-gray-800 bg-gray-950/50 text-gray-600'"
                                         >
                                             {{ row.changed ? 'Change' : 'Same' }}
@@ -1692,13 +1692,13 @@ watch([
                         class="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-gray-950/60"
                         :aria-expanded="assessmentBenchmarkOpen"
                     >
-                        <span class="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                        <span class="flex items-center gap-1.5 text-micro font-bold uppercase tracking-wider text-gray-400">
                             <component :is="assessmentBenchmarkOpen ? ChevronUp : ChevronDown" :size="12" />
                             Assessment Benchmark
                         </span>
                         <span
                             v-if="benchmarkComparison"
-                            class="inline-flex items-center gap-1.5 text-[10px] font-semibold"
+                            class="inline-flex items-center gap-1.5 text-micro font-semibold"
                             :class="benchmarkRatingClass(benchmarkComparison.rating.tone)"
                         >
                             Agreement <span class="font-mono">{{ benchmarkComparison.rating.score }}/{{ benchmarkComparison.rating.max_score }}</span>
@@ -1707,7 +1707,7 @@ watch([
                         </span>
                     </button>
                     <div v-if="assessmentBenchmarkOpen" data-testid="assessment-benchmark-body" class="space-y-2 border-t border-gray-800 p-3">
-                    <div v-if="benchmarkComparison" class="mb-2 flex flex-wrap items-center gap-2 text-[10px] text-gray-500">
+                    <div v-if="benchmarkComparison" class="mb-2 flex flex-wrap items-center gap-2 text-micro text-gray-500">
                         <span class="rounded border border-gray-800 bg-gray-950/45 px-2 py-0.5 font-semibold uppercase">
                             {{ benchmarkEvaluatorLabel(benchmarkComparison) }}
                         </span>
@@ -1715,7 +1715,7 @@ watch([
                             {{ benchmarkComparison.evaluator.reason }}
                         </span>
                     </div>
-                    <p v-if="benchmarkComparison" class="text-[10px] leading-relaxed text-gray-500">
+                    <p v-if="benchmarkComparison" class="text-micro leading-relaxed text-gray-500">
                         The existing assessment is the current saved state. The analysis result is the selected run; neither side is assumed to be human-authored or ground truth.
                     </p>
                     <div v-if="benchmarkLoading" class="flex items-center gap-2 rounded border border-gray-800 bg-gray-950/35 px-3 py-2 text-xs text-gray-500">
@@ -1729,47 +1729,47 @@ watch([
                         <div class="grid gap-3 md:grid-cols-2">
                             <div class="rounded border border-gray-700/60 bg-gray-950/45 p-3">
                                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-800 pb-2">
-                                    <div class="text-[10px] font-bold uppercase tracking-wider text-gray-400">Existing Assessment</div>
+                                    <div class="text-micro font-bold uppercase tracking-wider text-gray-400">Existing Assessment</div>
                                     <div class="text-xs font-semibold text-gray-200">{{ formatBenchmarkState(benchmarkComparison.human.state) }}</div>
                                 </div>
                                 <div class="mt-3 grid gap-3">
                                     <div>
-                                        <div class="text-[9px] font-bold uppercase tracking-wider text-gray-600">CVSS Score</div>
+                                        <div class="text-micro font-bold uppercase tracking-wider text-gray-600">CVSS Score</div>
                                         <div class="mt-1 font-mono text-sm font-semibold text-gray-100">{{ formatBenchmarkCvss(benchmarkComparison.human.cvss_score) }}</div>
                                     </div>
                                     <div>
-                                        <div class="text-[9px] font-bold uppercase tracking-wider text-gray-600">CVSS Vector</div>
-                                        <div class="mt-1 break-all rounded bg-gray-950/80 p-2 font-mono text-[10px] leading-relaxed text-gray-300">{{ benchmarkComparison.human.cvss_vector || 'Not set' }}</div>
+                                        <div class="text-micro font-bold uppercase tracking-wider text-gray-600">CVSS Vector</div>
+                                        <div class="mt-1 break-all rounded bg-gray-950/80 p-2 font-mono text-micro leading-relaxed text-gray-300">{{ benchmarkComparison.human.cvss_vector || 'Not set' }}</div>
                                     </div>
                                     <div>
-                                        <div class="text-[9px] font-bold uppercase tracking-wider text-gray-600">Justification</div>
+                                        <div class="text-micro font-bold uppercase tracking-wider text-gray-600">Justification</div>
                                         <div class="mt-1 text-xs text-gray-300">{{ formatBenchmarkState(benchmarkComparison.human.justification) }}</div>
                                     </div>
                                 </div>
                             </div>
                             <div class="rounded border border-cyan-900/50 bg-cyan-950/10 p-3">
                                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-900/30 pb-2">
-                                    <div class="text-[10px] font-bold uppercase tracking-wider text-cyan-300">Analysis Result</div>
+                                    <div class="text-micro font-bold uppercase tracking-wider text-cyan-300">Analysis Result</div>
                                     <div class="text-xs font-semibold text-gray-200">{{ formatBenchmarkState(benchmarkComparison.automated.state) }}</div>
                                 </div>
                                 <div class="mt-3 grid gap-3">
                                     <div>
-                                        <div class="text-[9px] font-bold uppercase tracking-wider text-gray-600">CVSS Score</div>
+                                        <div class="text-micro font-bold uppercase tracking-wider text-gray-600">CVSS Score</div>
                                         <div class="mt-1 font-mono text-sm font-semibold text-gray-100">{{ formatBenchmarkCvss(benchmarkComparison.automated.cvss_score) }}</div>
                                     </div>
                                     <div>
-                                        <div class="text-[9px] font-bold uppercase tracking-wider text-gray-600">CVSS Vector</div>
-                                        <div class="mt-1 break-all rounded bg-gray-950/80 p-2 font-mono text-[10px] leading-relaxed text-gray-300">{{ benchmarkComparison.automated.cvss_vector || 'Not set' }}</div>
+                                        <div class="text-micro font-bold uppercase tracking-wider text-gray-600">CVSS Vector</div>
+                                        <div class="mt-1 break-all rounded bg-gray-950/80 p-2 font-mono text-micro leading-relaxed text-gray-300">{{ benchmarkComparison.automated.cvss_vector || 'Not set' }}</div>
                                     </div>
                                     <div>
-                                        <div class="text-[9px] font-bold uppercase tracking-wider text-gray-600">Justification</div>
+                                        <div class="text-micro font-bold uppercase tracking-wider text-gray-600">Justification</div>
                                         <div class="mt-1 text-xs text-gray-300">{{ formatBenchmarkState(benchmarkComparison.automated.justification) }}</div>
                                     </div>
                                 </div>
                             </div>
                         </div>
                         <div class="rounded border border-gray-800 bg-gray-950/25 p-3">
-                            <div class="mb-2 text-[10px] font-bold uppercase tracking-wider text-gray-500">Comparison States</div>
+                            <div class="mb-2 text-micro font-bold uppercase tracking-wider text-gray-500">Comparison States</div>
                             <div class="grid gap-2 md:grid-cols-2">
                                 <div
                                     v-for="state in benchmarkComparisonStates"
@@ -1782,12 +1782,12 @@ watch([
                                     <component :is="benchmarkAlignmentIcon(state.alignment)" :size="15" class="mt-0.5 shrink-0" />
                                     <div class="min-w-0 flex-1">
                                         <div class="flex flex-wrap items-center justify-between gap-2">
-                                            <span class="text-[10px] font-bold uppercase tracking-wider">{{ state.label }}</span>
-                                            <span class="rounded border border-current/30 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider">
+                                            <span class="text-micro font-bold uppercase tracking-wider">{{ state.label }}</span>
+                                            <span class="rounded border border-current/30 px-1.5 py-0.5 text-micro font-bold uppercase tracking-wider">
                                                 {{ benchmarkAlignmentLabel(state.alignment) }}
                                             </span>
                                         </div>
-                                        <div class="mt-1 break-words text-[10px] opacity-80">{{ state.detail }}</div>
+                                        <div class="mt-1 break-words text-micro opacity-80">{{ state.detail }}</div>
                                     </div>
                                 </div>
                             </div>
@@ -1815,9 +1815,9 @@ watch([
                                 />
                                 <div class="min-w-0 flex-1">
                                     <div class="flex flex-wrap items-center justify-between gap-2">
-                                        <span class="text-[10px] font-bold uppercase tracking-wider">{{ finding.title }}</span>
+                                        <span class="text-micro font-bold uppercase tracking-wider">{{ finding.title }}</span>
                                         <span
-                                            class="text-[9px] font-bold uppercase tracking-wider"
+                                            class="text-micro font-bold uppercase tracking-wider"
                                             :class="benchmarkAlignmentTextClass(benchmarkFindingAlignment(finding))"
                                         >
                                             {{ benchmarkAlignmentLabel(benchmarkFindingAlignment(finding)) }}
@@ -1838,11 +1838,11 @@ watch([
                     :aria-expanded="componentResultsOpen"
                     @click="componentResultsOpen = !componentResultsOpen"
                 >
-                    <span class="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                    <span class="flex items-center gap-1.5 text-micro font-bold uppercase tracking-wider text-gray-500">
                         <component :is="componentResultsOpen ? ChevronUp : ChevronDown" :size="12" />
                         Component results
                     </span>
-                    <span class="text-[10px] text-gray-600">
+                    <span class="text-micro text-gray-600">
                         {{ result.component_results.length }} target{{ result.component_results.length === 1 ? '' : 's' }}
                     </span>
                 </button>
@@ -1854,10 +1854,10 @@ watch([
                     >
                         <div class="flex flex-wrap items-center gap-2">
                             <span class="font-mono text-xs text-gray-200">{{ componentResult.component }}</span>
-                            <span class="text-[10px] font-bold uppercase" :class="componentResult.assessment.affected ? 'text-red-300' : 'text-green-300'">
+                            <span class="text-micro font-bold uppercase" :class="componentResult.assessment.affected ? 'text-red-300' : 'text-green-300'">
                                 {{ componentResult.assessment.verdict }}
                             </span>
-                            <span class="text-[10px] text-gray-500">{{ componentResult.assessment.confidence }} confidence</span>
+                            <span class="text-micro text-gray-500">{{ componentResult.assessment.confidence }} confidence</span>
                         </div>
                         <CodeAnalysisReport v-if="componentResult.assessment.report_markdown?.trim()" :markdown="componentResult.assessment.report_markdown" />
                         <div v-else-if="componentResult.assessment.executive_summary" class="mt-2 space-y-1.5">
@@ -1883,19 +1883,19 @@ watch([
                         class="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
                         :aria-expanded="ticketDraftOpen"
                     >
-                        <span class="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-red-200">
+                        <span class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-200">
                             <component :is="ticketDraftOpen ? ChevronUp : ChevronDown" :size="12" />
                             <FileText :size="13" />
                             Ticket Draft
                         </span>
-                        <span class="text-[10px] font-semibold text-gray-500">Developer-ready remediation ticket</span>
+                        <span class="text-micro font-semibold text-gray-500">Developer-ready remediation ticket</span>
                     </button>
                     <button
                         v-if="jiraCreateUrl"
                         type="button"
                         @click="createJiraIssue"
                         title="Copy the ticket draft and open the Jira create screen"
-                        class="inline-flex shrink-0 items-center gap-1.5 rounded border border-blue-700/70 bg-blue-950/60 px-2.5 py-1 text-[10px] font-bold uppercase text-blue-100 hover:bg-blue-900/70"
+                        class="inline-flex shrink-0 items-center gap-1.5 rounded border border-blue-700/70 bg-blue-950/60 px-2.5 py-1 text-micro font-bold uppercase text-blue-100 hover:bg-blue-900/70"
                     >
                         <ExternalLink :size="12" />
                         Create Jira issue
@@ -1903,7 +1903,7 @@ watch([
                     <button
                         type="button"
                         @click="copyTicketText"
-                        class="inline-flex shrink-0 items-center gap-1.5 rounded bg-red-700 px-2.5 py-1 text-[10px] font-bold uppercase text-white hover:bg-red-600"
+                        class="inline-flex shrink-0 items-center gap-1.5 rounded bg-red-700 px-2.5 py-1 text-micro font-bold uppercase text-white hover:bg-red-600"
                     >
                         <CheckCircle v-if="ticketCopyState === 'copied'" :size="12" />
                         <Copy v-else :size="12" />
@@ -1918,7 +1918,7 @@ watch([
                         class="min-h-64 w-full resize-y rounded border border-gray-700 bg-gray-950 p-2 font-mono text-xs leading-relaxed text-gray-300"
                     />
                 </div>
-                <div v-if="ticketCopyState === 'error'" class="border-t border-gray-800 px-3 py-2 text-[10px] text-amber-300">
+                <div v-if="ticketCopyState === 'error'" class="border-t border-gray-800 px-3 py-2 text-micro text-amber-300">
                     Clipboard copy failed
                 </div>
             </section>
@@ -1930,20 +1930,20 @@ watch([
                         class="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-gray-950/60"
                         :aria-expanded="coverageOpen"
                     >
-                        <span class="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                        <span class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-500">
                             <component :is="coverageOpen ? ChevronUp : ChevronDown" :size="12" />
                             Version Coverage
                         </span>
-                        <span class="text-[10px] font-semibold text-gray-500">{{ checkedVersionCoverageSummary }}</span>
+                        <span class="text-micro font-semibold text-gray-500">{{ checkedVersionCoverageSummary }}</span>
                     </button>
                     <div v-if="coverageOpen" class="space-y-2 border-t border-gray-800 p-3">
-                        <p class="text-[10px] leading-relaxed text-gray-500">
-                            Product Version is populated for DTVP affected-version tag or branch checks. Workspace and lock-file rows describe the current analyzed checkout.
+                        <p class="text-micro leading-relaxed text-gray-500">
+                            Product Version is populated for mosa affected-version tag or branch checks. Workspace and lock-file rows describe the current analyzed checkout.
                         </p>
                         <div v-if="checkedVersionRows.length === 0" class="text-xs text-gray-500">No checked versions reported.</div>
                         <div v-else class="max-h-72 overflow-auto rounded border border-gray-800">
-                            <table class="min-w-full table-fixed text-left text-[11px]">
-                                <thead class="bg-gray-900/80 text-[10px] uppercase tracking-wider text-gray-500">
+                            <table class="min-w-full table-fixed text-left text-xs">
+                                <thead class="bg-gray-900/80 text-micro uppercase tracking-wider text-gray-500">
                                     <tr>
                                         <th class="w-36 px-2 py-1.5 font-bold">Component</th>
                                         <th class="w-32 px-2 py-1.5 font-bold">Product Version</th>
@@ -1960,7 +1960,7 @@ watch([
                                         <td class="px-2 py-1.5 text-gray-400">{{ coverageProductVersionLabel(row) }}</td>
                                         <td class="px-2 py-1.5">
                                             <div class="font-mono text-gray-100">{{ row.ref }}</div>
-                                            <div class="text-[10px] uppercase text-gray-600">{{ row.refType }}</div>
+                                            <div class="text-micro uppercase text-gray-600">{{ row.refType }}</div>
                                         </td>
                                         <td class="px-2 py-1.5 font-mono text-gray-300">{{ row.version }}</td>
                                         <td class="px-2 py-1.5 text-gray-400">{{ row.source }}</td>
@@ -1984,12 +1984,12 @@ watch([
                         class="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-gray-950/60"
                         :aria-expanded="systemPromptOpen"
                     >
-                        <span class="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                        <span class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-500">
                             <Loader2 v-if="systemPromptLoading" :size="12" class="animate-spin" />
                             <component v-else :is="systemPromptOpen ? ChevronUp : ChevronDown" :size="12" />
                             LLM Conversation
                         </span>
-                        <span class="text-[10px] font-semibold text-gray-500">{{ llmConversationSummary }}</span>
+                        <span class="text-micro font-semibold text-gray-500">{{ llmConversationSummary }}</span>
                     </button>
                     <CodeAnalysisConversationViewport v-if="systemPromptOpen">
                         <div v-if="systemPromptLoading" class="flex items-center gap-2 text-xs text-gray-500">
@@ -2006,19 +2006,19 @@ watch([
                             <div v-if="llmConversationTurns.length > 0" class="space-y-4">
                                 <div class="flex flex-wrap items-end justify-between gap-2 border-b border-gray-800 pb-3">
                                     <div>
-                                        <div class="text-[11px] font-bold uppercase tracking-wider text-cyan-300">Actual LLM conversation</div>
-                                        <p class="mt-1 text-[11px] leading-relaxed text-gray-500">
+                                        <div class="text-xs font-bold uppercase tracking-wider text-cyan-300">Actual LLM conversation</div>
+                                        <p class="mt-1 text-xs leading-relaxed text-gray-500">
                                             Captured run evidence. Each turn shows the assembled Agentyzer request before the model output it produced.
                                         </p>
                                     </div>
                                     <div class="flex flex-wrap items-center justify-end gap-1.5">
-                                        <span class="rounded-full border border-gray-700 bg-gray-900 px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-gray-400">
+                                        <span class="rounded-full border border-gray-700 bg-gray-900 px-2 py-1 text-micro font-bold uppercase tracking-wider text-gray-400">
                                             {{ llmConversationTurns.length }} turn{{ llmConversationTurns.length === 1 ? '' : 's' }}
                                         </span>
                                         <button
                                             type="button"
                                             data-testid="expand-all-llm-stages"
-                                            class="rounded px-2 py-1 text-[9px] font-semibold text-gray-400 transition-colors hover:bg-gray-800 hover:text-gray-200 disabled:cursor-default disabled:opacity-40"
+                                            class="rounded px-2 py-1 text-micro font-semibold text-gray-400 transition-colors hover:bg-gray-800 hover:text-gray-200 disabled:cursor-default disabled:opacity-40"
                                             :disabled="allConversationStagesOpen"
                                             @click="setAllConversationStages(true)"
                                         >
@@ -2027,7 +2027,7 @@ watch([
                                         <button
                                             type="button"
                                             data-testid="collapse-all-llm-stages"
-                                            class="rounded px-2 py-1 text-[9px] font-semibold text-gray-400 transition-colors hover:bg-gray-800 hover:text-gray-200 disabled:cursor-default disabled:opacity-40"
+                                            class="rounded px-2 py-1 text-micro font-semibold text-gray-400 transition-colors hover:bg-gray-800 hover:text-gray-200 disabled:cursor-default disabled:opacity-40"
                                             :disabled="!anyConversationStageOpen"
                                             @click="setAllConversationStages(false)"
                                         >
@@ -2042,30 +2042,30 @@ watch([
                                 >
                                     <div class="flex flex-wrap items-start justify-between gap-2 border-b border-fuchsia-900/35 px-3 py-2.5">
                                         <div>
-                                            <h3 class="text-[11px] font-bold uppercase tracking-wider text-fuchsia-200">Additional guidance used</h3>
-                                            <p class="mt-0.5 text-[10px] leading-relaxed text-gray-500">
+                                            <h3 class="text-xs font-bold uppercase tracking-wider text-fuchsia-200">Additional guidance used</h3>
+                                            <p class="mt-0.5 text-micro leading-relaxed text-gray-500">
                                                 Guidance is reviewer context to investigate, not evidence of affectedness by itself.
                                             </p>
                                         </div>
                                         <span
                                             v-if="capturedConversationGuidance.length > 0"
-                                            class="rounded-full border border-green-700/50 bg-green-950/30 px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-green-300"
+                                            class="rounded-full border border-green-700/50 bg-green-950/30 px-2 py-1 text-micro font-bold uppercase tracking-wider text-green-300"
                                         >
                                             Captured in model request
                                         </span>
                                         <span
                                             v-else-if="savedRunGuidance"
-                                            class="rounded-full border border-amber-700/50 bg-amber-950/30 px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-amber-300"
+                                            class="rounded-full border border-amber-700/50 bg-amber-950/30 px-2 py-1 text-micro font-bold uppercase tracking-wider text-amber-300"
                                         >
                                             Saved · use not verifiable
                                         </span>
                                         <span
                                             v-else-if="selectedRunGuidanceRedacted"
-                                            class="rounded-full border border-amber-700/50 bg-amber-950/30 px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-amber-300"
+                                            class="rounded-full border border-amber-700/50 bg-amber-950/30 px-2 py-1 text-micro font-bold uppercase tracking-wider text-amber-300"
                                         >
                                             Redacted
                                         </span>
-                                        <span v-else class="text-[9px] font-semibold uppercase tracking-wider text-gray-500">
+                                        <span v-else class="text-micro font-semibold uppercase tracking-wider text-gray-500">
                                             None captured
                                         </span>
                                     </div>
@@ -2075,23 +2075,23 @@ watch([
                                             :key="guidance.key"
                                             class="px-3 py-2.5"
                                         >
-                                            <div class="mb-1.5 flex flex-wrap items-center gap-1.5 text-[9px] font-semibold text-gray-500">
+                                            <div class="mb-1.5 flex flex-wrap items-center gap-1.5 text-micro font-semibold text-gray-500">
                                                 <span v-if="guidance.component" class="rounded bg-gray-900 px-1.5 py-0.5 text-gray-300">{{ guidance.component }}</span>
                                                 <span>Model request turn{{ guidance.turns.length === 1 ? '' : 's' }} {{ guidance.turns.join(', ') }}</span>
                                             </div>
-                                            <pre class="max-h-48 overflow-y-auto overscroll-auto whitespace-pre-wrap break-words rounded border border-fuchsia-900/30 bg-gray-950/50 p-2 text-[10px] leading-relaxed text-gray-300" tabindex="0">{{ guidance.content }}</pre>
+                                            <pre class="max-h-48 overflow-y-auto overscroll-auto whitespace-pre-wrap break-words rounded border border-fuchsia-900/30 bg-gray-950/50 p-2 text-micro leading-relaxed text-gray-300" tabindex="0">{{ guidance.content }}</pre>
                                         </article>
                                     </div>
                                     <div v-else-if="savedRunGuidance" class="space-y-2 px-3 py-2.5">
-                                        <p class="text-[10px] leading-relaxed text-amber-200">
-                                            DTVP saved this guidance with the analyzer request, but it was not found in the captured model messages. Without matching trace evidence, model use cannot be verified.
+                                        <p class="text-micro leading-relaxed text-amber-200">
+                                            mosa saved this guidance with the analyser request, but it was not found in the captured model messages. Without matching trace evidence, model use cannot be verified.
                                         </p>
-                                        <pre class="max-h-48 overflow-y-auto overscroll-auto whitespace-pre-wrap break-words rounded border border-amber-900/35 bg-gray-950/50 p-2 text-[10px] leading-relaxed text-gray-300" tabindex="0">{{ savedRunGuidance }}</pre>
+                                        <pre class="max-h-48 overflow-y-auto overscroll-auto whitespace-pre-wrap break-words rounded border border-amber-900/35 bg-gray-950/50 p-2 text-micro leading-relaxed text-gray-300" tabindex="0">{{ savedRunGuidance }}</pre>
                                     </div>
-                                    <p v-else-if="selectedRunGuidanceRedacted" class="px-3 py-2.5 text-[10px] leading-relaxed text-amber-200">
+                                    <p v-else-if="selectedRunGuidanceRedacted" class="px-3 py-2.5 text-micro leading-relaxed text-amber-200">
                                         Guidance and prompt trace content were removed by the result-storage policy, so this run cannot prove which additional guidance reached the model.
                                     </p>
-                                    <p v-else class="px-3 py-2.5 text-[10px] leading-relaxed text-gray-500">
+                                    <p v-else class="px-3 py-2.5 text-micro leading-relaxed text-gray-500">
                                         No additional guidance marker was found in any captured model request for this run.
                                     </p>
                                 </section>
@@ -2102,56 +2102,56 @@ watch([
                                 >
                                     <div class="flex flex-wrap items-start justify-between gap-2 border-b border-cyan-900/35 px-3 py-2.5">
                                         <div>
-                                            <h3 class="text-[11px] font-bold uppercase tracking-wider text-cyan-200">Conversation summary</h3>
-                                            <p class="mt-0.5 text-[10px] leading-relaxed text-gray-500">
+                                            <h3 class="text-xs font-bold uppercase tracking-wider text-cyan-200">Conversation summary</h3>
+                                            <p class="mt-0.5 text-micro leading-relaxed text-gray-500">
                                                 Persisted message, token, timing, and tool telemetry for this trace.
                                             </p>
                                         </div>
-                                        <span class="text-[9px] font-semibold text-gray-500">
+                                        <span class="text-micro font-semibold text-gray-500">
                                             {{ llmConversationStatistics.completedTurns }}/{{ llmConversationStatistics.rows.length }} completed
                                         </span>
                                     </div>
 
                                     <dl class="grid divide-y divide-cyan-900/25 sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4">
                                         <div class="px-3 py-2.5">
-                                            <dt class="text-[9px] font-bold uppercase tracking-wider text-cyan-400">Local → LLM</dt>
+                                            <dt class="text-micro font-bold uppercase tracking-wider text-cyan-400">Local → LLM</dt>
                                             <dd class="mt-1 text-sm font-semibold text-gray-100" data-testid="llm-local-message-count">
                                                 {{ llmConversationStatistics.outboundMessages.toLocaleString() }} messages
                                             </dd>
-                                            <dd class="mt-0.5 text-[10px] text-gray-500">
+                                            <dd class="mt-0.5 text-micro text-gray-500">
                                                 {{ formatConversationTokens(llmConversationStatistics.promptTokens) }} prompt tokens · {{ llmConversationStatistics.requestCharacters.toLocaleString() }} chars
                                             </dd>
                                         </div>
                                         <div class="px-3 py-2.5">
-                                            <dt class="text-[9px] font-bold uppercase tracking-wider text-green-400">LLM → Local</dt>
+                                            <dt class="text-micro font-bold uppercase tracking-wider text-green-400">LLM → Local</dt>
                                             <dd class="mt-1 text-sm font-semibold text-gray-100" data-testid="llm-response-message-count">
                                                 {{ llmConversationStatistics.inboundMessages.toLocaleString() }} responses
                                             </dd>
-                                            <dd class="mt-0.5 text-[10px] text-gray-500">
+                                            <dd class="mt-0.5 text-micro text-gray-500">
                                                 {{ formatConversationTokens(llmConversationStatistics.completionTokens) }} completion tokens · {{ llmConversationStatistics.responseCharacters.toLocaleString() }} chars
                                             </dd>
                                         </div>
                                         <div class="px-3 py-2.5">
-                                            <dt class="text-[9px] font-bold uppercase tracking-wider text-purple-400">Captured time</dt>
+                                            <dt class="text-micro font-bold uppercase tracking-wider text-purple-400">Captured time</dt>
                                             <dd class="mt-1 text-sm font-semibold text-gray-100" data-testid="llm-conversation-total-time">
                                                 {{ formatConversationDuration(llmConversationStatistics.capturedSpanMs) }} altogether
                                             </dd>
-                                            <dd class="mt-0.5 text-[10px] text-gray-500">
+                                            <dd class="mt-0.5 text-micro text-gray-500">
                                                 {{ formatConversationDuration(llmConversationStatistics.totalDurationMs) }} LLM · {{ formatConversationDuration(llmConversationStatistics.localDurationMs) }} inferred local/tool
                                             </dd>
                                         </div>
                                         <div class="px-3 py-2.5">
-                                            <dt class="text-[9px] font-bold uppercase tracking-wider text-amber-400">Tool activity</dt>
+                                            <dt class="text-micro font-bold uppercase tracking-wider text-amber-400">Tool activity</dt>
                                             <dd class="mt-1 text-sm font-semibold text-gray-100" data-testid="llm-tool-usage-summary">
                                                 {{ llmConversationStatistics.llmToolRequests }} LLM requests · {{ llmConversationStatistics.localToolResults }} local results
                                             </dd>
-                                            <dd class="mt-0.5 text-[10px] text-gray-500">
-                                                {{ llmConversationStatistics.repositoryInspections }} repo · {{ llmConversationStatistics.toolFailures }} failed<span v-if="llmConversationStatistics.analyzerRequiredTools"> · {{ llmConversationStatistics.analyzerRequiredTools }} analyzer-required</span>
+                                            <dd class="mt-0.5 text-micro text-gray-500">
+                                                {{ llmConversationStatistics.repositoryInspections }} repo · {{ llmConversationStatistics.toolFailures }} failed<span v-if="llmConversationStatistics.analyzerRequiredTools"> · {{ llmConversationStatistics.analyzerRequiredTools }} analyser-required</span>
                                             </dd>
                                         </div>
                                     </dl>
 
-                                    <div class="flex flex-wrap gap-x-4 gap-y-1 border-t border-cyan-900/25 px-3 py-2 text-[9px] text-gray-500">
+                                    <div class="flex flex-wrap gap-x-4 gap-y-1 border-t border-cyan-900/25 px-3 py-2 text-micro text-gray-500">
                                         <span><strong class="font-semibold text-gray-300">Total tokens:</strong> {{ formatConversationTokens(llmConversationStatistics.totalTokens) }} ({{ llmConversationStatistics.usageTurns }}/{{ llmConversationStatistics.rows.length }} turns reported)</span>
                                         <span><strong class="font-semibold text-gray-300">Timing:</strong> {{ llmConversationStatistics.timedTurns }}/{{ llmConversationStatistics.rows.length }} turns reported</span>
                                         <span v-if="llmConversationStatistics.throughput != null"><strong class="font-semibold text-gray-300">Throughput:</strong> {{ llmConversationStatistics.throughput.toFixed(1) }} completion tokens/s</span>
@@ -2167,8 +2167,8 @@ watch([
                                         tabindex="0"
                                         aria-label="Per-turn LLM conversation timing"
                                     >
-                                        <table class="min-w-full text-left text-[10px]" data-testid="llm-conversation-timing-table">
-                                            <thead class="bg-gray-950/55 text-[9px] font-bold uppercase tracking-wider text-gray-500">
+                                        <table class="min-w-full text-left text-micro" data-testid="llm-conversation-timing-table">
+                                            <thead class="bg-gray-950/55 text-micro font-bold uppercase tracking-wider text-gray-500">
                                                 <tr>
                                                     <th class="px-3 py-1.5">Step</th>
                                                     <th class="px-2 py-1.5">Messages</th>
@@ -2194,7 +2194,7 @@ watch([
                                             </tbody>
                                         </table>
                                     </div>
-                                    <p class="border-t border-cyan-900/25 px-3 py-1.5 text-[9px] leading-relaxed text-gray-600">
+                                    <p class="border-t border-cyan-900/25 px-3 py-1.5 text-micro leading-relaxed text-gray-600">
                                         LLM time uses each persisted request timestamp. Local/tool time is the inferred gap before the next request; work before the first or after the final LLM call is not captured.
                                     </p>
                                 </section>
@@ -2205,17 +2205,17 @@ watch([
                                     data-testid="llm-conversation-turn"
                                 >
                                     <header class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-800 bg-gray-900/45 px-3 py-2">
-                                        <div class="text-[10px] font-bold uppercase tracking-wider text-gray-300">
+                                        <div class="text-micro font-bold uppercase tracking-wider text-gray-300">
                                             {{ formatConversationMeta(conversation.turn, index) }}
                                         </div>
-                                        <span v-if="conversation.turn.usage?.total_tokens" class="font-mono text-[9px] text-gray-500">
+                                        <span v-if="conversation.turn.usage?.total_tokens" class="font-mono text-micro text-gray-500">
                                             {{ conversation.turn.usage.total_tokens }} tokens
                                         </span>
                                     </header>
 
                                     <div class="relative ml-4 space-y-6 border-l border-gray-700/70 px-4 py-4 sm:ml-5 sm:pl-5">
                                         <section class="relative space-y-3">
-                                            <span class="absolute -left-[1.62rem] top-0 flex h-5 w-5 items-center justify-center rounded-full border border-cyan-600 bg-cyan-950 text-[9px] font-bold text-cyan-200">1</span>
+                                            <span class="absolute -left-[1.62rem] top-0 flex h-5 w-5 items-center justify-center rounded-full border border-cyan-600 bg-cyan-950 text-micro font-bold text-cyan-200">1</span>
                                             <div class="flex flex-wrap items-start justify-between gap-2">
                                                 <button
                                                     type="button"
@@ -2227,16 +2227,16 @@ watch([
                                                 >
                                                     <component :is="isConversationStageOpen(conversation.key, 'request') ? ChevronUp : ChevronDown" :size="13" class="mt-px shrink-0 text-cyan-400" />
                                                     <span>
-                                                        <span class="block text-[11px] font-bold uppercase tracking-wider text-cyan-200">Request assembled by Agentyzer</span>
-                                                        <span class="mt-0.5 block text-[10px] text-gray-500">{{ conversation.messages.length }} message{{ conversation.messages.length === 1 ? '' : 's' }} · complete model payload</span>
+                                                        <span class="block text-xs font-bold uppercase tracking-wider text-cyan-200">Request assembled by Agentyzer</span>
+                                                        <span class="mt-0.5 block text-micro text-gray-500">{{ conversation.messages.length }} message{{ conversation.messages.length === 1 ? '' : 's' }} · complete model payload</span>
                                                     </span>
                                                 </button>
                                                 <div class="flex items-center gap-1.5">
-                                                    <span class="rounded border border-cyan-700/50 bg-cyan-950/30 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-cyan-200">Agentyzer → Model</span>
+                                                    <span class="rounded border border-cyan-700/50 bg-cyan-950/30 px-1.5 py-0.5 text-micro font-bold uppercase tracking-wider text-cyan-200">Agentyzer → Model</span>
                                                     <button
                                                         v-if="conversation.requestText"
                                                         type="button"
-                                                        class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-semibold text-gray-400 hover:bg-gray-800 hover:text-gray-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                                                        class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro font-semibold text-gray-400 hover:bg-gray-800 hover:text-gray-200 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
                                                         :aria-label="`Copy request for turn ${index + 1}`"
                                                         @click="copyConversationText(`request-${index}`, conversation.requestText)"
                                                     >
@@ -2259,25 +2259,25 @@ watch([
                                                     class="min-w-0 rounded border px-3 py-2.5 shadow-sm"
                                                     :class="conversationBubbleClass(message.role)"
                                                 >
-                                                    <div class="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-white/10 pb-1.5">
-                                                        <span class="text-[10px] font-bold uppercase tracking-wider">{{ conversationActorLabel(message.role) }}</span>
-                                                        <span class="text-[9px] font-semibold uppercase tracking-wider opacity-70">{{ conversationSentMeta(message.role) }}</span>
+                                                    <div class="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-gray-600/50 pb-1.5">
+                                                        <span class="text-micro font-bold uppercase tracking-wider">{{ conversationActorLabel(message.role) }}</span>
+                                                        <span class="text-micro font-semibold uppercase tracking-wider opacity-70">{{ conversationSentMeta(message.role) }}</span>
                                                     </div>
                                                     <div
                                                         v-for="(part, partIndex) in message.parts"
                                                         :key="`${messageIndex}-${part.key}`"
                                                         class="space-y-1"
-                                                        :class="partIndex > 0 ? 'mt-3 border-t border-white/10 pt-2.5' : ''"
+                                                        :class="partIndex > 0 ? 'mt-3 border-t border-gray-600/50 pt-2.5' : ''"
                                                     >
-                                                        <div class="text-[9px] font-bold uppercase tracking-wider" :class="conversationPartLabelClass(part.kind)">{{ part.label }}</div>
-                                                        <pre class="whitespace-pre-wrap break-words text-[11px] leading-relaxed">{{ part.content }}</pre>
+                                                        <div class="text-micro font-bold uppercase tracking-wider" :class="conversationPartLabelClass(part.kind)">{{ part.label }}</div>
+                                                        <pre class="whitespace-pre-wrap break-words text-xs leading-relaxed">{{ part.content }}</pre>
                                                     </div>
                                                 </div>
                                             </div>
                                         </section>
 
                                         <section v-if="conversation.activities.length > 0" class="relative space-y-3">
-                                            <span class="absolute -left-[1.62rem] top-0 flex h-5 w-5 items-center justify-center rounded-full border border-amber-600 bg-amber-950 text-[9px] font-bold text-amber-200">2</span>
+                                            <span class="absolute -left-[1.62rem] top-0 flex h-5 w-5 items-center justify-center rounded-full border border-amber-600 bg-amber-950 text-micro font-bold text-amber-200">2</span>
                                             <div class="flex flex-wrap items-start justify-between gap-2">
                                                 <button
                                                     type="button"
@@ -2289,11 +2289,11 @@ watch([
                                                 >
                                                     <component :is="isConversationStageOpen(conversation.key, 'tools') ? ChevronUp : ChevronDown" :size="13" class="mt-px shrink-0 text-amber-400" />
                                                     <span>
-                                                        <span class="block text-[11px] font-bold uppercase tracking-wider text-amber-200">Tool activity</span>
-                                                        <span class="mt-0.5 block text-[10px] text-gray-500">{{ conversation.activities.length }} detected event{{ conversation.activities.length === 1 ? '' : 's' }}</span>
+                                                        <span class="block text-xs font-bold uppercase tracking-wider text-amber-200">Tool activity</span>
+                                                        <span class="mt-0.5 block text-micro text-gray-500">{{ conversation.activities.length }} detected event{{ conversation.activities.length === 1 ? '' : 's' }}</span>
                                                     </span>
                                                 </button>
-                                                <span class="rounded border border-amber-700/50 bg-amber-950/30 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-200">Agentyzer ↔ Tools</span>
+                                                <span class="rounded border border-amber-700/50 bg-amber-950/30 px-1.5 py-0.5 text-micro font-bold uppercase tracking-wider text-amber-200">Agentyzer ↔ Tools</span>
                                             </div>
                                             <div
                                                 v-if="isConversationStageOpen(conversation.key, 'tools')"
@@ -2306,20 +2306,20 @@ watch([
                                                 <div
                                                     v-for="activity in conversation.activities"
                                                     :key="activity.key"
-                                                    class="rounded border px-2.5 py-2 text-[10px]"
+                                                    class="rounded border px-2.5 py-2 text-micro"
                                                     :class="toolActivityClass(activity)"
                                                 >
                                                     <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
                                                         <span class="font-bold uppercase tracking-wider">{{ activity.label }}</span>
-                                                        <span class="rounded border border-current/30 px-1 py-0.5 font-mono text-[9px] uppercase opacity-80">{{ activity.status }}</span>
+                                                        <span class="rounded border border-current/30 px-1 py-0.5 font-mono text-micro uppercase opacity-80">{{ activity.status }}</span>
                                                     </div>
-                                                    <div class="mt-1 break-words font-mono text-[10px] opacity-90">{{ activity.target }}</div>
+                                                    <div class="mt-1 break-words font-mono text-micro opacity-90">{{ activity.target }}</div>
                                                 </div>
                                             </div>
                                         </section>
 
                                         <section v-if="conversation.response" class="relative space-y-3">
-                                            <span class="absolute -left-[1.62rem] top-0 flex h-5 w-5 items-center justify-center rounded-full border border-green-600 bg-green-950 text-[9px] font-bold text-green-200">{{ conversation.activities.length > 0 ? 3 : 2 }}</span>
+                                            <span class="absolute -left-[1.62rem] top-0 flex h-5 w-5 items-center justify-center rounded-full border border-green-600 bg-green-950 text-micro font-bold text-green-200">{{ conversation.activities.length > 0 ? 3 : 2 }}</span>
                                             <div class="flex flex-wrap items-start justify-between gap-2">
                                                 <button
                                                     type="button"
@@ -2331,15 +2331,15 @@ watch([
                                                 >
                                                     <component :is="isConversationStageOpen(conversation.key, 'response') ? ChevronUp : ChevronDown" :size="13" class="mt-px shrink-0 text-green-400" />
                                                     <span>
-                                                        <span class="block text-[11px] font-bold uppercase tracking-wider text-green-200">Model response</span>
-                                                        <span class="mt-0.5 block text-[10px] text-gray-500">Raw answer · {{ conversation.response.content.length.toLocaleString() }} characters</span>
+                                                        <span class="block text-xs font-bold uppercase tracking-wider text-green-200">Model response</span>
+                                                        <span class="mt-0.5 block text-micro text-gray-500">Raw answer · {{ conversation.response.content.length.toLocaleString() }} characters</span>
                                                     </span>
                                                 </button>
                                                 <div class="flex items-center gap-1.5">
-                                                    <span class="rounded border border-green-700/50 bg-green-950/30 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-green-200">Model → Agentyzer</span>
+                                                    <span class="rounded border border-green-700/50 bg-green-950/30 px-1.5 py-0.5 text-micro font-bold uppercase tracking-wider text-green-200">Model → Agentyzer</span>
                                                     <button
                                                         type="button"
-                                                        class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-semibold text-gray-400 hover:bg-gray-800 hover:text-gray-200 focus:outline-none focus:ring-2 focus:ring-green-500/50"
+                                                        class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro font-semibold text-gray-400 hover:bg-gray-800 hover:text-gray-200 focus:outline-none focus:ring-2 focus:ring-green-500/50"
                                                         :aria-label="`Copy model response for turn ${index + 1}`"
                                                         @click="copyConversationText(`response-${index}`, conversation.response?.content || '')"
                                                     >
@@ -2357,15 +2357,15 @@ watch([
                                                 :aria-label="`Model response for turn ${index + 1}`"
                                                 :class="conversationBubbleClass('assistant')"
                                             >
-                                                <div class="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-white/10 pb-1.5">
-                                                    <span class="text-[10px] font-bold uppercase tracking-wider">Model output</span>
-                                                    <span class="text-[9px] font-semibold uppercase tracking-wider opacity-70">{{ conversation.response?.role }} response · captured verbatim</span>
+                                                <div class="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-gray-600/50 pb-1.5">
+                                                    <span class="text-micro font-bold uppercase tracking-wider">Model output</span>
+                                                    <span class="text-micro font-semibold uppercase tracking-wider opacity-70">{{ conversation.response?.role }} response · captured verbatim</span>
                                                 </div>
-                                                <pre class="whitespace-pre-wrap break-words text-[11px] leading-relaxed">{{ conversation.response?.content }}</pre>
+                                                <pre class="whitespace-pre-wrap break-words text-xs leading-relaxed">{{ conversation.response?.content }}</pre>
                                             </div>
                                         </section>
 
-                                        <div v-if="conversation.turn.error" class="rounded border border-red-800/50 bg-red-950/40 p-2 text-[10px] text-red-300">
+                                        <div v-if="conversation.turn.error" class="rounded border border-red-800/50 bg-red-950/40 p-2 text-micro text-red-300">
                                             {{ conversation.turn.error }}
                                         </div>
                                     </div>
@@ -2373,7 +2373,7 @@ watch([
                             </div>
 
                             <template v-if="llmConversationTurns.length === 0">
-                                <div class="rounded border border-amber-800/40 bg-amber-950/15 p-3 text-[10px] leading-relaxed text-amber-200">
+                                <div class="rounded border border-amber-800/40 bg-amber-950/15 p-3 text-micro leading-relaxed text-amber-200">
                                     This run did not capture a conversation. Configured prompt values below are current fallbacks and may differ from what the model received.
                                 </div>
                                 <div
@@ -2381,26 +2381,26 @@ watch([
                                     :key="bundle.bundle"
                                     class="space-y-2"
                                 >
-                                    <div class="text-[10px] font-bold uppercase tracking-wider text-cyan-300">{{ bundle.bundle }} configured prompt values · not captured from this run</div>
+                                    <div class="text-micro font-bold uppercase tracking-wider text-cyan-300">{{ bundle.bundle }} configured prompt values · not captured from this run</div>
                                     <pre
                                         v-for="(value, key) in (bundle.values || {})"
                                         :key="String(key)"
-                                        class="whitespace-pre-wrap break-words rounded border border-gray-800 bg-gray-900 p-3 text-[11px] leading-relaxed text-gray-300"
+                                        class="whitespace-pre-wrap break-words rounded border border-gray-800 bg-gray-900 p-3 text-xs leading-relaxed text-gray-300"
                                     >{{ formatPromptValueLabel(key) }}:
 {{ value }}</pre>
                                 </div>
                             </template>
                             <div v-if="llmConversationTurns.length === 0 && savedRunGuidance" class="space-y-2">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <div class="text-[10px] font-bold uppercase tracking-wider text-fuchsia-300">Saved additional guidance</div>
-                                    <span class="rounded-full border border-amber-700/50 bg-amber-950/30 px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-amber-300">Use not verifiable</span>
+                                    <div class="text-micro font-bold uppercase tracking-wider text-fuchsia-300">Saved additional guidance</div>
+                                    <span class="rounded-full border border-amber-700/50 bg-amber-950/30 px-2 py-1 text-micro font-bold uppercase tracking-wider text-amber-300">Use not verifiable</span>
                                 </div>
-                                <p class="text-[10px] leading-relaxed text-amber-200">
-                                    DTVP saved this guidance on the analyzer request, but no model conversation was captured for this run.
+                                <p class="text-micro leading-relaxed text-amber-200">
+                                    mosa saved this guidance on the analyser request, but no model conversation was captured for this run.
                                 </p>
-                                <pre class="max-h-48 overflow-y-auto overscroll-auto whitespace-pre-wrap break-words rounded border border-fuchsia-900/40 bg-fuchsia-950/15 p-3 text-[11px] leading-relaxed text-gray-300" tabindex="0">{{ savedRunGuidance }}</pre>
+                                <pre class="max-h-48 overflow-y-auto overscroll-auto whitespace-pre-wrap break-words rounded border border-fuchsia-900/40 bg-fuchsia-950/15 p-3 text-xs leading-relaxed text-gray-300" tabindex="0">{{ savedRunGuidance }}</pre>
                             </div>
-                            <div v-else-if="llmConversationTurns.length === 0 && selectedRunGuidanceRedacted" class="rounded border border-amber-800/40 bg-amber-950/15 p-3 text-[10px] leading-relaxed text-amber-200">
+                            <div v-else-if="llmConversationTurns.length === 0 && selectedRunGuidanceRedacted" class="rounded border border-amber-800/40 bg-amber-950/15 p-3 text-micro leading-relaxed text-amber-200">
                                 Additional guidance and prompt trace content were redacted by the result-storage policy, so model use cannot be verified for this run.
                             </div>
                         </div>
@@ -2414,11 +2414,11 @@ watch([
                         class="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-gray-950/60"
                         :aria-expanded="stepsExpanded"
                     >
-                        <span class="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                        <span class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-500">
                             <component :is="stepsExpanded ? ChevronUp : ChevronDown" :size="12" />
                             Pipeline Evidence
                         </span>
-                        <span class="text-[10px] font-semibold text-gray-500">{{ pipelineEvidenceSummary }}</span>
+                        <span class="text-micro font-semibold text-gray-500">{{ pipelineEvidenceSummary }}</span>
                     </button>
                     <div v-if="stepsExpanded" class="border-t border-gray-800 p-3">
                         <div v-if="!result.steps.length" class="text-xs text-gray-500">No pipeline evidence reported.</div>
@@ -2427,7 +2427,7 @@ watch([
                                 <div class="flex items-center gap-2 mb-1">
                                     <component :is="stepStatusIcon(step.status)" :size="13" :class="stepStatusColor(step.status)" />
                                     <span class="text-xs font-semibold text-gray-300">{{ step.title }}</span>
-                                    <span class="text-[10px] font-mono text-gray-600">({{ step.step }})</span>
+                                    <span class="text-micro font-mono text-gray-600">({{ step.step }})</span>
                                 </div>
                                 <ul v-if="step.evidence.length" class="text-xs text-gray-500 list-disc list-inside space-y-0.5 ml-4">
                                     <li v-for="(ev, j) in step.evidence" :key="j">{{ ev }}</li>
@@ -2436,7 +2436,7 @@ watch([
                         </div>
                     </div>
                 </div>
-            <div v-if="runQuestion" class="px-1 text-[11px] leading-relaxed text-blue-200">
+            <div v-if="runQuestion" class="px-1 text-xs leading-relaxed text-blue-200">
                 <span class="font-semibold text-blue-400">Follow-up run:</span> {{ runQuestion }}
             </div>
             <div
@@ -2445,24 +2445,24 @@ watch([
                 data-testid="analysis-follow-up-controls"
             >
                 <label class="min-w-0">
-                    <span class="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-gray-500">Ask a follow-up</span>
+                    <span class="mb-1 block text-micro font-semibold uppercase tracking-wide text-gray-500">Ask a follow-up</span>
                     <input
                         id="code-analysis-follow-up"
                         :value="followUpQuestion"
                         :disabled="followUpBusy"
                         placeholder="e.g. Is the platform package affected?"
-                        class="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1.5 text-[11px] focus:border-cyan-500 disabled:opacity-50"
+                        class="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs focus:border-cyan-500 disabled:opacity-50"
                         @input="emit('update:followUpQuestion', ($event.target as HTMLInputElement).value)"
                         @keyup.enter="emit('follow-up')"
                     />
                 </label>
                 <label class="min-w-0">
-                    <span class="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-gray-500">Target</span>
+                    <span class="mb-1 block text-micro font-semibold uppercase tracking-wide text-gray-500">Target</span>
                     <input
                         id="code-analysis-follow-up-target"
                         :value="followUpTarget"
                         :disabled="followUpBusy"
-                        class="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1.5 font-mono text-[11px] focus:border-cyan-500 disabled:opacity-50"
+                        class="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1.5 font-mono text-xs focus:border-cyan-500 disabled:opacity-50"
                         @input="emit('update:followUpTarget', ($event.target as HTMLInputElement).value)"
                         @keyup.enter="emit('follow-up')"
                     />
@@ -2470,7 +2470,7 @@ watch([
                 <button
                     type="button"
                     :disabled="followUpBusy || !followUpQuestion?.trim()"
-                    class="inline-flex items-center justify-center gap-1.5 rounded bg-blue-700 px-2.5 py-1.5 text-[10px] font-bold text-white transition-colors hover:bg-blue-600 disabled:opacity-50"
+                    class="inline-flex items-center justify-center gap-1.5 rounded bg-blue-700 px-2.5 py-1.5 text-micro font-bold text-white transition-colors hover:bg-blue-600 disabled:opacity-50"
                     @click="emit('follow-up')"
                 >
                     <Loader2 v-if="followUpBusy" :size="11" class="animate-spin" />
@@ -2478,6 +2478,6 @@ watch([
                     Follow-up
                 </button>
             </div>
-            <div v-if="error" class="px-1 text-[10px] text-amber-300">{{ error }}</div>
+            <div v-if="error" class="px-1 text-micro text-amber-300">{{ error }}</div>
         </div>
 </template>

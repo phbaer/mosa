@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
-from dtvp import main
-from dtvp.general_api_routes import start_grouped_vuln_task
+from mosa import main
+from mosa.general_api_routes import start_grouped_vuln_task
 
 
 @pytest.fixture(autouse=True)

@@ -4,11 +4,11 @@ from local sources, once."""
 import os
 from contextlib import closing
 
-from dtvp import gone_component_names
-from dtvp.bundle_io import sha256_hex, stable_json_bytes
-from dtvp.finding_lifecycle_services import FindingLifecycleStore
-from dtvp.gone_component_names import resolve_gone_component_names
-from dtvp.project_archive_services import (
+from mosa import gone_component_names
+from mosa.bundle_io import sha256_hex, stable_json_bytes
+from mosa.finding_lifecycle_services import FindingLifecycleStore
+from mosa.gone_component_names import resolve_gone_component_names
+from mosa.project_archive_services import (
     ARCHIVE_FILE_SUFFIX,
     ARCHIVE_SCHEMA_VERSION,
     _write_zip_file,
@@ -29,7 +29,7 @@ def _forget_lookups():
 
 
 def _store(tmp_path, *components):
-    store = FindingLifecycleStore(str(tmp_path / "dtvp.sqlite3"))
+    store = FindingLifecycleStore(str(tmp_path / "mosa.sqlite3"))
     store._ensure_initialized()
     with closing(store._connect()) as connection, connection:
         for component_uuid in components:
@@ -158,7 +158,7 @@ def test_a_broken_archive_is_skipped(tmp_path):
 def test_the_gone_findings_route_serves_the_resolved_name(tmp_path):
     """Checked through the store as the route uses it: the described row
     carries the name after the lookup."""
-    from dtvp.finding_lifecycle_services import describe_gone_findings
+    from mosa.finding_lifecycle_services import describe_gone_findings
 
     store = _store(tmp_path, "c1")
     resolve_gone_component_names(

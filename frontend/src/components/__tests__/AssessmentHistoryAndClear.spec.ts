@@ -42,12 +42,12 @@ describe('seenAnalysis', () => {
                 instance('2.0', { analysis_details: 'Shown but reloaded' }),
                 instance('3.0'), // a list row: its text is not loaded
             ],
-            { 'f-2.0': { analysisState: 'NOT_AFFECTED', analysisDetails: 'From reload', dtvpRevision: 4 } },
+            { 'f-2.0': { analysisState: 'NOT_AFFECTED', analysisDetails: 'From reload', mosaRevision: 4 } },
         )
 
         expect(seen).toEqual({
             'f-1.0': { analysisState: 'IN_TRIAGE', analysisDetails: 'Shown text', isSuppressed: true },
-            'f-2.0': { analysisState: 'NOT_AFFECTED', analysisDetails: 'From reload', dtvpRevision: 4 },
+            'f-2.0': { analysisState: 'NOT_AFFECTED', analysisDetails: 'From reload', mosaRevision: 4 },
         })
     })
 

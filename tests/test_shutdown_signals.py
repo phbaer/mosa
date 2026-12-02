@@ -8,7 +8,7 @@ import time
 
 import httpx
 
-from dtvp.shutdown_signals import chain_shutdown_signals
+from mosa.shutdown_signals import chain_shutdown_signals
 
 
 def test_chained_handler_runs_the_callback_then_the_previous_handler():
@@ -48,9 +48,9 @@ APP = textwrap.dedent(
 
     from fastapi import FastAPI, Request
 
-    from dtvp.event_hub import EventHub
-    from dtvp.event_routes import EventRouteDeps, create_event_router
-    from dtvp.shutdown_signals import chain_shutdown_signals
+    from mosa.event_hub import EventHub
+    from mosa.event_routes import EventRouteDeps, create_event_router
+    from mosa.shutdown_signals import chain_shutdown_signals
 
     hub = EventHub(boot_id="boot")
 
@@ -61,7 +61,7 @@ APP = textwrap.dedent(
 
     @asynccontextmanager
     async def lifespan(app):
-        # The same order as dtvp.main.lifespan.
+        # The same order as mosa.main.lifespan.
         restore = chain_shutdown_signals(hub.close)
         try:
             yield
@@ -145,3 +145,5 @@ def test_sigterm_ends_open_streams_before_uvicorn_waits_for_them(tmp_path):
         if server.poll() is None:
             server.kill()
             server.wait()
+        if server.stdout is not None:
+            server.stdout.close()

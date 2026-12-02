@@ -5,7 +5,7 @@ import TeamAssessmentOverview from '../TeamAssessmentOverview.vue'
 import VulnGroupCard from '../VulnGroupCard.vue'
 import { buildTeamOverview, type TeamOverviewInput } from '../../lib/teamOverview'
 import { getGlobalDecision, type AssessmentBlock } from '../../lib/assessment-helpers'
-import ssvcModel from '../../../../dtvp/resources/ssvc/deployer-1.0.0.json'
+import ssvcModel from '../../../../mosa/resources/ssvc/deployer-1.0.0.json'
 
 vi.mock('../../lib/api', () => ({
     getSsvcModels: vi.fn(() => Promise.resolve([ssvcModel])),

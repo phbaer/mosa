@@ -23,8 +23,12 @@ COPY frontend/ ./
 # vue-tsc type-checks frontend test sources, which import the canonical rules.
 COPY data/rescore_rules.json /app/data/rescore_rules.json
 # The logo the frontend bundles (src/lib/brand.ts).
-COPY data/dtvp-lucide-radar.svg /app/data/dtvp-lucide-radar.svg
-COPY dtvp/resources/ssvc /app/dtvp/resources/ssvc
+COPY data/mosa-favicon.svg /app/data/
+# Shared artwork imported by the login and About screens.
+COPY data/melo-mascot.svg /app/data/
+COPY docs/images/mosa-ecosystem.svg /app/docs/images/
+COPY mosa/resources/ssvc /app/mosa/resources/ssvc
+COPY mosa/resources/theme.css /app/mosa/resources/theme.css
 
 # Build the frontend for production
 RUN npm run build
@@ -34,8 +38,8 @@ FROM python:${PYTHON_VERSION}-alpine
 
 ARG BUILD_COMMIT=unknown
 ARG BUILD_NUMBER=unknown
-ENV DTVP_BUILD_COMMIT=$BUILD_COMMIT \
-    DTVP_BUILD_NUMBER=$BUILD_NUMBER
+ENV MOSA_BUILD_COMMIT=$BUILD_COMMIT \
+    MOSA_BUILD_NUMBER=$BUILD_NUMBER
 
 WORKDIR /app
 
@@ -51,11 +55,11 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
 # Copy application code
-COPY dtvp ./dtvp
+COPY mosa ./mosa
 # CHANGELOG.json (git-cliff --context) feeds "What's new"; CHANGELOG.md is the fallback.
 COPY start.sh CHANGELOG.md CHANGELOG.jso[n] ./
-COPY sbom/dtvp-frontend-cyclonedx.json /app/sbom/dtvp-frontend-cyclonedx.json
-COPY sbom/dtvp-backend-cyclonedx.json /app/sbom/dtvp-backend-cyclonedx.json
+COPY sbom/mosa-frontend-cyclonedx.json /app/sbom/mosa-frontend-cyclonedx.json
+COPY sbom/mosa-backend-cyclonedx.json /app/sbom/mosa-backend-cyclonedx.json
 RUN chmod +x start.sh
 
 # Copy the built frontend from the frontend-build stage

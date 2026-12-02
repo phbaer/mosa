@@ -1,12 +1,14 @@
+from contextlib import closing
+
 import pytest
 
-from dtvp.assessment_outbox_services import (
+from mosa.assessment_outbox_services import (
     AssessmentOutboxConflictError,
     AssessmentOutboxStore,
     AssessmentRevisionConflictError,
 )
 
-from dtvp.assessment_review import (
+from mosa.assessment_review import (
     REQUEST_CHANGES_ORIGIN,
     WITHDRAW_CHANGES_ORIGIN,
     with_changes_requests,
@@ -181,29 +183,29 @@ def test_outbox_imports_legacy_pending_updates_once(tmp_path):
 
 
 def test_outbox_shares_the_local_database_by_default(monkeypatch):
-    from dtvp.access_token_services import get_access_tokens_path
-    from dtvp.assessment_outbox_services import (
+    from mosa.access_token_services import get_access_tokens_path
+    from mosa.assessment_outbox_services import (
         get_assessment_outbox_path,
         get_legacy_assessment_outbox_path,
     )
 
     for name in (
-        "DTVP_ASSESSMENT_OUTBOX_PATH",
-        "DTVP_DATABASE_PATH",
-        "DTVP_ACCESS_TOKENS_PATH",
+        "MOSA_ASSESSMENT_OUTBOX_PATH",
+        "MOSA_DATABASE_PATH",
+        "MOSA_ACCESS_TOKENS_PATH",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("DTVP_DT_CACHE_PATH", "data/x")
+    monkeypatch.setenv("MOSA_DT_CACHE_PATH", "data/x")
 
-    assert get_assessment_outbox_path("data/x") == "data/x/dtvp.sqlite3"
-    assert get_access_tokens_path() == "data/x/dtvp.sqlite3"
+    assert get_assessment_outbox_path("data/x") == "data/x/mosa.sqlite3"
+    assert get_access_tokens_path() == "data/x/mosa.sqlite3"
     assert get_legacy_assessment_outbox_path("data/x") == "data/x/assessment_outbox.sqlite"
 
-    monkeypatch.setenv("DTVP_DATABASE_PATH", "/db/main.sqlite3")
+    monkeypatch.setenv("MOSA_DATABASE_PATH", "/db/main.sqlite3")
     assert get_assessment_outbox_path("data/x") == "/db/main.sqlite3"
     assert get_access_tokens_path() == "/db/main.sqlite3"
 
-    monkeypatch.setenv("DTVP_ASSESSMENT_OUTBOX_PATH", "/elsewhere/outbox.sqlite")
+    monkeypatch.setenv("MOSA_ASSESSMENT_OUTBOX_PATH", "/elsewhere/outbox.sqlite")
     assert get_assessment_outbox_path("data/x") == "/elsewhere/outbox.sqlite"
 
 
@@ -217,7 +219,7 @@ def test_a_former_outbox_file_is_copied_once_with_its_pending_exports(tmp_path):
     synced = legacy.enqueue_many([other])
     legacy.mark_synced(("project", "other", "vulnerability"), synced[0]["revision"])
 
-    database = str(tmp_path / "dtvp.sqlite3")
+    database = str(tmp_path / "mosa.sqlite3")
     store = AssessmentOutboxStore(database, legacy_path=legacy_path)
 
     assert store.list_pending() == pending
@@ -239,7 +241,7 @@ def test_a_former_outbox_file_is_copied_once_with_its_pending_exports(tmp_path):
 
 
 def test_missing_or_empty_former_outbox_file_is_harmless(tmp_path):
-    database = str(tmp_path / "dtvp.sqlite3")
+    database = str(tmp_path / "mosa.sqlite3")
     assert AssessmentOutboxStore(
         database, legacy_path=str(tmp_path / "absent.sqlite")
     ).list_pending() == []
@@ -271,7 +273,7 @@ def _later():
 
 
 def _store(tmp_path):
-    return AssessmentOutboxStore(str(tmp_path / "dtvp.sqlite3"))
+    return AssessmentOutboxStore(str(tmp_path / "mosa.sqlite3"))
 
 
 def _synced(store, **payload):
@@ -367,11 +369,11 @@ def test_a_read_that_started_before_a_local_change_cannot_undo_it(tmp_path):
 def test_an_existing_database_gains_base_values_for_synced_assessments(tmp_path):
     import sqlite3
 
-    from dtvp.assessment_outbox_services import get_assessment_outbox_migrations_path
+    from mosa.assessment_outbox_services import get_assessment_outbox_migrations_path
 
     import shutil
 
-    from dtvp.sqlite_migration_services import run_sqlite_migrations
+    from mosa.sqlite_migration_services import run_sqlite_migrations
 
     # A database as the previous release left it: the first two migrations.
     earlier = tmp_path / "earlier_migrations"
@@ -509,7 +511,7 @@ def test_a_discarded_edit_is_not_revived_through_inactivity(tmp_path):
 def test_migrations_apply_schema_changes_atomically(tmp_path):
     import sqlite3
 
-    from dtvp.sqlite_migration_services import run_sqlite_migrations
+    from mosa.sqlite_migration_services import run_sqlite_migrations
 
     migrations = tmp_path / "migrations"
     migrations.mkdir()
@@ -518,23 +520,22 @@ def test_migrations_apply_schema_changes_atomically(tmp_path):
         "ALTER TABLE things ADD COLUMN name TEXT;\n"
         "ALTER TABLE missing ADD COLUMN broken TEXT;\n"
     )
-    connection = sqlite3.connect(tmp_path / "db.sqlite")
+    with closing(sqlite3.connect(tmp_path / "db.sqlite")) as connection:
+        with pytest.raises(sqlite3.OperationalError):
+            run_sqlite_migrations(connection, namespace="t", migrations_path=migrations)
 
-    with pytest.raises(sqlite3.OperationalError):
-        run_sqlite_migrations(connection, namespace="t", migrations_path=migrations)
-
-    tables = {
-        row[0]
-        for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
-    }
-    assert "things" not in tables  # nothing half applied; a retry can succeed
-    (migrations / "0001_first.sql").write_text(
-        "CREATE TABLE things (id INTEGER PRIMARY KEY);\n"
-        "ALTER TABLE things ADD COLUMN name TEXT;\n"
-    )
-    assert run_sqlite_migrations(
-        connection, namespace="t", migrations_path=migrations
-    ) == [1]
+        tables = {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert "things" not in tables  # nothing half applied; a retry can succeed
+        (migrations / "0001_first.sql").write_text(
+            "CREATE TABLE things (id INTEGER PRIMARY KEY);\n"
+            "ALTER TABLE things ADD COLUMN name TEXT;\n"
+        )
+        assert run_sqlite_migrations(
+            connection, namespace="t", migrations_path=migrations
+        ) == [1]
 
 
 # -- discarding queued exports -----------------------------------------------
@@ -629,7 +630,7 @@ def test_a_view_loaded_before_the_adoption_can_still_save(tmp_path):
 
 def test_the_source_never_changes_a_local_assessment(tmp_path):
     store = _store(tmp_path)
-    _synced(store, details="Decided in DTVP")
+    _synced(store, details="Decided in mosa")
 
     outcomes = store.reconcile_remote(
         _remote("EXPLOITABLE", "Changed in Dependency-Track"), fetched_at=_later()
@@ -637,12 +638,12 @@ def test_the_source_never_changes_a_local_assessment(tmp_path):
 
     assert outcomes["requeued"] == [KEY]
     record = store.get_overlay(KEY)
-    assert record["analysisDetails"] == "Decided in DTVP"
+    assert record["analysisDetails"] == "Decided in mosa"
     assert (record["revision"], record["sync_status"]) == (1, "pending")
     # What the source holds is kept for display only.
     assert record["remote"]["details"] == "Changed in Dependency-Track"
     due = store.list_due()
-    assert [item["payload"]["details"] for item in due] == ["Decided in DTVP"]
+    assert [item["payload"]["details"] for item in due] == ["Decided in mosa"]
 
 
 def test_an_adopted_assessment_the_source_lost_is_sent_back(tmp_path):
@@ -728,11 +729,11 @@ def test_a_discarded_export_with_unknown_previous_value_takes_the_source_value(t
 
 
 def test_former_conflicts_become_ordinary_pending_exports(tmp_path):
-    path = str(tmp_path / "dtvp.sqlite3")
+    path = str(tmp_path / "mosa.sqlite3")
     store = AssessmentOutboxStore(path)
     store.enqueue_many([_payload(details="Mine")])
     # Rewind to the schema before this version, with a held conflict.
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("DELETE FROM assessment_outbox")
         connection.execute(
             "UPDATE assessment_state SET sync_status = 'diverged', update_id = NULL"
@@ -754,7 +755,7 @@ def test_former_conflicts_become_ordinary_pending_exports(tmp_path):
 
 # -- atomic fields -----------------------------------------------------------
 
-DTVP_TEXT = (
+MOSA_TEXT = (
     "[Rescored: 2.5] [Rescored Vector: CVSS:3.1/AV:L/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N]"
     "\n\n[Status: Pending Review]\n\n"
     "--- [Team: General] [State: NOT_AFFECTED] [Assessed By: alice] "
@@ -773,7 +774,7 @@ def test_an_adopted_assessment_is_stored_as_atomic_fields(tmp_path):
     assert store.get_fields(KEY) is None
 
     store.reconcile_remote(
-        _remote("NOT_AFFECTED", DTVP_TEXT, True), fetched_at=_later()
+        _remote("NOT_AFFECTED", MOSA_TEXT, True), fetched_at=_later()
     )
 
     fields = store.get_fields(KEY)
@@ -810,7 +811,7 @@ def test_an_adopted_assessment_is_stored_as_atomic_fields(tmp_path):
 
 def test_fields_follow_every_change_of_the_assessment(tmp_path):
     store = _store(tmp_path)
-    store.reconcile_remote(_remote("NOT_AFFECTED", DTVP_TEXT), fetched_at=_later())
+    store.reconcile_remote(_remote("NOT_AFFECTED", MOSA_TEXT), fetched_at=_later())
 
     record = store.enqueue_many([_payload("EXPLOITABLE", "Plain note")])[0]
     fields = store.get_fields(KEY)
@@ -826,10 +827,10 @@ def test_fields_follow_every_change_of_the_assessment(tmp_path):
 
 
 def test_existing_assessments_get_their_fields_on_startup(tmp_path):
-    path = str(tmp_path / "dtvp.sqlite3")
+    path = str(tmp_path / "mosa.sqlite3")
     store = AssessmentOutboxStore(path)
-    store.enqueue_many([_payload("NOT_AFFECTED", DTVP_TEXT)])
-    with sqlite3.connect(path) as connection:
+    store.enqueue_many([_payload("NOT_AFFECTED", MOSA_TEXT)])
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("DELETE FROM assessment_team_fields")
         connection.execute("DELETE FROM assessment_fields")
 
@@ -865,17 +866,17 @@ def test_free_text_outside_the_team_blocks_is_kept_as_written(tmp_path):
 
 
 def test_reading_existing_assessments_into_fields_is_reported(tmp_path, capsys, monkeypatch):
-    from dtvp import assessment_outbox_services as services
-    from dtvp.startup_progress import clear_startup_progress, current_startup_progress
+    from mosa import assessment_outbox_services as services
+    from mosa.startup_progress import clear_startup_progress, current_startup_progress
 
-    path = str(tmp_path / "dtvp.sqlite3")
+    path = str(tmp_path / "mosa.sqlite3")
     store = AssessmentOutboxStore(path)
     payloads = [
         {**_payload(details=f"Note {index}"), "component_uuid": f"component-{index}"}
         for index in range(5)
     ]
     store.enqueue_many(payloads)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("DELETE FROM assessment_fields")
     monkeypatch.setattr(services, "FIELD_MIGRATION_REPORT_EVERY", 2)
     clear_startup_progress()
@@ -900,35 +901,35 @@ def test_reading_existing_assessments_into_fields_is_reported(tmp_path, capsys, 
 
 
 def _raw(store, sql):
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         return connection.execute(sql).fetchall()
 
 
 def test_an_adopted_assessment_stores_its_text_once(tmp_path):
     store = _store(tmp_path)
-    store.reconcile_remote(_remote("NOT_AFFECTED", DTVP_TEXT), fetched_at=_later())
+    store.reconcile_remote(_remote("NOT_AFFECTED", MOSA_TEXT), fetched_at=_later())
 
     assert _raw(store, "SELECT base_details, base_same FROM assessment_state") == [(None, 1)]
     assert _raw(
         store, "SELECT analysis_details, text_in_record FROM assessment_revisions"
     ) == [("", 1)]
     # Readers still see the text in both places.
-    assert store.get_overlay(KEY)["base"]["details"] == DTVP_TEXT
-    assert store.list_revisions(KEY)[0]["analysisDetails"] == DTVP_TEXT
-    assert AssessmentOutboxStore(store.path).get_overlay(KEY)["base"]["details"] == DTVP_TEXT
+    assert store.get_overlay(KEY)["base"]["details"] == MOSA_TEXT
+    assert store.list_revisions(KEY)[0]["analysisDetails"] == MOSA_TEXT
+    assert AssessmentOutboxStore(store.path).get_overlay(KEY)["base"]["details"] == MOSA_TEXT
 
 
 def test_changing_the_record_keeps_the_text_it_replaces(tmp_path):
     store = _store(tmp_path)
-    store.reconcile_remote(_remote("NOT_AFFECTED", DTVP_TEXT), fetched_at=_later())
+    store.reconcile_remote(_remote("NOT_AFFECTED", MOSA_TEXT), fetched_at=_later())
 
     record = store.enqueue_many([_payload("EXPLOITABLE", "Changed here")], author="alice")[0]
 
     # The value last agreed with the source, and the adoption's history entry.
-    assert store.get_overlay(KEY)["base"]["details"] == DTVP_TEXT
+    assert store.get_overlay(KEY)["base"]["details"] == MOSA_TEXT
     history = store.list_revisions(KEY)
     assert [(h["revision"], h["analysisDetails"]) for h in history] == [
-        (1, "Changed here"), (0, DTVP_TEXT),
+        (1, "Changed here"), (0, MOSA_TEXT),
     ]
     assert _raw(
         store, "SELECT text_in_record FROM assessment_revisions ORDER BY revision"
@@ -956,9 +957,9 @@ def test_a_differing_agreed_value_is_stored_as_before(tmp_path):
 
 
 def test_an_existing_database_is_reduced_to_one_copy_of_each_text(tmp_path):
-    path = str(tmp_path / "dtvp.sqlite3")
+    path = str(tmp_path / "mosa.sqlite3")
     store = AssessmentOutboxStore(path)
-    store.reconcile_remote(_remote("NOT_AFFECTED", DTVP_TEXT), fetched_at=_later())
+    store.reconcile_remote(_remote("NOT_AFFECTED", MOSA_TEXT), fetched_at=_later())
     other = ("project", "component-2", "vulnerability")
     edited = {**_payload("EXPLOITABLE", "Edited"), "component_uuid": "component-2"}
     store.reconcile_remote(
@@ -968,7 +969,7 @@ def test_an_existing_database_is_reduced_to_one_copy_of_each_text(tmp_path):
     store.enqueue_many([edited])
     before = {key: (store.get_overlay(key), store.list_revisions(key)) for key in (KEY, other)}
     # Rewind to the layout before this version: every copy written out.
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("DROP TRIGGER assessment_state_keep_replaced_text")
         connection.execute(
             "UPDATE assessment_state SET base_details = analysis_details WHERE base_same = 1"
@@ -1047,7 +1048,7 @@ def test_the_response_is_stored_as_a_field_and_read_again_after_the_upgrade(tmp_
     # A database from before the field: the column is added and every
     # assessment is read into fields again at the next start.
     store.enqueue_many([_payload("EXPLOITABLE", text)], replace=True)
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         connection.execute("ALTER TABLE assessment_fields DROP COLUMN response")
         connection.execute(
             "DELETE FROM schema_migrations WHERE version = 8 "
@@ -1125,7 +1126,7 @@ def test_a_carried_over_value_supersedes_its_origins_atomically(tmp_path):
 
 
 def test_expected_records_guard_a_save_and_what_it_supersedes(tmp_path):
-    from dtvp.assessment_outbox_services import AssessmentRecordChangedError
+    from mosa.assessment_outbox_services import AssessmentRecordChangedError
 
     store = AssessmentOutboxStore(str(tmp_path / "assessment_outbox.sqlite"))
     old = ("project", "old", "vulnerability")
@@ -1198,7 +1199,7 @@ def test_upgrade_rebuilds_review_time_without_rewriting_text_history_or_exports(
             ' [Justification: CODE_NOT_PRESENT] ---\nNot shipped.')
     store.enqueue_many([_payload('NOT_AFFECTED', text)], author='rita')
     history, pending = store.list_revisions(KEY), store.list_pending()
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         connection.execute('ALTER TABLE assessment_team_fields DROP COLUMN reviewed_at_ms')
         connection.execute("DELETE FROM schema_migrations WHERE namespace='assessment_outbox' AND version=10")
     upgraded = AssessmentOutboxStore(store.path)

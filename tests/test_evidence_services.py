@@ -1,7 +1,7 @@
 import pytest
 
-from dtvp.evidence_services import evidence_sources
-from dtvp.ssvc_enrichment_services import SOURCES, SsvcEnrichmentService
+from mosa.evidence_services import evidence_sources
+from mosa.ssvc_enrichment_services import SOURCES, SsvcEnrichmentService
 
 
 @pytest.fixture

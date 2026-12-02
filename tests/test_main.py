@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from dtvp import main
+from mosa import main
 
 
 @pytest.fixture(autouse=True)
@@ -67,7 +67,7 @@ def test_startup_gate_serves_page_for_browser_routes(client):
         main.app_runtime_state.update(original_state)
 
     assert response.status_code == 200
-    assert "DTVP is starting" in response.text
+    assert "mosa is starting" in response.text
     assert "Preparing runtime." in response.text
     assert '"/api/startup"' in response.text
 
@@ -101,21 +101,21 @@ def test_lifespan_serves_startup_page_while_runtime_initializes():
             response = startup_client.get("/")
 
     assert response.status_code == 200
-    assert "DTVP is starting" in response.text
+    assert "mosa is starting" in response.text
 
 
 def test_main_context_path_reload():
     # Test line 28: context_path = "/" + context_path
     from unittest.mock import patch
 
-    # We need to simulate DTVP_CONTEXT_PATH="myctx" (no slash)
+    # We need to simulate MOSA_CONTEXT_PATH="myctx" (no slash)
     # Since main imports auth_settings, we need to patch that or env before reload
 
-    from dtvp import auth
-    from dtvp import main
+    from mosa import auth
+    from mosa import main
 
     try:
-        with patch.dict(os.environ, {"DTVP_CONTEXT_PATH": "myctx"}):
+        with patch.dict(os.environ, {"MOSA_CONTEXT_PATH": "myctx"}):
             # We must also reload auth to pick up new env vars into AuthSettings if it's instantiated at module level
             importlib.reload(auth)
             importlib.reload(main)
@@ -141,8 +141,8 @@ def test_main_context_path_reload():
 def test_process_grouped_vulns_task_bom_failure():
     from unittest.mock import AsyncMock
 
-    from dtvp import main
-    from dtvp.grouped_vuln_services import process_grouped_vulns_task
+    from mosa import main
+    from mosa.grouped_vuln_services import process_grouped_vulns_task
 
     client = AsyncMock()
     client.get_projects.return_value = [
@@ -175,8 +175,8 @@ def test_process_grouped_vulns_task_bom_failure():
 def test_process_grouped_vulns_task_all_projects():
     from unittest.mock import AsyncMock
 
-    from dtvp import main
-    from dtvp.grouped_vuln_services import process_grouped_vulns_task
+    from mosa import main
+    from mosa.grouped_vuln_services import process_grouped_vulns_task
 
     client = AsyncMock()
     # Mock multiple different projects
@@ -217,7 +217,7 @@ def test_process_grouped_vulns_task_all_projects():
 def test_summary_task_seeds_from_persistent_summary_index():
     import asyncio
 
-    from dtvp.grouped_vuln_services import (
+    from mosa.grouped_vuln_services import (
         GroupedVulnServiceDeps,
         process_grouped_vulns_task,
     )
@@ -373,7 +373,7 @@ def test_summary_task_seeds_from_persistent_summary_index():
 
 
 def test_spa_traversal_logic():
-    from dtvp import main
+    from mosa import main
 
     # Ensure we have the spa route
     # If frontend/dist exists, it should be there.
@@ -406,12 +406,12 @@ def test_spa_traversal_logic():
 def test_serve_index_with_context():
     from unittest.mock import patch
 
-    from dtvp import main
+    from mosa import main
 
     if not os.path.exists("frontend/dist/index.html"):
         pytest.skip("frontend/dist/index.html not found")
 
-    with patch("dtvp.main.context_path", "/myctx"):
+    with patch("mosa.main.context_path", "/myctx"):
         client = TestClient(main.app)
         resp = client.get("/myctx/some-page")
         assert resp.status_code == 200
@@ -422,7 +422,7 @@ def test_serve_index_with_context():
 def test_serve_index_not_found():
     from unittest.mock import patch
 
-    from dtvp import main
+    from mosa import main
 
     # Mock open to fail inside serve_index
     with patch("builtins.open", side_effect=FileNotFoundError("No index")):
@@ -445,8 +445,8 @@ def test_upload_mapping(client, tmp_path):
     target = tmp_path / "test_mapping.json"
 
     # We mock get_team_mapping_path to avoid overwriting real data/temp files
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
-        with patch("dtvp.main.get_team_mapping_path", return_value=str(target)):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_team_mapping_path", return_value=str(target)):
             response = client.post("/api/settings/mapping", files=files)
 
             assert response.status_code == 200
@@ -467,8 +467,8 @@ def test_upload_mapping_failure(client, tmp_path):
     target = settings_dir / "test_mapping.json"
 
     # The write fails after validation; nothing is left behind.
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
-        with patch("dtvp.main.get_team_mapping_path", return_value=str(target)):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_team_mapping_path", return_value=str(target)):
             with patch("os.replace", side_effect=OSError("Disk full")):
                 response = client.post("/api/settings/mapping", files=files)
 
@@ -484,8 +484,8 @@ def test_upload_mapping_rejects_invalid_json(client, tmp_path):
 
     files = {"file": ("mapping.json", b"invalid", "application/json")}
     target = tmp_path / "test_mapping.json"
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
-        with patch("dtvp.main.get_team_mapping_path", return_value=str(target)):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_team_mapping_path", return_value=str(target)):
             response = client.post("/api/settings/mapping", files=files)
     assert response.json() == {"status": "error", "message": "Invalid JSON"}
     assert not target.exists()
@@ -494,8 +494,8 @@ def test_upload_mapping_rejects_invalid_json(client, tmp_path):
 def test_get_team_mapping(client):
     from unittest.mock import patch
 
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
-        with patch("dtvp.main.load_team_mapping", return_value={"test": "team"}):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.load_team_mapping", return_value={"test": "team"}):
             response = client.get("/api/settings/mapping")
             assert response.status_code == 200
             assert response.json() == {"test": "team"}
@@ -504,8 +504,8 @@ def test_get_team_mapping(client):
 def test_get_team_mapping_allowed_for_analyst(client):
     from unittest.mock import patch
 
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
-        with patch("dtvp.main.load_team_mapping", return_value={"lib": "Platform"}):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
+        with patch("mosa.main.load_team_mapping", return_value={"lib": "Platform"}):
             response = client.get("/api/settings/mapping")
             assert response.status_code == 200
             assert response.json() == {"lib": "Platform"}
@@ -515,8 +515,8 @@ def test_get_auto_analysis_guidance(client):
     from unittest.mock import patch
 
     guidance = {"components": {"keycloak-extension": "Prefer runtime evidence."}}
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
-        with patch("dtvp.main.load_auto_analysis_guidance", return_value=guidance):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.load_auto_analysis_guidance", return_value=guidance):
             response = client.get("/api/settings/auto-analysis-guidance")
             assert response.status_code == 200
             assert response.json() == guidance
@@ -525,7 +525,7 @@ def test_get_auto_analysis_guidance(client):
 def test_get_auto_analysis_guidance_forbidden_for_analyst(client):
     from unittest.mock import patch
 
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         response = client.get("/api/settings/auto-analysis-guidance")
         assert response.status_code == 403
         assert "Only reviewers" in response.json()["detail"]
@@ -537,7 +537,7 @@ def test_upload_mapping_forbidden_for_analyst(client):
     mapping_content = b'{"comp": "team"}'
     files = {"file": ("mapping.json", mapping_content, "application/json")}
 
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         response = client.post("/api/settings/mapping", files=files)
         assert response.status_code == 403
         assert "Only reviewers" in response.json()["detail"]
@@ -546,13 +546,13 @@ def test_upload_mapping_forbidden_for_analyst(client):
 def test_serve_index_no_frontend_url():
     from unittest.mock import patch
 
-    from dtvp import main
+    from mosa import main
 
     if not os.path.exists("frontend/dist/index.html"):
         pytest.skip("frontend/dist/index.html not found")
 
     # Patch FRONTEND_URL to trigger line 356
-    with patch("dtvp.main.auth_settings.FRONTEND_URL", None):
+    with patch("mosa.main.auth_settings.FRONTEND_URL", None):
         client = TestClient(main.app)
         resp = client.get("/any-path")
         assert resp.status_code == 200

@@ -13,9 +13,9 @@ from unittest.mock import patch
 
 import pytest
 
-from dtvp import dt_cache, main
-from dtvp.assessment_services import AssessmentServiceDeps, build_assessment_payloads
-from dtvp.assessment_use_cases import (
+from mosa import dt_cache, main
+from mosa.assessment_services import AssessmentServiceDeps, build_assessment_payloads
+from mosa.assessment_use_cases import (
     AssessmentConflictError,
     AssessmentPermissionError,
     AssessmentRequest,
@@ -23,9 +23,9 @@ from dtvp.assessment_use_cases import (
     clean_up_assessment,
     save_assessment,
 )
-from dtvp.grouped_vuln_services import comparable_assessment_text, summarize_grouped_vulnerabilities
-from dtvp.logic import calculate_aggregated_state, process_assessment_details
-from dtvp.ssvc_services import SsvcInput, new_record, read_record, write_record
+from mosa.grouped_vuln_services import comparable_assessment_text, summarize_grouped_vulnerabilities
+from mosa.logic import calculate_aggregated_state, process_assessment_details
+from mosa.ssvc_services import SsvcInput, new_record, read_record, write_record
 
 LEAD = (
     "[Rescored: 0.0] [Rescored Vector: CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H"
@@ -216,7 +216,7 @@ async def test_keeping_one_version_makes_the_group_consistent_and_is_recorded(de
 
     assert [result["uuid"] for result in results] == [LATER["finding_uuid"]]
     assert _same(_details(LATER), WITH_SSVC)
-    assert _stored(LATER)["dtvpSyncStatus"] == "pending"
+    assert _stored(LATER)["mosaSyncStatus"] == "pending"
     history = dt_cache.cache_manager.get_assessment_history(*_key(LATER).values())
     assert (history[0]["origin"], history[0]["author"]) == ("assessment-cleanup", "rita")
     assert _reasons(*(_details(instance) for instance in FINDINGS)) == []
@@ -298,7 +298,7 @@ async def test_the_block_of_a_team_that_no_longer_exists_is_removed(deps):
     # What remains goes to review; the review marker is not a difference.
     assert _details(LATER).endswith(PENDING)
     assert _reasons(*(_details(instance) for instance in FINDINGS)) == []
-    assert _stored(EARLY)["dtvpRevision"] == 1  # nothing to remove there
+    assert _stored(EARLY)["mosaRevision"] == 1  # nothing to remove there
 
 
 async def test_only_reviewers_clean_up_the_global_or_the_whole_assessment(deps):
@@ -352,9 +352,9 @@ async def test_the_route_previews_applies_and_refuses(client):
     await _seed(WITH_SSVC, WITH_SSVC, WITHOUT_SSVC)
     body = {"instances": FINDINGS, "action": "apply", "source": _key(EARLY)}
 
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         assert client.post("/api/assessment/cleanup", json=body).status_code == 403
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         assert client.post("/api/assessment/cleanup", json={**body, "action": "merge"}).status_code == 422
         preview = client.post("/api/assessment/cleanup", json={**body, "dry_run": True})
         assert preview.status_code == 200
@@ -376,11 +376,11 @@ async def test_the_route_previews_applies_and_refuses(client):
 
 # -- Repair Assessments: carry the SSVC record -----------------------------
 
-from dtvp.bulk_workflows.assessment_repair import (  # noqa: E402
+from mosa.bulk_workflows.assessment_repair import (  # noqa: E402
     build_assessment_repair_payloads,
     build_assessment_repair_preview,
 )
-from dtvp.bulk_workflows.base import BulkWorkflowContext  # noqa: E402
+from mosa.bulk_workflows.base import BulkWorkflowContext  # noqa: E402
 
 
 def _repair_group(*texts):
@@ -559,8 +559,8 @@ async def test_a_save_gives_a_later_finding_the_response_the_others_agree_on(dep
 
 
 async def test_global_cleanup_preview_removes_pending_only_without_changing_teams(deps):
-    from dtvp.assessment_model import parse_assessment, version_override, with_version_override
-    from dtvp.assessment_review import changes_requests, with_changes_requests
+    from mosa.assessment_model import parse_assessment, version_override, with_version_override
+    from mosa.assessment_review import changes_requests, with_changes_requests
 
     requests = [{'team': 'Identity', 'rationale': 'More evidence', 'reviewer': 'rita', 'requested_at_ms': 1794822866568}]
     scope = {'label': '7.x exception', 'reason': 'Different configuration'}
@@ -583,7 +583,7 @@ async def test_global_cleanup_preview_removes_pending_only_without_changing_team
 
 
 async def test_global_cleanup_removes_ssvc_and_general_while_retaining_team_metadata(deps):
-    from dtvp.assessment_model import parse_assessment
+    from mosa.assessment_model import parse_assessment
 
     historical = (
         '--- [Team: Retired] [State: EXPLOITABLE] [Assessed By: earlier-author] '

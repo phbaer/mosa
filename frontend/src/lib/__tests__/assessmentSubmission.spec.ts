@@ -387,9 +387,9 @@ describe('assessmentSubmission', () => {
                 analysisState: 'EXPLOITABLE',
                 analysisDetails: 'Merged final text',
                 isSuppressed: false,
-                dtvpRevision: 3,
-                dtvpSyncStatus: 'pending',
-                dtvpUpdateId: 'update-1',
+                mosaRevision: 3,
+                mosaSyncStatus: 'pending',
+                mosaUpdateId: 'update-1',
             },
         })
     })

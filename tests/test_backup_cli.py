@@ -1,4 +1,4 @@
-"""The command line: python -m dtvp.backup."""
+"""The command line: python -m mosa.backup."""
 
 import json
 import os
@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from dtvp.backup.__main__ import main
+from mosa.backup.__main__ import main
 from tests.backup_instance import configure_instance, populate
 from tests.dump_helpers import FIXTURE_V1, build_dump, pack_tree
 
@@ -44,7 +44,7 @@ def test_export_with_tokens_warns(instance, capsys, tmp_path):
 
 
 def test_refusals_exit_with_1(instance, capsys, tmp_path):
-    (instance.dt_cache / ".dtvp-restore-1.json").write_text("{}")
+    (instance.dt_cache / ".mosa-restore-1.json").write_text("{}")
     assert main(["export"]) == 1
     assert "E6" in capsys.readouterr().err
     broken = build_dump(
@@ -67,7 +67,7 @@ def test_usage_errors_exit_with_2(capsys):
 def test_module_entry_point(tmp_path):
     path = pack_tree(FIXTURE_V1, tmp_path / "fixture.zip")
     completed = subprocess.run(
-        [sys.executable, "-m", "dtvp.backup", "verify", str(path)],
+        [sys.executable, "-m", "mosa.backup", "verify", str(path)],
         capture_output=True,
         text=True,
     )
@@ -84,7 +84,7 @@ def test_restore_and_recover_commands(instance, capsys, tmp_path, monkeypatch):
     assert "Dry run" in out and "T7" in err
     assert main(["restore", path, "--new-instance"]) == 0
     out, _err = capsys.readouterr()
-    assert "Restored dump" in out and "DTVP_SESSION_SECRET_KEY" in out
+    assert "Restored dump" in out and "MOSA_SESSION_SECRET_KEY" in out
     assert main(["recover", "--resume"]) == 1
     assert "T2" in capsys.readouterr().err
     assert main(["recover"]) == 2

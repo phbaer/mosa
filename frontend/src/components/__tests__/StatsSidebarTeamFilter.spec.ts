@@ -144,14 +144,13 @@ describe('StatsSidebar team filter', () => {
         const wrapper = mountSidebar(resultCounts, options)
         const preset = (key: string) => wrapper.get(`[data-testid="filter-preset-${key}"]`)
         const lastUpdate = () => wrapper.emitted('update:filters')?.at(-1)?.[0] as FilterState
-        expect(wrapper.text()).toContain('Custom selection')
+        expect(wrapper.findAll('[data-testid^="filter-preset-"][aria-pressed="true"]')).toHaveLength(0)
 
         await preset('needs-assessment').trigger('click')
         expect(lastUpdate().lifecycleFilters).toEqual(['OPEN', 'INCOMPLETE'])
         expect(lastUpdate().awaitingReviewOnly).toBe(false)
         await wrapper.setProps({ filters: lastUpdate() })
         expect(preset('needs-assessment').attributes('aria-pressed')).toBe('true')
-        expect(wrapper.text()).not.toContain('Custom selection')
 
         await preset('awaiting-review').trigger('click')
         expect(lastUpdate()).toMatchObject({

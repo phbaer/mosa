@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 import { mockGroupedVulnTask } from './helpers/grouped-task';
 import { routeMappingTeams } from './helpers/mapping-teams';
 
@@ -127,7 +127,7 @@ async function mockShell(page: Page) {
     });
 
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 
@@ -159,6 +159,54 @@ test.describe('Assessment workspace', () => {
     test.beforeEach(async ({ page }) => {
         await mockShell(page);
     });
+
+    for (const width of [430, 1440]) {
+        for (const branching of [false, true]) {
+            test(`bounds dependency components at ${width}px with ${branching ? 'branching' : 'direct'} paths`, async ({ page }) => {
+                await page.setViewportSize({ width, height: 900 });
+                const branchNames = Array.from({ length: 7 }, (_, index) => `branch-${index}-with-a-component-name-that-exceeds-the-node-width`);
+                const paths = branching
+                    ? branchNames.map(name => `TestProject -> ${name} -> lib-a`)
+                    : ['TestProject -> lib-a'];
+                const mapping = { 'lib-a': 'Security', ...Object.fromEntries(branchNames.map((name, index) => [name, `Team ${index}`])) };
+                await routeMappingTeams(page, mapping);
+                await page.route('**/api/settings/mapping', route => route.fulfill({ json: mapping }));
+                const group = {
+                    ...workspaceGroup,
+                    affected_versions: [{ ...workspaceGroup.affected_versions[0], components: [component({ dependency_chains: paths })] }],
+                };
+                await mockGroupedVulnTask(page, { taskId: 'task-ws', groups: [group] });
+                await page.route('**/api/tasks/task-ws/groups/*', route => route.fulfill({ json: group }));
+                const inspector = await selectVulnerability(page);
+                await inspector.getByRole('tab', { name: /Context/ }).click();
+                await inspector.getByTestId('finding-matrix-row-toggle').first().click();
+                await inspector.getByRole('button', { name: 'chains', exact: true }).first().click();
+                const viewport = inspector.getByTestId('dependency-viewport').first();
+                await expect(viewport).toBeVisible();
+                const bounds = (await viewport.boundingBox())!;
+                expect(bounds.height).toBeLessThanOrEqual(320);
+                expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+                if (branching) expect(await viewport.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+                const graph = viewport.getByTestId('dependency-graph');
+                expect((await graph.boundingBox())!.width).toBeCloseTo(Number(await graph.getAttribute('width')), 0);
+                // Names, teams and role labels fit their own component rectangles.
+                const nodes = graph.getByTestId('dependency-node');
+                for (const node of await nodes.all()) {
+                    expect(await node.evaluate(element => {
+                        const box = element.querySelector('rect')!.getBBox();
+                        return [...element.querySelectorAll('text')].every(text => {
+                            const label = text.getBBox();
+                            return label.x >= box.x && label.y >= box.y
+                                && label.x + label.width <= box.x + box.width
+                                && label.y + label.height <= box.y + box.height;
+                        });
+                    })).toBe(true);
+                }
+                if (branching) await expect(nodes.locator('title').filter({ hasText: branchNames[0] })).toHaveCount(1);
+                await expect(page.getByTestId('brand').getByRole('img', { name: 'mosa', exact: true })).toBeVisible();
+            });
+        }
+    }
 
     test('shows the context beside the form, scrolls them apart and keeps edits', async ({ page }) => {
         const errors = collectConsoleErrors(page);
@@ -194,6 +242,13 @@ test.describe('Assessment workspace', () => {
         const menu = page.getByTestId('custom-select-menu');
         await expect(menu).toBeVisible();
         const box = (await menu.boundingBox())!;
+        const field = (await workspace.locator('#analysis-state-select').boundingBox())!;
+        expect(Math.abs(box.width - field.width)).toBeLessThanOrEqual(1);
+        expect(Math.min(Math.abs(box.y - field.y - field.height), Math.abs(field.y - box.y - box.height))).toBeLessThanOrEqual(1);
+        const first = menu.getByRole('button').first();
+        await first.hover();
+        await expect(first).toHaveCSS('outline-style', 'none');
+        await expect(first).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         const onTop = await page.evaluate(({ x, y }) => {
             const element = document.elementFromPoint(x, y);
             return !!element?.closest('[data-testid="custom-select-menu"]');
@@ -249,6 +304,7 @@ test.describe('Assessment workspace', () => {
 
             await nav.getByRole('tab', { name: /Assessment/ }).click();
             const team = inspector.getByTestId('review-team-tab').filter({ hasText: 'Security' });
+            await team.scrollIntoViewIfNeeded();
             await expect(team).toBeInViewport({ ratio: 1 });
             await team.click();
             await expect(team).toHaveAttribute('aria-pressed', 'true');
@@ -260,6 +316,7 @@ test.describe('Assessment workspace', () => {
             await expect(nav.getByTestId('assessment-actions')).toBeInViewport({ ratio: 1 });
             await nav.getByRole('tab', { name: /Context/ }).click();
             await nav.getByRole('tab', { name: /Assessment/ }).click();
+            await team.scrollIntoViewIfNeeded();
             await expect(team).toBeInViewport({ ratio: 1 });
             await expect(rationale).toHaveValue('Reviewed for Security.');
         });
@@ -332,63 +389,174 @@ test.describe('Assessment workspace', () => {
         await expect(listDates.getByTitle('First attributed 2026-03-14')).toContainText('First attributed 8mo');
         await expect(listDates.getByTitle('Published 2024-05-20').locator('svg[aria-hidden="true"]')).toBeVisible();
         await expect(listDates.getByTitle('First attributed 2026-03-14').locator('svg[aria-hidden="true"]')).toBeVisible();
-        const detailDates = inspector.getByTestId('vulnerability-dates');
+        const header = inspector.getByTestId('expanded-vulnerability-header');
+        await expect(header).toHaveAttribute('data-header-layout', 'minimal');
+        await expect(header.getByTestId('vuln-primary-id')).toHaveText(group.id);
+        await expect(header.getByTestId('vuln-primary-id')).toHaveAttribute('title', 'Copy vulnerability ID');
+        await expect(header.getByTestId('header-cvss-block')).toHaveCount(0);
+        await expect(header.getByTestId('current-severity-rail')).toHaveCount(0);
+        await expect(header.getByTestId('vulnerability-dates')).toHaveCount(0);
+        await expect(header.getByRole('button', { name: 'Close details' })).toBeVisible();
+        await expect(row.getByTestId('header-cvss-block').locator('dt')).toHaveText(['Status', 'Effective verdict', 'Original severity', 'Current severity']);
+        await expect(row.locator('.vuln-severity-arrow')).toBeHidden();
+        await expect(row.getByTestId('rescore-indicator')).toBeVisible();
+        const rowBounds = (await row.boundingBox())!;
+        const count = (await row.getByTestId('instance-count').boundingBox())!;
+        expect(rowBounds.x + rowBounds.width - count.x - count.width).toBeLessThanOrEqual(12);
+        await expect(row.locator('.vuln-header-finding-meta').getByTestId('vulnerability-dates')).toBeVisible();
+
+        // The summary returns when the list is no longer available beside it.
+        await inspector.getByTestId('workspace-toggle').click();
+        await expect(header).toHaveAttribute('data-header-layout', 'full');
+        await expect(header.getByTestId('header-cvss-block').locator('dt'))
+            .toHaveText(['Status', 'Effective verdict', 'Severity']);
+        await expect(header.getByTestId('rescored-value-badge')).toHaveText('5.4');
+        const detailDates = header.getByTestId('vulnerability-dates');
         await expect(detailDates.getByTitle('Published 2024-05-20')).toHaveText('Published 2024-05-20');
         await expect(detailDates.getByTitle('First attributed 2026-03-14')).toHaveText('First attributed 2026-03-14');
-        await expect(inspector.getByTestId('team-tag')).toHaveCount(0);
-        await expect(inspector.getByTestId('rescored-value-badge')).toHaveText('5.4');
+        const originalScore = header.getByTestId('base-score-value');
+        const currentScore = header.getByTestId('rescored-value-badge');
+        const arrow = header.locator('.vuln-severity-arrow');
+        const originalBounds = (await originalScore.boundingBox())!;
+        const currentBounds = (await currentScore.boundingBox())!;
+        const arrowBounds = (await arrow.boundingBox())!;
+        expect(currentBounds.y).toBeCloseTo(originalBounds.y);
+        expect(arrowBounds.x).toBeGreaterThan(originalBounds.x + originalBounds.width);
+        expect(arrowBounds.x + arrowBounds.width).toBeLessThan(currentBounds.x);
+        await expect(arrow).toHaveCSS('opacity', '0.4');
+        await expect(originalScore).toHaveCSS('color', await header.getByTestId('severity-badge').evaluate(el => getComputedStyle(el).color));
+        await expect(currentScore).toHaveCSS('color', await header.getByTestId('rescored-severity-badge').evaluate(el => getComputedStyle(el).color));
+        await expect(header.getByTestId('current-severity-rail')).toHaveText('MEDIUM');
+        await inspector.getByTestId('workspace-toggle').click();
+        await expect(header).toHaveAttribute('data-header-layout', 'minimal');
 
-        const labels = row.getByTestId('header-cvss-block').locator('dt');
-        const original = await labels.nth(1).boundingBox();
-        const rescored = await labels.nth(2).boundingBox();
-        expect(original?.y).toBe(rescored?.y);
-        expect(rescored?.x).toBeGreaterThan(original!.x);
-
-        const header = inspector.getByTestId('expanded-vulnerability-header');
-        for (const surface of [row, header]) {
-            const headings = surface.getByTestId('header-cvss-block').locator('dt');
-            const originalScore = await surface.getByTestId('base-score-value').boundingBox();
-            const rescoredScore = await surface.getByTestId('rescored-value-badge').boundingBox();
-            expect(originalScore?.x).toBeCloseTo((await headings.nth(1).boundingBox())!.x);
-            expect(rescoredScore?.x).toBeCloseTo((await headings.nth(2).boundingBox())!.x);
-        }
-        const scores = await header.getByTestId('header-cvss-block').boundingBox();
-        const findingSummary = header.getByTestId('instance-count');
-        const componentSummary = header.getByTestId('component-summary');
-        await expect(findingSummary.locator('svg')).toBeVisible();
-        await expect(componentSummary.locator('svg')).toBeVisible();
-        const findings = await findingSummary.boundingBox();
-        const components = await componentSummary.boundingBox();
-        const publicationDate = await detailDates.getByTitle('Published 2024-05-20').boundingBox();
-        const attributionDate = await detailDates.getByTitle('First attributed 2026-03-14').boundingBox();
-        expect(publicationDate?.x).toBeCloseTo(components!.x);
-        expect(attributionDate?.x).toBeCloseTo(findings!.x);
-        expect(publicationDate?.y).toBeCloseTo(attributionDate!.y);
-        expect(publicationDate!.y).toBeGreaterThan(findings!.y);
-        expect(scores).not.toBeNull();
-        expect(findings).not.toBeNull();
-        expect(findings!.x).toBeGreaterThan(scores!.x + scores!.width);
-        expect(findings!.y).toBeLessThan(scores!.y + scores!.height);
-        expect(findings!.y + findings!.height).toBeGreaterThan(scores!.y);
-
-        const baseColour = await page.evaluate(() => {
-            const swatch = document.createElement('div');
-            swatch.style.backgroundColor = 'var(--color-gray-800)';
-            document.body.append(swatch);
-            const colour = getComputedStyle(swatch).backgroundColor;
-            swatch.remove();
-            return colour;
-        });
-        const lightness = (colour: string) => Number(/^oklch\(([\d.]+)/.exec(colour)?.[1]);
         const rowColour = await row.evaluate(el => getComputedStyle(el).backgroundColor);
-        expect(rowColour).not.toBe(baseColour);
-        expect(lightness(rowColour)).toBeCloseTo(lightness(baseColour), 3);
-        await expect(header).toHaveCSS('background-color', rowColour);
 
         await row.hover();
         await expect(row).toHaveCSS('background-color', rowColour);
         await expect(row).toHaveCSS('filter', 'none');
     });
+
+    for (const theme of ['dark', 'light']) {
+        test(`distinguishes expected assessment differences from ordinary panels in ${theme} mode`, async ({ page }) => {
+            await page.addInitScript(value => localStorage.setItem('mosa_theme', value), theme);
+            const details = '--- [Team: General] [State: NOT_AFFECTED] [Assessed By: rita] [Justification: CODE_NOT_PRESENT] ---\nNot shipped.';
+            const group = { ...workspaceGroup, affected_versions: workspaceGroup.affected_versions.map((version, index) => ({
+                ...version, components: [component({ finding_uuid: `neutral-${index}`, component_uuid: `neutral-component-${index}`,
+                    analysis_details: index ? `[Rescored: 5.0] [Rescored Vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:L]\n\n${details}` : details })],
+            })) };
+            await mockGroupedVulnTask(page, { taskId: 'task-ws', groups: [group] });
+            await page.route('**/api/tasks/task-ws/groups/*', route => route.fulfill(json(group)));
+            await page.route('**/api/assessments/details', route => route.fulfill(json([])));
+            await page.setViewportSize({ width: 1440, height: 900 });
+            const inspector = await selectVulnerability(page);
+            const notice = inspector.getByTestId('card-differences-banner');
+            await expect(notice).toHaveAttribute('data-inconsistent', 'false');
+            await expect(notice).toContainText('Assessments differ between findings');
+            const section = inspector.getByRole('region', { name: 'Description & references', exact: true });
+            expect(await notice.evaluate(el => getComputedStyle(el).backgroundColor))
+                .not.toEqual(await section.evaluate(el => getComputedStyle(el).backgroundColor));
+            await expect(notice).toHaveCSS('border-top-left-radius', '10px');
+        });
+
+        test(`keeps card comparisons and inset panels readable in ${theme} mode`, async ({ page }, testInfo) => {
+            const errors = collectConsoleErrors(page);
+            await page.addInitScript(value => localStorage.setItem('mosa_theme', value), theme);
+            const group = { ...workspaceGroup, rescored_cvss: 0, list_metadata: {
+                lifecycle: 'NEEDS_APPROVAL', technical_state: 'NOT_AFFECTED', is_pending: true,
+                is_approval_ready: true, covers_all_teams: true, assessed_teams: ['Security'],
+            } };
+            await mockGroupedVulnTask(page, { taskId: 'task-ws', groups: [group] });
+            await page.route('**/api/tasks/task-ws/groups/*', route => route.fulfill({ json: group }));
+            await page.setViewportSize({ width: 320, height: 900 });
+            await page.goto('/project/TestProject?awaiting_review=false');
+            for (const width of [320, 390, 1440, 1800]) {
+                await page.setViewportSize({ width, height: 900 });
+                await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+                expect(await page.locator('#app').evaluate(el => getComputedStyle(el).backgroundImage)).toContain('radial-gradient');
+                const toolbarCorners = await page.getByTestId('project-toolbar').evaluate(el => {
+                    const back = getComputedStyle(el, '::after');
+                    return [back.borderTopLeftRadius, back.borderTopRightRadius, back.borderBottomRightRadius, back.borderBottomLeftRadius];
+                });
+                expect(toolbarCorners).toEqual(['10px', '10px', '10px', '10px']);
+                const row = page.locator(`.vuln-card[data-group-id="${group.id}"]`);
+                const status = row.getByTestId('lifecycle-badge');
+                await expect(status).toHaveText('Ready for approval');
+                expect(await status.evaluate(el => {
+                    const range = document.createRange(); range.selectNodeContents(el);
+                    return range.getClientRects().length;
+                })).toBe(1);
+                await expect(row.getByTestId('current-severity-rail')).toHaveText('INFO');
+                await expect(row.getByTestId('rescored-value-badge')).toHaveText('0.0');
+                await expect(row.getByTestId('assessed-corner')).toHaveCount(0);
+                const bounds = (await row.boundingBox())!;
+                for (const part of [row.locator('.vuln-header-original-severity'), row.locator('.vuln-header-current-severity'), row.getByTestId('instance-count'), row.getByTestId('reload-vulnerability')]) {
+                    const box = (await part.boundingBox())!;
+                    expect(box.x).toBeGreaterThanOrEqual(bounds.x);
+                    expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+                }
+            }
+            // Actual nested content, rather than a synthetic swatch, must retain
+            // its inset shading while the peer list/detail cards keep base glass.
+            await page.setViewportSize({ width: 1440, height: 900 });
+            await page.locator(`.vuln-card[data-group-id="${group.id}"]`).click();
+            const selected = page.locator(`.vuln-row-selected[data-group-id="${group.id}"]`);
+            const selectionFrame = await selected.evaluate(el => {
+                const frame = getComputedStyle(el, '::after');
+                return [frame.borderTopWidth, frame.borderRightWidth, frame.borderBottomWidth, frame.borderLeftWidth];
+            });
+            expect(selectionFrame).toEqual(['2px', '2px', '2px', '2px']);
+            const inspector = page.getByTestId('vuln-detail-inspector');
+            await expect(inspector.getByRole('tab', { name: /Context/ })).toBeVisible();
+            const card = inspector.locator('.vuln-card').first();
+            const nested = inspector.getByRole('region', { name: 'Description & references', exact: true });
+            await expect(nested).toBeVisible();
+            const readColour = async (element: Locator) => element.evaluate(el => {
+                const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+                const ctx = canvas.getContext('2d')!;
+                ctx.fillStyle = getComputedStyle(el).backgroundColor; ctx.fillRect(0, 0, 1, 1);
+                return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+            });
+            const outer = await readColour(card), inner = await readColour(nested);
+            if (theme === 'light') {
+                const description = nested.locator('p').first();
+                await expect(description).toHaveCSS('color', 'rgb(95, 98, 99)');
+            }
+            expect(inner[0] + inner[1] + inner[2]).toBeLessThan(outer[0] + outer[1] + outer[2]);
+            expect(inner[3]).toBeLessThan(255);
+            const notice = inspector.getByTestId('card-differences-banner');
+            const mapped = inspector.getByTestId('triggering-team-components');
+            await expect(notice).toBeVisible();
+            await expect(mapped).toBeAttached();
+            expect(await readColour(notice)).not.toEqual(inner);
+            for (const panel of [card, nested, notice, mapped]) {
+                await expect(panel).toHaveCSS('border-top-left-radius', '10px');
+                await expect(panel).toHaveCSS('background-clip', 'padding-box');
+                const shadow = await panel.evaluate(el => {
+                    const own = getComputedStyle(el).boxShadow;
+                    return own !== 'none' ? own : getComputedStyle(el, '::before').boxShadow;
+                });
+                expect(shadow).not.toBe('none');
+            }
+            // Softer inset elevation preserves the hierarchy of overlapping glass.
+            const elevation = await nested.evaluate(el => {
+                const style = getComputedStyle(el);
+                return { nested: style.getPropertyValue('--mosa-nested-shadow').trim(),
+                    peer: style.getPropertyValue('--mosa-surface-shadow').trim(), actual: style.boxShadow };
+            });
+            expect(elevation.nested).toBeTruthy();
+            expect(elevation.nested).not.toBe(elevation.peer);
+            expect(elevation.actual).not.toBe('none');
+            await page.screenshot({ path: testInfo.outputPath(`vulnerability-cards-${theme}.png`) });
+            await inspector.getByTestId('assessment-more-button').click();
+            const menu = inspector.getByTestId('assessment-more-menu');
+            await expect(menu).toBeVisible();
+            const menuColour = await readColour(menu);
+            expect(menuColour).not.toEqual(inner);
+            expect(menuColour[3]).toBeLessThan(outer[3]);
+            expect(errors).toEqual([]);
+        });
+    }
 
     test('summarises the vulnerability before the decision, folded in the workspace', async ({ page }) => {
         const errors = collectConsoleErrors(page);
@@ -470,40 +638,40 @@ test.describe('Assessment workspace', () => {
     });
 
     for (const width of [1280, 1440, 1920]) {
-        test(`shows every CVSS vector and metric without clipping at ${width}px`, async ({ page }, testInfo) => {
+        test(`shows every CVSS vector and metric without clipping at ${width}px`, async ({ page }) => {
             await page.setViewportSize({ width, height: 1000 });
             const inspector = await selectVulnerability(page);
             await inspector.getByRole('tab', { name: /Assessment/ }).click();
             // The stored assessment has loaded into the form before the edit.
             await expect(inspector.locator('#analysis-details-textarea')).toHaveValue('The parser is not shipped.');
-            await page.waitForLoadState('networkidle');
             await inspector.locator('#cvss-vector-input')
                 .fill('CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MAV:L/MAC:H/MPR:H/MUI:R/MC:L/MI:L/CR:H/IR:M/AR:L');
 
-            const unclipped = async (scope: Locator, name: string) => {
+            const unclipped = async (scope: Locator) => {
                 const display = scope.getByTestId('cvss-vector-display');
+                await expect(display).toBeVisible();
                 await expect(display.getByTestId('cvss-vector-row')).toHaveCount(2);
-                await display.scrollIntoViewIfNeeded();
-                await display.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`) });
-                // Nothing overflows the display, and every section lies inside it.
-                expect(await display.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-                const box = (await display.boundingBox())!;
-                for (const section of await display.getByTestId('cvss-metric-section').all()) {
-                    const inner = (await section.boundingBox())!;
-                    expect(inner.x).toBeGreaterThanOrEqual(box.x - 1);
-                    expect(inner.x + inner.width).toBeLessThanOrEqual(box.x + box.width + 1);
-                }
-                for (const row of await display.getByTestId('cvss-vector-row').all()) {
-                    expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-                }
                 await expect(display.getByTestId('cvss-metric-section')).toHaveCount(2);
+                await expect.poll(() => display.evaluate(element => {
+                    const box = element.getBoundingClientRect();
+                    const rows = element.querySelectorAll('[data-testid="cvss-vector-row"]');
+                    const sections = element.querySelectorAll('[data-testid="cvss-metric-section"]');
+                    return {
+                        displayOverflows: element.scrollWidth > element.clientWidth + 1,
+                        overflowingRows: [...rows].filter(row => row.scrollWidth > row.clientWidth + 1).length,
+                        clippedSections: [...sections].filter(section => {
+                            const inner = section.getBoundingClientRect();
+                            return inner.left < box.left - 1 || inner.right > box.right + 1;
+                        }).length,
+                    };
+                })).toEqual({ displayOverflows: false, overflowingRows: 0, clippedSections: 0 });
             };
-            await unclipped(inspector, 'card');
+            await unclipped(inspector);
 
             await inspector.getByTestId('workspace-toggle').click();
             const workspace = page.getByRole('dialog', { name: `Assessment workspace for ${workspaceGroup.id}` });
             await expect(workspace).toBeVisible();
-            await unclipped(workspace, 'workspace');
+            await unclipped(workspace);
         });
     }
 

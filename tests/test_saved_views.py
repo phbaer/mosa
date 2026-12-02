@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from dtvp import main
-from dtvp.saved_view_services import (
+from mosa import main
+from mosa.saved_view_services import (
     CODE_ALPHABET,
     CODE_LENGTH,
     SavedViewError,

@@ -7,11 +7,11 @@ import zipfile
 
 import pytest
 
-from dtvp.backup import schedule
-from dtvp.backup.__main__ import main
-from dtvp.backup.export import export_dump
-from dtvp.backup.restore import restore_dump
-from dtvp.instance_stores import (
+from mosa.backup import schedule
+from mosa.backup.__main__ import main
+from mosa.backup.export import export_dump
+from mosa.backup.restore import restore_dump
+from mosa.instance_stores import (
     resolve_instance_stores,
     try_lock_exclusive,
     unlock,
@@ -31,18 +31,18 @@ def instance(tmp_path, monkeypatch):
 
 
 def test_interval_is_off_by_default_and_has_a_floor(monkeypatch):
-    monkeypatch.delenv("DTVP_BACKUP_INTERVAL_SECONDS", raising=False)
+    monkeypatch.delenv("MOSA_BACKUP_INTERVAL_SECONDS", raising=False)
     assert schedule.get_backup_interval_seconds() == 0
-    monkeypatch.setenv("DTVP_BACKUP_INTERVAL_SECONDS", "60")
+    monkeypatch.setenv("MOSA_BACKUP_INTERVAL_SECONDS", "60")
     assert schedule.get_backup_interval_seconds() == 3600
-    monkeypatch.setenv("DTVP_BACKUP_INTERVAL_SECONDS", "86400")
+    monkeypatch.setenv("MOSA_BACKUP_INTERVAL_SECONDS", "86400")
     assert schedule.get_backup_interval_seconds() == 86400
-    monkeypatch.setenv("DTVP_BACKUP_RETENTION_COUNT", "0")
+    monkeypatch.setenv("MOSA_BACKUP_RETENTION_COUNT", "0")
     assert schedule.get_backup_retention_count() == 1
 
 
 async def test_the_loop_does_nothing_when_off(monkeypatch):
-    monkeypatch.setenv("DTVP_BACKUP_INTERVAL_SECONDS", "0")
+    monkeypatch.setenv("MOSA_BACKUP_INTERVAL_SECONDS", "0")
     calls = []
     monkeypatch.setattr(schedule, "run_scheduled_backup_once", lambda: calls.append(1))
     await asyncio.wait_for(schedule.run_backup_loop(), timeout=1)
@@ -51,7 +51,7 @@ async def test_the_loop_does_nothing_when_off(monkeypatch):
 
 
 async def test_the_loop_runs_after_each_interval(monkeypatch):
-    monkeypatch.setenv("DTVP_BACKUP_INTERVAL_SECONDS", "3600")
+    monkeypatch.setenv("MOSA_BACKUP_INTERVAL_SECONDS", "3600")
     calls = []
     sleeps = []
 
@@ -69,14 +69,14 @@ async def test_the_loop_runs_after_each_interval(monkeypatch):
 
 
 def test_a_run_writes_verifies_and_prunes(instance, monkeypatch):
-    monkeypatch.setenv("DTVP_BACKUP_RETENTION_COUNT", "2")
-    monkeypatch.setenv("DTVP_BACKUP_LABEL", "nightly")
+    monkeypatch.setenv("MOSA_BACKUP_RETENTION_COUNT", "2")
+    monkeypatch.setenv("MOSA_BACKUP_LABEL", "nightly")
     verified = []
     original = schedule.verify_dump
     monkeypatch.setattr(schedule, "verify_dump", lambda path: verified.append(path) or original(path))
     outcomes = [schedule.run_scheduled_backup_once() for _ in range(3)]
     backups = instance.root / "backups"
-    dumps = sorted(path.name for path in backups.glob("*.dtvp-dump.zip"))
+    dumps = sorted(path.name for path in backups.glob("*.mosa-dump.zip"))
     assert len(dumps) == 2 and all(name.startswith("nightly-") for name in dumps)
     assert len(list(backups.glob("*.sha256"))) == 2
     assert len(verified) == 3
@@ -99,15 +99,15 @@ def test_retention_follows_created_at_not_file_times(instance, tmp_path):
         def stamp(manifest, day=day):
             manifest["created_at"] = f"2026-11-{day}T00:00:00+00:00"
 
-        path = build_dump(directory / f"dtvp-202611{day}T000000Z.dtvp-dump.zip", change_manifest=stamp)
+        path = build_dump(directory / f"mosa-202611{day}T000000Z.mosa-dump.zip", change_manifest=stamp)
         (directory / (path.name + ".sha256")).write_text("x")
         paths.append(path)
     # File times in the opposite order: the oldest dump looks newest.
     for index, path in enumerate(paths):
         os.utime(path, (1_000_000 - index * 1000, 1_000_000 - index * 1000))
-    (directory / "dtvp-notes.dtvp-dump.zip").write_bytes(b"not a dump")
+    (directory / "mosa-notes.mosa-dump.zip").write_bytes(b"not a dump")
     (directory / "readme.txt").write_text("keep me")
-    (directory / "other-20261101T000000Z.dtvp-dump.zip").write_bytes(
+    (directory / "other-20261101T000000Z.mosa-dump.zip").write_bytes(
         (paths[0]).read_bytes()
     )
     removed = schedule.prune_dumps(str(directory), 2)
@@ -115,7 +115,7 @@ def test_retention_follows_created_at_not_file_times(instance, tmp_path):
     remaining = sorted(path.name for path in directory.iterdir())
     assert paths[0].name not in remaining
     assert paths[0].name + ".sha256" not in remaining
-    assert {"dtvp-notes.dtvp-dump.zip", "readme.txt", "other-20261101T000000Z.dtvp-dump.zip"} <= set(remaining)
+    assert {"mosa-notes.mosa-dump.zip", "readme.txt", "other-20261101T000000Z.mosa-dump.zip"} <= set(remaining)
 
 
 def test_prune_command(instance, capsys, tmp_path):
@@ -123,7 +123,7 @@ def test_prune_command(instance, capsys, tmp_path):
     directory.mkdir()
     for day in ("01", "02"):
         build_dump(
-            directory / f"site-202611{day}T000000Z.dtvp-dump.zip",
+            directory / f"site-202611{day}T000000Z.mosa-dump.zip",
             change_manifest=lambda m, day=day: m.update(created_at=f"2026-11-{day}T00:00:00+00:00"),
         )
     assert main(["prune", str(directory), "--keep", "1", "--label", "site"]) == 0
@@ -142,7 +142,7 @@ def test_a_failure_shows_in_the_status(instance, monkeypatch):
 
 
 def test_the_performance_status_has_a_backup_block(instance):
-    from dtvp import main as app
+    from mosa import main as app
 
     block = app.get_performance_status()["backup"]
     assert set(block) == {
@@ -172,7 +172,7 @@ def test_a_held_export_lock_skips_the_run(instance):
 
 def test_the_backup_directory_is_never_part_of_a_dump(instance, tmp_path, monkeypatch):
     # Backups inside the data directory, as by default in Compose.
-    monkeypatch.setenv("DTVP_BACKUP_PATH", str(instance.root / "data" / "backups"))
+    monkeypatch.setenv("MOSA_BACKUP_PATH", str(instance.root / "data" / "backups"))
     first = export_dump()
     second = export_dump()
     with zipfile.ZipFile(second.path) as archive:
@@ -201,14 +201,14 @@ def test_prune_keeps_dumps_whose_label_only_starts_with_the_label(instance, tmp_
         (directory / (name + ".sha256")).write_text("x")
         return path.name
 
-    safety = dump("dtvp-before-upgrade-20261101T000000Z.dtvp-dump.zip", "01")
-    staging = dump("dtvp-staging-20261102T000000Z-with-credentials.dtvp-dump.zip", "02")
-    oldest = dump("dtvp-20261103T000000Z-with-credentials-2.dtvp-dump.zip", "03")
-    newer = dump("dtvp-20261104T000000Z.dtvp-dump.zip", "04")
-    newest = dump("dtvp-20261105T000000Z-2.dtvp-dump.zip", "05")
-    removed = schedule.prune_dumps(str(directory), 2, label="dtvp")
+    safety = dump("mosa-before-upgrade-20261101T000000Z.mosa-dump.zip", "01")
+    staging = dump("mosa-staging-20261102T000000Z-with-credentials.mosa-dump.zip", "02")
+    oldest = dump("mosa-20261103T000000Z-with-credentials-2.mosa-dump.zip", "03")
+    newer = dump("mosa-20261104T000000Z.mosa-dump.zip", "04")
+    newest = dump("mosa-20261105T000000Z-2.mosa-dump.zip", "05")
+    removed = schedule.prune_dumps(str(directory), 2, label="mosa")
     assert [os.path.basename(path) for path in removed] == [oldest]
     remaining = {path.name for path in directory.iterdir()}
     assert {safety, staging, newer, newest} <= remaining
     assert {safety + ".sha256", staging + ".sha256"} <= remaining
-    assert schedule.prune_dumps(str(directory), 1, label="dtvp-before-upgrade") == []
+    assert schedule.prune_dumps(str(directory), 1, label="mosa-before-upgrade") == []

@@ -3,7 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { ref } from 'vue'
 import VulnDetailInspector from '../VulnDetailInspector.vue'
 import VulnGroupCard from '../VulnGroupCard.vue'
-import ssvcModel from '../../../../dtvp/resources/ssvc/deployer-1.0.0.json'
+import ssvcModel from '../../../../mosa/resources/ssvc/deployer-1.0.0.json'
 
 vi.mock('../../lib/api', () => ({
     getSsvcModels: vi.fn(() => Promise.resolve([ssvcModel])),
@@ -137,6 +137,47 @@ describe('VulnDetailInspector assessment workspace', () => {
         toggle().click()
         await flushPromises()
         expect(document.activeElement).toBe(toggle())
+    })
+
+    it('reuses the list summary only while the host list is visible, keeping drafts and actions', async () => {
+        const inspector = await mountInspector({ listVisible: true })
+        const header = () => aside().querySelector<HTMLElement>('[data-testid="expanded-vulnerability-header"]')!
+        const card = inspector.findComponent(VulnGroupCard).vm.$
+
+        expect(header().dataset.headerLayout).toBe('minimal')
+        expect(header().querySelector('[data-testid="header-cvss-block"]')).toBeNull()
+        expect(header().querySelector('[data-testid="current-severity-rail"]')).toBeNull()
+        expect(header().querySelector('[data-testid="vuln-primary-id"]')?.textContent).toBe(group.id)
+        expect(header().querySelector('[data-testid="minimal-vulnerability-status"]')?.textContent).toBe('Open')
+        expect(header().querySelector('[data-testid="minimal-vulnerability-severity"]')?.textContent).toContain('9.8')
+        const reveal = header().querySelector<HTMLButtonElement>('[data-testid="show-vulnerability-in-list"]')!
+        expect(reveal.getAttribute('aria-label')).toBe('Show in list')
+        reveal.click()
+        await flushPromises()
+        expect(inspector.emitted('reveal-in-list')).toHaveLength(1)
+        expect(header().querySelector('button[title="Close details"]')).not.toBeNull()
+        expect(toggle()).not.toBeNull()
+
+        const textarea = document.querySelector<HTMLTextAreaElement>('#analysis-details-textarea')!
+        textarea.value = 'Draft retained while changing the layout.'
+        textarea.dispatchEvent(new Event('input'))
+        await flushPromises()
+        expect(header().querySelector('[data-testid="header-draft-chip"]')?.textContent).toContain('Unsaved draft')
+
+        await openWorkspace()
+        expect(header().dataset.headerLayout).toBe('full')
+        expect(header().querySelector('[data-testid="header-cvss-block"]')).not.toBeNull()
+        expect(inspector.findComponent(VulnGroupCard).vm.$).toBe(card)
+
+        toggle().click()
+        await flushPromises()
+        expect(header().dataset.headerLayout).toBe('minimal')
+        expect(textarea.value).toBe('Draft retained while changing the layout.')
+
+        await inspector.setProps({ listVisible: false })
+        expect(header().dataset.headerLayout).toBe('full')
+        expect(header().querySelector('[data-testid="header-cvss-block"]')).not.toBeNull()
+        expect(inspector.findComponent(VulnGroupCard).vm.$).toBe(card)
     })
 
     it('leaves the workspace on Esc without closing the details', async () => {

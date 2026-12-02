@@ -4,8 +4,8 @@ import os
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dtvp.app_info_routes import AppInfoRouteDeps, create_app_info_router
-from dtvp.release_notes import (
+from mosa.app_info_routes import AppInfoRouteDeps, create_app_info_router
+from mosa.release_notes import (
     entry_from_message,
     load_releases,
     releases_from_context,
@@ -72,7 +72,7 @@ def test_breaking_changes_come_with_their_note():
                 # A footer, also on a type that is otherwise hidden.
                 _commit(
                     "chore(config): drop a setting\n\n"
-                    "BREAKING CHANGE: remove DTVP_SYNC_WATCHED_FINDINGS_SECONDS\n"
+                    "BREAKING CHANGE: remove MOSA_SYNC_WATCHED_FINDINGS_SECONDS\n"
                     "from your environment.\n"
                 ),
             ],
@@ -86,7 +86,7 @@ def test_breaking_changes_come_with_their_note():
     ]
     assert breaking[0]["note"] is None
     assert breaking[1]["note"] == (
-        "remove DTVP_SYNC_WATCHED_FINDINGS_SECONDS from your environment."
+        "remove MOSA_SYNC_WATCHED_FINDINGS_SECONDS from your environment."
     )
     assert release["groups"]["new"] == []
 

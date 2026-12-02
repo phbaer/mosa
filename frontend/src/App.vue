@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, provide, computed, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, provide, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { projectHeaderState } from './lib/projectHeaderStore'
 import { getVersion, getUserInfo, logout, getChangelog } from './lib/api'
 import { getRuntimeConfig } from './lib/env'
-import { radarIconUrl } from './lib/brand'
 import { buildVersionStore, recordServerIdentity } from './lib/buildVersion'
 import { eventStream } from './lib/eventStream'
 import {
@@ -13,7 +12,7 @@ import {
     rememberAuthReturnPath,
     resetAuthExpiredNotification,
 } from './lib/authSession'
-import WhatsNewDialog from './components/WhatsNewDialog.vue'
+import AboutDialog from './components/AboutDialog.vue'
 import {
     loadSeen,
     nextSeen,
@@ -25,6 +24,12 @@ import {
 import AnalysisQueueIndicator from './components/AnalysisQueueIndicator.vue'
 import ExportIssuesIndicator from './components/ExportIssuesIndicator.vue'
 import type { PythonRuntimeStatus } from './types'
+import MosaWordmark from './components/MosaWordmark.vue'
+import { ChartNoAxesCombined, ChevronDown, CircleUserRound, CodeXml, FolderKanban, Info, LogOut, Monitor, Moon, Settings2, Sun, Waves, Workflow } from '@lucide/vue'
+import { setThemePreference, themePreference, type MosaThemePreference } from './lib/theme'
+import { backgroundImageEnabled, setBackgroundImageEnabled } from './lib/backgroundImage'
+import { useI18n } from 'vue-i18n'
+import LocaleSelector from './components/LocaleSelector.vue'
 
 const version = ref('')
 const build = ref('')
@@ -36,19 +41,31 @@ const bootStatus = ref<'loading' | 'ready' | 'unavailable'>('loading')
 const bootError = ref('')
 const router = useRouter()
 const route = useRoute()
+const { t } = useI18n()
+const appMenuOpen = ref(false)
+const appMenuRoot = ref<HTMLElement | null>(null)
+const appMenuButton = ref<HTMLButtonElement | null>(null)
+const appMenuPanel = ref<HTMLElement | null>(null)
+const menuPosition = ref({ top: 0, right: 12, height: 0, width: 288, triggerWidth: 0 })
+const aboutInitialTab = ref<'about' | 'whats-new'>('about')
+const themeOptions: { value: MosaThemePreference; labelKey: string; icon: typeof Monitor }[] = [
+    { value: 'system', labelKey: 'appearance.system', icon: Monitor },
+    { value: 'light', labelKey: 'appearance.light', icon: Sun },
+    { value: 'dark', labelKey: 'appearance.dark', icon: Moon },
+]
 
 const projectAuthor = ref('')
 const projectEmail = ref('')
 const projectUrls = ref({ homepage: '', main: '', github: '', mastodon: '' })
 
-const contextPathRaw = getRuntimeConfig('DTVP_CONTEXT_PATH', '')
+const contextPathRaw = getRuntimeConfig('MOSA_CONTEXT_PATH', '')
 const contextPath = contextPathRaw ? (contextPathRaw.startsWith('/') ? contextPathRaw.replace(/\/$/, '') : '/' + contextPathRaw.replace(/\/$/, '')) : ''
 const apiBase = `${contextPath || ''}/api`
 const sbomUrl = ref(`${apiBase}/sbom`)
 const metadataUrl = `${apiBase}/metadata`
 
 // "What's new": shown once after an upgrade (prominent for a new major
-// version, compact otherwise) and on request from the header or the footer.
+// version, compact otherwise) and on request from the account menu.
 const releases = ref<Release[] | null>(null)
 const whatsNew = ref<{
     mode: 'major' | 'compact' | 'browse'
@@ -56,6 +73,7 @@ const whatsNew = ref<{
     previousVersion: string | null
     automatic: boolean
 } | null>(null)
+const aboutOpen = ref(false)
 
 const effectiveRole = computed(() =>
     isAnalystView.value ? 'ANALYST' : realRole.value
@@ -128,19 +146,11 @@ const checkWhatsNew = async () => {
             previousVersion: seen?.version ?? null,
             automatic: true,
         }
+        aboutInitialTab.value = 'whats-new'
+        aboutOpen.value = true
     } catch (e) {
         console.error('Failed to fetch the release notes', e)
     }
-}
-
-const openWhatsNew = async () => {
-    try {
-        await loadReleases()
-    } catch (e) {
-        console.error('Failed to fetch the release notes', e)
-        releases.value = null
-    }
-    whatsNew.value = { mode: 'browse', shown: [], previousVersion: null, automatic: false }
 }
 
 const closeWhatsNew = () => {
@@ -148,6 +158,11 @@ const closeWhatsNew = () => {
         saveSeen(user.value.username, nextSeen(loadSeen(user.value.username), version.value))
     }
     whatsNew.value = null
+}
+
+const closeAbout = () => {
+    if (whatsNew.value?.automatic) closeWhatsNew()
+    aboutOpen.value = false
 }
 
 const loadProjectMetadata = async () => {
@@ -221,7 +236,7 @@ const bootstrapApp = async () => {
         // One live-update stream per browser, shared by its tabs.
         if (user.value.username) eventStream.start()
     } catch (e) {
-        console.error('Failed to initialise DTVP', e)
+        console.error('Failed to initialise mosa', e)
         bootError.value = describeBootstrapError(e)
         bootStatus.value = 'unavailable'
     }
@@ -237,6 +252,38 @@ const handleAuthExpired = () => {
     }
 }
 
+const handleMenuDismiss = (event: Event) => {
+    if (event instanceof KeyboardEvent && event.key === 'Escape') {
+        appMenuOpen.value = false
+        void nextTick(() => appMenuButton.value?.focus())
+    } else if (event instanceof PointerEvent
+        && !appMenuRoot.value?.contains(event.target as Node)
+        && !appMenuPanel.value?.contains(event.target as Node)) {
+        appMenuOpen.value = false
+    }
+}
+
+const updateMenuPosition = () => {
+    if (!appMenuOpen.value || !appMenuButton.value) return
+    const rect = appMenuButton.value.getBoundingClientRect()
+    const width = Math.min(288, window.innerWidth - 24)
+    menuPosition.value = {
+        top: Math.round(rect.bottom),
+        right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+        height: appMenuPanel.value?.offsetHeight ?? 0,
+        width,
+        triggerWidth: rect.width,
+    }
+}
+
+const toggleAppMenu = async () => {
+    appMenuOpen.value = !appMenuOpen.value
+    if (appMenuOpen.value) {
+        await nextTick()
+        updateMenuPosition()
+    }
+}
+
 // The product this tab shows; the browser's leader keeps it watched by the
 // server's sync (ADR 0004 step 4a).
 watch(
@@ -247,11 +294,19 @@ watch(
 
 onMounted(() => {
     window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired)
+    document.addEventListener('pointerdown', handleMenuDismiss)
+    document.addEventListener('keydown', handleMenuDismiss)
+    window.addEventListener('resize', updateMenuPosition)
+    document.addEventListener('scroll', updateMenuPosition, true)
     void bootstrapApp()
 })
 
 onBeforeUnmount(() => {
     window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired)
+    document.removeEventListener('pointerdown', handleMenuDismiss)
+    document.removeEventListener('keydown', handleMenuDismiss)
+    window.removeEventListener('resize', updateMenuPosition)
+    document.removeEventListener('scroll', updateMenuPosition, true)
     eventStream.stop('manual')
 })
 
@@ -266,7 +321,20 @@ const toggleView = () => {
 }
 
 const goTo = (path: string) => {
+    appMenuOpen.value = false
     router.push(path)
+}
+
+const openAbout = async () => {
+    appMenuOpen.value = false
+    aboutInitialTab.value = 'about'
+    if (!whatsNew.value?.automatic) whatsNew.value = null
+    aboutOpen.value = true
+    try {
+        await loadReleases()
+    } catch (e) {
+        console.error('Failed to fetch the release notes', e)
+    }
 }
 
 const goToAllProjects = () => {
@@ -278,6 +346,13 @@ const goToAllProjects = () => {
 }
 
 const projectListPath = (name: string) => `/project/${encodeURIComponent(name)}`
+
+const goToProjectHome = () => {
+    const name = currentProjectName.value?.trim()
+    if (!name) return
+    projectHeaderState.viewMode.value = 'analysis'
+    router.push(projectListPath(name))
+}
 
 const firstQueryValue = (value: unknown) => Array.isArray(value) ? value[0] : value
 
@@ -319,11 +394,10 @@ const toggleProjectView = () => {
     }
 }
 
-const headerButtonBase = 'h-8 px-3 inline-flex items-center rounded-full text-[11px] font-semibold uppercase tracking-widest border border-white/10 transition-all whitespace-nowrap'
-const headerButtonDefault = 'bg-slate-950/20 text-slate-300 hover:bg-slate-950/30 hover:text-white'
-const headerButtonActive = 'bg-white/10 text-white shadow-sm shadow-slate-900/20'
-const headerButtonContext = 'bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
-const headerButtonWarning = 'bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+const headerButtonBase = 'mosa-header-button'
+const headerButtonDefault = 'mosa-header-button-default'
+const headerButtonActive = 'mosa-header-button-active'
+const headerButtonContext = 'mosa-header-button-context'
 
 const currentProjectName = computed(() => projectHeaderState.currentProjectName.value)
 const isAllProjects = computed(() => projectHeaderState.isAllProjects.value)
@@ -368,14 +442,14 @@ const reloadForUpdate = () => {
 </script>
 
 <template>
-  <div class="h-screen w-full overflow-hidden flex flex-col bg-slate-950/70 text-white">
+  <div class="mosa-app-shell h-screen w-full overflow-hidden flex flex-col text-white">
     <div
         v-if="updateAvailable"
         class="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500/40 bg-amber-500/15 px-4 py-2 text-sm text-amber-100"
         role="status"
         data-testid="app-update-banner"
     >
-        <span>A newer version of DTVP has been deployed. This tab is out of date and has stopped updating.</span>
+        <span>A newer version of mosa has been deployed. This tab is out of date and has stopped updating.</span>
         <button
             type="button"
             class="rounded border border-amber-400/60 bg-amber-400/20 px-3 py-1 font-medium text-amber-50 hover:bg-amber-400/30"
@@ -400,7 +474,7 @@ const reloadForUpdate = () => {
                     <span v-else class="text-xl font-black text-amber-300">!</span>
                 </div>
                 <h1 class="text-2xl font-black uppercase tracking-[0.18em] text-white">
-                    {{ bootStatus === 'loading' ? 'DTVP is starting' : 'DTVP is still starting' }}
+                    {{ bootStatus === 'loading' ? 'mosa is starting' : 'mosa is still starting' }}
                 </h1>
                 <p class="mt-4 text-sm leading-6 text-slate-300">
                     {{ bootStatus === 'loading'
@@ -420,37 +494,34 @@ const reloadForUpdate = () => {
                     @click="bootstrapApp"
                     class="mt-6 inline-flex h-9 items-center rounded border border-blue-300/30 bg-blue-500/15 px-4 text-xs font-bold uppercase tracking-widest text-blue-100 transition-colors hover:bg-blue-500/25"
                 >
-                    Retry
+                    {{ t('common.retry') }}
                 </button>
             </div>
         </div>
         <template v-else>
-        <header class="shrink-0 border-b border-gray-700/70 bg-gray-800/75 backdrop-blur-2xl">
+        <header data-app-header class="relative z-[100] shrink-0 border-b border-gray-700/70 bg-gray-800/75 backdrop-blur-2xl">
             <div class="w-full p-3 flex flex-wrap items-center justify-between gap-3">
                 <div class="flex flex-wrap items-center gap-3">
                     <router-link
                         to="/"
-                        class="inline-flex items-center gap-2 text-lg font-black uppercase tracking-[0.3em] text-slate-100 hover:text-white transition-colors"
+                        class="inline-flex shrink-0 items-center rounded focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-400"
                         data-testid="brand"
                     >
-                        <img :src="radarIconUrl" alt="" class="h-6 w-6" />
-                        DTVP
+                        <MosaWordmark class="text-[27px] text-[color:var(--mosa-text)]" />
                     </router-link>
 
                     <template v-if="showProjectHeaderButtons">
-                        <span class="inline-flex h-8 overflow-hidden rounded-full border border-white/10">
-                            <router-link
-                                to="/"
-                                @click.prevent="goToAllProjects"
-                                :class="[headerButtonBase, headerButtonDefault, 'rounded-r-none rounded-l-full']"
-                            >
-                                All Projects
-                            </router-link>
-                            <span class="h-full w-px bg-white/10"></span>
-                            <span class="px-4 h-full inline-flex items-center text-[11px] font-semibold uppercase tracking-widest transition-all whitespace-nowrap bg-blue-600 text-white">
-                                {{ currentProjectName }}
-                            </span>
-                        </span>
+                        <router-link
+                            to="/"
+                            @click.prevent="goToAllProjects"
+                            :class="[headerButtonBase, headerButtonDefault]"
+                        >
+                            <FolderKanban :size="14" aria-hidden="true" />
+                            {{ t('nav.allProjects') }}
+                        </router-link>
+                        <button type="button" @click="goToProjectHome" :class="[headerButtonBase, headerButtonActive]">
+                            {{ currentProjectName }}
+                        </button>
                     </template>
                     <template v-else>
                         <router-link
@@ -458,23 +529,18 @@ const reloadForUpdate = () => {
                             @click.prevent="goToAllProjects"
                             :class="[headerButtonBase, route.path === '/' ? headerButtonActive : headerButtonDefault]"
                         >
-                            All Projects
+                            <FolderKanban :size="14" aria-hidden="true" />
+                            {{ t('nav.allProjects') }}
                         </router-link>
                     </template>
 
                     <button
                         type="button"
-                        @click="goTo('/statistics')"
-                        :class="[headerButtonBase, isActive('/statistics') ? headerButtonActive : headerButtonDefault]"
-                    >
-                        Statistics
-                    </button>
-                    <button
-                        type="button"
                         @click="goTo('/code-analysis')"
                         :class="[headerButtonBase, isActive('/code-analysis') ? headerButtonActive : headerButtonDefault]"
                     >
-                        Code Analysis
+                        <CodeXml :size="14" aria-hidden="true" />
+                        {{ t('nav.codeAnalysis') }}
                     </button>
                     <button
                         v-if="showVulnListReturn"
@@ -482,79 +548,119 @@ const reloadForUpdate = () => {
                         @click="goToVulnList"
                         :class="[headerButtonBase, headerButtonContext]"
                     >
-                        Vuln List
+                        <Waves :size="14" aria-hidden="true" />
+                        {{ t('nav.findings') }}
                     </button>
-                    <button
-                        type="button"
-                        @click="goTo('/settings')"
-                        :class="[headerButtonBase, isActive('/settings') ? headerButtonActive : headerButtonDefault]"
-                    >
-                        Settings
-                    </button>
-
                     <AnalysisQueueIndicator />
                     <ExportIssuesIndicator v-if="realRole === 'REVIEWER'" @open="router.push({ path: '/settings', query: { tab: 'export' } })" />
 
-                    <template v-if="showProjectHeaderButtons">
-                        <span class="h-10 w-px bg-white/10"></span>
-                        <button
-                            type="button"
-                            @click="toggleProjectView"
-                            :class="[headerButtonBase, projectHeaderState.viewMode.value === 'analysis' ? headerButtonContext : headerButtonDefault]"
-                        >
-                            {{ projectHeaderState.viewMode.value === 'analysis' ? 'Project Statistics' : 'Vuln List' }}
-                        </button>
-                        <button
-                            v-if="projectHeaderState.isReviewer.value"
-                            type="button"
-                            @click="projectHeaderState.bulkWorkflowHandler.value?.()"
-                            :class="[headerButtonBase, headerButtonWarning]"
-                        >
-                            Bulk Changes
-                        </button>
-                    </template>
                 </div>
-                <div class="text-sm text-gray-400 hidden sm:flex items-center gap-6">
-                    <div v-if="realRole === 'REVIEWER'" class="flex items-center gap-2 mr-4 bg-gray-700/50 px-3 py-1.5 rounded-full border border-gray-600 shadow-inner">
-                        <span :class="['text-[10px] font-bold uppercase tracking-wider transition-colors duration-300', isAnalystView ? 'text-gray-400' : 'text-purple-400']">
-                            Reviewer
-                        </span>
-                        <button 
-                            @click="toggleView" 
-                            class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none bg-gray-600"
-                            :class="isAnalystView ? 'bg-blue-600' : 'bg-purple-600'"
-                        >
-                            <span 
-                                class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
-                                :class="isAnalystView ? 'translate-x-4' : 'translate-x-0'"
-                            ></span>
-                        </button>
-                        <span :class="['text-[10px] font-bold uppercase tracking-wider transition-colors duration-300', isAnalystView ? 'text-blue-400' : 'text-gray-400']">
-                            Analyst
-                        </span>
-                    </div>
-
-                    <div v-if="user.username" class="flex items-center gap-3">
-                        <div class="flex flex-col items-end">
-                            <span class="text-blue-300 font-medium leading-none">{{ user.username }}</span>
-                            <span class="text-gray-500 text-xs mt-1">({{ isAnalystView ? 'ANALYST View' : user.role }})</span>
+                <div ref="appMenuRoot" class="relative flex shrink-0 items-center">
+                    <button
+                        ref="appMenuButton"
+                        type="button"
+                        :class="[headerButtonBase, appMenuOpen ? headerButtonActive : headerButtonDefault, 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--mosa-action)]']"
+                        :aria-expanded="appMenuOpen"
+                        aria-haspopup="dialog"
+                        :data-connected-dropdown-trigger="appMenuOpen ? 'below' : undefined"
+                        :aria-label="t('nav.openMenu')"
+                        data-testid="app-menu-toggle"
+                        @click="toggleAppMenu"
+                    >
+                        <CircleUserRound :size="17" class="text-[var(--mosa-action)]" aria-hidden="true" />
+                        <span class="hidden max-w-36 truncate sm:inline">{{ user.username || 'Account' }}</span>
+                        <ChevronDown :size="14" class="text-gray-400 transition-transform" :class="appMenuOpen && 'rotate-180'" aria-hidden="true" />
+                    </button>
+                    <Teleport to="body">
+                    <div
+                        v-if="appMenuOpen"
+                        class="app-menu-shadow pointer-events-none fixed w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl"
+                        :style="{ top: `${menuPosition.top}px`, right: `${menuPosition.right}px`, height: `${menuPosition.height || 384}px`, zIndex: 35 }"
+                        aria-hidden="true"
+                    ></div>
+                    <div
+                        v-if="appMenuOpen"
+                        ref="appMenuPanel"
+                        class="mosa-dropdown-surface fixed z-[110] w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-gray-600/50 bg-gray-900 p-2 text-gray-200"
+                        :data-connected-dropdown-extend="menuPosition.width > menuPosition.triggerWidth + 1 ? 'left' : undefined"
+                        :style="{
+                            top: `${menuPosition.top}px`,
+                            right: `${menuPosition.right}px`,
+                            width: `${menuPosition.width}px`,
+                            '--mosa-dropdown-trigger-width': `${menuPosition.triggerWidth}px`,
+                        }"
+                        role="dialog"
+                        :aria-label="t('nav.menuLabel')"
+                        data-connected-dropdown-panel="below"
+                        data-testid="app-menu"
+                    >
+                        <div class="border-b border-gray-700/70 px-3 py-3">
+                            <div class="flex items-center gap-3">
+                                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--mosa-action)]/15 text-[var(--mosa-action)]"><CircleUserRound :size="21" aria-hidden="true" /></span>
+                                <div class="min-w-0">
+                                    <div class="truncate text-sm font-bold text-[var(--mosa-strong-text)]">{{ user.username || t('nav.signedOut') }}</div>
+                                    <div class="mt-0.5 text-xs text-gray-400">{{ isAnalystView ? t('nav.analystView') : t(user.role === 'REVIEWER' ? 'nav.reviewerRole' : 'nav.analystRole') }}</div>
+                                </div>
+                            </div>
+                            <div v-if="realRole === 'REVIEWER'" class="mt-3 flex items-center justify-between rounded-xl px-3 py-2">
+                                <span class="text-xs font-semibold text-gray-300">{{ isAnalystView ? t('nav.returnReviewer') : t('nav.switchAnalyst') }}</span>
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    :aria-checked="isAnalystView"
+                                    :aria-label="isAnalystView ? t('nav.returnReviewer') : t('nav.switchAnalyst')"
+                                    data-testid="user-view-switch"
+                                    class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--mosa-action)]"
+                                    :class="isAnalystView ? 'bg-blue-600' : 'bg-purple-600'"
+                                    @click="toggleView"
+                                >
+                                    <span class="inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform" :class="isAnalystView ? 'translate-x-6' : 'translate-x-1'"></span>
+                                </button>
+                            </div>
                         </div>
-                        <button
-                            type="button"
-                            @click="openWhatsNew"
-                            class="text-blue-300 hover:text-blue-200 text-[11px]"
-                            data-testid="header-whats-new"
-                        >
-                            What's new
-                        </button>
-                        <button 
-                            @click="handleLogout"
-                            class="bg-gray-700 hover:bg-gray-600 text-white text-[10px] px-2 py-0.5 rounded transition-colors cursor-pointer border border-gray-600"
-                        >
-                            Logout
-                        </button>
+                        <div class="space-y-1 py-2">
+                            <div class="px-3 pb-1 pt-1 text-micro font-extrabold uppercase tracking-widest text-gray-500">{{ t('appearance.title') }}</div>
+                            <div class="grid grid-cols-3 gap-1 rounded-xl p-1" role="group" :aria-label="t('appearance.colourTheme')">
+                                <button
+                                    v-for="option in themeOptions"
+                                    :key="option.value"
+                                    type="button"
+                                    :aria-pressed="themePreference === option.value"
+                                    :data-testid="`theme-${option.value}`"
+                                    class="flex flex-col items-center gap-1 rounded-lg px-2 py-2 text-micro font-bold transition-colors"
+                                    :class="themePreference === option.value ? 'text-[var(--mosa-strong-text)] shadow-sm' : 'text-gray-400 hover:bg-gray-700/60 hover:text-gray-100'"
+                                    :style="themePreference === option.value ? { backgroundColor: 'color-mix(in srgb, var(--mosa-action) 22%, transparent)' } : undefined"
+                                    @click="setThemePreference(option.value)"
+                                >
+                                    <component :is="option.icon" :size="15" aria-hidden="true" />{{ t(option.labelKey) }}
+                                </button>
+                            </div>
+                            <div class="mt-2 flex items-center justify-between rounded-xl px-3 py-2">
+                                <span class="text-xs font-semibold text-gray-300">{{ t('appearance.backgroundImage') }}</span>
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    :aria-checked="backgroundImageEnabled"
+                                    :aria-label="t('appearance.backgroundImage')"
+                                    data-testid="background-image-switch"
+                                    class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--mosa-action)]"
+                                    :class="backgroundImageEnabled ? 'bg-[var(--mosa-action)]' : 'bg-gray-600'"
+                                    @click="setBackgroundImageEnabled(!backgroundImageEnabled)"
+                                >
+                                    <span class="inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform" :class="backgroundImageEnabled ? 'translate-x-6' : 'translate-x-1'"></span>
+                                </button>
+                            </div>
+                            <LocaleSelector class="mx-2 my-2 flex justify-between" />
+                            <button type="button" class="menu-item" data-testid="menu-statistics" @click="goTo('/statistics')"><ChartNoAxesCombined :size="16" aria-hidden="true" />{{ t('nav.statistics') }}</button>
+                            <button v-if="showProjectHeaderButtons" type="button" class="menu-item" data-testid="menu-project-statistics" @click="appMenuOpen = false; toggleProjectView()"><ChartNoAxesCombined v-if="projectHeaderState.viewMode.value === 'analysis'" :size="16" aria-hidden="true" /><Waves v-else :size="16" aria-hidden="true" />{{ projectHeaderState.viewMode.value === 'analysis' ? t('nav.projectStatistics') : t('nav.findings') }}</button>
+                            <button v-if="showProjectHeaderButtons && projectHeaderState.isReviewer.value" type="button" class="menu-item text-amber-300" :title="t('nav.bulkChangesTitle')" data-testid="menu-bulk-changes" @click="appMenuOpen = false; projectHeaderState.bulkWorkflowHandler.value?.()"><Workflow :size="16" aria-hidden="true" />{{ t('nav.bulkChanges') }}</button>
+                            <button type="button" class="menu-item" data-testid="menu-settings" @click="goTo('/settings')"><Settings2 :size="16" aria-hidden="true" />{{ t('nav.settings') }}</button>
+                            <div class="my-2 border-t border-gray-700/70"></div>
+                            <button type="button" class="menu-item" data-testid="menu-about" @click="openAbout()"><Info :size="16" aria-hidden="true" />{{ t('nav.about') }}</button>
+                        </div>
+                        <button type="button" class="menu-item w-full border-t border-gray-700/70 text-gray-300" data-testid="menu-logout" @click="appMenuOpen = false; handleLogout()"><LogOut :size="16" aria-hidden="true" />{{ t('nav.signOut') }}</button>
                     </div>
-                    <div v-else>Does This Violate Policy?</div>
+                    </Teleport>
                 </div>
             </div>
         </header>
@@ -562,7 +668,7 @@ const reloadForUpdate = () => {
             :class="[
                 'min-h-0 w-full flex-1 px-6 pt-4 sm:px-8 sm:pt-6',
                 route.path.startsWith('/project/')
-                    ? 'overflow-hidden pb-4 sm:pb-6'
+                    ? 'overflow-visible pb-0'
                     : 'overflow-y-auto overscroll-contain pb-8'
             ]"
         >
@@ -581,50 +687,56 @@ const reloadForUpdate = () => {
                 />
             </router-view>
         </main>
-        <footer class="z-40 w-full shrink-0 border-t border-gray-700/70 bg-gray-900/70 backdrop-blur-2xl">
-            <div class="w-full p-3 flex flex-col gap-1 text-center text-[11px] text-gray-400 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:text-left">
-                <div class="font-medium text-gray-300">
-                    DTVP v{{ version }} (build {{ build }})
-                    <button
-                        type="button"
-                        class="ml-2 text-blue-300 hover:text-blue-200"
-                        data-testid="footer-whats-new"
-                        @click="openWhatsNew"
-                    >
-                        What's new
-                    </button>
-                    <span
-                        v-if="realRole === 'REVIEWER' && backendRuntimeLabel"
-                        class="ml-2 text-cyan-300"
-                        data-testid="backend-runtime-label"
-                    >
-                        · {{ backendRuntimeLabel }}
-                    </span>
-                </div>
-                <div>
-                    <a :href="projectUrls.main" target="_blank" rel="noopener noreferrer" class="text-blue-300 hover:text-blue-200">Main repo</a>
-                    •
-                    <a :href="projectUrls.github" target="_blank" rel="noopener noreferrer" class="text-blue-300 hover:text-blue-200">GitHub</a>
-                </div>
-                <div class="sm:text-right">
-                    <a :href="sbomUrl + '/backend'" target="_blank" rel="noopener noreferrer" class="text-blue-300 hover:text-blue-200">Download Backend SBOM</a>
-                    •
-                    <a :href="sbomUrl + '/frontend'" target="_blank" rel="noopener noreferrer" class="text-blue-300 hover:text-blue-200">Download Frontend SBOM</a>
-                </div>
-            </div>
-        </footer>
-
-        <WhatsNewDialog
-            v-if="whatsNew"
-            :mode="whatsNew.mode"
+        <AboutDialog
+            v-if="aboutOpen"
+            :version="version"
+            :build="build"
+            :backend-runtime="realRole === 'REVIEWER' ? backendRuntimeLabel : ''"
+            :initial-tab="aboutInitialTab"
             :current-version="version"
-            :shown="whatsNew.shown"
             :releases="releases ?? []"
-            :previous-version="whatsNew.previousVersion"
-            @close="closeWhatsNew"
+            :whats-new-mode="whatsNew?.mode ?? 'browse'"
+            :whats-new-shown="whatsNew?.shown ?? []"
+            :whats-new-previous-version="whatsNew?.previousVersion ?? null"
+            :author="projectAuthor"
+            :email="projectEmail"
+            :homepage="projectUrls.homepage"
+            :main-repository="projectUrls.main"
+            :github="projectUrls.github"
+            :sbom-base-url="sbomUrl"
+            @close="closeAbout"
         />
         </template>
     </template>
     <router-view v-else></router-view>
   </div>
 </template>
+
+<style scoped>
+.menu-item {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.75rem;
+    border-radius: 0.75rem;
+    padding: 0.625rem 0.75rem;
+    color: var(--mosa-text);
+    font-size: var(--text-card-meta);
+    font-weight: 700;
+    text-align: left;
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+.menu-item:hover {
+    background: color-mix(in srgb, var(--mosa-action) 12%, transparent);
+}
+
+.menu-item:focus-visible {
+    outline: 2px solid var(--mosa-action);
+    outline-offset: 1px;
+}
+
+.app-menu-shadow {
+    box-shadow: 0 8px 18px rgb(12 18 20 / 18%);
+}
+</style>

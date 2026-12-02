@@ -209,7 +209,7 @@ const parseComponentKey = (
 }
 
 /** Parse a mapping key; mirrors ``parse_team_mapping_key``
- * (dtvp/team_mapping.py). Forms: ``*``, ``project::<project>``,
+ * (mosa/team_mapping.py). Forms: ``*``, ``project::<project>``,
  * ``project:<project>::<selector>`` and the component selectors ``name``,
  * ``group:name``, ``group/name`` with the optional modifiers ``cs``, ``ci``,
  * ``nogroup`` and ``purl`` before ``::``. */
@@ -455,7 +455,7 @@ const safeDecode = (value: string): string => {
 /** The identity the component's package URL names: its package name and
  * namespace (as the group). Null without a package URL, or when it names
  * the component's own name and group. Mirrors the server's
- * ``purl_package_identity`` (dtvp/team_mapping.py). */
+ * ``purl_package_identity`` (mosa/team_mapping.py). */
 export const purlPackageIdentity = (
     identity: Required<ComponentIdentity>,
 ): Required<ComponentIdentity> | null => {

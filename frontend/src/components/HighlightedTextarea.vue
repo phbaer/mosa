@@ -89,29 +89,29 @@ const highlightedHtml = computed(() => {
 }
 
 .backdrop {
-  background: rgb(31 41 55);
-  color: rgb(209 213 219); /* gray-300 — default text */
+  background: var(--mosa-highlight-bg);
+  color: var(--mosa-highlight-text);
   font-family: inherit;
   word-break: break-word;
 }
 
 .backdrop :deep(.hl-header) {
-  color: rgb(147 130 220); /* purple-ish for full header lines */
+  color: var(--mosa-highlight-heading);
   opacity: 0.7;
 }
 
 .backdrop :deep(.hl-tag) {
-  color: rgb(125 167 225); /* blue for metadata tags */
+  color: var(--mosa-highlight-meta);
   font-weight: 600;
 }
 
 .backdrop :deep(.hl-marker) {
-  color: rgb(94 204 163); /* teal for special markers */
+  color: var(--mosa-highlight-marker);
   font-weight: 700;
 }
 
 .backdrop :deep(.hl-label) {
-  color: rgb(196 167 107); /* amber for key-value labels */
+  color: var(--mosa-highlight-label);
   font-weight: 600;
 }
 

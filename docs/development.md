@@ -10,7 +10,7 @@ Paths and commands refer to the repository root unless stated otherwise.
 
 ## Toolchain and CI
 
-DTVP requires Python 3.14 or newer. Its development dependencies do not install
+mosa requires Python 3.14 or newer. Its development dependencies do not install
 Agentyzer or its LangGraph stack; code analysis is an external HTTP integration.
 Use `uv sync --python 3.15 --dev --frozen` to select Python 3.15 explicitly.
 Use a released Python version; early 3.15 alphas may lack APIs expected by
@@ -29,18 +29,22 @@ resolved `@playwright/test` version in `frontend/package-lock.json`; update both
 in the same change. The regular, manual, and real-stack Playwright
 configurations cover Chromium, Firefox, and WebKit desktop browsers.
 With `CI` set, the regular configuration builds the frontend and serves it
-with `vite preview` instead of the dev server, which exhausted runner memory;
-local runs keep using (and reusing) the dev server on port 5173. If another
-project already uses that port, set `DTVP_E2E_PORT` to a free one; otherwise
-the tests run against the wrong application.
+with `vite preview` to keep server memory use bounded. E2E tests run with two
+workers in CI by default; WebKit is limited to one active test on the
+single-CPU runner. Set `PLAYWRIGHT_WORKERS` to tune overall concurrency. WebKit
+tests have 90 seconds per test in CI to accommodate the runner. The
+regular suite starts its own Vite server and returns 404 for API requests that
+Playwright does not mock. Set `MOSA_E2E_PORT` to a free port if 5173 is in use.
+The manual configuration can still reuse the running development stack.
 
 Each test job appends a Markdown job summary through `scripts/ci-summary.mjs`:
 pass/fail totals, failing or flaky tests with their first error, coverage
 totals, and runner resources (memory, swap, container limit, and OOM-kill
-count). Summaries are displayed by Forgejo 17 with Forgejo Runner 13.2 or
+count). Vitest writes coverage reports even when test assertions fail.
+Summaries are displayed by Forgejo 17 with Forgejo Runner 13.2 or
 newer; on older versions the same Markdown is printed to the step log. JUnit
 XML, the Playwright JSON report, traces, and HTML reports are uploaded as
-artifacts. The script only reads reports, and a missing report is noted in the
+artefacts. The script only reads reports, and a missing report is noted in the
 summary rather than failing the job. Jobs that need `git`, `curl`, `jq`,
 Buildah, or the `libatomic1` library that Node.js 26 links install them, so the runner image only has to provide Node.js and `apt`; see
 [Deployment](deployment.md#python-runtime-images) for the image build's runner
@@ -82,7 +86,7 @@ manifest that range resolution requires. `Dockerfile.free-threaded` likewise
 uses Astral's moving `alpine` image alias by default; set its `UV_IMAGE` build
 argument to a versioned tag or digest when a reproducible external build needs
 an explicit override. Pull-request runs cancel superseded workflow executions,
-and image publication waits for DTVP Python, frontend, and
+and image publication waits for mosa Python, frontend, and
 browser tests. Frontend jobs select Node.js 26 and reuse npm's download cache.
 The single-platform image builds reuse inline cache metadata from the `dev`
 images and exclude CI virtual environments from their build contexts. SBOM
@@ -128,13 +132,29 @@ git-cliff in CI (`cliff.toml`; `git-cliff --context` for the JSON). The
 "What's new" dialog lists only `feat`, `fix`, `perf` and breaking commits
 (`!` or a `BREAKING CHANGE:` footer, whose text becomes the entry's note), so
 write commit subjects for users: the squash subject of a pull request is the
-entry. Without `CHANGELOG.json` DTVP reads `CHANGELOG.md`; without either the
+entry. Without `CHANGELOG.json` mosa reads `CHANGELOG.md`; without either the
 dialog stays empty.
 
 ## Split Backend And Frontend
 
-The [quick start](../README.md#quick-start) is preferred for normal work. To run processes separately,
-start only the mocks:
+The [quick start](../README.md#quick-start) is preferred for normal work.
+
+For one-click local startup and backend debugging, use **mosa: Play locally**
+from VS Code's Run and Debug panel. It starts the Dependency-Track mock and
+frontend alongside the `mosa.boot:app` backend. Optional tmrescore and
+Agentyzer integrations are not started by this launcher. The frontend runs on
+`localhost:5173`; the README quick start lists the local login URL.
+
+The launchers use `uv run python -m uvicorn`; activating `.venv` is unnecessary.
+If a checkout was moved or renamed, this also avoids console scripts that still
+point at the old Python path. To start only the Dependency-Track mock from the
+repository root, use:
+
+```bash
+uv run python -m uvicorn --app-dir test_setup mock_dt:app --host 127.0.0.1 --port 8081
+```
+
+To run processes separately, start only the mocks:
 
 ```bash
 pm2 start ecosystem.config.js --only mock-dt,mock-tmrescore,mock-code-analysis
@@ -143,27 +163,33 @@ pm2 start ecosystem.config.js --only mock-dt,mock-tmrescore,mock-code-analysis
 Then start the backend:
 
 ```bash
-export DTVP_DT_API_URL=http://127.0.0.1:8081
-export DTVP_DT_API_KEY=mock_key
-export DTVP_OIDC_AUTHORITY=http://127.0.0.1:8081
-export DTVP_OIDC_CLIENT_ID=mock_id
-export DTVP_OIDC_CLIENT_SECRET=mock_secret
-export DTVP_OIDC_REDIRECT_URI=http://localhost:5173/auth/callback
-export DTVP_FRONTEND_URL=http://localhost:5173
-export DTVP_TMRESCORE_URL=http://127.0.0.1:8090
-export DTVP_CODE_ANALYSIS_URL=http://127.0.0.1:8095
-export DTVP_SESSION_SECRET_KEY=dtvp-dev-only-local-mock-stack-session-key
-export DTVP_SESSION_ALLOW_DEV_KEY=true
-uv run uvicorn dtvp.boot:app --reload --host 127.0.0.1 --port 8000
+export MOSA_DT_API_URL=http://127.0.0.1:8081
+export MOSA_DT_API_KEY=mock_key
+export MOSA_OIDC_AUTHORITY=http://127.0.0.1:8081
+export MOSA_OIDC_CLIENT_ID=mock_id
+export MOSA_OIDC_CLIENT_SECRET=mock_secret
+export MOSA_OIDC_REDIRECT_URI=http://localhost:5173/auth/callback
+export MOSA_FRONTEND_URL=http://localhost:5173
+export MOSA_TMRESCORE_URL=http://127.0.0.1:8090
+export MOSA_CODE_ANALYSIS_URL=http://127.0.0.1:8095
+export MOSA_SESSION_SECRET_KEY=mosa-dev-only-local-mock-stack-session-key
+export MOSA_SESSION_ALLOW_DEV_KEY=true
+uv run python -m uvicorn mosa.boot:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Use `DTVP_DEV_DISABLE_AUTH=true` to make `/auth/me` resolve to local `devuser`,
+Use `MOSA_DEV_DISABLE_AUTH=true` to make `/auth/me` resolve to local `devuser`,
 which maps to `REVIEWER` in `data/user_roles.json`. The session signing key is
-required even with `DTVP_DEV_DISABLE_AUTH`; the backend refuses to start
+required even with `MOSA_DEV_DISABLE_AUTH`; the backend refuses to start
 without a key of at least 32 bytes (see [Deployment](deployment.md)). Start the frontend with
 `cd frontend && npm run dev`.
 
 ## Testing Notes
+
+Use the `make_cache_manager` fixture when a backend test needs a cache manager
+for the duration of the test. The fixture closes its SQLite store and writer
+thread at teardown. When opening SQLite directly, use `contextlib.closing` to
+close the connection. The connection's own context manager handles the
+transaction.
 
 Commands are in the [command reference](../README.md#command-reference). README screenshots
 come from `frontend/e2e/capture-readme-screenshots.manual.ts`. Real-stack manual
@@ -171,8 +197,20 @@ flows use `npm run test:ui:real-stack` with the relevant Playwright grep.
 `frontend/e2e/event-stream.spec.ts` opens three tabs against a mocked backend
 and checks that one tab holds the live-update stream and another takes over
 when it closes; run it alone with
-`DTVP_E2E_PORT=<free port> npm run test:ui -- event-stream.spec.ts`.
+`MOSA_E2E_PORT=<free port> npm run test:ui -- event-stream.spec.ts`.
 
 To exercise apply conflicts, edit the same finding in two sessions or change it
 through mock Dependency-Track before submitting. The expected dialog is shown
 in `docs/screenshots/conflict-resolution.png`.
+
+## SQLite Migrations
+
+Applied files in `mosa/migrations/` are immutable, including comments and
+whitespace. The migration runner hashes the full SQL text and compares it with
+`schema_migrations`; changing branding in a comment can therefore prevent an
+existing instance from starting. Add a new numbered migration for schema changes
+and retain the original files and checksum validation.
+
+`tests/test_finding_lifecycle_services.py` checks upgrades from deployed lifecycle
+versions 1, 3 and 4 against their pre-rename checksums, preserves existing finding
+data and migration records, and verifies that the upgraded store reopens.

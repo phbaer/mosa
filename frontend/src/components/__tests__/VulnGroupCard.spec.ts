@@ -5,7 +5,7 @@ import VulnGroupCard from '../VulnGroupCard.vue'
 import CodeAnalysisPanel from '../CodeAnalysisPanel.vue'
 import SsvcCalculator from '../SsvcCalculator.vue'
 import defaultRescoreRules from '../../../../data/rescore_rules.json'
-import ssvcModel from '../../../../dtvp/resources/ssvc/deployer-1.0.0.json'
+import ssvcModel from '../../../../mosa/resources/ssvc/deployer-1.0.0.json'
 
 const clipboardWriteText = vi.fn()
 
@@ -90,6 +90,7 @@ describe('VulnGroupCard', () => {
             is_suppressed: false,
             analysis_comments: [], // Add required field
             tags: ['Security'],
+            published_ms: Date.now() - 30 * 24 * 60 * 60 * 1000,
             is_direct_dependency: false
         }
     ]
@@ -184,7 +185,7 @@ describe('VulnGroupCard', () => {
         })
         const cvss = wrapper.get('[data-testid="header-cvss-block"]')
         expect(cvss.findAll('dt').map(label => label.text()))
-            .toEqual(['Effective verdict', 'Original severity', 'Rescored severity'])
+            .toEqual(['Status', 'Effective verdict', 'Severity'])
         expect(cvss.get('[data-testid="severity-badge"]').text()).toBe('Critical')
         expect(cvss.get('[data-testid="base-score-value"]').text()).toBe('9.8')
         expect(cvss.get('[data-testid="rescored-severity-badge"]').text()).toBe('High')
@@ -479,9 +480,9 @@ describe('VulnGroupCard', () => {
         expect(wrapper.get('[data-testid="assessment-persistence-status"]').text())
             .toContain('Saved locally — syncing to Dependency-Track')
         expect((wrapper.vm as any).originalAnalysis.f1).toEqual(expect.objectContaining({
-            dtvpRevision: 1,
-            dtvpSyncStatus: 'pending',
-            dtvpUpdateId: 'update-f1',
+            mosaRevision: 1,
+            mosaSyncStatus: 'pending',
+            mosaUpdateId: 'update-f1',
         }))
     })
 
@@ -867,7 +868,7 @@ describe('VulnGroupCard', () => {
         const proposal = wrapper.get('[data-testid="automatic-assessment-proposal"]')
         expect(wrapper.get('[data-testid="assessment-team-components"]').text()).toContain('Component:')
         expect(wrapper.get('[data-testid="assessment-team-components"]').text()).toContain('lib')
-        expect(proposal.text()).toContain('Analyzer proposal')
+        expect(proposal.text()).toContain('Analyser proposal')
         expect(proposal.text()).toContain('Reachable parser use.')
         expect(proposal.text()).toContain('The request path reaches the parser.')
         expect((wrapper.vm as any).state).toBe('NOT_SET')
@@ -884,7 +885,7 @@ describe('VulnGroupCard', () => {
             state: 'EXPLOITABLE',
             details: expect.stringContaining('Assessed Teams: Security'),
         }))
-        expect(wrapper.get('[data-testid="code-analysis-draft-banner"]').text()).toContain('Analyzer proposal selected for Security')
+        expect(wrapper.get('[data-testid="code-analysis-draft-banner"]').text()).toContain('Analyser proposal selected for Security')
     })
 
     it('prefers saved team assessments and uses analyzer proposals only for missing teams in reviewer summary', async () => {
@@ -944,7 +945,7 @@ describe('VulnGroupCard', () => {
         const rows = summary.findAll('[data-testid="team-overview-row"]')
         expect(rows.map(row => row.attributes('data-team'))).toEqual(['Runtime', 'Security'])
         expect(rows[0]!.attributes('data-status')).toBe('missing')
-        expect(rows[0]!.get('[data-testid="team-overview-state"]').text()).toBe('Not affected · Code not reachable (analyzer)')
+        expect(rows[0]!.get('[data-testid="team-overview-state"]').text()).toBe('Not affected · Code not reachable (analyser)')
         expect(rows[1]!.attributes('data-status')).toBe('submitted')
         expect(rows[1]!.get('[data-testid="team-overview-state"]').text()).toBe('Not affected · Code not present')
         expect(summary.get('[data-testid="team-overview-summary"]').text()).toBe('2 teams: 1 Not affected · 1 missing (Runtime)')
@@ -2082,6 +2083,27 @@ describe('VulnGroupCard', () => {
         expect(payload.fields.teams.map((team: any) => team.team).sort()).toEqual(['General', 'Security'])
     })
 
+    it('places approval guidance beside the assessment differences notice', async () => {
+        const pending = JSON.parse(JSON.stringify(mockGroup))
+        pending.tags = ['InventoryTeam', 'PaymentTeam', 'TeamA']
+        pending.affected_versions[0].components[0].analysis_state = 'NOT_AFFECTED'
+        pending.affected_versions[0].components[0].analysis_details =
+            '--- [Team: InventoryTeam] [State: NOT_AFFECTED] [Assessed By: ana] ---\nReviewed.\n\n[Status: Pending Review]'
+        const wrapper = mount(VulnGroupCard, {
+            props: { group: pending },
+            global: { provide: { user: ref({ role: 'REVIEWER', username: 'rita' }), teamMapping: ref({}) } },
+        })
+        await wrapper.find('.cursor-pointer').trigger('click')
+        await flushPromises()
+
+        const notice = wrapper.get('[data-testid="card-differences-banner"]')
+        const guidance = wrapper.get('[data-testid="approval-unavailable-reason"]')
+        expect(notice.element.contains(guidance.element)).toBe(true)
+        expect(guidance.text()).toContain('No completed assessment for')
+        expect(wrapper.findAll('[data-testid="approval-unavailable-reason"]')).toHaveLength(1)
+        wrapper.unmount()
+    })
+
     it('does not overwrite an existing Global assessment when opening the approval', async () => {
         const pending = JSON.parse(JSON.stringify(mockGroup))
         pending.affected_versions[0].components[0].analysis_state = 'EXPLOITABLE'
@@ -2887,10 +2909,10 @@ describe('VulnGroupCard', () => {
             const workspace = await mountCard({ role: 'REVIEWER' })
             const workspaceGrid = workspace.get('[data-testid="global-cvss-rescoring"]').element.parentElement!
             expect(workspaceGrid.className).toContain('grid')
-            expect(workspaceGrid.className).not.toContain('xl:grid-cols-2')
+            expect(workspaceGrid.className).not.toContain('reviewer-fields')
 
             const tabs = await mountCard({ role: 'REVIEWER', workspace: false })
-            expect(tabs.get('[data-testid="global-cvss-rescoring"]').element.parentElement!.className).toContain('xl:grid-cols-2')
+            expect(tabs.get('[data-testid="global-cvss-rescoring"]').element.parentElement!.className).toContain('reviewer-fields')
         })
 
         it.each([

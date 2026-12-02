@@ -4,10 +4,10 @@ from copy import deepcopy
 import httpx
 import pytest
 
-from dtvp.ssvc_enrichment_services import (
+from mosa.ssvc_enrichment_services import (
     SOURCES, SsvcEnrichmentService, parse_kev, parse_vulnrichment, verify_evidence,
 )
-from dtvp.ssvc_services import SsvcInput, new_record, preserve_record, write_record
+from mosa.ssvc_services import SsvcInput, new_record, preserve_record, write_record
 
 CVE = "CVE-2024-25522"
 OTHER = "CVE-2024-4947"
@@ -29,7 +29,7 @@ def adp(value="poc", cve=CVE):
 
 @pytest.fixture
 def service(tmp_path, monkeypatch):
-    monkeypatch.setenv("DTVP_SSVC_ENRICHMENT_ENABLED", "true")
+    monkeypatch.setenv("MOSA_SSVC_ENRICHMENT_ENABLED", "true")
     now = [1_800_000_000.0]
     calls = []
     responses = {"kev": KEV, CVE: adp(), OTHER: None}
@@ -163,7 +163,7 @@ async def test_disabled_empty_and_invalid_ids_never_fetch(service, monkeypatch):
     for ids in (["../../file"], [f"CVE-2024-{number:04d}" for number in range(21)]):
         with pytest.raises(ValueError):
             await instance.lookup(ids)
-    monkeypatch.setenv("DTVP_SSVC_ENRICHMENT_ENABLED", "false")
+    monkeypatch.setenv("MOSA_SSVC_ENRICHMENT_ENABLED", "false")
     assert not (await instance.lookup([CVE], force=True))["enabled"]
     assert not calls
 

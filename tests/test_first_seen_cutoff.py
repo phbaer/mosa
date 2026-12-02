@@ -5,17 +5,17 @@ from datetime import date, datetime, timezone
 import pytest
 from pydantic import ValidationError
 
-from dtvp import main
-from dtvp.first_seen import (
+from mosa import main
+from mosa.first_seen import (
     annotate_first_seen,
     cutoff_end_ms,
     normalize_cutoff,
     resolve_cutoff,
 )
-from dtvp.general_api_routes import BulkWorkflowFilters, _filter_bulk_workflow_groups
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
-from dtvp.logic import group_vulnerabilities
-from dtvp.task_group_query_services import build_task_group_query_index, query_task_groups
+from mosa.general_api_routes import BulkWorkflowFilters, _filter_bulk_workflow_groups
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.logic import group_vulnerabilities
+from mosa.task_group_query_services import build_task_group_query_index, query_task_groups
 
 JAN = "2026-01-10T08:00:00Z"
 JUN = "2026-06-01T08:00:00Z"

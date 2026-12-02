@@ -1,4 +1,4 @@
-from dtvp.team_group_services import (
+from mosa.team_group_services import (
     canonical_team_group_structure,
     configured_team_names,
     resolve_team_groups,

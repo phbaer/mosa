@@ -55,7 +55,7 @@ const structuredGroups = computed(() => {
     <div class="bg-gray-900/50 rounded border border-gray-700/50 overflow-hidden">
       <div class="p-3 bg-gray-800/50 border-b border-gray-700/50 flex justify-between items-center">
         <h4 class="font-bold text-gray-400 tracking-wide uppercase text-xs">Correction / Rescoring</h4>
-        <button @click="emit('reset')" class="text-[10px] text-blue-400 hover:text-blue-300 font-bold uppercase tracking-wider">Reset All</button>
+        <button @click="emit('reset')" class="text-micro text-blue-400 hover:text-blue-300 font-bold uppercase tracking-wider">Reset All</button>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full text-left border-collapse text-xs">

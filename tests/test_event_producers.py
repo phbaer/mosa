@@ -4,8 +4,8 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-from dtvp.event_hub import EventHub
-from dtvp.event_producers import (
+from mosa.event_hub import EventHub
+from mosa.event_producers import (
     AssessmentEventProducer,
     CacheRefreshProducer,
     ExportStateProducer,
@@ -36,12 +36,12 @@ def test_first_list_is_reported_as_initial():
 
 def test_added_removed_and_changed_fields():
     previous = [
-        _project("a", dtvpSourceMarks={"bom": 1, "analysis": 1}),
+        _project("a", mosaSourceMarks={"bom": 1, "analysis": 1}),
         _project("b"),
         {"name": "no uuid"},
     ]
     current = [
-        _project("a", dtvpSourceMarks={"bom": 2, "analysis": 1}, active=False),
+        _project("a", mosaSourceMarks={"bom": 2, "analysis": 1}, active=False),
         _project("c", name="New", version="2.0"),
     ]
     assert project_list_diff(previous, current) == {
@@ -304,7 +304,7 @@ async def test_cache_refreshed_follows_a_mark_from_the_cache():
 
 
 def test_application_registers_the_cache_refresh_producer():
-    from dtvp import main
+    from mosa import main
 
     assert main.cache_refresh_producer.mark_dirty in (
         main.cache_manager._cache_status_listeners
@@ -313,5 +313,5 @@ def test_application_registers_the_cache_refresh_producer():
 
 def test_a_list_stored_before_the_source_marks_existed_reports_no_change():
     previous = [_project("a")]
-    current = [_project("a", dtvpSourceMarks={"bom": 2, "analysis": 2})]
+    current = [_project("a", mosaSourceMarks={"bom": 2, "analysis": 2})]
     assert project_list_diff(previous, current) is None

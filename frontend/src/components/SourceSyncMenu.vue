@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Loader2, RefreshCw } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ChevronDown, GitBranch, Loader2 } from '@lucide/vue'
 import {
     cancelSync,
     exportAssessments,
@@ -37,11 +37,40 @@ const exporting = ref(false)
 const requestErrors = ref<Record<string, string>>({})
 const readAt = ref<Record<string, string>>({})
 const root = ref<HTMLElement | null>(null)
+const trigger = ref<HTMLButtonElement | null>(null)
+const panel = ref<HTMLElement | null>(null)
+const menuStyle = ref<Record<string, string>>({})
+const menuOpensAbove = ref(false)
+const menuExtendSide = ref<'left' | 'right' | ''>('')
 // What the background sync does now, from ``source.sync_progress`` (and the
 // last portfolio pass's outcome from ``source.portfolio_pass``).
 const progress = ref<SyncProgress | null>(null)
 const lastPass = ref<{ unchanged: number; changed: number } | null>(null)
 const cancelling = ref(false)
+
+const updateMenuPosition = () => {
+    const rect = trigger.value?.getBoundingClientRect()
+    if (!rect) return
+    const width = Math.min(416, window.innerWidth - 16)
+    menuExtendSide.value = width > rect.width + 1 ? 'left' : ''
+    const margin = 8
+    const availableBelow = Math.max(0, window.innerHeight - rect.bottom - margin)
+    const availableAbove = Math.max(0, rect.top - margin)
+    const opensAbove = availableBelow < 240 && availableAbove > availableBelow
+    menuOpensAbove.value = opensAbove
+    const left = Math.max(margin, rect.right - width)
+    menuStyle.value = {
+        position: 'fixed',
+        left: `${left}px`,
+        width: `${width}px`,
+        '--mosa-dropdown-trigger-width': `${rect.width}px`,
+        maxHeight: `${Math.max(80, Math.min(480, opensAbove ? availableAbove : availableBelow))}px`,
+        zIndex: '11000',
+        ...(opensAbove
+            ? { bottom: `${window.innerHeight - rect.top}px` }
+            : { top: `${rect.bottom}px` }),
+    }
+}
 
 const lastSuccess = ref<string | null>(null)
 const queue = ref<{ total: number; items: SyncQueueEntry[] } | null>(null)
@@ -274,14 +303,29 @@ useServerEvents('version.sync_state', event => {
 
 const toggle = () => {
     open.value = !open.value
-    if (open.value) void load()
+    if (open.value) {
+        void load()
+        void nextTick(() => {
+            updateMenuPosition()
+            window.addEventListener('resize', updateMenuPosition)
+            document.addEventListener('scroll', updateMenuPosition, true)
+        })
+    } else {
+        window.removeEventListener('resize', updateMenuPosition)
+        document.removeEventListener('scroll', updateMenuPosition, true)
+    }
 }
 
 const closeOnOutsideClick = (event: MouseEvent) => {
-    if (open.value && root.value && !root.value.contains(event.target as Node)) open.value = false
+    if (open.value && !root.value?.contains(event.target as Node) && !panel.value?.contains(event.target as Node)) close()
 }
 const closeOnEscape = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') open.value = false
+    if (event.key === 'Escape') close()
+}
+const close = () => {
+    open.value = false
+    window.removeEventListener('resize', updateMenuPosition)
+    document.removeEventListener('scroll', updateMenuPosition, true)
 }
 
 onMounted(() => {
@@ -292,47 +336,64 @@ onMounted(() => {
 onBeforeUnmount(() => {
     document.removeEventListener('mousedown', closeOnOutsideClick)
     document.removeEventListener('keydown', closeOnEscape)
+    window.removeEventListener('resize', updateMenuPosition)
+    document.removeEventListener('scroll', updateMenuPosition, true)
 })
 </script>
 
 <template>
     <div ref="root" class="relative shrink-0">
         <button
+            ref="trigger"
             type="button"
             data-testid="source-sync-button"
-            title="Read again, analyse again or export now"
+            title="Source tributaries: read again, analyse again or export now"
+            aria-label="Sources (tributaries): read again, analyse again or export"
             aria-haspopup="true"
             :aria-expanded="open"
-            class="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-white"
+            :data-connected-dropdown-trigger="open ? (menuOpensAbove ? 'above' : 'below') : undefined"
+            class="inline-flex h-10 items-center gap-2 rounded-xl border border-gray-600/50 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-gray-100"
             @click="toggle"
         >
             <Loader2 v-if="busy" :size="14" class="animate-spin" />
-            <RefreshCw v-else :size="14" />
-            <span class="hidden sm:inline">Sync</span>
+            <GitBranch v-else :size="14" aria-hidden="true" />
+            <span class="hidden sm:inline">Sources</span>
             <span
                 v-if="shortSummary"
                 data-testid="source-sync-indicator"
-                class="rounded-full bg-white/10 px-1.5 py-0.5 font-mono text-[10px] normal-case tracking-normal"
+                class="rounded-full bg-gray-700/50 px-1.5 py-0.5 font-mono text-micro normal-case tracking-normal"
                 :title="summary"
             >{{ shortSummary }}</span>
+            <ChevronDown :size="12" class="shrink-0 text-gray-400 transition-transform" :class="open && 'rotate-180'" aria-hidden="true" />
         </button>
+        <Teleport to="body">
         <div
             v-if="open"
+            ref="panel"
+            :style="menuStyle"
+            :data-connected-dropdown-panel="menuOpensAbove ? 'above' : 'below'"
+            :data-connected-dropdown-extend="menuExtendSide || undefined"
             data-testid="source-sync-panel"
-            class="absolute right-0 z-40 mt-2 w-[26rem] max-w-[90vw] rounded-xl border border-white/10 bg-slate-950 p-3 text-left text-xs shadow-2xl"
+            class="mosa-dropdown-surface overflow-y-auto rounded-xl border border-gray-600/50 bg-slate-950 p-3 text-left text-xs shadow-2xl"
         >
-            <div class="font-semibold text-white">{{ sourceName }}</div>
-            <div v-if="progress && progress.active !== undefined" data-testid="sync-activity" class="mt-0.5 text-[11px]" :class="progress.active ? 'text-emerald-300' : 'text-gray-400'">
+            <div class="flex items-center gap-2">
+                <GitBranch :size="15" class="text-[color:var(--mosa-action)]" aria-hidden="true" />
+                <div>
+                    <div class="font-semibold text-white">{{ sourceName }}</div>
+                    <div class="text-micro uppercase tracking-wider text-gray-500">Tributary · findings source</div>
+                </div>
+            </div>
+            <div v-if="progress && progress.active !== undefined" data-testid="sync-activity" class="mt-0.5 text-xs" :class="progress.active ? 'text-emerald-300' : 'text-gray-400'">
                 {{ progress.active ? 'Active' : 'Idle (no users): only exports and requests reach the source' }}
             </div>
-            <div v-if="lastSuccess" data-testid="sync-last-success" class="mt-0.5 text-[11px] text-gray-400">
+            <div v-if="lastSuccess" data-testid="sync-last-success" class="mt-0.5 text-xs text-gray-400">
                 Last successful sync: {{ formatTime(lastSuccess) }}
             </div>
-            <p class="mt-1 text-[11px] leading-snug text-gray-400">
-                DTVP reads every version in the background. Read again now, ask
+            <p class="mt-1 text-xs leading-snug text-gray-400">
+                mosa reads every version in the background. Read again now, ask
                 {{ sourceName }} to analyse again, or export the queued assessments now.
             </p>
-            <div v-if="summary || lastPass" data-testid="source-sync-progress" class="mt-3 rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1.5" role="status" aria-live="polite">
+            <div v-if="summary || lastPass" data-testid="source-sync-progress" class="mt-3 rounded-lg border border-gray-600/50 bg-gray-700/20 px-2 py-1.5" role="status" aria-live="polite">
                 <div v-if="summary" class="flex items-center gap-2">
                     <span class="text-gray-200">{{ summary }}</span>
                     <button
@@ -340,39 +401,39 @@ onBeforeUnmount(() => {
                         type="button"
                         data-testid="sync-cancel"
                         :disabled="cancelling"
-                        class="ml-auto rounded-md border border-red-400/30 px-2 py-0.5 text-[10px] text-red-200 hover:bg-red-500/10 disabled:opacity-50"
+                        class="ml-auto rounded-md border border-red-400/30 px-2 py-0.5 text-micro text-red-200 hover:bg-red-500/10 disabled:opacity-50"
                         @click="cancel"
                     >Cancel</button>
                 </div>
-                <ul v-if="progress?.running?.length" class="mt-1 space-y-0.5 text-[10px] text-gray-400" data-testid="source-sync-running">
+                <ul v-if="progress?.running?.length" class="mt-1 space-y-0.5 text-micro text-gray-400" data-testid="source-sync-running">
                     <li v-for="item in progress.running" :key="item.uuid">
                         {{ item.product || item.uuid }} {{ item.version || '' }}: {{ PHASES[item.phase || ''] || item.phase || 'starting' }}<template v-if="item.seconds !== null"> · {{ Math.round(item.seconds) }} s</template>
                     </li>
                 </ul>
-                <div v-if="lastPass && !progress?.pass" class="mt-1 text-[10px] text-gray-400" data-testid="source-sync-last-pass">
+                <div v-if="lastPass && !progress?.pass" class="mt-1 text-micro text-gray-400" data-testid="source-sync-last-pass">
                     Last portfolio check: {{ lastPass.unchanged + lastPass.changed }} versions, {{ lastPass.changed }} changed
                 </div>
             </div>
             <div v-if="progress?.paused" data-testid="source-sync-paused" class="mt-3 flex items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1.5 text-amber-100" role="status">
                 <span>Sync paused after cancel<template v-if="progress.paused.until"> until {{ new Date(progress.paused.until).toLocaleString() }}</template>; requests still run.</span>
-                <button type="button" data-testid="sync-resume" class="ml-auto rounded-md border border-white/10 px-2 py-0.5 text-[10px] text-gray-100 hover:bg-white/10" @click="resume">Resume</button>
+                <button type="button" data-testid="sync-resume" class="ml-auto rounded-md border border-gray-600/50 px-2 py-0.5 text-micro text-gray-100 hover:bg-gray-700/60" @click="resume">Resume</button>
             </div>
             <div v-if="loading" class="mt-3 text-gray-400">Loading…</div>
             <div v-else-if="error" class="mt-3 text-red-300" role="alert">{{ error }}</div>
             <template v-else>
                 <div class="mt-3 flex flex-wrap gap-2">
-                    <button type="button" data-testid="sync-read-product" class="rounded-md border border-white/10 px-2 py-1 text-gray-100 hover:bg-white/10" @click="read({ product: projectName })">
+                    <button type="button" data-testid="sync-read-product" class="rounded-md border border-gray-600/50 px-2 py-1 text-gray-100 hover:bg-gray-700/60" @click="read({ product: projectName })">
                         Read all versions again
                     </button>
-                    <button v-if="canAnalyse" type="button" data-testid="sync-analyse-product" class="rounded-md border border-white/10 px-2 py-1 text-gray-100 hover:bg-white/10" @click="analyse({ product: projectName })">
+                    <button v-if="canAnalyse" type="button" data-testid="sync-analyse-product" class="rounded-md border border-gray-600/50 px-2 py-1 text-gray-100 hover:bg-gray-700/60" @click="analyse({ product: projectName })">
                         Ask {{ sourceName }} to analyse all again
                     </button>
-                    <button type="button" data-testid="sync-export-now" :disabled="exporting" class="rounded-md border border-white/10 px-2 py-1 text-gray-100 hover:bg-white/10 disabled:opacity-50" @click="exportNow">
+                    <button type="button" data-testid="sync-export-now" :disabled="exporting" class="rounded-md border border-gray-600/50 px-2 py-1 text-gray-100 hover:bg-gray-700/60 disabled:opacity-50" @click="exportNow">
                         Export now
                     </button>
                 </div>
                 <ul class="mt-3 max-h-64 space-y-1 overflow-y-auto">
-                    <li v-for="version in versions" :key="version.uuid" data-testid="sync-version" class="flex items-center gap-2 rounded-lg border border-white/5 px-2 py-1">
+                    <li v-for="version in versions" :key="version.uuid" data-testid="sync-version" class="flex items-center gap-2 rounded-lg border border-gray-600/30 px-2 py-1">
                         <span class="font-mono text-gray-200">{{ version.version || '(no version)' }}</span>
                         <span
                             v-if="states[version.uuid]"
@@ -381,23 +442,24 @@ onBeforeUnmount(() => {
                             :title="requestErrors[version.uuid] || (readAt[version.uuid] ? `Read ${new Date(readAt[version.uuid]!).toLocaleString()}` : undefined)"
                         >{{ STATE_LABELS[states[version.uuid]!] }}</span>
                         <span class="ml-auto flex gap-1">
-                            <button type="button" :data-testid="`sync-read-${version.uuid}`" class="rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-200 hover:bg-white/10" @click="read({ project_uuid: version.uuid })">Read again</button>
-                            <button v-if="canAnalyse" type="button" :data-testid="`sync-analyse-${version.uuid}`" class="rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-200 hover:bg-white/10" @click="analyse({ project_uuid: version.uuid })">Analyse again</button>
+                            <button type="button" :data-testid="`sync-read-${version.uuid}`" class="rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60" @click="read({ project_uuid: version.uuid })">Read again</button>
+                            <button v-if="canAnalyse" type="button" :data-testid="`sync-analyse-${version.uuid}`" class="rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60" @click="analyse({ project_uuid: version.uuid })">Analyse again</button>
                         </span>
                     </li>
                 </ul>
                 <div v-if="queue && queue.total" data-testid="sync-queue" class="mt-3">
-                    <div class="text-[11px] text-gray-400">Queued ({{ queue.total }})</div>
-                    <ul class="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-[11px]">
+                    <div class="text-xs text-gray-400">Queued ({{ queue.total }})</div>
+                    <ul class="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-xs">
                         <li v-for="item in queue.items" :key="item.uuid" data-testid="sync-queued" class="text-gray-300">
                             <span class="font-mono text-gray-200">{{ item.version || item.uuid }}</span>
                             {{ item.product }}: <span class="text-gray-400">{{ item.reason || 'waiting' }}</span><span v-if="item.requested" class="text-amber-200"> (requested)</span>
                         </li>
                     </ul>
-                    <p v-if="queue.total > queue.items.length" class="mt-0.5 text-[10px] text-gray-500">and {{ queue.total - queue.items.length }} more</p>
+                    <p v-if="queue.total > queue.items.length" class="mt-0.5 text-micro text-gray-500">and {{ queue.total - queue.items.length }} more</p>
                 </div>
-                <p v-if="message" data-testid="sync-message" class="mt-2 text-[11px] text-gray-300" role="status">{{ message }}</p>
+                <p v-if="message" data-testid="sync-message" class="mt-2 text-xs text-gray-300" role="status">{{ message }}</p>
             </template>
         </div>
+        </Teleport>
     </div>
 </template>

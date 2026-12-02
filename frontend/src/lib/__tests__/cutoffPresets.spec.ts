@@ -23,7 +23,7 @@ describe('cutoffPresets', () => {
     })
 
     it('reads runtime config for attribution age presets', () => {
-        ;(window as any).__env__ = { DTVP_CUTOFF_PRESET_DAYS: '3d, 9d' }
+        ;(window as any).__env__ = { MOSA_CUTOFF_PRESET_DAYS: '3d, 9d' }
 
         expect(getCutoffPresetDays()).toEqual([3, 9])
     })

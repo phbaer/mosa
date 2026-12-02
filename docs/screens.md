@@ -1,12 +1,13 @@
-# DTVP Screen Guide
+# mosa Screen Guide
 
-This guide describes the application screens covered by the documentation screenshot set. Regenerate the images from the repository root with:
+This guide describes the application screens covered by the documentation screenshot set. Regenerate both theme sets from the repository root with:
 
 ```bash
 cd frontend && npm run test:ui:docs -- --project=chromium
+cd frontend && MOSA_DOCS_THEME=light npm run test:ui:docs -- --project=chromium
 ```
 
-The capture flow uses mocked API fixtures and Chromium for a consistent screenshot set. Project examples explicitly select every status; without a filter in the URL a reviewer starts on Awaiting review, an analyst on Needs my assessment.
+The capture flow uses mocked API fixtures and Chromium for consistent screenshot sets. Dark images are in `screenshots/`; matching light images are in `screenshots/light/`. Project examples explicitly select every status; without a filter in the URL a reviewer starts on Awaiting review, an analyst on Needs my assessment.
 
 ## Entry And Project Navigation
 
@@ -14,11 +15,17 @@ The capture flow uses mocked API fixtures and Chromium for a consistent screensh
 
 ![Login](screenshots/login.png)
 
-The login screen offers the SSO entry point used before DTVP loads project data.
+The login screen offers the SSO entry point used before mosa loads project data. Its appearance switch chooses light or dark mode and remembers the choice in this browser. The same switch is available in the app header.
+
+### About mosa
+
+![About mosa dialog](screenshots/about-mosa.png)
+
+**About mosa** in the top-right account menu opens a two-tab dialog. **About** shows the current version and build, reviewer backend runtime, project and source links, backend and frontend SBOM downloads, Melo, and the ecosystem illustration; **What's new** browses release notes. Upgrade notices open directly on the What's new tab. The dialog follows the active light or dark theme.
 
 ### What's New
 
-After an upgrade, DTVP shows what changed since the version the signed-in user
+After an upgrade, mosa shows what changed since the version the signed-in user
 last saw, once per user and browser:
 
 - **A new major version** (for example 1.x to 2.0.0, or to one of its
@@ -29,25 +36,33 @@ last saw, once per user and browser:
 - A first visit shows nothing, and an upgrade without changes for users is
   remembered silently.
 
-**What's new** in the header (next to Logout) and in the footer (next to the
-version) opens it again at any time, with a list of every release of the build.
+The **What's new** tab in About opens a list of every release of the build. The
+top-right account menu also contains appearance preferences, a language selector,
+settings, statistics, reviewer bulk actions, the role view switch, and sign out.
+The interface supports English (UK), German, French and Spanish. It starts with a
+supported browser language and saves manual choices in the browser.
+Appearance defaults to **System**, following the operating
+system's preference until Light or Dark is chosen. The application footer has
+been removed.
 The entries come from the commit history: new features, fixes, speed-ups and
 breaking changes, each with its area and a link to its pull request; chores,
 CI, tests, documentation, refactoring and dependency updates are left out
-(`GET /api/changelog`, `releases`; `dtvp/release_notes.py`). What a user saw
+(`GET /api/changelog`, `releases`; `mosa/release_notes.py`). What a user saw
 is kept in the browser's local storage, per user.
 
 ### Dashboard
 
 ![Dashboard](screenshots/dashboard.png)
 
-The dashboard lists Dependency-Track projects, versions, classifiers, and reviewer actions such as opening a project or exporting a project archive.
+The dashboard keeps project search and the optional CVE field together above the results. Projects are grouped by classifier. Open a project by its name, or enter a CVE first to open that finding in the project you select. Each card shows its versions. Reviewers also have Threat Model and archive export actions in the card footer.
 
 ### Project Review
 
 ![Project review](screenshots/project-view.png)
 
 The project review page is the main vulnerability workflow. It combines grouped vulnerability cards, lifecycle state, team ownership, assessment controls, dependency-path context, and code-analysis shortcuts. Compact row badges identify the next useful analyst step; inside the opened card the tab status badges say what is still missing, and every action sits in the sticky bar next to the tabs. A Team filter also scopes the opened card's code evidence and assessment workflow, so another team's saved run or draft does not drive the selected team's next action.
+
+Filters can be changed during the initial load. The list refreshes with the latest selection once that load finishes.
 
 ### Filters
 
@@ -57,7 +72,7 @@ The Filters tab of the sidebar shows the filters most reviews need; everything e
 
 - **Quick views** at the top: **Needs my assessment** (Open or Incomplete; with teams selected, their assessment is missing), **Awaiting review**, **Conflicting** (any conflict reason), **New findings** and **All**. A quick view sets the status part of the selection (status, awaiting review, conflict reasons, new findings, the selected teams' assessment) and keeps search, teams, versions and More filters. The one in effect is highlighted; otherwise the line under it says Custom selection.
 - **Team** with **Their assessment** (Any, Not recorded, Recorded), **Status** with the **Awaiting review only** toggle and the status chips (Open, Incomplete, Ready for approval, Assessed), **Analysis state**, **Project versions**, **Cutoff**, and the sort order.
-- **Cutoff**: the date, **Published (premarket)** or **First attributed (postmarket)**, with an info button that explains which purpose each serves according to the FDA guidance and that a cutoff is a planning aid, not a compliance boundary; then On or before / After, a date, or a rolling preset (7, 14, 28 days ago). The count beside it says how many vulnerabilities the cutoff keeps; a line below says how many are listed only because a finding has no date on the basis. In the detail, findings dated after the cutoff carry an **After cutoff** badge. See [Review workflows](review-workflows.md#cutoff).
+- **Cutoff**: the date, **Published (premarket)** or **First attributed (postmarket)**, with an info button that explains each purpose according to the FDA guidance and that a cutoff is a planning aid, not a compliance boundary; then On or before / After or Between dates. Single cutoffs also have rolling presets (7, 14, 28 days ago). A range includes both start and end dates. The count beside it says how many vulnerabilities the cutoff keeps; a line below says how many are listed only because a finding has no date on the basis. In the detail, findings outside a selected range or after a single cutoff are marked. See [Review workflows](review-workflows.md#cutoff).
 - Every option shows how many vulnerabilities it would list with the other filters as they are.
 - Every active filter is a chip under the search field, labelled like its sidebar section, with × to remove it. **Reset** (toolbar) and **Reset filters** (sidebar) go back to the default view, else the role's defaults; both are available only when something differs from it.
 
@@ -92,12 +107,13 @@ Opening a vulnerability looks its exploitation evidence up; the list asks again 
 ![Lifecycle badges](screenshots/lifecycle-badges.png)
 
 The lifecycle view shows Open, Incomplete, Conflicting, Ready for approval, and Assessed categories ([definitions](assessment-model.md#lifecycle-decision-table)), alongside rescored CVSS values.
-Completed list cards have a green folded corner with a checkmark. **Assessed**
+Completed cards have a green folded corner with a checkmark at the top right. **Assessed**
 uses the standard status format in the list and expanded header.
-The calendar icon marks publication. The package-with-magnifier icon marks
-first attribution. The list shows ages. Hover for the date and its meaning.
-The expanded header aligns component names and finding counts above the
-exact UTC dates. First attribution follows the visible findings.
+The calendar icon marks publication; the box icon marks first detection in the
+project. The list shows ages. Hover for the full date and its meaning. Dates,
+total findings (with new findings inline), and affected versions group at the
+right of the team-tag footer. The detected date follows the visible findings. The selected card has one uniform frame around its entire
+edge, using the active theme's action colour.
 
 ## Vulnerability Review Details
 
@@ -105,7 +121,34 @@ exact UTC dates. First attribution follows the visible findings.
 
 ![Vulnerability card overview](screenshots/vuln-card-overview.png)
 
+Opening a finding narrows the split-view list. Dense cards pair status with
+verdict and show Original severity and Current severity in separate columns.
+The expanded card uses the same four labeled fields as the list, so reviewers
+can compare scores and severity labels without changing their meaning. Wide
+cards align fixed decision columns at the right, with reload at the outer edge
+and space reserved for the assessed corner.
+Workflow badges explain their meaning and next action on hover, truncating
+within their column when necessary. Team tags wrap onto additional rows.
+The inspector keeps a slim context strip with ID, status and current severity
+above the tabs. **Show in list** scrolls to the selected card; the card keeps its
+sorted position. The action stays available in the full-screen workspace while
+the list is visible. Mobile detail and the full-screen workspace keep the complete header
+with exact UTC dates. Narrow inspectors group the tabs in one row above the
+actions. The reviewer form uses one column whenever two panels would crowd the
+available space.
+
+Assessment differences use a distinct informational tint; conflicting
+assessments use the theme's plum accent. Panels share reduced rounding and
+transparent corners. Nested boxes darken the glass tint and cast a lighter
+shadow than their containing card.
+
 The Context tab uses three clearly separated sections in a fixed reading order: advisory description and references; where the vulnerability was found, as a matrix of components by project versions with each component's team and the assessment state of each finding (a component row opens its dependency chains); and the existing assessment evidence. Below the matrix, **Team-mapped components** names the components whose team mapping gives those teams: the affected component itself, one above it in a dependency chain, or the catch-all `*`. A note on the team filter appears only when it hides findings. What a section is for is in the tooltip of the info icon next to its title (and read out by screen readers), not in a subtitle.
+
+Dependency graphs keep components at a fixed readable size inside a scrollable
+viewport capped at 320 px high and the available width. Long component names wrap
+to two lines and shorten with an ellipsis; hovering a node reveals its full name
+and teams. Component boxes share dimensions, and merged branches keep their nodes
+apart. Horizontal and vertical scrolling preserve readability on narrow screens.
 
 ### Assessment Tab
 
@@ -124,13 +167,13 @@ For a saved decision, the clear button in **Decision & rationale** and the
 
 On the Global tab a reviewer sees what every team decided, above the form, in the card and in the workspace's assessment pane. It replaces the earlier one-line team summary. There is one row per team the vulnerability requires and per team with a current assessment block that it no longer requires (marked "not required", without a tab). Team names are resolved through the team mapping's aliases, so a block written under an alias is its team's row. Each row shows:
 
-- the state and justification; an unsaved edit of the team is marked "(unsaved)", and for a team without an assessment the analyzer proposal, if any, is marked "(analyzer)";
+- the state and justification; an unsaved edit of the team is marked "(unsaved)", and for a team without an assessment the analyser proposal, if any, is marked "(analyser)";
 - the status: **approved** (the block carries a reviewer, or the vulnerability is not pending review and has a Global decision), **pending review** (the vulnerability waits for a review), **submitted** (recorded, not pending, no Global decision yet) or **no assessment**;
 - who assessed it and when;
 - the number of the team's components, with their names in the tooltip (the "Components" of the team tab);
 - the first line of the rationale; **More** shows all of it in place.
 
-The header line sums it up, for example "4 teams: 2 Not affected, 1 Exploitable (H-Core) · 1 missing (K-Core) · 2 differ from Global Exploitable", with the worst state and **Use worst for Global**, which fills the Global form from all teams as the approval does. Only teams with a saved assessment count toward the states; drafts and analyzer proposals of a missing team do not. A row that differs from the state most teams share (all rows when states tie) or from the state in the Global form is highlighted. Highlighted rows come first, then missing teams, then the agreeing ones. With more than five teams the overview shows only the highlighted and missing rows until **Show all** is pressed. Below the header a line points to the [Global decision](assessment-model.md#the-global-decision): "Global: derived, worst of team assessments: Exploitable (H-Core)" while no reviewer has set one (approving records it), or "Global: set by reviewer: Not affected", with "differs from the worst team assessment (Exploitable, H-Core)" and **Use worst** when the two differ. The state chip of a derived decision carries "· derived".
+The header line sums it up, for example "4 teams: 2 Not affected, 1 Exploitable (H-Core) · 1 missing (K-Core) · 2 differ from Global Exploitable", with the worst state and **Use worst for Global**, which fills the Global form from all teams as the approval does. Only teams with a saved assessment count toward the states; drafts and analyser proposals of a missing team do not. A row that differs from the state most teams share (all rows when states tie) or from the state in the Global form is highlighted. Highlighted rows come first, then missing teams, then the agreeing ones. With more than five teams the overview shows only the highlighted and missing rows until **Show all** is pressed. Below the header a line points to the [Global decision](assessment-model.md#the-global-decision): "Global: derived, worst of team assessments: Exploitable (H-Core)" while no reviewer has set one (approving records it), or "Global: set by reviewer: Not affected", with "differs from the worst team assessment (Exploitable, H-Core)" and **Use worst** when the two differ. The state chip of a derived decision carries "· derived".
 
 **Open** switches to the team's tab, like a click on it; the Global draft is kept for the way back, and a team hidden by the team filter is shown. **Use as Global** puts the team's state and justification into the Global form and leaves its text alone; nothing is saved. Former teams' assessments, kept as historical blocks, are not rows: a note "N former team assessments" leads to the existing assessment evidence on the Context tab, where they are listed. The logic is in `frontend/src/lib/teamOverview.ts`, the view in `TeamAssessmentOverview.vue`.
 
@@ -140,7 +183,7 @@ The header line sums it up, for example "4 teams: 2 Not affected, 1 Exploitable 
 
 From a viewport of 1280px, the header of the vulnerability detail has a workspace button next to Close. It opens the same card full screen, with the context on the left and the assessment form always visible on the right; the action bar with Save or Submit, Approve, Reload and More spans both columns. The left pane shows the differences banner and either Context or Code Evidence, chosen by the two remaining tabs. The two panes scroll on their own, so the evidence can be read while the decision, rationale and review checks are filled in. The form starts with its status heading and the Global or team tabs. The vulnerability summary starts folded because the Context pane shows the full description.
 
-Show differences opens the comparison in the left pane. Apply, Adopt, Use for all findings and the analyzer's apply actions fill the form without changing the left pane: the decision section scrolls into view and is briefly highlighted.
+Show differences opens the comparison in the left pane. Apply, Adopt, Use for all findings and the analyser's apply actions fill the form without changing the left pane: the decision section scrolls into view and is briefly highlighted.
 
 ![Assessment workspace with the differences shown](screenshots/assessment-workspace-differences.png)
 
@@ -177,7 +220,7 @@ The expanded assessment form supports assigning users with known-user suggestion
 
 ![Review context](screenshots/vuln-card-review-context.png)
 
-The Assessment tab uses the same section hierarchy as Context and Code Evidence: the Global or team tabs (on Global, the team overview), the vulnerability summary, then the decision and rationale. With a Team filter, analysts see only that team's subview ("Other teams are hidden by the team filter"); reviewers start focused on it and can explicitly reveal Global and all-team controls with **Show all teams**. Team subviews present the latest scoped analyzer result as an optional proposal, while saved or manually edited team assessments remain authoritative. The reviewer-only Global subview shows the team overview with the worst effective state across team decisions and analyzer fallbacks, and also contains CVSS and rescoring, after the decision fields, so the score and assessment can be evaluated together. Ticket references are marked required only when the current rescored severity is High or Critical.
+The Assessment tab uses the same section hierarchy as Context and Code Evidence: the Global or team tabs (on Global, the team overview), the vulnerability summary, then the decision and rationale. With a Team filter, analysts see only that team's subview ("Other teams are hidden by the team filter"); reviewers start focused on it and can explicitly reveal Global and all-team controls with **Show all teams**. Team subviews present the latest scoped analyser result as an optional proposal, while saved or manually edited team assessments remain authoritative. The reviewer-only Global subview shows the team overview with the worst effective state across team decisions and analyser fallbacks, and also contains CVSS and rescoring, after the decision fields, so the score and assessment can be evaluated together. Ticket references are marked required only when the current rescored severity is High or Critical.
 
 ### Conflicting Assessment
 
@@ -205,19 +248,28 @@ When findings carry different assessments, each one has a letter in the matrix a
 
 ![Rescored CVSS](screenshots/rescored-cvss.png)
 
-The original and rescored severity columns left-align each CVSS score and
-severity label under its heading. Scores retain one decimal place. Wide headers
-place affected components, finding counts and evidence alongside the scores.
-An unrescored vulnerability shows **Not rescored**. The row and expanded
-header use the saved rescored severity as a tint at the base background's
-lightness, with original severity as the fallback. The effective verdict has
-its own colour.
+Cards align **Status**, **Effective verdict**, **Flags**, **Original severity**,
+and **Current severity** in stable columns with thin vertical dividers. Flags
+hold workflow signals such as Needs analysis and Review needed, separately from
+lifecycle status, and include the CISA KEV indicator. The two severity fields
+compare original and current scores directly in both list and expanded views.
+Both use the full severity colour and one decimal place. Hover either value for
+its meaning; a pencil icon marks a rescore. Without a rescore, current repeats
+the original value. Missing scores remain **—**, rather than becoming zero.
+
+The DTVP-style labelled rail at the left follows saved rescore, including zero
+(Info), with original severity as the fallback. An unsaved rescore previews in
+the Current severity field with an unsaved-draft notice; the rail keeps the
+saved severity. The effective verdict keeps its own colour. In compact cards,
+status, verdict, and original severity share the first row; flags and current
+severity sit below, keeping the severity values vertically aligned. Team tags
+stay at the footer's left, while dates, findings, and versions group at right.
 
 ### Global Review CVSS And Rescoring
 
 ![Global review CVSS and rescoring](screenshots/vuln-card-cvss-rescoring.png)
 
-The Global subview of Assessment contains the vector editor, visual calculator entry point, current vector comparison, tmrescore reasoning, and analyzer CVSS notes when present. The comparison lists each vector (original, proposed, rescored) on its own line with its score, breaking a long vector after a "/", and below it one small table per metric group (Exploitability, Impact, and the groups the vectors use), which wrap onto the next line in a narrow column instead of being cut off.
+The Global subview of Assessment contains the vector editor, visual calculator entry point, current vector comparison, tmrescore reasoning, and analyser CVSS notes when present. The comparison lists each vector (original, proposed, rescored) on its own line with its score, breaking a long vector after a "/", and below it one small table per metric group (Exploitability, Impact, and the groups the vectors use), which wrap onto the next line in a narrow column instead of being cut off.
 
 ### CVSS Calculator
 
@@ -265,7 +317,7 @@ Every user can open Settings for the **Access Tokens** tab, which creates and re
 
 ![Settings team mapping](screenshots/settings.png)
 
-The editor works on the mapping organised by team ([ADR 0012](adr/0012-team-centric-mapping.md); format and rules in [Team mapping](assessment-model.md#team-mapping-and-analyzer-guidance)) and on the [mapping report](assessment-model.md#team-mapping-report), which the server builds in the background from the stored BOMs and findings. One sentence says what the screen is for; the **?** next to the title opens the entry syntax. The status line says when the report was built, that it is out of date and being rebuilt (the previous one stays visible), or that it failed; **Rebuild** (or **Try again**) builds it again. While the report is missing, the numbers show "–" rather than 0.
+The editor works on the mapping organised by team ([ADR 0012](adr/0012-team-centric-mapping.md); format and rules in [Team mapping](assessment-model.md#team-mapping-and-analyser-guidance)) and on the [mapping report](assessment-model.md#team-mapping-report), which the server builds in the background from the stored BOMs and findings. One sentence says what the screen is for; the **?** next to the title opens the entry syntax. The status line says when the report was built, that it is out of date and being rebuilt (the previous one stays visible), or that it failed; **Rebuild** (or **Try again**) builds it again. While the report is missing, the numbers show "–" rather than 0.
 
 The overview shows four numbers, each opening its view: **Unowned findings** (on the catch-all, with "→ N after saving" once the draft changes it), **Owned by a team** (the share of findings), **Errors** (they block saving) and **Warnings**. Below it one view is shown at a time; the tabs follow the ARIA tabs pattern (arrow keys switch).
 
@@ -297,7 +349,7 @@ The archive tab exports, imports, previews, applies, and downloads project archi
 ![TMRescore](screenshots/tmrescore.png)
 
 The threat-model rescoring screen prepares a synthetic analysis SBOM, selects latest-only or merged multi-version scope, and submits tmrescore inputs with optional LLM enrichment.
-The configured model is reported by vscorer and shown read-only in DTVP.
+The configured model is reported by vscorer and shown read-only in mosa.
 
 ## Code Analysis
 
@@ -317,19 +369,19 @@ A queue result that is not saved yet opens in place with its outcome, follow-up 
 
 ![Code evidence reader](screenshots/code-evidence-reader.png)
 
-The tab header has two controls: **Run analysis** (components and guidance; hidden when no analyzer is configured) and **More** (Refresh, Clean up analyzer data). Below it, one list holds analyzer runs and the evidence AI agents added through MCP, grouped by component, with an "All components" group for evidence about the whole vulnerability. Chips filter by source (All, Analyzer, Agents); withdrawn agent evidence stays hidden unless **Show withdrawn** is ticked. Each row is one line: the source, the verdict or suggested state with confidence, the title, the author and time, and "Used in assessment" once a saved assessment referenced it. Older analyzer runs of a component sit behind **Earlier runs**.
+The tab header has two controls: **Run analysis** (components and guidance; hidden when no analyser is configured) and **More** (Refresh, Clean up analyser data). Below it, one list holds analyser runs and the evidence AI agents added through MCP, grouped by component, with an "All components" group for evidence about the whole vulnerability. Chips filter by source (All, Analyser, Agents); withdrawn agent evidence stays hidden unless **Show withdrawn** is ticked. Each row is one line: the source, the verdict or suggested state with confidence, the title, the author and time, and "Used in assessment" once a saved assessment referenced it. Older analyser runs of a component sit behind **Earlier runs**.
 
-Clicking a row opens the reader under it: the provenance (who added it, through which token or run, when, and for which components, versions, and findings; agent evidence none of whose findings Dependency-Track still reports is marked "no longer reported"), the Markdown body rendered through an allow-list sanitiser, and for analyzer runs a collapsed **Technical details** section with the assessment draft, benchmark, component results, ticket, version coverage, LLM conversation, pipeline evidence, and the follow-up question. **Apply to the assessment** is a separate box: for agent evidence it adds a one-line reference to the draft, and the suggested decision only when ticked; for an analyzer run it fills the draft with the run's state, justification, and CVSS. Nothing is saved until the assessment is saved, and only evidence whose reference line is still in the saved text is recorded as used. If the save is rejected because referenced evidence was withdrawn in the meantime, the card names it and stops sending it; the rest of the draft stays. The reader's **More** offers Withdraw (agent evidence; reviewers and the author, with a reason) and Remove run (analyzer). At the bottom, **Apply all latest analyzer results** shows the worst case across the latest runs, with the per-target cards collapsed.
+Clicking a row opens the reader under it: the provenance (who added it, through which token or run, when, and for which components, versions, and findings; agent evidence none of whose findings Dependency-Track still reports is marked "no longer reported"), the Markdown body rendered through an allow-list sanitiser, and for analyser runs a collapsed **Technical details** section with the assessment draft, benchmark, component results, ticket, version coverage, LLM conversation, pipeline evidence, and the follow-up question. **Apply to the assessment** is a separate box: for agent evidence it adds a one-line reference to the draft, and the suggested decision only when ticked; for an analyser run it fills the draft with the run's state, justification, and CVSS. Nothing is saved until the assessment is saved, and only evidence whose reference line is still in the saved text is recorded as used. If the save is rejected because referenced evidence was withdrawn in the meantime, the card names it and stops sending it; the rest of the draft stays. The reader's **More** offers Withdraw (agent evidence; reviewers and the author, with a reason) and Remove run (analyser). At the bottom, **Apply all latest analyser results** shows the worst case across the latest runs, with the per-target cards collapsed.
 
 Opening LLM Conversation provides a taller vertically resizable timeline with an optional near-full-screen dialog. A summary above the timeline reports Local-to-LLM and LLM-to-Local message/token totals, captured and per-turn timing, inferred inter-turn local/tool time, retries, context adaptation, model/provider coverage, and requested-versus-locally-executed tool statistics. Every captured turn separates the Agentyzer-assembled request, tool exchange, and raw model response with explicit direction labels and copy actions. Tool activity also identifies bounded local dependent-repository inspections and their returned evidence separately from web/package fetches. If no trace was persisted, configured prompt values remain visibly marked as a non-captured fallback.
-The Additional guidance used panel lists the exact component/reviewer guidance found in persisted model requests and the turn numbers that received it. Guidance saved on the analyzer request but absent from the trace is marked as not verifiable; storage-policy redaction is explicit rather than being mistaken for an empty guidance configuration. Follow-up runs resolve static guidance against their selected target component as well as initial runs.
+The Additional guidance used panel lists the exact component/reviewer guidance found in persisted model requests and the turn numbers that received it. Guidance saved on the analyser request but absent from the trace is marked as not verifiable; storage-policy redaction is explicit rather than being mistaken for an empty guidance configuration. Follow-up runs resolve static guidance against their selected target component as well as initial runs.
 Each request, tool, and response stage is independently collapsible. Requests and tool evidence start closed while model responses remain open; Expand all and Collapse all switch the complete conversation between audit and overview modes. Expanded stage bodies are bounded, keyboard-focusable scroll regions so unusually long prompts, traces, and answers do not obscure the rest of the conversation. Inline and nested regions pass unused wheel scrolling to the surrounding detail view when they have no overflow or reach a boundary; only the full-screen dialog contains overscroll.
 
 ### Code Analysis Dashboard
 
 ![Code analysis dashboard](screenshots/code-analysis-dashboard.png)
 
-The dedicated dashboard shows DTVP worker state, queue pressure, active agents, model and LLM backend metadata, analyzer configuration, external jobs, auto-sweep status, and expandable structured scan logs. Expanded logs keep the newest line visible and use text color for log levels without boxed rows.
+The dedicated dashboard shows mosa worker state, queue pressure, active agents, model and LLM backend metadata, analyser configuration, external jobs, auto-sweep status, and expandable structured scan logs. Expanded logs keep the newest line visible and use text colour for log levels without boxed rows.
 
 ### Analysis Queue Dropdown
 

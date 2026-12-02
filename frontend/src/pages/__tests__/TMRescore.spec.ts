@@ -432,7 +432,7 @@ describe('TMRescore.vue', () => {
         expect(wrapper.text()).toContain('session-1')
         expect(wrapper.get('[data-testid="tmrescore-skeptic-gate-warning"]').text()).toContain('Missing reviewer sign-off')
         expect(wrapper.text()).toContain('Review Required')
-        expect(window.sessionStorage.getItem('dtvp:tmrescore-refresh:ExampleApp')).toBeTruthy()
+        expect(window.sessionStorage.getItem('mosa:tmrescore-refresh:ExampleApp')).toBeTruthy()
         expect(wrapper.getComponent({ name: 'RouterLink' }).props('to')).toBe('/project/ExampleApp')
     })
 

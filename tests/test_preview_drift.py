@@ -10,14 +10,14 @@ These tests drive that same refresh path."""
 import pytest
 from fastapi import HTTPException
 
-from dtvp.bulk_workflows.assessment_repair import build_assessment_repair_preview
-from dtvp.bulk_workflows.base import (
+from mosa.bulk_workflows.assessment_repair import build_assessment_repair_preview
+from mosa.bulk_workflows.base import (
     BulkWorkflowContext,
     build_preview_token,
     diff_items,
     group_fingerprints,
 )
-from dtvp.general_api_routes import (
+from mosa.general_api_routes import (
     BulkWorkflowApplyRequest,
     _refresh_grouped_vuln_task_snapshots,
     check_preview,
@@ -95,7 +95,7 @@ async def test_one_finding_assessed_in_dt_refuses_and_names_the_fields():
 
 async def test_the_same_value_again_applies():
     """A change listener that fires for a value the snapshot already has
-    (the echo of DTVP's own export, or a read of the same assessment) changes
+    (the echo of mosa's own export, or a read of the same assessment) changes
     nothing the apply depends on."""
     group = _listener_refresh(_group(), TEAM_B_DECISION)
     seen = _preview(group)

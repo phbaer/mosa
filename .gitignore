@@ -13,8 +13,10 @@ htmlcov/
 .ruff_cache/
 .coverage/
 data/dt_cache/
-data/.dtvp-instance.lock
+data/.mosa-instance.lock
 data/backups/
+# Local runtime SQLite databases and their journal/WAL sidecars.
+/data/*.sqlite*
 
 # Virtual environments
 .venv

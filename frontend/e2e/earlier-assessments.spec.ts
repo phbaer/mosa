@@ -1,10 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 import { mockGroupedVulnTask } from './helpers/grouped-task';
 import { routeMappingTeams } from './helpers/mapping-teams';
 
 // One vulnerability whose findings have no assessment, on components
-// Dependency-Track recreated: DTVP still holds an assessment of a gone
+// Dependency-Track recreated: mosa still holds an assessment of a gone
 // finding of it, offered as a draft (Earlier assessments).
 const component = (overrides: Record<string, unknown>) => ({
     component_name: 'lib-a',
@@ -135,7 +135,7 @@ async function mockShell(page: Page) {
     });
 
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 

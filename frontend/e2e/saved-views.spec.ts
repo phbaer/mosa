@@ -165,7 +165,7 @@ async function mockShell(page: Page) {
         json: { project_name: 'TestProject', session_id: '', scope: 'merged_versions', latest_version: '7.1.1', analyzed_versions: [], proposals: {} },
     }));
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
         // Every browser copies without asking for clipboard permission.
         Object.defineProperty(navigator, 'clipboard', {
             configurable: true,
@@ -257,11 +257,12 @@ test.describe('Saved views and the first-seen cutoff', () => {
         await sidebar.getByTestId('saved-views-trigger').click();
         const menu = page.getByTestId('saved-views-menu');
         const copyNotice = menu.getByTestId('saved-views-notice');
-        await expect(menu).toContainText('No views yet');
-        const originalBounds = await menu.boundingBox();
+        await expect(menu).toContainText('No saved views yet');
+        const originalBounds = (await menu.boundingBox())!;
         await menu.getByTestId('copy-link').click();
         await expect(copyNotice).toHaveText('Link copied');
-        expect(await menu.boundingBox()).toEqual(originalBounds);
+        expect(await menu.boundingBox()).toMatchObject({ x: originalBounds.x, y: originalBounds.y, width: originalBounds.width });
+        const boundsWithNotice = await menu.boundingBox();
         const full = await page.evaluate(() => (window as any).__copied as string);
         expect(full).toMatch(/\/project\/TestProject\?.*cutoff=2026-03-01/);
         expect(full).toContain('cutoff_basis=published');
@@ -277,7 +278,7 @@ test.describe('Saved views and the first-seen cutoff', () => {
         });
         await menu.getByTestId('copy-link').click();
         await expect(copyNotice).toHaveText('Link copied');
-        expect(await menu.boundingBox()).toEqual(originalBounds);
+        expect(await menu.boundingBox()).toEqual(boundsWithNotice);
         await page.evaluate(() => window.dispatchEvent(new Event('finish-test-copy')));
 
         await menu.getByTestId('saved-view-name').fill('Release 7.2 freeze');

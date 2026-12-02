@@ -2,12 +2,13 @@ import asyncio
 import os
 import threading
 import time
+from contextlib import closing
 
 import httpx
 import pytest
 from unittest.mock import AsyncMock, patch
 from datetime import datetime, timedelta, timezone
-from dtvp.dt_cache import (
+from mosa.dt_cache import (
     CacheManager,
     PendingUpdateExistsError,
     fixed_versions_due,
@@ -15,8 +16,8 @@ from dtvp.dt_cache import (
 )
 
 
-def test_cache_status_reuses_snapshot_until_cache_changes(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+def test_cache_status_reuses_snapshot_until_cache_changes(tmp_path, make_cache_manager):
+    manager = make_cache_manager(base_path=str(tmp_path))
 
     with patch.object(
         manager.store, "counts", wraps=manager.store.counts
@@ -36,8 +37,11 @@ def test_cache_status_reuses_snapshot_until_cache_changes(tmp_path):
     assert third["last_refreshed_at"] is not None
 
 
-def test_grouped_cache_revision_is_scoped_and_skips_identical_writes(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+def test_grouped_cache_revision_is_scoped_and_skips_identical_writes(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     projects = [
         {"name": "App One", "uuid": "project-1", "version": "1.0"},
         {"name": "App Two", "uuid": "project-2", "version": "2.0"},
@@ -78,8 +82,11 @@ def test_grouped_cache_revision_is_scoped_and_skips_identical_writes(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_cache_file_encoding_does_not_block_event_loop(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_cache_file_encoding_does_not_block_event_loop(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     client.get_projects.return_value = [
         {"name": "TestApp", "uuid": "uuid1", "version": "1.0"},
@@ -113,8 +120,8 @@ async def test_cache_file_encoding_does_not_block_event_loop(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_get_projects_caches_results(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_get_projects_caches_results(tmp_path, make_cache_manager):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     client.get_projects.return_value = [
         {"name": "TestApp", "uuid": "uuid1", "version": "1.0"},
@@ -134,8 +141,11 @@ async def test_get_projects_caches_results(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_get_all_projects_reuses_fresh_complete_list(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_get_all_projects_reuses_fresh_complete_list(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     client.get_projects.return_value = [
         {"name": "TestApp", "uuid": "uuid1", "version": "1.0"},
@@ -153,10 +163,11 @@ async def test_get_all_projects_reuses_fresh_complete_list(tmp_path):
 @pytest.mark.asyncio
 async def test_a_stored_project_list_is_served_and_the_background_read_replaces_it(
     tmp_path,
+    make_cache_manager,
 ):
     """No request-time read once a list is stored, however old: the
     scheduler re-reads it every refresh interval (ADR 0004)."""
-    manager = CacheManager(base_path=str(tmp_path))
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     client.get_projects.side_effect = [
         [{"name": "First", "uuid": "uuid1", "version": "1.0"}],
@@ -175,8 +186,11 @@ async def test_a_stored_project_list_is_served_and_the_background_read_replaces_
 
 
 @pytest.mark.asyncio
-async def test_get_projects_uses_stale_full_cache_when_dt_unavailable(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_get_projects_uses_stale_full_cache_when_dt_unavailable(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     cached = [
         {"name": "TestApp", "uuid": "uuid1", "version": "1.0"},
         {"name": "Other", "uuid": "uuid2", "version": "2.0"},
@@ -191,8 +205,9 @@ async def test_get_projects_uses_stale_full_cache_when_dt_unavailable(tmp_path):
 @pytest.mark.asyncio
 async def test_get_projects_uses_stale_named_matches_when_dt_search_unavailable(
     tmp_path,
+    make_cache_manager,
 ):
-    manager = CacheManager(base_path=str(tmp_path))
+    manager = make_cache_manager(base_path=str(tmp_path))
     cached = [
         {"name": "TestApp", "uuid": "uuid1", "version": "1.0"},
         {"name": "Other", "uuid": "uuid2", "version": "2.0"},
@@ -205,8 +220,8 @@ async def test_get_projects_uses_stale_named_matches_when_dt_search_unavailable(
 
 
 @pytest.mark.asyncio
-async def test_get_vulnerabilities_caches_results(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_get_vulnerabilities_caches_results(tmp_path, make_cache_manager):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     client.get_vulnerabilities.return_value = [
         {
@@ -228,8 +243,11 @@ async def test_get_vulnerabilities_caches_results(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_concurrent_cache_misses_share_fetch_but_not_mutable_results(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_concurrent_cache_misses_share_fetch_but_not_mutable_results(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     fetch_started = asyncio.Event()
     release_fetch = asyncio.Event()
@@ -265,8 +283,11 @@ async def test_concurrent_cache_misses_share_fetch_but_not_mutable_results(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_failed_shared_fetch_can_be_retried_immediately(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_failed_shared_fetch_can_be_retried_immediately(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     client.get_vulnerabilities.side_effect = [
         RuntimeError("temporarily unavailable"),
@@ -281,10 +302,10 @@ async def test_failed_shared_fetch_can_be_retried_immediately(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_reads_do_not_make_a_project_active(tmp_path):
+async def test_reads_do_not_make_a_project_active(tmp_path, make_cache_manager):
     """Interest comes from users (ADR 0004); a read, which sync work does
     too, never renews it."""
-    manager = CacheManager(base_path=str(tmp_path))
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     client.get_vulnerabilities.return_value = []
     await manager.get_vulnerabilities(client, "project-1", refresh=True)
@@ -292,8 +313,11 @@ async def test_reads_do_not_make_a_project_active(tmp_path):
     assert not hasattr(manager, "record_project_access")
 
 
-def test_memory_file_cache_evicts_least_recently_used_entries(tmp_path):
-    manager = CacheManager(
+def test_memory_file_cache_evicts_least_recently_used_entries(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(
         base_path=str(tmp_path),
         memory_cache_max_entries=2,
     )
@@ -310,8 +334,8 @@ def test_memory_file_cache_evicts_least_recently_used_entries(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_named_project_query_cache_is_bounded_lru(tmp_path):
-    manager = CacheManager(
+async def test_named_project_query_cache_is_bounded_lru(tmp_path, make_cache_manager):
+    manager = make_cache_manager(
         base_path=str(tmp_path),
         project_query_cache_max_entries=2,
     )
@@ -328,8 +352,11 @@ async def test_named_project_query_cache_is_bounded_lru(tmp_path):
     assert list(manager.project_query_cache) == ["one", "three"]
 
 
-def test_cached_project_snapshot_discovers_persisted_findings(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+def test_cached_project_snapshot_discovers_persisted_findings(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     findings = [
         {
             "vulnerability": {"vulnId": "CVE-1", "uuid": "v1"},
@@ -356,11 +383,14 @@ def test_cached_project_snapshot_discovers_persisted_findings(tmp_path):
     assert snapshot == (findings, project_vulnerabilities, bom)
 
 
-def test_cached_project_snapshot_overlays_local_assessment(tmp_path):
-    # A finding whose cached findings file predates a local DTVP assessment
+def test_cached_project_snapshot_overlays_local_assessment(
+    tmp_path,
+    make_cache_manager,
+):
+    # A finding whose cached findings file predates a local mosa assessment
     # must surface the assessed state via the snapshot, so the automatic
     # code-analysis sweep does not re-queue an already-assessed vulnerability.
-    manager = CacheManager(base_path=str(tmp_path))
+    manager = make_cache_manager(base_path=str(tmp_path))
     findings = [
         {
             "vulnerability": {"vulnId": "CVE-1", "uuid": "v1"},
@@ -389,8 +419,8 @@ def test_cached_project_snapshot_overlays_local_assessment(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_queue_and_flush_pending_updates(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_queue_and_flush_pending_updates(tmp_path, make_cache_manager):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     client.update_analysis = AsyncMock(return_value={"status": "updated"})
 
@@ -426,9 +456,10 @@ async def test_queue_and_flush_pending_updates(tmp_path):
 async def test_pending_update_flush_uses_global_bounded_concurrency(
     tmp_path,
     monkeypatch,
+    make_cache_manager,
 ):
-    monkeypatch.setenv("DTVP_ASSESSMENT_SYNC_CONCURRENCY", "2")
-    manager = CacheManager(base_path=str(tmp_path))
+    monkeypatch.setenv("MOSA_ASSESSMENT_SYNC_CONCURRENCY", "2")
+    manager = make_cache_manager(base_path=str(tmp_path))
     active = 0
     max_active = 0
     active_lock = asyncio.Lock()
@@ -466,8 +497,11 @@ async def test_pending_update_flush_uses_global_bounded_concurrency(
 
 
 @pytest.mark.asyncio
-async def test_pending_update_flush_records_retry_without_blocking(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_pending_update_flush_records_retry_without_blocking(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     client.update_analysis.side_effect = RuntimeError("DT unavailable")
     payload = {
@@ -491,8 +525,11 @@ async def test_pending_update_flush_records_retry_without_blocking(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_pending_update_flush_drops_update_when_finding_disappeared(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_pending_update_flush_drops_update_when_finding_disappeared(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     request = httpx.Request("PUT", "https://dt.example.test/api/v1/analysis")
     response = httpx.Response(404, request=request)
     client = AsyncMock()
@@ -522,7 +559,7 @@ async def test_pending_update_flush_drops_update_when_finding_disappeared(tmp_pa
     )
     # The export stops, but the assessment is kept in case the finding returns.
     kept = manager.get_assessment_overlay("project", "component", "vulnerability")
-    assert kept["dtvpSyncStatus"] == "inactive"
+    assert kept["mosaSyncStatus"] == "inactive"
     assert kept["analysisDetails"] == "Reviewing"
     assert manager._load_project_cache(
         manager._analysis_path("project", "component", "vulnerability"),
@@ -531,8 +568,11 @@ async def test_pending_update_flush_drops_update_when_finding_disappeared(tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_pending_update_flush_keeps_404_when_exact_finding_still_exists(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_pending_update_flush_keeps_404_when_exact_finding_still_exists(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     request = httpx.Request("PUT", "https://dt.example.test/api/v1/analysis")
     response = httpx.Response(404, request=request)
     client = AsyncMock()
@@ -561,8 +601,11 @@ async def test_pending_update_flush_keeps_404_when_exact_finding_still_exists(tm
 
 
 @pytest.mark.asyncio
-async def test_pending_update_flush_keeps_404_when_dt_check_fails(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_pending_update_flush_keeps_404_when_dt_check_fails(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     request = httpx.Request("PUT", "https://dt.example.test/api/v1/analysis")
     response = httpx.Response(404, request=request)
     client = AsyncMock()
@@ -595,8 +638,8 @@ async def test_pending_update_flush_keeps_404_when_dt_check_fails(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_save_local_analysis_updates_cache_metadata(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_save_local_analysis_updates_cache_metadata(tmp_path, make_cache_manager):
+    manager = make_cache_manager(base_path=str(tmp_path))
     assert manager.cache_meta.get("last_refreshed_at") is None
 
     payload = {
@@ -616,8 +659,8 @@ async def test_save_local_analysis_updates_cache_metadata(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_queue_duplicate_pending_update_rejected(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_queue_duplicate_pending_update_rejected(tmp_path, make_cache_manager):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     client.update_analysis.return_value = {"status": "updated"}
 
@@ -640,8 +683,11 @@ async def test_queue_duplicate_pending_update_rejected(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_queue_analysis_updates_uses_one_outbox_transaction(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_queue_analysis_updates_uses_one_outbox_transaction(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     original = {
         "project_uuid": "project",
         "component_uuid": "component-0",
@@ -692,12 +738,15 @@ async def test_queue_analysis_updates_uses_one_outbox_transaction(tmp_path):
         "vulnerability-99",
     )
     assert stored["analysisDetails"] == "Replacement 99"
-    assert stored["dtvpSyncStatus"] == "pending"
+    assert stored["mosaSyncStatus"] == "pending"
 
 
 @pytest.mark.asyncio
-async def test_refresh_project_updates_memory_and_disk_cache(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_refresh_project_updates_memory_and_disk_cache(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
 
     findings = [
@@ -740,8 +789,11 @@ async def test_refresh_project_updates_memory_and_disk_cache(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_refresh_project_marks_review_when_threadmodel_score_changes(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_refresh_project_marks_review_when_threadmodel_score_changes(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     project_uuid = "project-1"
 
@@ -803,8 +855,9 @@ async def test_refresh_project_marks_review_when_threadmodel_score_changes(tmp_p
 @pytest.mark.asyncio
 async def test_get_analysis_preserves_cached_assessment_when_dt_returns_blank_details(
     tmp_path,
+    make_cache_manager,
 ):
-    manager = CacheManager(base_path=str(tmp_path))
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     payload = {
         "project_uuid": "project-1",
@@ -897,7 +950,7 @@ async def test_get_vulnerabilities_preserves_assessment_for_recreated_dt_finding
     assert analysis["analysisState"] == "NOT_AFFECTED"
     assert "Historical assessment." in analysis["analysisDetails"]
     assert "[Status: Pending Review]" in analysis["analysisDetails"]
-    assert analysis["dtvpSyncStatus"] == "pending"
+    assert analysis["mosaSyncStatus"] == "pending"
     history = manager.get_assessment_history(project_uuid, "component-new", "vuln-new")
     assert history[0]["origin"] == "carried-over"
     old = manager.assessment_outbox.get_overlay((project_uuid, "component-old", "vuln-old"))
@@ -961,8 +1014,11 @@ async def test_recreated_findings_of_a_component_listed_twice_keep_a_shared_asse
 
 
 @pytest.mark.asyncio
-async def test_get_vulnerabilities_marks_review_when_threadmodel_score_changes(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_get_vulnerabilities_marks_review_when_threadmodel_score_changes(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     project_uuid = "project-1"
 
@@ -1058,7 +1114,7 @@ async def test_an_assessment_the_source_dropped_is_exported_again(tmp_path):
     analysis = await _analysis(manager, client, refresh=True)
 
     assert analysis["analysisDetails"] == "Carefully written"
-    assert analysis["dtvpSyncStatus"] == "pending"
+    assert analysis["mosaSyncStatus"] == "pending"
     await manager.flush_pending_updates(client)
     assert client.update_analysis.await_args.kwargs["details"] == "Carefully written"
     await manager.close()
@@ -1085,7 +1141,7 @@ async def test_a_text_without_a_state_is_read_from_the_source_and_not_exported_a
         project_uuid="p1", component_uuid="c1", vulnerability_uuid="v1"
     )
     assert analysis["analysisDetails"] == notes
-    assert analysis["dtvpSyncStatus"] == "synced"
+    assert analysis["mosaSyncStatus"] == "synced"
     await manager.flush_pending_updates(client)
     client.update_analysis.assert_not_awaited()
     await manager.close()
@@ -1100,7 +1156,7 @@ async def test_a_finding_that_disappears_and_returns_keeps_its_assessment(tmp_pa
     client.get_vulnerabilities.return_value = []
     assert await manager.get_vulnerabilities(client, "p1", refresh=True) == []
     kept = manager.get_assessment_overlay("p1", "c1", "v1")
-    assert kept["dtvpSyncStatus"] == "inactive"
+    assert kept["mosaSyncStatus"] == "inactive"
     assert kept["analysisDetails"] == "Kept across removal"
     await manager.flush_pending_updates(client)
     client.update_analysis.assert_not_awaited()
@@ -1108,7 +1164,7 @@ async def test_a_finding_that_disappears_and_returns_keeps_its_assessment(tmp_pa
     client.get_vulnerabilities.return_value = [_source_finding()]
     analysis = await _analysis(manager, client, refresh=True)
     assert analysis["analysisDetails"] == "Kept across removal"
-    assert analysis["dtvpSyncStatus"] == "pending"
+    assert analysis["mosaSyncStatus"] == "pending"
     await manager.flush_pending_updates(client)
     assert client.update_analysis.await_args.kwargs["details"] == "Kept across removal"
     await manager.close()
@@ -1141,7 +1197,7 @@ async def test_a_value_saved_again_mid_export_is_not_exported_stale(tmp_path):
     assert sent == ["First", "Second"]
     analysis = await _analysis(manager, client)
     # Our own earlier export is not mistaken for someone else's change.
-    assert analysis["dtvpSyncStatus"] == "synced"
+    assert analysis["mosaSyncStatus"] == "synced"
     assert analysis["analysisDetails"] == "Second"
     await manager.close()
 
@@ -1173,13 +1229,13 @@ async def test_an_assessed_finding_without_readable_details_is_not_merged(tmp_pa
     analysis = await _analysis(manager, client, refresh=True)
 
     assert analysis["analysisDetails"] == "Mine"
-    assert analysis["dtvpSyncStatus"] == "synced"
-    assert analysis["dtvpRevision"] == 1
+    assert analysis["mosaSyncStatus"] == "synced"
+    assert analysis["mosaRevision"] == 1
     await manager.close()
 
 
 def test_hopeless_exports_back_off_instead_of_retrying_every_minute():
-    from dtvp.dt_cache import export_retry_delay_seconds
+    from mosa.dt_cache import export_retry_delay_seconds
 
     assert [export_retry_delay_seconds(n) for n in range(1, 11)] == [
         1, 2, 4, 8, 16, 32, 60, 60, 60, 60,
@@ -1204,7 +1260,7 @@ async def test_exports_to_a_deleted_project_stop_and_keep_the_assessment(tmp_pat
 
     assert manager.get_cache_status()["pending_updates"] == 0
     kept = manager.get_assessment_overlay("p1", "c1", "v1")
-    assert kept["dtvpSyncStatus"] == "inactive"
+    assert kept["mosaSyncStatus"] == "inactive"
     assert kept["analysisDetails"] == "Written before the project was deleted"
     await manager.flush_pending_updates(client)
     assert client.update_analysis.await_count == 1
@@ -1223,7 +1279,7 @@ async def test_source_assessments_are_adopted_and_unedited_ones_keep_all_fields(
 
     analysis = (await manager.get_vulnerabilities(client, "p1"))[0]["analysis"]
 
-    # Shown exactly as imported, including fields DTVP does not model.
+    # Shown exactly as imported, including fields mosa does not model.
     assert analysis["analysisJustification"] == "CODE_NOT_REACHABLE"
     assert analysis["analysisDetails"] == "From the source"
     # And recorded locally, so it survives the source losing it.
@@ -1256,7 +1312,7 @@ async def test_first_local_edit_follows_the_adopted_value(tmp_path):
 
 async def test_a_change_made_in_the_source_is_overwritten_by_the_local_record(tmp_path):
     manager, client = await _manager_with_source(tmp_path)
-    await manager.persist_assessment_updates([_local_payload("Decided in DTVP")])
+    await manager.persist_assessment_updates([_local_payload("Decided in mosa")])
     await manager.flush_pending_updates(client)
     client.update_analysis.reset_mock()
 
@@ -1265,11 +1321,11 @@ async def test_a_change_made_in_the_source_is_overwritten_by_the_local_record(tm
     ]
     analysis = await _analysis(manager, client, refresh=True)
 
-    assert analysis["analysisDetails"] == "Decided in DTVP"
-    assert analysis["dtvpSyncStatus"] == "pending"
-    assert analysis["dtvpRemote"]["analysisDetails"] == "Changed in Dependency-Track"
+    assert analysis["analysisDetails"] == "Decided in mosa"
+    assert analysis["mosaSyncStatus"] == "pending"
+    assert analysis["mosaRemote"]["analysisDetails"] == "Changed in Dependency-Track"
     await manager.flush_pending_updates(client)
-    assert client.update_analysis.await_args.kwargs["details"] == "Decided in DTVP"
+    assert client.update_analysis.await_args.kwargs["details"] == "Decided in mosa"
     # The source is not read before the export any more.
     client.get_analysis.assert_not_awaited()
     await manager.close()
@@ -1285,7 +1341,7 @@ async def test_an_adopted_assessment_the_source_lost_is_exported_back(tmp_path):
     analysis = await _analysis(manager, client, refresh=True)
 
     assert analysis["analysisDetails"] == "Assessed long ago"
-    assert analysis["dtvpSyncStatus"] == "pending"
+    assert analysis["mosaSyncStatus"] == "pending"
     await manager.flush_pending_updates(client)
     assert client.update_analysis.await_args.kwargs["details"] == "Assessed long ago"
     await manager.close()
@@ -1293,10 +1349,13 @@ async def test_an_adopted_assessment_the_source_lost_is_exported_back(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_an_export_writes_the_response_of_the_exported_text(tmp_path):
+async def test_an_export_writes_the_response_of_the_exported_text(
+    tmp_path,
+    make_cache_manager,
+):
     """Dependency-Track gets the response as its own field, read from the
     text of the very revision that is exported."""
-    manager = CacheManager(base_path=str(tmp_path))
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = AsyncMock()
     client.update_analysis = AsyncMock(return_value={"status": "updated"})
     payload = {
@@ -1320,7 +1379,7 @@ async def test_an_export_writes_the_response_of_the_exported_text(tmp_path):
     assert manager._load_pending_updates() == []
     assert manager.get_assessment_fields("puuid", "cuuid", "vuuid")["response"] == "UPDATE"
 
-    # Removed in DTVP: the next export says so.
+    # Removed in mosa: the next export says so.
     await manager.queue_analysis_update(
         {**payload, "details": payload["details"].replace("[Response: UPDATE]\n\n", "")},
         replace=True,
@@ -1381,8 +1440,11 @@ LIB_A_FIX = [{"identityType": "PURL", "identity": "pkg:npm/lib-a", "versionType"
               "affectedVersionAttributions": [{"source": "GITHUB"}]}]
 
 
-async def test_fixed_versions_are_read_when_missing_or_stale_and_capped(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path), fixed_versions_reads_per_cycle=2)
+async def test_fixed_versions_are_read_when_missing_or_stale_and_capped(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path), fixed_versions_reads_per_cycle=2)
     records = [
         _record("CVE-1"), _record("CVE-2"), _record("CVE-3"),
         _record("CVE-4", recommendation="Upgrade."),  # DT's own text: not read
@@ -1420,8 +1482,8 @@ async def test_fixed_versions_are_read_when_missing_or_stale_and_capped(tmp_path
     assert client.reads[4:] == [("NVD", "CVE-2")]
 
 
-async def test_one_cap_holds_for_a_whole_refresh_cycle(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path), fixed_versions_reads_per_cycle=3)
+async def test_one_cap_holds_for_a_whole_refresh_cycle(tmp_path, make_cache_manager):
+    manager = make_cache_manager(base_path=str(tmp_path), fixed_versions_reads_per_cycle=3)
     client = RangeSource([_record(f"CVE-{n}") for n in range(5)])
     # The scheduler hands one budget to every version of a pass.
     budget = manager.read_budget()
@@ -1431,8 +1493,8 @@ async def test_one_cap_holds_for_a_whole_refresh_cycle(tmp_path):
     assert len(client.reads) == 3
 
 
-async def test_a_failed_read_keeps_the_last_good_ranges(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_a_failed_read_keeps_the_last_good_ranges(tmp_path, make_cache_manager):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = RangeSource([_record("CVE-1")], ranges={("NVD", "CVE-1"): LIB_A_FIX})
     await manager.refresh_project("p1", client)
     [before] = manager.store.fixed_version_entries([("NVD", "CVE-1")]).values()
@@ -1487,8 +1549,11 @@ def test_failed_range_reads_back_off():
     assert not fixed_versions_due(failed(0, 1), "2", now, ttl)
 
 
-async def test_failing_range_reads_do_not_starve_the_others(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path), fixed_versions_reads_per_cycle=2)
+async def test_failing_range_reads_do_not_starve_the_others(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path), fixed_versions_reads_per_cycle=2)
     client = RangeSource([_record("CVE-1"), _record("CVE-2"), _record("CVE-3")])
     client.fail = {("NVD", "CVE-1"), ("NVD", "CVE-2")}
     await manager.refresh_project("p1", client)
@@ -1509,8 +1574,11 @@ async def test_failing_range_reads_do_not_starve_the_others(tmp_path):
     assert rows[("NVD", "CVE-2")]["failures"] == 1
 
 
-async def test_a_vulnerability_shared_by_two_projects_is_read_once(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_a_vulnerability_shared_by_two_projects_is_read_once(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     client = RangeSource([_record("CVE-1")], ranges={("NVD", "CVE-1"): LIB_A_FIX}, delay=0.05)
     await asyncio.gather(
         manager.refresh_project("p1", client), manager.refresh_project("p2", client)
@@ -1520,8 +1588,11 @@ async def test_a_vulnerability_shared_by_two_projects_is_read_once(tmp_path):
     assert client.reads == [("NVD", "CVE-1")]
 
 
-async def test_a_source_without_version_ranges_skips_the_step(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_a_source_without_version_ranges_skips_the_step(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     class FindingsOnly:
         async def get_vulnerabilities(self, project_uuid, cve=None):
             return []
@@ -1536,8 +1607,11 @@ async def test_a_source_without_version_ranges_skips_the_step(tmp_path):
     assert manager.store.fixed_version_entries([("NVD", "CVE-1")]) == {}
 
 
-async def test_an_export_reads_the_stored_ranges_and_never_the_source(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_an_export_reads_the_stored_ranges_and_never_the_source(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     component = {"uuid": "c1", "name": "lib-a", "version": "1.0", "purl": "pkg:npm/lib-a@1.0"}
     findings = [
         {"component": component,
@@ -1558,29 +1632,29 @@ async def test_an_export_reads_the_stored_ranges_and_never_the_source(tmp_path):
 
     client.get_vulnerability_affected = AsyncMock(side_effect=AssertionError("no read"))
     document = await manager.export_cyclonedx(
-        client, "p1", "vdr", assessment_source="DTVP", property_prefix="dtvp",
+        client, "p1", "vdr", assessment_source="MOSA", property_prefix="mosa",
     )
     client.get_vulnerability_affected.assert_not_called()
     first, second = document["vulnerabilities"]
     assert first["recommendation"] == "Upgrade lib-a 1.0 to 1.2.3 or later."
     assert "recommendation" not in second
     metadata = {item["name"]: item["value"] for item in document["metadata"]["properties"]}
-    assert metadata["dtvp:export_derived_recommendations"] == "1"
-    assert metadata["dtvp:export_fixed_versions_unread"] == "1"  # CVE-2, over the cap
+    assert metadata["mosa:export_derived_recommendations"] == "1"
+    assert metadata["mosa:export_fixed_versions_unread"] == "1"  # CVE-2, over the cap
 
 
 def test_the_range_table_is_added_to_an_existing_database(tmp_path):
     import shutil
     import sqlite3
 
-    from dtvp.local_store import LocalStore, get_local_store_migrations_path
-    from dtvp.sqlite_migration_services import run_sqlite_migrations
+    from mosa.local_store import LocalStore, get_local_store_migrations_path
+    from mosa.sqlite_migration_services import run_sqlite_migrations
 
     earlier = tmp_path / "earlier"
     earlier.mkdir()
     for path in sorted(get_local_store_migrations_path().glob("*.sql"))[:2]:
         shutil.copy(path, earlier / path.name)
-    database = tmp_path / "dtvp.sqlite3"
+    database = tmp_path / "mosa.sqlite3"
     connection = sqlite3.connect(database)
     run_sqlite_migrations(connection, namespace="local_store", migrations_path=earlier)
     connection.execute(
@@ -1632,7 +1706,7 @@ async def test_records_from_before_tracking_get_a_gone_row_at_startup(tmp_path):
 
     manager = CacheManager(base_path=str(tmp_path))
     client = AsyncMock()
-    # DTVP knows the version's findings (a read), and has a record of a
+    # mosa knows the version's findings (a read), and has a record of a
     # finding that is not among them.
     client.get_vulnerabilities.return_value = [_lib("c1", "1.0", vuln="v2")]
     await manager.import_findings(client, "p1")
@@ -1646,7 +1720,7 @@ async def test_records_from_before_tracking_get_a_gone_row_at_startup(tmp_path):
     }])
     await manager.close()
     # As before this change: no record of the startup backfill.
-    with sqlite3.connect(manager.finding_lifecycle.path) as connection:
+    with closing(sqlite3.connect(manager.finding_lifecycle.path)) as connection, connection:
         connection.execute(
             "DELETE FROM finding_lifecycle_metadata WHERE key = 'untracked_records_backfilled'"
         )
@@ -1654,7 +1728,7 @@ async def test_records_from_before_tracking_get_a_gone_row_at_startup(tmp_path):
     again = CacheManager(base_path=str(tmp_path))
     row = again.finding_lifecycle.presence("p1")[("c-old", "v1")]
     assert (row["status"], row["predates_tracking"], row["gone_reason"]) == ("gone", 1, "undetermined")
-    # A version DTVP never read: its first read follows the record.
+    # A version mosa never read: its first read follows the record.
     assert again.finding_lifecycle.presence("p-unread") == {}
     await again.close()
 
@@ -1746,8 +1820,8 @@ async def test_a_replaced_component_keeps_its_assessment_across_the_reanalysis(t
     assert analysis["analysisState"] == "NOT_AFFECTED"
     assert "Not reachable." in analysis["analysisDetails"]
     assert "[Status: Pending Review]" in analysis["analysisDetails"]
-    assert analysis["dtvpSyncStatus"] == "pending"
-    assert analysis["dtvpRevision"] == 1
+    assert analysis["mosaSyncStatus"] == "pending"
+    assert analysis["mosaRevision"] == 1
     assert [entry["origin"] for entry in manager.get_assessment_history("p1", "c-new", "v1")] == [
         "carried-over"
     ]
@@ -1759,7 +1833,7 @@ async def test_a_replaced_component_keeps_its_assessment_across_the_reanalysis(t
         "gone", "replaced", "c-new", "carried",
     )
     gone = manager.get_assessment_overlay("p1", "c-old", "v1")
-    assert (gone["dtvpGoneReason"], gone["dtvpSupersededBy"]) == ("replaced", "c-new")
+    assert (gone["mosaGoneReason"], gone["mosaSupersededBy"]) == ("replaced", "c-new")
 
     await manager.flush_pending_updates(client)
     assert client.update_analysis.await_args.kwargs["component_uuid"] == "c-new"
@@ -1767,7 +1841,7 @@ async def test_a_replaced_component_keeps_its_assessment_across_the_reanalysis(t
 
 
 async def test_the_import_needs_nothing_but_the_source_protocol(tmp_path):
-    """A source that offers only what dtvp/ports.py asks for, with no
+    """A source that offers only what mosa/ports.py asks for, with no
     Dependency-Track project fields, gets the whole gone/carry-over flow."""
 
     class Source:
@@ -1821,7 +1895,7 @@ def _lib3(component_uuid, version, state="NOT_SET", details=""):
 async def _carry_as_before_the_fix(manager, client, monkeypatch, findings, bom):
     """A read that carries like builds before a756a396: a recreated
     component's assessment gets the review marker too."""
-    import dtvp.finding_lifecycle_services as lifecycle
+    import mosa.finding_lifecycle_services as lifecycle
 
     with monkeypatch.context() as patched:
         patched.setattr(lifecycle, "same_component_version", lambda row, target: False)
@@ -1966,7 +2040,7 @@ async def test_a_gone_record_is_superseded_once_its_successor_has_an_approved_as
 
     client.get_vulnerabilities.return_value = [_lib("c-new", "1.1")]
     client.get_bom.return_value = _bom("c-new")
-    # The successor is assessed in DTVP before the read that sees it.
+    # The successor is assessed in mosa before the read that sees it.
     await manager.persist_assessment_updates(
         [{
             "project_uuid": "p1", "component_uuid": "c-new", "vulnerability_uuid": "v1",
@@ -2045,7 +2119,7 @@ async def test_an_assessment_from_before_findings_were_recorded_is_carried_by_vu
 ):
     manager = CacheManager(base_path=str(tmp_path))
     client = AsyncMock()
-    # A record whose finding DTVP never recorded; only the BOM DTVP stored
+    # A record whose finding mosa never recorded; only the BOM mosa stored
     # earlier still names its component.
     await manager.persist_assessment_updates(
         [{
@@ -2095,7 +2169,7 @@ async def test_a_vulnerability_no_longer_matched_goes_and_comes_back(
     client.get_bom.assert_not_awaited()  # the findings alone decide
     assert manager.assessment_outbox.get_overlay(("p1", "c1", "v1"))["sync_status"] == "inactive"
     overlay = manager.get_assessment_overlay("p1", "c1", "v1")
-    assert overlay["dtvpGoneReason"] == "no_longer_matched"
+    assert overlay["mosaGoneReason"] == "no_longer_matched"
     gone = manager.finding_lifecycle.presence("p1")[("c1", "v1")]
     assert gone["status"] == "gone" and gone["gone_at"] and gone["last_seen_at"]
 
@@ -2123,7 +2197,7 @@ async def test_a_vulnerability_no_longer_matched_goes_and_comes_back(
     )
     # It has its assessment, so it is not a new finding.
     assert analysis["analysisState"] == "NOT_AFFECTED"
-    assert "dtvpGoneReason" not in analysis
+    assert "mosaGoneReason" not in analysis
     await manager.close()
 
 
@@ -2182,7 +2256,7 @@ async def test_the_vdr_counts_recreated_components_apart_and_the_last_read(tmp_p
     client.get_project_vulnerabilities.return_value = []
 
     document = await manager.export_cyclonedx(
-        client, "p1", "vdr", assessment_source="DTVP", property_prefix="acme"
+        client, "p1", "vdr", assessment_source="MOSA", property_prefix="acme"
     )
     properties = document["metadata"]["properties"]
 
@@ -2212,7 +2286,7 @@ async def test_the_vdr_counts_the_findings_that_are_gone_now(tmp_path):
 
     for _ in range(2):  # two exports in a row agree
         document = await manager.export_cyclonedx(
-            client, "p1", "vdr", assessment_source="DTVP", property_prefix="acme"
+            client, "p1", "vdr", assessment_source="MOSA", property_prefix="acme"
         )
         assert [
             item["value"] for item in document["metadata"]["properties"]
@@ -2374,7 +2448,7 @@ async def test_a_replacement_the_bom_cannot_confirm_is_undetermined(tmp_path):
 async def test_a_save_during_the_read_is_not_overwritten_by_a_carry_over(
     tmp_path, monkeypatch, saved
 ):
-    import dtvp.dt_cache as dt_cache_module
+    import mosa.dt_cache as dt_cache_module
 
     manager = CacheManager(base_path=str(tmp_path))
     client = AsyncMock()
@@ -2431,8 +2505,7 @@ class _ProjectListSource:
         return [dict(project) for project in self.projects]
 
 
-def _recording_manager(tmp_path, **kwargs):
-    manager = CacheManager(base_path=str(tmp_path), **kwargs)
+def _recording_manager(manager):
     calls = {"lists": [], "states": [], "status": 0}
     manager.add_project_list_listener(
         lambda previous, current: calls["lists"].append((previous, current))
@@ -2449,8 +2522,11 @@ def _recording_manager(tmp_path, **kwargs):
 
 
 @pytest.mark.asyncio
-async def test_project_list_refresh_tells_listeners_previous_and_current(tmp_path):
-    manager, calls = _recording_manager(tmp_path)
+async def test_project_list_refresh_tells_listeners_previous_and_current(
+    tmp_path,
+    make_cache_manager,
+):
+    manager, calls = _recording_manager(make_cache_manager(base_path=str(tmp_path)))
     one = {"name": "App", "uuid": "u1", "version": "1.0"}
     two = {"name": "App", "uuid": "u2", "version": "2.0"}
     source = _ProjectListSource([one])
@@ -2466,8 +2542,11 @@ async def test_project_list_refresh_tells_listeners_previous_and_current(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_project_list_refresh_failure_reports_the_source_state(tmp_path):
-    manager, calls = _recording_manager(tmp_path)
+async def test_project_list_refresh_failure_reports_the_source_state(
+    tmp_path,
+    make_cache_manager,
+):
+    manager, calls = _recording_manager(make_cache_manager(base_path=str(tmp_path)))
     error = httpx.ConnectError("refused")
 
     await manager._refresh_project_list(_ProjectListSource(error=error))
@@ -2477,8 +2556,11 @@ async def test_project_list_refresh_failure_reports_the_source_state(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_raising_listener_does_not_break_the_refresh(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_a_raising_listener_does_not_break_the_refresh(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     seen = []
 
     def broken(previous, current):
@@ -2496,11 +2578,14 @@ async def test_a_raising_listener_does_not_break_the_refresh(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_unchanged_refresh_publishes_no_project_event(tmp_path):
-    from dtvp.event_hub import EventHub
-    from dtvp.event_producers import ProjectListEventProducer
+async def test_unchanged_refresh_publishes_no_project_event(
+    tmp_path,
+    make_cache_manager,
+):
+    from mosa.event_hub import EventHub
+    from mosa.event_producers import ProjectListEventProducer
 
-    manager, calls = _recording_manager(tmp_path)
+    manager, calls = _recording_manager(make_cache_manager(base_path=str(tmp_path)))
     hub = EventHub(boot_id="b")
     manager.add_project_list_listener(ProjectListEventProducer(hub))
     project = {"name": "App", "uuid": "u1", "version": "1.0", "lastRiskScore": 1}
@@ -2519,8 +2604,11 @@ async def test_unchanged_refresh_publishes_no_project_event(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_get_projects_fetch_tells_listeners_and_failure_reports_state(tmp_path):
-    manager, calls = _recording_manager(tmp_path)
+async def test_get_projects_fetch_tells_listeners_and_failure_reports_state(
+    tmp_path,
+    make_cache_manager,
+):
+    manager, calls = _recording_manager(make_cache_manager(base_path=str(tmp_path)))
     project = {"name": "App", "uuid": "u1", "version": "1.0"}
     source = _ProjectListSource([project])
 
@@ -2537,8 +2625,8 @@ async def test_get_projects_fetch_tells_listeners_and_failure_reports_state(tmp_
 
 
 @pytest.mark.asyncio
-async def test_named_search_merge_tells_listeners(tmp_path):
-    manager, calls = _recording_manager(tmp_path)
+async def test_named_search_merge_tells_listeners(tmp_path, make_cache_manager):
+    manager, calls = _recording_manager(make_cache_manager(base_path=str(tmp_path)))
     known = {"name": "Known", "uuid": "u1", "version": "1.0"}
     found = {"name": "Found", "uuid": "u2", "version": "1.0"}
     manager._save_project_cache(manager._projects_path(), [known])
@@ -2548,8 +2636,8 @@ async def test_named_search_merge_tells_listeners(tmp_path):
     assert calls["lists"] == [([known], [known, found])]
 
 
-def test_invalidating_the_cache_status_tells_listeners(tmp_path):
-    manager, calls = _recording_manager(tmp_path)
+def test_invalidating_the_cache_status_tells_listeners(tmp_path, make_cache_manager):
+    manager, calls = _recording_manager(make_cache_manager(base_path=str(tmp_path)))
     before = calls["status"]
     manager._invalidate_cache_status()
     assert calls["status"] == before + 1
@@ -2603,7 +2691,7 @@ async def test_a_predating_row_gets_its_component_from_an_archive_and_counts_as_
     read names it and classifies it: the same vulnerability is reported on
     the same component under a new ID, so it is an earlier generation
     (recreated), not gone and not left undetermined."""
-    from dtvp import gone_component_names
+    from mosa import gone_component_names
     from tests.test_gone_component_names import _archive
 
     gone_component_names._attempted.clear()
@@ -2611,7 +2699,7 @@ async def test_a_predating_row_gets_its_component_from_an_archive_and_counts_as_
     archives.mkdir()
     _archive(str(archives), "old", "p1", bom=_maven_bom(("c-old", "1.0")))
     monkeypatch.setattr(
-        "dtvp.project_archive_services.get_project_archive_path", lambda: str(archives)
+        "mosa.project_archive_services.get_project_archive_path", lambda: str(archives)
     )
 
     manager = CacheManager(base_path=str(tmp_path / "cache"))
@@ -2623,8 +2711,7 @@ async def test_a_predating_row_gets_its_component_from_an_archive_and_counts_as_
     record = {"sync_status": "inactive", "analysisState": "NOT_AFFECTED", "analysisDetails": _ALPHA}
     # The startup backfill ran when the store opened (nothing to do then);
     # run it again as on an upgrade that finds this record.
-    from contextlib import closing
-    from dtvp.finding_lifecycle_services import UNTRACKED_RECORDS_BACKFILL_KEY
+    from mosa.finding_lifecycle_services import UNTRACKED_RECORDS_BACKFILL_KEY
 
     lifecycle = manager.finding_lifecycle
     with closing(lifecycle._connect()) as connection, connection:
@@ -2720,7 +2807,7 @@ async def test_a_marker_kept_says_why(tmp_path, monkeypatch, writer, reason):
 
 
 def test_package_urls_compare_by_the_qualifiers_that_name_an_artifact():
-    from dtvp.finding_lifecycle_services import ReportedFinding, _purl_key, same_component_version
+    from mosa.finding_lifecycle_services import ReportedFinding, _purl_key, same_component_version
 
     base = "pkg:maven/org.example/lib-a@1.0"
 
@@ -2783,7 +2870,7 @@ async def test_a_bulk_write_that_changed_the_text_keeps_the_marker(tmp_path, mon
 
 
 def test_the_marker_is_matched_on_its_own_line_in_any_case():
-    from dtvp.finding_lifecycle_services import _is_marked, _without_marker
+    from mosa.finding_lifecycle_services import _is_marked, _without_marker
 
     assert _is_marked({"details": "Text.\n\n[status: pending review]"})
     assert _without_marker("Text.\n\n[STATUS: Pending Review]") == "Text."

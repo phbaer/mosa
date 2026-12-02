@@ -72,7 +72,7 @@ describe('what a user has seen', () => {
     })
 
     it('is kept per user and starts from the browser-wide key of earlier versions', () => {
-        localStorage.setItem('dtvp_last_seen_version', '1.0.26')
+        localStorage.setItem('mosa_last_seen_version', '1.0.26')
         expect(loadSeen('alice')).toEqual({ version: '1.0.26', final: '1.0.26' })
 
         saveSeen('alice', { version: '2.0.0', final: '2.0.0' })

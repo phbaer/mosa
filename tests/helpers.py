@@ -2,7 +2,7 @@
 
 import time
 
-from dtvp import main
+from mosa import main
 
 
 def wait_for_grouped_task(test_client, task_id: str, *, timeout: float = 30.0) -> dict:

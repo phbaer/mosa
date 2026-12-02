@@ -35,7 +35,7 @@ const matchesLifecycle = (group: GroupedTaskItem, filters: string[]) => {
     );
 };
 
-// The cutoff (ADR 0015), as dtvp/first_seen.py decides it from
+// The cutoff (ADR 0015), as mosa/first_seen.py decides it from
 // list_metadata.cutoff_dates[basis].
 const cutoffEnd = (cutoff: string) => {
     const relative = /^(\d+)d$/.exec(cutoff);

@@ -132,7 +132,7 @@ const cweNames = computed(() => (props.cwes || [])
         <h4 :id="`${id}-heading`" class="flex min-w-0 items-center gap-2 text-xs">
             <button
                 type="button"
-                class="inline-flex shrink-0 items-center gap-1 font-bold text-gray-200 hover:text-white"
+                class="inline-flex shrink-0 items-center gap-1 font-bold text-gray-200 hover:text-gray-100"
                 :aria-expanded="open ? 'true' : 'false'"
                 :aria-controls="`${id}-body`"
                 data-testid="vuln-about-toggle"
@@ -158,13 +158,13 @@ const cweNames = computed(() => (props.cwes || [])
                 v-if="canExpand"
                 type="button"
                 data-testid="vuln-about-more"
-                class="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200"
+                class="text-xs font-semibold text-cyan-300 hover:text-cyan-200"
                 :aria-expanded="showAll ? 'true' : 'false'"
                 @click="showAll = !showAll"
             >
                 {{ showAll ? 'Show less' : 'Show more' }}
             </button>
-            <dl data-testid="vuln-about-facts" class="flex flex-wrap gap-x-4 gap-y-1 text-[11px] leading-snug">
+            <dl data-testid="vuln-about-facts" class="flex flex-wrap gap-x-4 gap-y-1 text-xs leading-snug">
                 <div v-if="components.length" class="flex min-w-0 gap-1" data-testid="vuln-about-affects">
                     <dt class="shrink-0 text-gray-500">Affects</dt>
                     <dd class="min-w-0 text-gray-300">

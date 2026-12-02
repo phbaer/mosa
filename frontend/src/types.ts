@@ -56,7 +56,7 @@ export interface BackendPerformanceStatus {
     };
 }
 
-export interface DTVPVersionInfo {
+export interface MOSAVersionInfo {
     version: string;
     build: string;
     runtime?: PythonRuntimeStatus;
@@ -100,11 +100,11 @@ export interface Instance {
     tags?: string[];
     owner_mapping_keys?: string[];
     assessment_restore?: AssessmentRestoreCandidate;
-    dtvp_revision?: number;
-    dtvp_sync_status?: string;
-    dtvp_update_id?: string | null;
-    dtvp_sync_error?: string | null;
-    /** Set for findings assessed in DTVP: synced, pending, error, inactive, superseded, or cancelled. */
+    mosa_revision?: number;
+    mosa_sync_status?: string;
+    mosa_update_id?: string | null;
+    mosa_sync_error?: string | null;
+    /** Set for findings assessed in mosa: synced, pending, error, inactive, superseded, or cancelled. */
     sync_status?: string;
     /** What Dependency-Track holds while an export is waiting or failing and it differs. */
     source_assessment?: SourceAssessment | null;
@@ -176,8 +176,8 @@ export interface GroupedVulnListMetadata {
     versions?: string[];
     attributed_on_ms_values?: number[];
     oldest_attributed_on_ms?: number | null;
-    /** Per cutoff basis: date bounds per version, and versions with an undated finding. */
-    cutoff_dates?: Record<string, { by_version: Record<string, number[]>, unknown: string[] }>;
+    /** Per cutoff basis: date bounds plus exact dates per version, and undated versions. */
+    cutoff_dates?: Record<string, { by_version: Record<string, (number | number[])[]>, unknown: string[] }>;
     instance_count?: number;
     dependency_relationship?: GroupedVulnDependencyRelationship;
     cvss_version_mismatch?: boolean;
@@ -241,7 +241,7 @@ export interface AssessmentPayload {
     state: string;
     /** The assessment as fields; the server renders the stored text. */
     fields?: import('./lib/assessment-helpers').AssessmentFields;
-    /** Text in DTVP's markup; only for callers that do not send fields. */
+    /** Text in mosa's markup; only for callers that do not send fields. */
     details?: string;
     justification?: string;
     suppressed: boolean;
@@ -617,7 +617,7 @@ export interface AliasDisagreement {
     component_name: string | null;
     component_version: string | null;
     findings: { vulnerability_uuid: string; vuln_id: string | null; state: string }[];
-    /** For a same-issue pair: why DTVP thinks they are one issue. */
+    /** For a same-issue pair: why mosa thinks they are one issue. */
     reason?: string;
 }
 
