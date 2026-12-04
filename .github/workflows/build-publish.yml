@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
       - name: Install dependencies
         uses: nick-fields/retry@v4
         with:
@@ -161,7 +161,7 @@ jobs:
         run: npx playwright test ${{ matrix.args }} --reporter=line,html,json
       - name: Install uv for the integration services
         if: matrix.check == 'test-real-stack'
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
       - name: Run real-stack E2E tests
         if: matrix.check == 'test-real-stack'
         env:
@@ -217,7 +217,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
       - name: Extract Version
         id: get_version
         run: |
@@ -303,7 +303,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
       - name: Install Buildah
         run: |
           # Daemonless image builds: no Docker socket and no privileged mode.
@@ -439,7 +439,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install dependencies
         run: uv sync --frozen
