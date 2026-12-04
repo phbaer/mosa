@@ -51,6 +51,11 @@ CI, tests, documentation, refactoring and dependency updates are left out
 (`GET /api/changelog`, `releases`; `mosa/release_notes.py`). What a user saw
 is kept in the browser's local storage, per user.
 
+A release may also include a hand-written highlight post with screenshots,
+shown above the automatic entries for that release. Posts are optional and
+versioned; without one, the dialog shows only the generated change list. See
+[release highlight authoring](development.md#release-notes).
+
 ### Dashboard
 
 ![Dashboard](screenshots/dashboard.png)

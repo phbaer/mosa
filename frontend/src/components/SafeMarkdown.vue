@@ -2,8 +2,8 @@
 import { computed } from 'vue'
 import { renderSafeMarkdown } from '../lib/safeMarkdown'
 
-const props = defineProps<{ markdown: string }>()
-const rendered = computed(() => renderSafeMarkdown(props.markdown))
+const props = defineProps<{ markdown: string; imagePrefix?: string }>()
+const rendered = computed(() => renderSafeMarkdown(props.markdown, { imagePrefix: props.imagePrefix }))
 </script>
 
 <template>
@@ -24,4 +24,5 @@ const rendered = computed(() => renderSafeMarkdown(props.markdown))
 .safe-markdown :deep(pre) { overflow-x: auto; background: var(--mosa-raised); padding: 0.5rem; border-radius: 0.25rem; }
 .safe-markdown :deep(code) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .safe-markdown :deep(blockquote) { border-left: 2px solid var(--mosa-markdown-border); padding-left: 0.75rem; color: var(--mosa-markdown-muted); }
+.safe-markdown :deep(.release-highlight-image) { display: block; max-width: 100%; max-height: 32rem; margin: 1rem auto 1.25rem; border-radius: 0.5rem; border: 1px solid var(--mosa-markdown-border); box-shadow: 0 14px 32px rgb(0 0 0 / 0.42), 0 3px 8px rgb(0 0 0 / 0.3); object-fit: contain; }
 </style>

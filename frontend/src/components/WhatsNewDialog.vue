@@ -4,11 +4,14 @@ import {
     GROUP_ORDER,
     PULL_REQUEST_URL,
     entryCount,
+    hasReleaseContent,
     mergeGroups,
     topEntries,
     type Release,
     type ReleaseGroup,
 } from '../lib/whatsNew'
+import { NORMALIZED_CONTEXT_PATH } from '../lib/apiBase'
+import SafeMarkdown from './SafeMarkdown.vue'
 
 // major: an upgrade to a new major version, shown prominently.
 // compact: a minor or patch upgrade, a short list with "Show all".
@@ -48,11 +51,32 @@ const GROUP_CLASS: Record<ReleaseGroup, string> = {
 }
 
 const browsable = computed(() =>
-    props.releases.filter(release => entryCount(release) > 0),
+    props.releases.filter(hasReleaseContent),
 )
 const releaseLabel = (release: Release) =>
     release.unreleased ? 'Not yet released' : `v${release.version}`
 const releaseKey = (release: Release) => release.version ?? 'unreleased'
+const highlightImagePrefix = (release: Release) => {
+    if (!release.version) return ''
+    return `${NORMALIZED_CONTEXT_PATH}/release-highlights/${encodeURIComponent(release.version)}/`
+}
+const highlightMarkdown = (release: Release) => {
+    const version = release.version
+    if (!version || !release.highlight) return ''
+    const base = highlightImagePrefix(release)
+    return release.highlight.replace(/(!\[[^\]]*\]\()([^\s)]+)(\))/g, (whole, open, file, close) => {
+        const parts = file.split('/')
+        if (file.startsWith('/') || file.includes(':') || parts.some((part: string) => {
+            try {
+                const decoded = decodeURIComponent(part)
+                return !part || decoded === '.' || decoded === '..' || decoded.includes('/')
+            } catch {
+                return true
+            }
+        })) return whole
+        return `${open}${base}${file.split('/').map((part: string) => encodeURIComponent(part)).join('/')}${close}`
+    })
+}
 
 const initialBrowseKey = () => {
     const current = browsable.value.find(release => release.version === props.currentVersion)
@@ -216,6 +240,15 @@ onBeforeUnmount(() => {
 
                 <!-- Content -->
                 <div class="min-w-0 flex-1 overflow-y-auto p-6" tabindex="-1" data-testid="whats-new-full">
+                    <section
+                        v-for="release in visibleReleases.filter(item => item.highlight?.trim())"
+                        :key="`highlight-${releaseKey(release)}`"
+                        class="mb-6 rounded-xl border border-blue-400/20 bg-blue-950/20 p-4 sm:p-5"
+                        :data-testid="`whats-new-highlight-${release.version}`"
+                    >
+                        <p class="mb-2 text-xs font-semibold uppercase tracking-wider text-blue-300">Release highlight</p>
+                        <SafeMarkdown :markdown="highlightMarkdown(release)" :image-prefix="highlightImagePrefix(release)" />
+                    </section>
                     <template v-if="!showFullList">
                         <ul class="space-y-2" data-testid="whats-new-compact-list">
                             <li v-for="(entry, index) in compactEntries" :key="index" class="text-sm text-gray-200">
@@ -241,7 +274,7 @@ onBeforeUnmount(() => {
                     </template>
 
                     <template v-else>
-                        <p v-if="total === 0" class="text-sm text-gray-400">No changes for users are listed for this version.</p>
+                        <p v-if="total === 0 && !visibleReleases.some(release => release.highlight?.trim())" class="text-sm text-gray-400">No changes for users are listed for this version.</p>
                         <template v-for="group in GROUP_ORDER" :key="group">
                             <component
                                 :is="group === 'fixed' && mode === 'major' ? 'details' : 'section'"

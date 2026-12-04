@@ -18,6 +18,7 @@ export interface Release {
     prerelease: boolean
     unreleased: boolean
     groups: Record<ReleaseGroup, ReleaseEntry[]>
+    highlight?: string
 }
 
 export type UpgradeSize = 'first' | 'none' | 'major' | 'minor' | 'patch'
@@ -119,6 +120,8 @@ export const saveSeen = (username: string, record: SeenRecord) => {
 export const entryCount = (release: Release) =>
     GROUP_ORDER.reduce((sum, group) => sum + (release.groups?.[group]?.length ?? 0), 0)
 
+export const hasReleaseContent = (release: Release) => entryCount(release) > 0 || Boolean(release.highlight?.trim())
+
 // Released versions after `seen` up to and including `current`, newest first,
 // that list anything for users.
 export const releasesSince = (releases: Release[], seen: string | null, current: string): Release[] =>
@@ -127,7 +130,7 @@ export const releasesSince = (releases: Release[], seen: string | null, current:
             release.version !== null
             && (seen === null || compareVersions(release.version, seen) > 0)
             && compareVersions(release.version, current) <= 0
-            && entryCount(release) > 0,
+            && hasReleaseContent(release),
         )
         .sort((a, b) => compareVersions(b.version, a.version))
 

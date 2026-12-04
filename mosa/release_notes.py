@@ -3,7 +3,8 @@
 The changelog is generated from Conventional Commits by git-cliff. The build
 writes it twice: ``CHANGELOG.md`` for reading, and ``CHANGELOG.json``
 (``git-cliff --context``) with every commit's parts. This module turns either
-into releases that list only what matters to users:
+into releases that list what matters to users, and attaches an optional
+versioned Markdown highlight post when present:
 
 - ``breaking``: commits marked breaking (``feat!:`` or a ``BREAKING CHANGE``
   footer), with the footer's text as a note;
@@ -247,20 +248,45 @@ def _from_context_text(text: str) -> list[dict[str, Any]]:
 
 
 def load_releases(cwd: Optional[str] = None) -> list[dict[str, Any]]:
-    """The releases of the running build: from ``CHANGELOG.json`` when the
-    build has it (and it reads), else from ``CHANGELOG.md``, else none. The
-    result is kept while the file is unchanged."""
+    """Build releases from the generated changelog and attach optional posts.
+
+    Prefer ``CHANGELOG.json``, fall back to ``CHANGELOG.md``, then look for
+    ``frontend/public/release-highlights/<version>/post.md`` (or its built
+    ``dist`` copy).
+    """
     root_dir = cwd or os.getcwd()
     context_path = os.path.join(root_dir, "CHANGELOG.json")
+    releases: list[dict[str, Any]] = []
     if os.path.exists(context_path):
         try:
-            return _cached(context_path, _from_context_text)
+            releases = _cached(context_path, _from_context_text)
         except (OSError, ValueError):
             pass
     markdown_path = os.path.join(root_dir, "CHANGELOG.md")
-    if os.path.exists(markdown_path):
+    if not releases and os.path.exists(markdown_path):
         try:
-            return _cached(markdown_path, releases_from_markdown)
+            releases = _cached(markdown_path, releases_from_markdown)
         except OSError:
-            return []
-    return []
+            releases = []
+
+    # Optional release storytelling is authored as Markdown beside any
+    # screenshots in release-highlights/<version>/. A missing post is normal.
+    # Vite serves this folder in development and copies it into dist for
+    # production, so post text and screenshots share one source tree.
+    highlights_dir = os.path.join(root_dir, "frontend", "public", "release-highlights")
+    if not os.path.isdir(highlights_dir):
+        highlights_dir = os.path.join(root_dir, "frontend", "dist", "release-highlights")
+    for release in releases:
+        release.pop("highlight", None)
+        version = release.get("version")
+        if not isinstance(version, str) or not re.fullmatch(r"\d+(?:\.\d+)*(?:[A-Za-z0-9.+-]*)?", version):
+            continue
+        post_path = os.path.join(highlights_dir, version, "post.md")
+        if os.path.isfile(post_path):
+            try:
+                post = read_text(post_path).strip()
+            except OSError:
+                continue
+            if post:
+                release["highlight"] = post
+    return releases

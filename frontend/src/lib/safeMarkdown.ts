@@ -24,21 +24,31 @@ export const safeLinkUrl = (value: string | null | undefined): string | null => 
     }
 }
 
-export const renderSafeMarkdown = (markdown: string): string => {
+export const renderSafeMarkdown = (markdown: string, options: { imagePrefix?: string } = {}): string => {
     const template = document.createElement('template')
     template.innerHTML = marked.parse(String(markdown || ''), { async: false }) as string
     for (const element of Array.from(template.content.querySelectorAll('*'))) {
-        if (!ALLOWED_TAGS.has(element.tagName)) {
+        if (!ALLOWED_TAGS.has(element.tagName) && !(options.imagePrefix && element.tagName === 'IMG')) {
             element.remove()
             continue
         }
         const href = element.tagName === 'A' ? element.getAttribute('href') : null
+        const src = element.tagName === 'IMG' ? element.getAttribute('src') : null
+        const alt = element.tagName === 'IMG' ? element.getAttribute('alt') : null
         for (const attribute of Array.from(element.attributes)) element.removeAttribute(attribute.name)
         const safe = safeLinkUrl(href)
         if (safe) {
             element.setAttribute('href', safe)
             element.setAttribute('target', '_blank')
             element.setAttribute('rel', 'noopener noreferrer')
+        }
+        // Release screenshots must be same-app paths. Never permit remote
+        // tracking pixels, protocol-relative URLs, or executable schemes.
+        if (element.tagName === 'IMG' && options.imagePrefix && src?.startsWith(options.imagePrefix) && !src.startsWith('//')) {
+            element.setAttribute('src', src)
+            element.setAttribute('alt', alt || '')
+            element.setAttribute('loading', 'lazy')
+            element.setAttribute('class', 'release-highlight-image')
         }
         // Unsafe or unsupported links remain plain text.
     }

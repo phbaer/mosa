@@ -63,8 +63,8 @@ def create_app_info_router(
 
     @router.get("/changelog")
     def get_changelog():
-        # ``releases``: what changed for users per version, newest first
-        # (mosa/release_notes.py); ``content``: the whole Markdown changelog.
+        # ``releases``: user changes and optional highlights per version,
+        # newest first (mosa/release_notes.py); ``content``: full changelog.
         return {
             "content": deps.load_changelog_content(),
             "releases": deps.load_release_notes(),

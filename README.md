@@ -37,8 +37,10 @@ background image. The interface supports English (UK), German, French and Spanis
 it starts with a supported browser language and saves manual choices in the browser.
 The menu contains user controls, application navigation, and
 **About mosa**. Its two tabs show release notes and the product overview,
-including project links, SBOMs, Melo, and the ecosystem illustration. A rendered
-ecosystem landscape can be shown at the bottom of the application canvas.
+including optional release highlight posts with screenshots above the
+automatically generated change list, project links, SBOMs, Melo, and the
+ecosystem illustration. A rendered ecosystem landscape can be shown at the
+bottom of the application canvas.
 The interface and wordmark use self-hosted Manrope with a shared type scale for
 dense annotations, labels, card metadata, body text and headings. Its WOFF2
 subsets live in `frontend/src/assets/fonts/` and bundle with the frontend; the

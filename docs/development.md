@@ -137,7 +137,17 @@ git-cliff in CI (`cliff.toml`; `git-cliff --context` for the JSON). The
 (`!` or a `BREAKING CHANGE:` footer, whose text becomes the entry's note), so
 write commit subjects for users: the squash subject of a pull request is the
 entry. Without `CHANGELOG.json` mosa reads `CHANGELOG.md`; without either the
-dialog stays empty.
+automatic change list is empty, though an optional highlight post can still
+appear.
+
+For a release with a user-facing story or screenshots, add an optional
+`frontend/public/release-highlights/<version>/post.md` and its images before
+building the release. Use the version without `v` and relative image links (for example,
+`![Review queue](review-queue.webp)`). The post appears above that release's
+generated entries in both the upgrade notice and About → What's new. If the
+file is missing or empty, only the automatic change list appears. See
+[`frontend/public/release-highlights/README.md`](../frontend/public/release-highlights/README.md)
+for the authoring format.
 
 ## Split Backend And Frontend
 
