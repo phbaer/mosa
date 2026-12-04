@@ -14,6 +14,7 @@ vi.mock('../../lib/api', () => ({
     getCacheStatus: vi.fn(() => Promise.resolve({ fully_cached: false, last_refreshed_at: null, projects: 0, active_projects: 0, cached_findings: 0, cached_boms: 0, cached_analyses: 0, pending_updates: 0 })),
     codeAnalysisGetAssessmentIndex: vi.fn(() => Promise.resolve({ records: [], summary: {} })),
     getTeamMapping: vi.fn(() => Promise.resolve({})),
+    getTeamMappingTeams: vi.fn(() => Promise.resolve({ format: 'teams', teams: {}, warnings: [] })),
     getRescoreRules: vi.fn(() => Promise.resolve({ transitions: [] })),
     getTMRescoreProposals: vi.fn(() => Promise.resolve({ proposals: {} }))
 }))
@@ -36,6 +37,13 @@ vi.mock('../../components/VulnRowCompact.vue', () => ({
 describe('ProjectView Coverage Extras', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+    })
+
+    it('derives a missing rescored score from the saved vector', async () => {
+        const vector = 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H'
+        vi.mocked(getGroupedVulns).mockResolvedValue([{ id: 'V1', rescored_vector: vector, rescored_cvss: null, affected_versions: [] }])
+        const wrapper = await mountProjectView()
+        expect((wrapper.vm as any).groups[0]).toMatchObject({ rescored_vector: vector, rescored_cvss: 9.8 })
     })
 
     it('renders the project header with the project title and actions', async () => {
@@ -196,43 +204,5 @@ describe('ProjectView Coverage Extras', () => {
         const wrapper = await mountProjectView()
         expect(wrapper.text()).toContain('Failed to load vulnerabilities: String error')
         consoleSpy.mockRestore()
-    })
-
-
-    it('toggles sort order and handles sorting fallbacks', async () => {
-        const mockGroups = [
-            { id: '1', severity: 'CRITICAL', rescored_cvss: 10, tags: ['A'] },
-            { id: '2', severity: 'LOW', cvss_score: 1, tags: [] },
-            { id: '3', severity: 'UNKNOWN', cvss: null, tags: null }
-        ]
-        vi.mocked(getGroupedVulns).mockResolvedValue(mockGroups as any)
-
-        const wrapper = await mountProjectView()
-
-        // Toggle sort order (hits branch 210)
-        const sortBtn = wrapper.find('button[title="Descending"]')
-        expect(sortBtn).toBeDefined()
-        expect((wrapper.vm as any).sortOrder).toBe('desc')
-        await sortBtn?.trigger('click')
-        expect((wrapper.vm as any).sortOrder).toBe('asc')
-        await sortBtn?.trigger('click')
-        expect((wrapper.vm as any).sortOrder).toBe('desc')
-
-        // Change sort by to hit branches
-
-        // Severity (hits branch 145 default 5)
-        ;(wrapper.vm as any).sortBy = 'severity'
-        await wrapper.vm.$nextTick()
-        expect((wrapper.vm as any).sortBy).toBe('severity')
-
-        // Score (hits fallbacks in 149-150)
-        ;(wrapper.vm as any).sortBy = 'score'
-        await wrapper.vm.$nextTick()
-        expect((wrapper.vm as any).sortBy).toBe('score')
-
-        // Tags (hits branch 137/138 fallbacks)
-        ;(wrapper.vm as any).sortBy = 'tags'
-        await wrapper.vm.$nextTick()
-        expect((wrapper.vm as any).sortBy).toBe('tags')
     })
 })

@@ -1,11 +1,11 @@
 # External Integration API Surface
 
-This document defines the external HTTP APIs expected by DTVP for the optional integrations.
+This document defines the external HTTP APIs expected by mosa for the optional integrations.
 
 ## Dependency-Track
 
-DTVP reads and writes Dependency-Track through `dtvp/dt_client.py` with the
-API key of `DTVP_DT_API_KEY` (or the user's session). The read that is not
+mosa reads and writes Dependency-Track through `mosa/dt_client.py` with the
+API key of `MOSA_DT_API_KEY` (or the user's session). The read that is not
 part of loading a project's findings:
 
 - `GET /api/v1/vulnerability/source/{source}/vuln/{vulnId}`
@@ -19,11 +19,11 @@ part of loading a project's findings:
     `components` of other projects and every other field are dropped in the
     client.
   - 404: the vulnerability is unknown; asked again after
-    `DTVP_FIXED_VERSIONS_REFRESH_DAYS`.
+    `MOSA_FIXED_VERSIONS_REFRESH_DAYS`.
 
 ## TMRescore Service
 
-DTVP expects the TMRescore backend to expose the following endpoints under its configured base URL (`DTVP_TMRESCORE_URL`):
+mosa expects the TMRescore backend to expose the following endpoints under its configured base URL (`MOSA_TMRESCORE_URL`):
 
 - `GET /health`
   - Returns service health and optional configuration status.
@@ -46,7 +46,7 @@ DTVP expects the TMRescore backend to expose the following endpoints under its c
   - Download the CycloneDX VEX output.
 
 - `GET /api/v1/sessions/{session_id}/outputs/{filename}`
-  - Download any generated output artifact.
+  - Download any generated output artefact.
 
 - `GET /api/v1/sessions/{session_id}/progress`
   - Poll the analysis progress state while an analysis is running.
@@ -66,7 +66,7 @@ DTVP expects the TMRescore backend to expose the following endpoints under its c
 
 - `GET /api/v1/sessions/{session_id}/results/json`
   - Returns the complete raw analysis payload produced by TMRescore.
-  - Expected to include the session context, proposal details, per-CVE rescoring information, and any internal scoring metadata needed by the DTVP backend.
+  - Expected to include the session context, proposal details, per-CVE rescoring information, and any internal scoring metadata needed by the mosa backend.
 
 - `GET /api/v1/sessions/{session_id}/progress`
   - Returns a progress snapshot containing:
@@ -90,25 +90,25 @@ DTVP expects the TMRescore backend to expose the following endpoints under its c
 
 ## Code Analysis Service
 
-DTVP expects the Code Analysis backend to expose the following endpoints under its configured base URL (`DTVP_CODE_ANALYSIS_URL`):
+mosa expects the Code Analysis backend to expose the following endpoints under its configured base URL (`MOSA_CODE_ANALYSIS_URL`):
 
-Agentyzer implements this API as an independently deployed service. Set `DTVP_CODE_ANALYSIS_URL` to its reachable base URL; code analysis is disabled when the URL is unset. DTVP does not install, build, publish, or start the analyzer.
+Agentyzer implements this API as an independently deployed service. Set `MOSA_CODE_ANALYSIS_URL` to its reachable base URL; code analysis is disabled when the URL is unset. mosa does not install, build, publish, or start the analyser.
 
 - `GET /health`
   - Returns service readiness and health.
   - Expected response: `{ "status": "ok" }`.
   - May also include model/LLM metadata such as `model`, `llm_backend`, `llm_provider`, or a nested `llm` object.
-  - May include `configuration` and `backend` objects. DTVP promotes these into `/api/code-analysis/status` so the dashboard can show analyzer config paths, repository workspace/counts, enabled features, LLM host/provider/model health, repository backend strategy, job-store details, and execution slot availability.
+  - May include `configuration` and `backend` objects. mosa promotes these into `/api/code-analysis/status` so the dashboard can show analyser config paths, repository workspace/counts, enabled features, LLM host/provider/model health, repository backend strategy, job-store details, and execution slot availability.
 
 - `POST /assess`
   - Start an assessment.
   - Request body: JSON with at least `component_name`; optional `vuln_id`, `cvss_vector`, `user_guidance`, `model`, `llm_backend`, `llm_provider`, `focus_path`, `dependency_paths`, and `debug`.
-  - Default behavior is asynchronous: the response is a job handle.
+  - Default behaviour is asynchronous: the response is a job handle.
   - Expected async response:
     - `job_id` — string
     - `status` — `pending`
     - `poll_url` — relative URL to poll for job status
-    - Optional model/LLM metadata (`model`, `llm_backend`, `llm_provider`, or `llm`) is preserved by DTVP when present.
+    - Optional model/LLM metadata (`model`, `llm_backend`, `llm_provider`, or `llm`) is preserved by mosa when present.
     - Optional `configuration` and `backend` objects are preserved for dashboard display.
 
 - `POST /assess?sync=true`
@@ -118,14 +118,14 @@ Agentyzer implements this API as an independently deployed service. Set `DTVP_CO
     - `steps` — an ordered array of `StepFindings`.
 
 - `POST /benchmark/compare`
-  - Compare a human assessment artifact with a saved automated assessment result.
-  - This endpoint evaluates assessment artifacts only; it must not rerun repository or source analysis.
-  - DTVP sends a prepared `benchmark` object with normalized human/automated fields and deterministic state/CVSS deltas.
+  - Compare a human assessment artefact with a saved automated assessment result.
+  - This endpoint evaluates assessment artefacts only; it must not rerun repository or source analysis.
+  - mosa sends a prepared `benchmark` object with normalized human/automated fields and deterministic state/CVSS deltas.
   - Expected response keeps the benchmark shape and includes `comparison_method`, `evaluator`, canonical 1-5 `rating`, `findings`, and `recommendation`.
   - If the LLM evaluator is unavailable, return a deterministic fallback response with `evaluator.probabilistic=false`.
 
 - `GET /jobs`
-  - List jobs known to the analyzer process.
+  - List jobs known to the analyser process.
   - Expected response: `{ "jobs": [...], "configuration": {...}, "backend": {...} }`, where each item follows the `JobStatusResponse` shape.
   - Shared `configuration` and `backend` metadata should be returned once on the response envelope, not repeated on every job. Individual jobs should carry job-specific request, progress, log, and LLM metadata.
   - `backend.jobs` should include `job_store`, `execution_model`, `known_jobs`, `status_counts`, `max_concurrent_jobs`, `running_jobs`, `queued_jobs`, and `available_slots` when known.
@@ -145,7 +145,7 @@ Agentyzer implements this API as an independently deployed service. Set `DTVP_CO
 - `DELETE /jobs/{job_id}`
   - Cancel a pending/running job or remove a finished job.
   - Expected response: `204 No Content` on success.
-  - Cancellation is best effort for a running job. If the analyzer cannot stop a running job, return a non-2xx response with `{ "detail": "..." }`; DTVP will keep its queue item running and surface the refusal.
+  - Cancellation is best effort for a running job. If the analyser cannot stop a running job, return a non-2xx response with `{ "detail": "..." }`; mosa will keep its queue item running and surface the refusal.
 
 ### Result JSON expectations for Code Analysis
 
@@ -206,5 +206,5 @@ Agentyzer implements this API as an independently deployed service. Set `DTVP_CO
 
 - A static OpenAPI specification for Code Analysis is available at `openapi/code-analysis-openapi.json`.
 - The expected Code Analysis API surface is also implemented by the mock service in `test_setup/mock_code_analysis.py`.
-- Code evidence from other AI agents does not use this API: agents add it through DTVP's own MCP tool `add_code_evidence` ([AI and API access](ai-access.md#code-evidence)). DTVP stores it beside the analyzer results and shows both kinds in one list.
+- Code evidence from other AI agents does not use this API: agents add it through mosa's own MCP tool `add_code_evidence` ([AI and API access](ai-access.md#code-evidence)). mosa stores it beside the analyser results and shows both kinds in one list.
 - In the mock environment, Code Analysis exposes a dynamic OpenAPI definition at `/openapi.json`.

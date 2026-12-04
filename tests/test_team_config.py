@@ -1,4 +1,4 @@
-"""The team mapping organised by team (dtvp.team_config, ADR 0012): the
+"""The team mapping organised by team (mosa.team_config, ADR 0012): the
 shared cases, conversion of the older selector format, loading, saving
 through the settings API, team groups, and the backup round trip."""
 
@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
-from dtvp import logic
-from dtvp.team_config import (
+from mosa import logic
+from mosa.team_config import (
     FORMAT_SELECTORS,
     FORMAT_TEAMS,
     is_team_format,
@@ -17,7 +17,7 @@ from dtvp.team_config import (
     team_config_errors,
     team_config_from_document,
 )
-from dtvp.team_group_services import configured_team_names, validate_team_group_config
+from mosa.team_group_services import configured_team_names, validate_team_group_config
 
 CASES = json.loads(
     (Path(__file__).parent / "fixtures" / "team_config_cases.json").read_text()
@@ -105,13 +105,13 @@ def test_team_groups_know_teams_of_a_team_file_even_without_selectors():
 
 @pytest.fixture
 def reviewer(tmp_path):
-    from dtvp import main
+    from mosa import main
 
     target = tmp_path / "team_mapping.json"
     main.app.dependency_overrides[main.get_current_user] = lambda: "reviewer"
-    with patch("dtvp.main.get_team_mapping_path", return_value=str(target)), patch(
-        "dtvp.logic.get_team_mapping_path", return_value=str(target)
-    ), patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_team_mapping_path", return_value=str(target)), patch(
+        "mosa.logic.get_team_mapping_path", return_value=str(target)
+    ), patch("mosa.main.get_user_role", return_value="REVIEWER"):
         yield target
     main.app.dependency_overrides = {}
 
@@ -175,9 +175,9 @@ def test_uploading_a_mapping_converts_it(client, reviewer):
 
 
 def test_backup_round_trip_keeps_the_team_file_and_old_dumps_convert(tmp_path, monkeypatch):
-    from dtvp.backup.export import export_dump
-    from dtvp.backup.restore import restore_dump
-    from dtvp.instance_stores import resolve_instance_stores, write_instance_registry
+    from mosa.backup.export import export_dump
+    from mosa.backup.restore import restore_dump
+    from mosa.instance_stores import resolve_instance_stores, write_instance_registry
     from tests.backup_instance import configure_instance, populate
 
     team_file = json.dumps(
@@ -217,7 +217,7 @@ def test_statistics_resolve_team_groups_and_aliases_from_the_team_document():
     import logging
     from types import SimpleNamespace
 
-    from dtvp.general_api_routes import _task_group_query_context
+    from mosa.general_api_routes import _task_group_query_context
 
     document = {
         "Core": {"aliases": ["DE-Core"], "components": ["core"]},

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, inject, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { Archive, Download, RefreshCw, Upload, X } from '@lucide/vue'
 import {
     applyProjectArchiveImport,
@@ -26,6 +27,7 @@ import {
 } from '../lib/api'
 import type { TeamGroupConfig } from '../lib/api'
 import AccessTokensPanel from '../components/AccessTokensPanel.vue'
+import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
 import ExportQueuePanel from '../components/ExportQueuePanel.vue'
 import TeamMappingEditor from '../components/team-mapping/TeamMappingEditor.vue'
 import { teamRosterFromDocument } from '../lib/team-config'
@@ -39,6 +41,7 @@ import type {
 } from '../types'
 
 const user = inject<any>('user', { role: 'ANALYST' })
+const { t } = useI18n()
 const realRole = inject<any>('realRole', ref('ANALYST'))
 const route = useRoute()
 // The header's export warning links straight to the queue.
@@ -52,10 +55,14 @@ const mappingDirty = ref(false)
 const selectTab = (tab: string) => {
     if (tab === activeTab.value) return
     if (activeTab.value === 'mapping' && mappingDirty.value
-        && !window.confirm('Leave Team Mapping without saving? Your unsaved changes will be lost.')) return
+        && !window.confirm(t('settings.leaveMapping'))) return
     if (activeTab.value === 'mapping') mappingDirty.value = false
     activeTab.value = tab
 }
+const settingsTabClass = (selected: boolean) => [
+    'inline-flex items-center gap-2 whitespace-nowrap px-4 py-2.5 text-xs font-semibold uppercase tracking-wider border-b-2 transition-colors',
+    selected ? 'border-blue-400 text-white' : 'border-transparent text-slate-400 hover:text-gray-100',
+]
 // Access tokens are the only setting every user manages for themselves; the
 // other tabs configure the workspace and stay reviewer-only.
 const showTokens = computed(() => activeTab.value === 'tokens' || realRole?.value !== 'REVIEWER')
@@ -68,10 +75,10 @@ const runtimeError = ref('')
 const runtimeExecutors = computed(() => {
     if (!runtimeStatus.value) return []
     return [
-        { key: 'queries', label: 'Search queries', status: runtimeStatus.value.group_queries },
-        { key: 'builds', label: 'Snapshot builds', status: runtimeStatus.value.group_builds },
-        { key: 'postprocess', label: 'Snapshot post-processing', status: runtimeStatus.value.group_postprocessing },
-        { key: 'details', label: 'Detail hydration', status: runtimeStatus.value.group_details },
+        { key: 'queries', label: t('settings.panels.executorQueries'), status: runtimeStatus.value.group_queries },
+        { key: 'builds', label: t('settings.panels.executorBuilds'), status: runtimeStatus.value.group_builds },
+        { key: 'postprocess', label: t('settings.panels.executorPostprocess'), status: runtimeStatus.value.group_postprocessing },
+        { key: 'details', label: t('settings.panels.executorDetails'), status: runtimeStatus.value.group_details },
     ]
 })
 
@@ -82,7 +89,7 @@ const loadRuntimeStatus = async () => {
     try {
         runtimeStatus.value = await getPerformanceStatus()
     } catch (err: any) {
-        runtimeError.value = err?.response?.data?.detail || err?.message || 'Unable to load backend runtime information.'
+        runtimeError.value = err?.response?.data?.detail || err?.message || t('settings.panels.runtimeUnavailable')
     } finally {
         runtimeLoading.value = false
     }
@@ -259,10 +266,10 @@ watch(teamGroupsJson, (value) => {
             teamGroupRows.value = teamGroupsToRows(parsed as TeamGroupConfig)
             teamGroupsRawJsonError.value = ''
         } else {
-            teamGroupsRawJsonError.value = 'Team groups JSON must be an object.'
+            teamGroupsRawJsonError.value = t('settings.panels.teamGroupsJsonObject')
         }
-    } catch (e: any) {
-        teamGroupsRawJsonError.value = e.message || 'Invalid JSON format'
+    } catch {
+        teamGroupsRawJsonError.value = t('settings.panels.invalidJson')
     }
 })
 
@@ -285,14 +292,14 @@ const saveTeamGroups = async () => {
     try {
         const parsed = JSON.parse(teamGroupsJson.value)
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            throw new Error('Team groups JSON must be an object')
+            throw new Error(t('settings.panels.teamGroupsJsonObject'))
         }
         const res = await updateTeamGroups(parsed as TeamGroupConfig)
         if (res.status !== 'success') throw new Error(res.message)
-        teamGroupsMessage.value = res.message || 'Team groups saved successfully!'
+        teamGroupsMessage.value = res.message || t('settings.panels.teamGroupsSaved')
         await loadTeamGroups()
     } catch (err: any) {
-        teamGroupsError.value = err.message || 'Failed to save team groups'
+        teamGroupsError.value = err.message || t('settings.panels.teamGroupsSaveFailed')
     } finally {
         savingTeamGroups.value = false
     }
@@ -341,7 +348,7 @@ const handleRolesUpload = async () => {
     try {
         const res = await uploadRoles(file)
         if (res.status === 'success') {
-            rolesMessage.value = res.message
+            rolesMessage.value = t('settings.panels.rolesSaved')
             if (rolesFileInput.value) rolesFileInput.value.value = ''
             await loadRoles()
         } else {
@@ -364,13 +371,13 @@ const saveRoles = async () => {
         try {
             parsed = JSON.parse(rolesJson.value)
         } catch (e) {
-            throw new Error("Invalid JSON format")
+            throw new Error(t('settings.panels.invalidJson'))
         }
 
         const res = await updateRoles(parsed)
 
         if (res.status === 'success') {
-            rolesMessage.value = res.message || 'Roles saved successfully!'
+            rolesMessage.value = res.message || t('settings.panels.rolesSaved')
             await loadRoles()
         } else {
             throw new Error(res.message)
@@ -395,7 +402,7 @@ const handleRescoreUpload = async () => {
     try {
         const res = await uploadRescoreRules(file)
         if (res.status === 'success') {
-            rescoreMessage.value = res.message
+            rescoreMessage.value = t('settings.panels.rescoreSaved')
             if (rescoreFileInput.value) rescoreFileInput.value.value = ''
             await loadRescoreRules()
         } else {
@@ -418,13 +425,13 @@ const saveRescoreRules = async () => {
         try {
             parsed = JSON.parse(rescoreJson.value)
         } catch (e) {
-            throw new Error("Invalid JSON format")
+            throw new Error(t('settings.panels.invalidJson'))
         }
 
         const res = await updateRescoreRules(parsed)
 
         if (res.status === 'success') {
-            rescoreMessage.value = res.message || 'Rescore rules saved successfully!'
+            rescoreMessage.value = res.message || t('settings.panels.rescoreSaved')
             await loadRescoreRules()
         } else {
             throw new Error(res.message)
@@ -449,7 +456,7 @@ const handleAutoGuidanceUpload = async () => {
     try {
         const res = await uploadAutoAnalysisGuidance(file)
         if (res.status === 'success') {
-            autoGuidanceMessage.value = res.message
+            autoGuidanceMessage.value = t('settings.panels.guidanceSaved')
             if (autoGuidanceFileInput.value) autoGuidanceFileInput.value.value = ''
             await loadAutoGuidance()
         } else {
@@ -472,16 +479,16 @@ const saveAutoGuidance = async () => {
         try {
             parsed = JSON.parse(autoGuidanceJson.value)
         } catch (e) {
-            throw new Error("Invalid JSON format")
+            throw new Error(t('settings.panels.invalidJson'))
         }
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            throw new Error("Auto-analysis guidance JSON must be an object")
+            throw new Error(t('settings.panels.guidanceJsonObject'))
         }
 
         const res = await updateAutoAnalysisGuidance(parsed)
 
         if (res.status === 'success') {
-            autoGuidanceMessage.value = res.message || 'Auto-analysis guidance saved successfully!'
+            autoGuidanceMessage.value = res.message || t('settings.panels.guidanceSaved')
             await loadAutoGuidance()
         } else {
             throw new Error(res.message)
@@ -515,7 +522,7 @@ const loadArchiveSnapshots = async () => {
 
 const exportProjectArchive = async () => {
     if (!archiveProjectName.value.trim()) {
-        archiveExportError.value = 'Project name is required'
+        archiveExportError.value = t('settings.panels.projectNameRequired')
         return
     }
     archiveExporting.value = true
@@ -529,7 +536,7 @@ const exportProjectArchive = async () => {
         archiveExportTask.value = await waitForProjectArchiveTask(task_id, updateArchiveTask)
         await loadArchiveSnapshots()
     } catch (err: any) {
-        archiveExportError.value = err.message || 'Project archive export failed'
+        archiveExportError.value = err.message || t('settings.panels.archiveExportFailed')
     } finally {
         archiveExporting.value = false
     }
@@ -538,7 +545,7 @@ const exportProjectArchive = async () => {
 const previewProjectArchive = async () => {
     const file = archiveFileInput.value?.files?.[0]
     if (!file) {
-        archiveImportError.value = 'Choose a project archive first'
+        archiveImportError.value = t('settings.panels.archiveRequired')
         return
     }
     archiveImporting.value = true
@@ -549,14 +556,14 @@ const previewProjectArchive = async () => {
         const { task_id } = await uploadProjectArchiveImport(file)
         archiveImportTask.value = await waitForProjectArchiveTask(task_id, updateArchiveTask)
     } catch (err: any) {
-        archiveImportError.value = err.message || 'Project archive preview failed'
+        archiveImportError.value = err.message || t('settings.panels.archivePreviewFailed')
     } finally {
         archiveImporting.value = false
     }
 }
 
 const applyArchive = async (mode: 'create_missing' | 'update') => {
-    if (!archiveImportTask.value?.id) return
+    if (sourceWritesDisabled.value || !archiveImportTask.value?.id) return
     archiveApplying.value = true
     archiveApplyError.value = ''
     try {
@@ -564,7 +571,7 @@ const applyArchive = async (mode: 'create_missing' | 'update') => {
         archiveImportTask.value = await waitForProjectArchiveTask(task_id, updateArchiveTask)
         await loadArchiveSnapshots()
     } catch (err: any) {
-        archiveApplyError.value = err.message || 'Project archive import failed'
+        archiveApplyError.value = err.message || t('settings.panels.archiveImportFailed')
     } finally {
         archiveApplying.value = false
     }
@@ -617,78 +624,105 @@ watch(() => activeTab.value, (newTab) => {
 </script>
 
 <template>
-  <div class="w-full">
+  <div class="w-full min-w-0">
     <div class="mb-8 flex flex-col gap-2">
         <router-link to="/" class="text-blue-400 hover:text-blue-300 text-sm flex items-center gap-1">
-            &larr; Back to Dashboard
+            &larr; {{ t('settings.backDashboard') }}
         </router-link>
-        <h2 class="text-3xl font-bold">Settings</h2>
+        <h2 class="text-3xl font-bold">{{ t('settings.title') }}</h2>
     </div>
 
     <!-- Tabs -->
-    <div class="mb-6 flex flex-wrap border-b border-gray-700">
+    <div class="mb-6 flex w-full min-w-0 flex-wrap items-end border-b border-gray-700" role="tablist" :aria-label="t('settings.sections')">
         <button 
+            type="button"
+            role="tab"
             v-if="realRole === 'REVIEWER'"
+            :aria-selected="activeTab === 'mapping'"
             @click="selectTab('mapping')"
-            :class="['px-4 py-2 text-sm font-medium border-b-2 transition-colors', activeTab === 'mapping' ? 'border-blue-500 text-blue-400' : 'border-transparent text-gray-400 hover:text-gray-300']"
+            :class="settingsTabClass(activeTab === 'mapping')"
         >
-            Team Mapping
+            {{ t('settings.teamMapping') }}
         </button>
         <button
+            type="button"
+            role="tab"
             v-if="user?.role === 'REVIEWER'"
+            :aria-selected="activeTab === 'team-groups'"
             @click="selectTab('team-groups')"
-            :class="['px-4 py-2 text-sm font-medium border-b-2 transition-colors', activeTab === 'team-groups' ? 'border-blue-500 text-blue-400' : 'border-transparent text-gray-400 hover:text-gray-300']"
+            :class="settingsTabClass(activeTab === 'team-groups')"
         >
-            Team Groups
+            {{ t('settings.teamGroups') }}
         </button>
         <button 
+            type="button"
+            role="tab"
             v-if="user?.role === 'REVIEWER'"
+            :aria-selected="activeTab === 'roles'"
             @click="selectTab('roles')"
-            :class="['px-4 py-2 text-sm font-medium border-b-2 transition-colors', activeTab === 'roles' ? 'border-blue-500 text-blue-400' : 'border-transparent text-gray-400 hover:text-gray-300']"
+            :class="settingsTabClass(activeTab === 'roles')"
         >
-            User Roles
+            {{ t('settings.userRoles') }}
         </button>
         <button 
+            type="button"
+            role="tab"
             v-if="user?.role === 'REVIEWER'"
+            :aria-selected="activeTab === 'rescore'"
             @click="selectTab('rescore')"
-            :class="['px-4 py-2 text-sm font-medium border-b-2 transition-colors', activeTab === 'rescore' ? 'border-blue-500 text-blue-400' : 'border-transparent text-gray-400 hover:text-gray-300']"
+            :class="settingsTabClass(activeTab === 'rescore')"
         >
-            Rescore Rules
+            {{ t('settings.rescoreRules') }}
         </button>
         <button
+            type="button"
+            role="tab"
             v-if="user?.role === 'REVIEWER'"
+            :aria-selected="activeTab === 'config'"
             @click="selectTab('config')"
-            :class="['px-4 py-2 text-sm font-medium border-b-2 transition-colors', activeTab === 'config' ? 'border-blue-500 text-blue-400' : 'border-transparent text-gray-400 hover:text-gray-300']"
+            :class="settingsTabClass(activeTab === 'config')"
         >
-            Config
+            {{ t('settings.config') }}
         </button>
         <button
+            type="button"
+            role="tab"
             v-if="user?.role === 'REVIEWER'"
+            :aria-selected="activeTab === 'archives'"
             @click="selectTab('archives')"
-            :class="['px-4 py-2 text-sm font-medium border-b-2 transition-colors inline-flex items-center gap-2', activeTab === 'archives' ? 'border-blue-500 text-blue-400' : 'border-transparent text-gray-400 hover:text-gray-300']"
+            :class="settingsTabClass(activeTab === 'archives')"
         >
             <Archive :size="14" />
-            Archives
+            {{ t('settings.archives') }}
         </button>
         <button
+            type="button"
+            role="tab"
             v-if="user?.role === 'REVIEWER'"
+            :aria-selected="activeTab === 'export'"
             @click="selectTab('export')"
-            :class="['px-4 py-2 text-sm font-medium border-b-2 transition-colors', activeTab === 'export' ? 'border-blue-500 text-blue-400' : 'border-transparent text-gray-400 hover:text-gray-300']"
+            :class="settingsTabClass(activeTab === 'export')"
         >
-            Export
+            {{ t('settings.export') }}
         </button>
         <button
+            type="button"
+            role="tab"
+            :aria-selected="showTokens"
             @click="selectTab('tokens')"
-            :class="['px-4 py-2 text-sm font-medium border-b-2 transition-colors', showTokens ? 'border-blue-500 text-blue-400' : 'border-transparent text-gray-400 hover:text-gray-300']"
+            :class="settingsTabClass(showTokens)"
         >
-            Access Tokens
+            {{ t('settings.accessTokens') }}
         </button>
         <button
+            type="button"
+            role="tab"
             v-if="user?.role === 'REVIEWER'"
+            :aria-selected="activeTab === 'runtime'"
             @click="selectTab('runtime')"
-            :class="['px-4 py-2 text-sm font-medium border-b-2 transition-colors', activeTab === 'runtime' ? 'border-cyan-500 text-cyan-300' : 'border-transparent text-gray-400 hover:text-gray-300']"
+            :class="settingsTabClass(activeTab === 'runtime')"
         >
-            Runtime
+            {{ t('settings.runtime') }}
         </button>
     </div>
 
@@ -706,9 +740,9 @@ watch(() => activeTab.value, (newTab) => {
     >
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-                <h3 class="text-xl font-bold text-gray-200">Backend Runtime</h3>
+                <h3 class="text-xl font-bold text-gray-200">{{ t('settings.panels.runtimeTitle') }}</h3>
                 <p class="mt-1 text-xs text-gray-400">
-                    Live Python, worker-pool, retained-task, and cache-pressure information for this backend process.
+                    {{ t('settings.panels.runtimeDescription') }}
                 </p>
             </div>
             <button
@@ -719,12 +753,12 @@ watch(() => activeTab.value, (newTab) => {
                 data-testid="refresh-backend-runtime"
             >
                 <RefreshCw :size="14" :class="runtimeLoading ? 'animate-spin' : ''" />
-                Refresh
+                {{ t('common.refresh') }}
             </button>
         </div>
 
         <div v-if="runtimeLoading && !runtimeStatus" class="rounded border border-gray-700 bg-gray-900/40 p-4 text-sm text-gray-400">
-            Loading backend runtime information…
+            {{ t('settings.panels.runtimeLoading') }}
         </div>
         <div v-if="runtimeError" class="rounded border border-red-800 bg-red-900/30 p-4 text-sm text-red-300">
             {{ runtimeError }}
@@ -734,7 +768,7 @@ watch(() => activeTab.value, (newTab) => {
             <section class="rounded border border-gray-700 bg-gray-900/40 p-4">
                 <div class="flex flex-wrap items-start justify-between gap-4">
                     <div>
-                        <div class="text-xs font-bold uppercase tracking-wider text-gray-500">Python runtime</div>
+                        <div class="text-xs font-bold uppercase tracking-wider text-gray-500">{{ t('settings.panels.pythonRuntime') }}</div>
                         <div class="mt-1 text-lg font-semibold text-gray-100" data-testid="backend-python-version">
                             {{ runtimeStatus.python.implementation }} {{ runtimeStatus.python.version }}
                         </div>
@@ -749,30 +783,30 @@ watch(() => activeTab.value, (newTab) => {
                         data-testid="backend-gil-state"
                     >
                         {{ runtimeStatus.python.free_threading_active
-                            ? 'Free-threaded · GIL disabled'
+                            ? t('settings.panels.gilFreeThreaded')
                             : runtimeStatus.python.gil_enabled
-                                ? 'GIL enabled fallback'
-                                : 'Free-threading inactive' }}
+                                ? t('settings.panels.gilEnabledFallback')
+                                : t('settings.panels.gilInactive') }}
                     </div>
                 </div>
                 <dl class="mt-4 grid gap-3 text-xs sm:grid-cols-3">
                     <div class="rounded bg-gray-950/50 p-3">
-                        <dt class="text-gray-500">Free-threaded build</dt>
-                        <dd class="mt-1 font-semibold text-gray-200">{{ runtimeStatus.python.free_threaded_build ? 'Yes' : 'No' }}</dd>
+                        <dt class="text-gray-500">{{ t('settings.panels.freeThreadedBuild') }}</dt>
+                        <dd class="mt-1 font-semibold text-gray-200">{{ t(runtimeStatus.python.free_threaded_build ? 'settings.panels.yes' : 'settings.panels.no') }}</dd>
                     </div>
                     <div class="rounded bg-gray-950/50 p-3">
-                        <dt class="text-gray-500">Free threading required</dt>
-                        <dd class="mt-1 font-semibold text-gray-200">{{ runtimeStatus.python.free_threading_required ? 'Yes' : 'No' }}</dd>
+                        <dt class="text-gray-500">{{ t('settings.panels.freeThreadingRequired') }}</dt>
+                        <dd class="mt-1 font-semibold text-gray-200">{{ t(runtimeStatus.python.free_threading_required ? 'settings.panels.yes' : 'settings.panels.no') }}</dd>
                     </div>
                     <div class="rounded bg-gray-950/50 p-3">
-                        <dt class="text-gray-500">GIL enabled</dt>
-                        <dd class="mt-1 font-semibold text-gray-200">{{ runtimeStatus.python.gil_enabled === null ? 'Unknown' : runtimeStatus.python.gil_enabled ? 'Yes' : 'No' }}</dd>
+                        <dt class="text-gray-500">{{ t('settings.panels.gilEnabled') }}</dt>
+                        <dd class="mt-1 font-semibold text-gray-200">{{ t(runtimeStatus.python.gil_enabled === null ? 'settings.panels.unknown' : runtimeStatus.python.gil_enabled ? 'settings.panels.yes' : 'settings.panels.no') }}</dd>
                     </div>
                 </dl>
             </section>
 
             <section>
-                <h4 class="mb-3 text-xs font-bold uppercase tracking-wider text-gray-500">Worker capacity</h4>
+                <h4 class="mb-3 text-xs font-bold uppercase tracking-wider text-gray-500">{{ t('settings.panels.workerCapacity') }}</h4>
                 <div class="grid gap-3 lg:grid-cols-3">
                     <article
                         v-for="executor in runtimeExecutors"
@@ -784,22 +818,22 @@ watch(() => activeTab.value, (newTab) => {
                         <div class="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
                             <div class="rounded bg-gray-950/50 p-2">
                                 <div class="text-lg font-bold text-cyan-300">{{ executor.status.active }}</div>
-                                <div class="text-gray-500">Active</div>
+                                <div class="text-gray-500">{{ t('settings.panels.active') }}</div>
                             </div>
                             <div class="rounded bg-gray-950/50 p-2">
                                 <div class="text-lg font-bold text-amber-300">{{ executor.status.queued }}</div>
-                                <div class="text-gray-500">Queued</div>
+                                <div class="text-gray-500">{{ t('settings.panels.queued') }}</div>
                             </div>
                             <div class="rounded bg-gray-950/50 p-2">
                                 <div class="text-lg font-bold text-gray-200">{{ executor.status.capacity }}</div>
-                                <div class="text-gray-500">Capacity</div>
+                                <div class="text-gray-500">{{ t('settings.panels.capacity') }}</div>
                             </div>
                         </div>
-                        <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-gray-500">
-                            <span>Workers {{ executor.status.workers }}</span>
-                            <span>Peak {{ executor.status.max_outstanding }}</span>
-                            <span>Failed {{ executor.status.failed_total }}</span>
-                            <span v-if="executor.status.rejected_total !== undefined">Rejected {{ executor.status.rejected_total }}</span>
+                        <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
+                            <span>{{ t('settings.panels.workersCount', { count: executor.status.workers }) }}</span>
+                            <span>{{ t('settings.panels.peakCount', { count: executor.status.max_outstanding }) }}</span>
+                            <span>{{ t('settings.panels.failedCount', { count: executor.status.failed_total }) }}</span>
+                            <span v-if="executor.status.rejected_total !== undefined">{{ t('settings.panels.rejectedCount', { count: executor.status.rejected_total }) }}</span>
                         </div>
                     </article>
                 </div>
@@ -807,7 +841,7 @@ watch(() => activeTab.value, (newTab) => {
 
             <section class="grid gap-3 lg:grid-cols-2">
                 <article class="rounded border border-gray-700 bg-gray-900/40 p-4">
-                    <h4 class="text-xs font-bold uppercase tracking-wider text-gray-500">Retained grouped tasks</h4>
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-gray-500">{{ t('settings.panels.retainedTasks') }}</h4>
                     <div class="mt-2 text-3xl font-bold text-gray-100">{{ runtimeStatus.grouped_tasks.total }}</div>
                     <div class="mt-3 flex flex-wrap gap-2 text-xs">
                         <span
@@ -820,12 +854,12 @@ watch(() => activeTab.value, (newTab) => {
                     </div>
                 </article>
                 <article class="rounded border border-gray-700 bg-gray-900/40 p-4">
-                    <h4 class="text-xs font-bold uppercase tracking-wider text-gray-500">Process cache</h4>
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-gray-500">{{ t('settings.panels.processCache') }}</h4>
                     <dl class="mt-3 grid grid-cols-2 gap-3 text-xs">
-                        <div><dt class="text-gray-500">Memory entries</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.memory_entries }} / {{ runtimeStatus.cache.memory_entry_limit }}</dd></div>
-                        <div><dt class="text-gray-500">Watched versions</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.active_projects }}</dd></div>
-                        <div><dt class="text-gray-500">Named queries</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.named_project_queries }} / {{ runtimeStatus.cache.named_project_query_limit }}</dd></div>
-                        <div><dt class="text-gray-500">Dirty / errors</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.dirty_entries }} / {{ runtimeStatus.cache.write_errors }}</dd></div>
+                        <div><dt class="text-gray-500">{{ t('settings.panels.memoryEntries') }}</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.memory_entries }} / {{ runtimeStatus.cache.memory_entry_limit }}</dd></div>
+                        <div><dt class="text-gray-500">{{ t('settings.panels.watchedVersions') }}</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.active_projects }}</dd></div>
+                        <div><dt class="text-gray-500">{{ t('settings.panels.namedQueries') }}</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.named_project_queries }} / {{ runtimeStatus.cache.named_project_query_limit }}</dd></div>
+                        <div><dt class="text-gray-500">{{ t('settings.panels.dirtyErrors') }}</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.dirty_entries }} / {{ runtimeStatus.cache.write_errors }}</dd></div>
                     </dl>
                 </article>
             </section>
@@ -840,13 +874,8 @@ watch(() => activeTab.value, (newTab) => {
         v-if="activeTab === 'team-groups' && user?.role === 'REVIEWER'"
         class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg"
     >
-        <h3 class="text-xl font-bold mb-2 text-gray-200">Team Group Configuration</h3>
-        <p class="text-gray-400 mb-6 text-xs">
-            Build reporting groups from canonical teams in Team Mapping. A group can share a team's name:
-            for example, group <code>Core-MUC</code> can contain teams <code>Core-MUC</code> and
-            <code>3rd Party</code>. Nested groups are expanded for statistics, and each vulnerability is
-            counted only once per group.
-        </p>
+        <h3 class="text-xl font-bold mb-2 text-gray-200">{{ t('settings.panels.groupsTitle') }}</h3>
+        <p class="text-gray-400 mb-6 text-xs">{{ t('settings.panels.groupsDescription', { group: 'Core-MUC', team: 'Core-MUC', thirdParty: '3rd Party' }) }}</p>
 
         <div class="space-y-4 mb-6" data-testid="team-group-editor">
             <div
@@ -855,7 +884,7 @@ watch(() => activeTab.value, (newTab) => {
                 class="grid gap-3 rounded-lg border border-gray-700 bg-gray-900/40 p-4 lg:grid-cols-[1fr_1.2fr_1.2fr_auto]"
             >
                 <div>
-                    <label class="mb-1 block text-xs text-gray-400">Group name</label>
+                    <label class="mb-1 block text-xs text-gray-400">{{ t('settings.panels.groupName') }}</label>
                     <input
                         v-model="row.name"
                         :data-testid="`team-group-name-${row.id}`"
@@ -864,7 +893,7 @@ watch(() => activeTab.value, (newTab) => {
                     />
                 </div>
                 <div>
-                    <label class="mb-1 block text-xs text-gray-400">Direct teams</label>
+                    <label class="mb-1 block text-xs text-gray-400">{{ t('settings.panels.directTeams') }}</label>
                     <select
                         v-model="row.teams"
                         multiple
@@ -875,10 +904,10 @@ watch(() => activeTab.value, (newTab) => {
                             {{ team }}
                         </option>
                     </select>
-                    <p class="mt-1 text-[10px] text-gray-500">Use Ctrl/⌘ to select multiple teams.</p>
+                    <p class="mt-1 text-micro text-gray-500">{{ t('settings.panels.multiSelectHelp') }}</p>
                 </div>
                 <div>
-                    <label class="mb-1 block text-xs text-gray-400">Nested groups</label>
+                    <label class="mb-1 block text-xs text-gray-400">{{ t('settings.panels.nestedGroups') }}</label>
                     <select
                         v-model="row.groups"
                         multiple
@@ -893,13 +922,13 @@ watch(() => activeTab.value, (newTab) => {
                             {{ group }}
                         </option>
                     </select>
-                    <p class="mt-1 text-[10px] text-gray-500">Groups may contain other groups.</p>
+                    <p class="mt-1 text-micro text-gray-500">{{ t('settings.panels.nestedGroupsHelp') }}</p>
                 </div>
                 <button
                     type="button"
                     @click="removeTeamGroupRow(index)"
                     class="flex h-10 min-w-[2.5rem] items-center justify-center self-start rounded bg-red-600 text-white transition-colors hover:bg-red-700"
-                    title="Remove team group"
+                    :title="t('settings.panels.removeTeamGroup')"
                 >
                     <X :size="14" />
                 </button>
@@ -909,15 +938,12 @@ watch(() => activeTab.value, (newTab) => {
                 @click="addTeamGroupRow"
                 class="rounded bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-700"
             >
-                Add team group
+                {{ t('settings.panels.addTeamGroup') }}
             </button>
         </div>
 
-        <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">Raw JSON Editor</h4>
-        <p class="text-gray-400 mb-2 text-xs">
-            Use explicit <code>teams</code> and <code>groups</code> arrays to distinguish a team from
-            a nested group with the same name.
-        </p>
+        <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">{{ t('settings.panels.rawJsonEditor') }}</h4>
+        <p class="text-gray-400 mb-2 text-xs">{{ t('settings.panels.groupsJsonHelp') }}</p>
         <div class="relative">
             <textarea
                 v-model="teamGroupsJson"
@@ -932,7 +958,7 @@ watch(() => activeTab.value, (newTab) => {
                     data-testid="save-team-groups"
                     class="bg-green-600 hover:bg-green-700 text-white font-bold py-1 px-4 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
                 >
-                    {{ savingTeamGroups ? 'Saving...' : 'Save Changes' }}
+                    {{ t(savingTeamGroups ? 'settings.panels.saving' : 'settings.panels.saveChanges') }}
                 </button>
             </div>
         </div>
@@ -958,12 +984,12 @@ watch(() => activeTab.value, (newTab) => {
 
     <!-- User Roles Tab -->
     <div v-if="activeTab === 'roles' && user?.role === 'REVIEWER'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
-        <h3 class="text-xl font-bold mb-4 text-gray-200">User Roles Configuration</h3>
+        <h3 class="text-xl font-bold mb-4 text-gray-200">{{ t('settings.panels.userRolesTitle') }}</h3>
         
         <div class="mb-6">
-             <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">Editor</h4>
+             <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">{{ t('settings.panels.editor') }}</h4>
              <p class="text-gray-400 mb-2 text-xs">
-                Edit the JSON below directly or upload a file. Allowed roles: <code>REVIEWER</code>, <code>ANALYST</code>.
+                {{ t('settings.panels.jsonUploadHelp') }} <code>REVIEWER</code>, <code>ANALYST</code>.
             </p>
              <div class="relative">
                 <textarea 
@@ -977,7 +1003,7 @@ watch(() => activeTab.value, (newTab) => {
                         :disabled="savingRoles"
                         class="bg-green-600 hover:bg-green-700 text-white font-bold py-1 px-4 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
                     >
-                        {{ savingRoles ? 'Saving...' : 'Save Changes' }}
+                        {{ t(savingRoles ? 'settings.panels.saving' : 'settings.panels.saveChanges') }}
                     </button>
                 </div>
              </div>
@@ -985,7 +1011,7 @@ watch(() => activeTab.value, (newTab) => {
         
         <div class="space-y-4 pt-6 border-t border-gray-700">
             <div>
-                <label class="block text-sm font-semibold text-gray-300 mb-2">Or Upload Roles File (JSON)</label>
+                <label class="block text-sm font-semibold text-gray-300 mb-2">{{ t('settings.panels.uploadRolesFile') }}</label>
                 <input 
                     ref="rolesFileInput"
                     type="file" 
@@ -1005,7 +1031,7 @@ watch(() => activeTab.value, (newTab) => {
                 :disabled="uploadingRoles"
                 class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
-                {{ uploadingRoles ? 'Uploading...' : 'Upload Roles' }}
+                {{ t(uploadingRoles ? 'settings.panels.uploading' : 'settings.panels.uploadRoles') }}
             </button>
             
             <div v-if="rolesMessage" class="p-3 bg-green-900/30 border border-green-800 text-green-400 rounded">
@@ -1020,14 +1046,12 @@ watch(() => activeTab.value, (newTab) => {
 
     <!-- Rescore Rules Tab -->
     <div v-if="activeTab === 'rescore' && user?.role === 'REVIEWER'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
-        <h3 class="text-xl font-bold mb-4 text-gray-200">CVSS Rescore Rules Configuration</h3>
+        <h3 class="text-xl font-bold mb-4 text-gray-200">{{ t('settings.panels.rescoreTitle') }}</h3>
         
         <div class="mb-6">
-             <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">Editor</h4>
+             <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">{{ t('settings.panels.editor') }}</h4>
              <p class="text-gray-400 mb-2 text-xs">
-                Edit the JSON below directly or upload a file. This controls automated vector changes when analysis states trigger.
-                Define each version's base, modified, and requirement relationships in <code>metric_rules</code>;
-                transition actions are evaluated through those relationships by both individual and bulk rule sync.
+                {{ t('settings.panels.rescoreDescription') }}
              </p>
              <div class="relative">
                 <textarea 
@@ -1041,7 +1065,7 @@ watch(() => activeTab.value, (newTab) => {
                         :disabled="savingRescore"
                         class="bg-green-600 hover:bg-green-700 text-white font-bold py-1 px-4 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
                     >
-                        {{ savingRescore ? 'Saving...' : 'Save Changes' }}
+                        {{ t(savingRescore ? 'settings.panels.saving' : 'settings.panels.saveChanges') }}
                     </button>
                 </div>
              </div>
@@ -1049,7 +1073,7 @@ watch(() => activeTab.value, (newTab) => {
         
         <div class="space-y-4 pt-6 border-t border-gray-700">
             <div>
-                <label class="block text-sm font-semibold text-gray-300 mb-2">Or Upload Rescore Rules File (JSON)</label>
+                <label class="block text-sm font-semibold text-gray-300 mb-2">{{ t('settings.panels.uploadRescoreFile') }}</label>
                 <input 
                     ref="rescoreFileInput"
                     type="file" 
@@ -1069,7 +1093,7 @@ watch(() => activeTab.value, (newTab) => {
                 :disabled="uploadingRescore"
                 class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
-                {{ uploadingRescore ? 'Uploading...' : 'Upload Rules' }}
+                {{ t(uploadingRescore ? 'settings.panels.uploading' : 'settings.panels.uploadRules') }}
             </button>
             
             <div v-if="rescoreMessage" class="p-3 bg-green-900/30 border border-green-800 text-green-400 rounded">
@@ -1084,14 +1108,12 @@ watch(() => activeTab.value, (newTab) => {
 
     <!-- Config Tab -->
     <div v-if="activeTab === 'config' && user?.role === 'REVIEWER'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
-        <h3 class="text-xl font-bold mb-4 text-gray-200">Configuration</h3>
+        <h3 class="text-xl font-bold mb-4 text-gray-200">{{ t('settings.panels.configTitle') }}</h3>
 
         <section class="space-y-4">
             <div>
-                <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">Code Analysis Guidance</h4>
-                <p class="text-gray-400 mb-2 text-xs">
-                    Configure static prompt additions for automatic scans and manual vulnerability-card analyses. Use a default entry for all scan targets and component-specific entries under <code>components</code>; component keys use the same name, group:name, group/name, and purl:: selectors as team mapping.
-                </p>
+                <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">{{ t('settings.panels.codeAnalysisGuidance') }}</h4>
+                <p class="text-gray-400 mb-2 text-xs">{{ t('settings.panels.guidanceDescription') }}</p>
                 <pre class="mb-3 overflow-x-auto rounded border border-gray-700 bg-gray-950 p-3 text-xs text-gray-400">{
   "default": "Always verify runtime reachability against code evidence.",
   "components": {
@@ -1115,7 +1137,7 @@ watch(() => activeTab.value, (newTab) => {
                             :disabled="savingAutoGuidance"
                             class="bg-green-600 hover:bg-green-700 text-white font-bold py-1 px-4 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
                         >
-                            {{ savingAutoGuidance ? 'Saving...' : 'Save Changes' }}
+                            {{ t(savingAutoGuidance ? 'settings.panels.saving' : 'settings.panels.saveChanges') }}
                         </button>
                     </div>
                 </div>
@@ -1123,7 +1145,7 @@ watch(() => activeTab.value, (newTab) => {
 
             <div class="space-y-4 pt-6 border-t border-gray-700">
                 <div>
-                    <label class="block text-sm font-semibold text-gray-300 mb-2">Or Upload Guidance File (JSON)</label>
+                    <label class="block text-sm font-semibold text-gray-300 mb-2">{{ t('settings.panels.uploadGuidanceFile') }}</label>
                     <input
                         ref="autoGuidanceFileInput"
                         type="file"
@@ -1143,7 +1165,7 @@ watch(() => activeTab.value, (newTab) => {
                     :disabled="uploadingAutoGuidance"
                     class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                    {{ uploadingAutoGuidance ? 'Uploading...' : 'Upload Guidance' }}
+                    {{ t(uploadingAutoGuidance ? 'settings.panels.uploading' : 'settings.panels.uploadGuidance') }}
                 </button>
 
                 <div v-if="autoGuidanceMessage" class="p-3 bg-green-900/30 border border-green-800 text-green-400 rounded">
@@ -1159,18 +1181,18 @@ watch(() => activeTab.value, (newTab) => {
 
     <!-- Project Archives Tab -->
     <div v-if="activeTab === 'archives' && user?.role === 'REVIEWER'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
-        <h3 class="text-xl font-bold mb-6 text-gray-200">Project Archives</h3>
+        <h3 class="text-xl font-bold mb-6 text-gray-200">{{ t('settings.panels.archivesTitle') }}</h3>
 
         <div class="grid gap-6 xl:grid-cols-2">
             <section class="space-y-4 rounded border border-gray-700 bg-gray-900/40 p-4">
-                <h4 class="text-xs font-bold uppercase text-gray-500">Export</h4>
+                <h4 class="text-xs font-bold uppercase text-gray-500">{{ t('settings.panels.exportHeading') }}</h4>
                 <div>
-                    <label class="block text-xs font-semibold text-gray-400 mb-2">Project name</label>
+                    <label class="block text-xs font-semibold text-gray-400 mb-2">{{ t('settings.panels.projectName') }}</label>
                     <input
                         v-model="archiveProjectName"
                         type="text"
                         class="w-full rounded border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
-                        placeholder="Vulnerable Project"
+                        :placeholder="t('settings.panels.vulnerableProject')"
                     />
                 </div>
                 <button
@@ -1180,9 +1202,9 @@ watch(() => activeTab.value, (newTab) => {
                     class="inline-flex items-center gap-2 rounded bg-blue-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                     <Archive :size="16" />
-                    {{ archiveExporting ? 'Exporting...' : 'Export Archive' }}
+                    {{ t(archiveExporting ? 'settings.panels.exporting' : 'settings.panels.exportArchive') }}
                 </button>
-                <div v-if="archiveExportTask" class="rounded border border-gray-700 bg-black/20 p-3 text-sm text-gray-300">
+                <div v-if="archiveExportTask" class="rounded border border-gray-700 bg-gray-950/20 p-3 text-sm text-gray-300">
                     <div class="flex items-center justify-between gap-3">
                         <span>{{ archiveExportTask.message }}</span>
                         <span class="text-xs font-bold text-blue-300">{{ archiveExportTask.progress }}%</span>
@@ -1196,7 +1218,7 @@ watch(() => activeTab.value, (newTab) => {
                         class="mt-3 inline-flex items-center gap-2 rounded bg-green-700 px-3 py-2 text-xs font-bold text-white hover:bg-green-600"
                     >
                         <Download :size="14" />
-                        Download
+                        {{ t('settings.panels.download') }}
                     </a>
                 </div>
                 <div v-if="archiveExportError" class="rounded border border-red-800 bg-red-900/30 p-3 text-sm text-red-300">
@@ -1205,7 +1227,7 @@ watch(() => activeTab.value, (newTab) => {
             </section>
 
             <section class="space-y-4 rounded border border-gray-700 bg-gray-900/40 p-4">
-                <h4 class="text-xs font-bold uppercase text-gray-500">Import</h4>
+                <h4 class="text-xs font-bold uppercase text-gray-500">{{ t('settings.panels.import') }}</h4>
                 <input
                     ref="archiveFileInput"
                     type="file"
@@ -1224,28 +1246,28 @@ watch(() => activeTab.value, (newTab) => {
                         class="inline-flex items-center gap-2 rounded bg-blue-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         <Upload :size="16" />
-                        {{ archiveImporting ? 'Previewing...' : 'Upload Preview' }}
+                        {{ t(archiveImporting ? 'settings.panels.importing' : 'settings.panels.uploadPreview') }}
                     </button>
                     <button
                         v-if="archiveImportTask?.status === 'completed' && archiveImportTask.kind === 'import_preview'"
                         type="button"
                         @click="applyArchive('create_missing')"
-                        :disabled="archiveApplying"
+                        :disabled="archiveApplying || sourceWritesDisabled"
                         class="rounded bg-green-700 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-green-600 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                        Create Missing
+                        {{ t('settings.panels.createMissing') }}
                     </button>
                     <button
                         v-if="archiveImportTask?.status === 'completed' && archiveImportTask.kind === 'import_preview'"
                         type="button"
                         @click="applyArchive('update')"
-                        :disabled="archiveApplying"
+                        :disabled="archiveApplying || sourceWritesDisabled"
                         class="rounded bg-amber-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-amber-500 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                        Update Existing
+                        {{ t('settings.panels.updateExisting') }}
                     </button>
                 </div>
-                <div v-if="archiveImportTask" class="rounded border border-gray-700 bg-black/20 p-3 text-sm text-gray-300">
+                <div v-if="archiveImportTask" class="rounded border border-gray-700 bg-gray-950/20 p-3 text-sm text-gray-300">
                     <div class="flex items-center justify-between gap-3">
                         <span>{{ archiveImportTask.message }}</span>
                         <span class="text-xs font-bold text-blue-300">{{ archiveImportTask.progress }}%</span>
@@ -1255,20 +1277,20 @@ watch(() => activeTab.value, (newTab) => {
                     </div>
                 </div>
                 <div v-if="archiveImportTask?.kind === 'import_preview' && archivePreview()" class="overflow-x-auto rounded border border-gray-700">
-                    <p v-if="archivePreview()?.evidence_records" class="p-3 text-xs text-gray-300">Includes {{ archivePreview()?.evidence_records }} evidence records and {{ archivePreview()?.attachment_versions || 0 }} supporting file versions.</p>
+                    <p v-if="archivePreview()?.evidence_records" class="p-3 text-xs text-gray-300">{{ t('settings.panels.includesEvidence', { records: archivePreview()?.evidence_records, versions: archivePreview()?.attachment_versions || 0 }) }}</p>
                     <table class="min-w-full divide-y divide-gray-700 text-left text-xs">
                         <thead class="bg-gray-950/60 text-gray-400">
                             <tr>
-                                <th class="px-3 py-2">Version</th>
-                                <th class="px-3 py-2">Target</th>
-                                <th class="px-3 py-2">Findings</th>
-                                <th class="px-3 py-2">Assessments</th>
+                                <th class="px-3 py-2">{{ t('settings.panels.version') }}</th>
+                                <th class="px-3 py-2">{{ t('settings.panels.target') }}</th>
+                                <th class="px-3 py-2">{{ t('settings.panels.findings') }}</th>
+                                <th class="px-3 py-2">{{ t('settings.panels.assessments') }}</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-700 text-gray-200">
                             <tr v-for="version in archivePreview()?.versions || []" :key="version.source_uuid">
-                                <td class="px-3 py-2 font-semibold">{{ version.version || '(empty)' }}</td>
-                                <td class="px-3 py-2">{{ version.target_exists ? 'Exists' : 'Missing' }}</td>
+                                <td class="px-3 py-2 font-semibold">{{ version.version || t('settings.panels.empty') }}</td>
+                                <td class="px-3 py-2">{{ t(version.target_exists ? 'settings.panels.exists' : 'settings.panels.missing') }}</td>
                                 <td class="px-3 py-2">{{ version.finding_count }}</td>
                                 <td class="px-3 py-2">{{ version.restorable_assessment_count }} / {{ version.assessment_count }}</td>
                             </tr>
@@ -1276,11 +1298,9 @@ watch(() => activeTab.value, (newTab) => {
                     </table>
                 </div>
                 <div v-if="archiveImportTask?.kind === 'import_apply' && archiveApplyResult()" class="rounded border border-green-800 bg-green-900/20 p-3 text-sm text-green-200">
-                    Created {{ archiveApplyResult()?.summary.created }},
-                    updated {{ archiveApplyResult()?.summary.updated }},
-                    restored {{ archiveApplyResult()?.summary.restored_assessments }} assessments.
-                    <p v-if="archiveApplyResult()?.evidence_result" class="mt-1">Supporting evidence: {{ archiveApplyResult()?.evidence_result?.added }} records added; history and files preserved.</p>
-                    <p v-if="archiveApplyResult()?.evidence_result?.unmatched_target_findings?.length" class="mt-1 text-amber-300">{{ archiveApplyResult()?.evidence_result?.unmatched_target_findings?.length }} evidence targets could not be matched. Their source identities were retained for review.</p>
+                    {{ t('settings.panels.archiveApplied', { created: archiveApplyResult()?.summary.created, updated: archiveApplyResult()?.summary.updated, restored: archiveApplyResult()?.summary.restored_assessments }) }}
+                    <p v-if="archiveApplyResult()?.evidence_result" class="mt-1">{{ t('settings.panels.supportingEvidence', { count: archiveApplyResult()?.evidence_result?.added }) }}</p>
+                    <p v-if="archiveApplyResult()?.evidence_result?.unmatched_target_findings?.length" class="mt-1 text-amber-300">{{ t('settings.panels.unmatchedEvidence', { count: archiveApplyResult()?.evidence_result?.unmatched_target_findings?.length }) }}</p>
                 </div>
                 <div v-if="archiveImportError || archiveApplyError" class="rounded border border-red-800 bg-red-900/30 p-3 text-sm text-red-300">
                     {{ archiveImportError || archiveApplyError }}
@@ -1290,7 +1310,7 @@ watch(() => activeTab.value, (newTab) => {
 
         <section class="mt-6 space-y-4 rounded border border-gray-700 bg-gray-900/40 p-4">
             <div class="flex items-center justify-between gap-3">
-                <h4 class="text-xs font-bold uppercase text-gray-500">Stored Archives</h4>
+                <h4 class="text-xs font-bold uppercase text-gray-500">{{ t('settings.panels.storedArchives') }}</h4>
                 <button
                     type="button"
                     @click="loadArchiveSnapshots"
@@ -1298,20 +1318,20 @@ watch(() => activeTab.value, (newTab) => {
                     class="inline-flex items-center gap-2 rounded border border-gray-600 px-3 py-2 text-xs font-bold text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                 >
                     <RefreshCw :size="14" />
-                    Refresh
+                    {{ t('common.refresh') }}
                 </button>
             </div>
             <div v-if="archiveSnapshots.length === 0" class="text-sm text-gray-500">
-                No stored archives found.
+                {{ t('settings.panels.noStoredArchives') }}
             </div>
             <div v-else class="overflow-x-auto rounded border border-gray-700">
                 <table class="min-w-full divide-y divide-gray-700 text-left text-xs">
                     <thead class="bg-gray-950/60 text-gray-400">
                         <tr>
-                            <th class="px-3 py-2">Project</th>
-                            <th class="px-3 py-2">Created</th>
-                            <th class="px-3 py-2">Versions</th>
-                            <th class="px-3 py-2">Size</th>
+                            <th class="px-3 py-2">{{ t('settings.panels.project') }}</th>
+                            <th class="px-3 py-2">{{ t('settings.panels.created') }}</th>
+                            <th class="px-3 py-2">{{ t('settings.panels.versions') }}</th>
+                            <th class="px-3 py-2">{{ t('settings.panels.size') }}</th>
                             <th class="px-3 py-2"></th>
                         </tr>
                     </thead>
@@ -1320,14 +1340,14 @@ watch(() => activeTab.value, (newTab) => {
                             <td class="px-3 py-2 font-semibold">{{ snapshot.project_name || snapshot.filename }}</td>
                             <td class="px-3 py-2">{{ snapshot.created_at || snapshot.modified_at }}</td>
                             <td class="px-3 py-2">{{ snapshot.version_count ?? '-' }}</td>
-                            <td class="px-3 py-2">{{ Math.ceil(snapshot.size / 1024) }} KB</td>
+                            <td class="px-3 py-2">{{ Math.ceil(snapshot.size / 1024) }} {{ t('settings.panels.kilobytes') }}</td>
                             <td class="px-3 py-2 text-right">
                                 <a
                                     :href="getProjectArchiveSnapshotDownloadUrl(snapshot.filename)"
                                     class="inline-flex items-center gap-2 rounded bg-gray-700 px-3 py-1.5 font-bold text-white hover:bg-gray-600"
                                 >
                                     <Download :size="13" />
-                                    Download
+                                    {{ t('settings.panels.download') }}
                                 </a>
                             </td>
                         </tr>

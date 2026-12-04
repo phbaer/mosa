@@ -1,9 +1,13 @@
-# Test Setup for DTVP
+# Test Setup for mosa
 
 This directory contains the mock service implementations used by the local pm2 development stack.
 
 - `mock_dt.py` provides the in-memory Dependency-Track API and an OIDC provider
-  with S256 PKCE and JWKS-signed ID tokens.
+  with S256 PKCE and JWKS-signed ID tokens. Its role-selection page uses the
+  mosa warm-gray and blue-gray palette and follows the browser's light/dark
+  preference. `vuln_definitions.json` includes published dates for the
+  Log4Shell and `CVE-2025-NEW-03` demo findings so their cards show publication
+  ages.
 - `mock_tmrescore.py` provides the in-memory tmrescore API.
 - `mock_code_analysis.py` provides locally hosted service mocks for analysis integrations.
 
@@ -15,7 +19,9 @@ The recommended local workflow is to start the mock services via `pm2` using the
 pm2 start ecosystem.config.js --update-env
 ```
 
-The mock services are available at:
+The stack starts the Dependency-Track mock. For tests that use tmrescore or code
+analysis, [start the optional integration mocks](../docs/development.md#split-backend-and-frontend).
+The mock service addresses are:
 
 - Dependency-Track API: `http://127.0.0.1:8081`
 - TMRescore API/UI: `http://127.0.0.1:8090`
@@ -24,17 +30,19 @@ The mock services are available at:
 To stop the stack:
 
 ```bash
-pm2 delete mock-dt mock-tmrescore mock-code-analysis
+pm2 delete mock-dt mosa-backend mosa-frontend
 ```
 
 ## Direct Startup
 
-If you want to run an individual mock service directly without `pm2`, use `uv` from the `test_setup` directory, for example:
+To run an individual mock without `pm2`, use `uv` from the repository root:
 
 ```bash
-cd test_setup
-uv run uvicorn mock_dt:app --host 127.0.0.1 --port 8081
+uv run python -m uvicorn --app-dir test_setup mock_dt:app --host 127.0.0.1 --port 8081
 ```
+
+No virtual-environment activation is needed. The Python-module form also avoids
+a stale `uvicorn` launcher after a checkout was moved or renamed.
 
 ## Files
 

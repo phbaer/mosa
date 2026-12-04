@@ -3,38 +3,38 @@ set -e
 
 # Print the packaged project version before importing the application so it is
 # present in the container logs even when application initialization fails.
-DTVP_VERSION=$(
+MOSA_VERSION=$(
     /app/.venv/bin/python -c 'import tomllib; print(tomllib.load(open("/app/pyproject.toml", "rb"))["project"]["version"])' 2>/dev/null ||
     true
 )
-DTVP_VERSION=${DTVP_VERSION:-unknown}
-DTVP_BUILD_NUMBER=${DTVP_BUILD_NUMBER:-unknown}
-printf 'DTVP version: %s (build number: %s)\n' "${DTVP_VERSION}" "${DTVP_BUILD_NUMBER}"
+MOSA_VERSION=${MOSA_VERSION:-unknown}
+MOSA_BUILD_NUMBER=${MOSA_BUILD_NUMBER:-unknown}
+printf 'mosa version: %s (build number: %s)\n' "${MOSA_VERSION}" "${MOSA_BUILD_NUMBER}"
 
-# Default DTVP_CONTEXT_PATH to / if not set
-DTVP_CONTEXT_PATH=${DTVP_CONTEXT_PATH:-/}
+# Default MOSA_CONTEXT_PATH to / if not set
+MOSA_CONTEXT_PATH=${MOSA_CONTEXT_PATH:-/}
 
-# Ensure DTVP_CONTEXT_PATH starts with / and remove trailing slash if present (unless it is just /)
-if [ "$DTVP_CONTEXT_PATH" != "/" ]; then
-    DTVP_CONTEXT_PATH="/$(echo "$DTVP_CONTEXT_PATH" | sed 's|^/||' | sed 's|/$||')"
+# Ensure MOSA_CONTEXT_PATH starts with / and remove trailing slash if present (unless it is just /)
+if [ "$MOSA_CONTEXT_PATH" != "/" ]; then
+    MOSA_CONTEXT_PATH="/$(echo "$MOSA_CONTEXT_PATH" | sed 's|^/||' | sed 's|/$||')"
 fi
 
-# Default DTVP_FRONTEND_URL to http://localhost:8000 if not set
-DTVP_FRONTEND_URL=${DTVP_FRONTEND_URL:-http://localhost:8000}
+# Default MOSA_FRONTEND_URL to http://localhost:8000 if not set
+MOSA_FRONTEND_URL=${MOSA_FRONTEND_URL:-http://localhost:8000}
 
-# Default DTVP_DEFAULT_PROJECT_FILTER to empty if not set (used by Dashboard)
-DTVP_DEFAULT_PROJECT_FILTER=${DTVP_DEFAULT_PROJECT_FILTER:-}
+# Default MOSA_DEFAULT_PROJECT_FILTER to empty if not set (used by Dashboard)
+MOSA_DEFAULT_PROJECT_FILTER=${MOSA_DEFAULT_PROJECT_FILTER:-}
 
 # Default attribution-age filter presets if not set (used by Project filters)
-DTVP_CUTOFF_PRESET_DAYS=${DTVP_CUTOFF_PRESET_DAYS:-7d,14d,28d}
+MOSA_CUTOFF_PRESET_DAYS=${MOSA_CUTOFF_PRESET_DAYS:-7d,14d,28d}
 
 # Default dev-disable-auth flag if not set (used by frontend bootstrap)
-DTVP_DEV_DISABLE_AUTH=${DTVP_DEV_DISABLE_AUTH:-false}
+MOSA_DEV_DISABLE_AUTH=${MOSA_DEV_DISABLE_AUTH:-false}
 
 # Keep nginx-to-Uvicorn connections alive across normal polling intervals.
-DTVP_UVICORN_KEEP_ALIVE_SECONDS=${DTVP_UVICORN_KEEP_ALIVE_SECONDS:-30}
+MOSA_UVICORN_KEEP_ALIVE_SECONDS=${MOSA_UVICORN_KEEP_ALIVE_SECONDS:-30}
 
-echo "Configuring frontend with DTVP_CONTEXT_PATH=${DTVP_CONTEXT_PATH}, DTVP_FRONTEND_URL=${DTVP_FRONTEND_URL}, DTVP_DEFAULT_PROJECT_FILTER=${DTVP_DEFAULT_PROJECT_FILTER}, DTVP_CUTOFF_PRESET_DAYS=${DTVP_CUTOFF_PRESET_DAYS}, DTVP_DEV_DISABLE_AUTH=${DTVP_DEV_DISABLE_AUTH}"
+echo "Configuring frontend with MOSA_CONTEXT_PATH=${MOSA_CONTEXT_PATH}, MOSA_FRONTEND_URL=${MOSA_FRONTEND_URL}, MOSA_DEFAULT_PROJECT_FILTER=${MOSA_DEFAULT_PROJECT_FILTER}, MOSA_CUTOFF_PRESET_DAYS=${MOSA_CUTOFF_PRESET_DAYS}, MOSA_DEV_DISABLE_AUTH=${MOSA_DEV_DISABLE_AUTH}"
 
 # Render frontend runtime config from the immutable build template on every
 # container start. Rendering index.html in place is not restart-safe because
@@ -43,29 +43,29 @@ INDEX_TEMPLATE="/app/frontend/dist/index.html.template"
 INDEX_TARGET="/app/frontend/dist/index.html"
 
 if [ -f "${INDEX_TEMPLATE}" ]; then
-    sed -e "s|\${DTVP_CONTEXT_PATH}|${DTVP_CONTEXT_PATH}|g" \
-        -e "s|\${DTVP_FRONTEND_URL}|${DTVP_FRONTEND_URL}|g" \
-        -e "s|\${DTVP_DEV_DISABLE_AUTH}|${DTVP_DEV_DISABLE_AUTH}|g" \
-        -e "s|\${DTVP_DEFAULT_PROJECT_FILTER}|${DTVP_DEFAULT_PROJECT_FILTER}|g" \
-        -e "s|\${DTVP_CUTOFF_PRESET_DAYS}|${DTVP_CUTOFF_PRESET_DAYS}|g" \
+    sed -e "s|\${MOSA_CONTEXT_PATH}|${MOSA_CONTEXT_PATH}|g" \
+        -e "s|\${MOSA_FRONTEND_URL}|${MOSA_FRONTEND_URL}|g" \
+        -e "s|\${MOSA_DEV_DISABLE_AUTH}|${MOSA_DEV_DISABLE_AUTH}|g" \
+        -e "s|\${MOSA_DEFAULT_PROJECT_FILTER}|${MOSA_DEFAULT_PROJECT_FILTER}|g" \
+        -e "s|\${MOSA_CUTOFF_PRESET_DAYS}|${MOSA_CUTOFF_PRESET_DAYS}|g" \
         "${INDEX_TEMPLATE}" > "${INDEX_TARGET}.tmp" && \
     mv "${INDEX_TARGET}.tmp" "${INDEX_TARGET}"
 elif [ -f "${INDEX_TARGET}" ]; then
     echo "Warning: ${INDEX_TEMPLATE} not found, rendering existing index.html once"
-    sed -e "s|\${DTVP_CONTEXT_PATH}|${DTVP_CONTEXT_PATH}|g" \
-        -e "s|\${DTVP_FRONTEND_URL}|${DTVP_FRONTEND_URL}|g" \
-        -e "s|\${DTVP_DEV_DISABLE_AUTH}|${DTVP_DEV_DISABLE_AUTH}|g" \
-        -e "s|\${DTVP_DEFAULT_PROJECT_FILTER}|${DTVP_DEFAULT_PROJECT_FILTER}|g" \
-        -e "s|\${DTVP_CUTOFF_PRESET_DAYS}|${DTVP_CUTOFF_PRESET_DAYS}|g" \
+    sed -e "s|\${MOSA_CONTEXT_PATH}|${MOSA_CONTEXT_PATH}|g" \
+        -e "s|\${MOSA_FRONTEND_URL}|${MOSA_FRONTEND_URL}|g" \
+        -e "s|\${MOSA_DEV_DISABLE_AUTH}|${MOSA_DEV_DISABLE_AUTH}|g" \
+        -e "s|\${MOSA_DEFAULT_PROJECT_FILTER}|${MOSA_DEFAULT_PROJECT_FILTER}|g" \
+        -e "s|\${MOSA_CUTOFF_PRESET_DAYS}|${MOSA_CUTOFF_PRESET_DAYS}|g" \
         "${INDEX_TARGET}" > "${INDEX_TARGET}.tmp" && \
     mv "${INDEX_TARGET}.tmp" "${INDEX_TARGET}"
 else
     echo "Warning: ${INDEX_TARGET} not found, skipping frontend configuration"
 fi
 
-# Run the boot wrapper so Uvicorn can bind before the full DTVP app imports.
-exec /app/.venv/bin/uvicorn dtvp.boot:app \
+# Run the boot wrapper so Uvicorn can bind before the full mosa app imports.
+exec /app/.venv/bin/uvicorn mosa.boot:app \
     --host 0.0.0.0 \
     --port 8000 \
-    --timeout-keep-alive "${DTVP_UVICORN_KEEP_ALIVE_SECONDS}" \
+    --timeout-keep-alive "${MOSA_UVICORN_KEEP_ALIVE_SECONDS}" \
     --backlog 2048

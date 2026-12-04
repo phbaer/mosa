@@ -7,7 +7,7 @@ import zipfile
 
 import pytest
 
-from dtvp.bundle_io import (
+from mosa.bundle_io import (
     BundleError,
     ZipBundleReader,
     ZipBundleWriter,

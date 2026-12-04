@@ -1,14 +1,15 @@
 """The local database stores source data losslessly and imports the former
 JSON cache exactly once."""
 
+from contextlib import closing
 import json
 import sqlite3
 from unittest.mock import AsyncMock
 
 import pytest
 
-from dtvp.dt_cache import CacheManager
-from dtvp.local_store import (
+from mosa.dt_cache import CacheManager
+from mosa.local_store import (
     KIND_ANALYSIS,
     KIND_BOM,
     KIND_FINDINGS,
@@ -32,7 +33,8 @@ FINDING = {
 
 @pytest.fixture
 def store(tmp_path):
-    return LocalStore(str(tmp_path / "db" / "dtvp.sqlite3"))
+    with closing(LocalStore(str(tmp_path / "db" / "mosa.sqlite3"))) as store:
+        yield store
 
 
 def _write_json(path, data):
@@ -41,10 +43,10 @@ def _write_json(path, data):
 
 
 def test_database_path_defaults_into_the_cache_directory(monkeypatch):
-    monkeypatch.delenv("DTVP_DATABASE_PATH", raising=False)
-    assert get_database_path("data/dt_cache") == "data/dt_cache/dtvp.sqlite3"
-    monkeypatch.setenv("DTVP_DATABASE_PATH", "/var/lib/dtvp/main.db")
-    assert get_database_path("data/dt_cache") == "/var/lib/dtvp/main.db"
+    monkeypatch.delenv("MOSA_DATABASE_PATH", raising=False)
+    assert get_database_path("data/dt_cache") == "data/dt_cache/mosa.sqlite3"
+    monkeypatch.setenv("MOSA_DATABASE_PATH", "/var/lib/mosa/main.db")
+    assert get_database_path("data/dt_cache") == "/var/lib/mosa/main.db"
 
 
 @pytest.mark.parametrize(
@@ -95,7 +97,7 @@ def test_lookup_columns_are_derived_from_the_documents(store):
         DocumentRef(KIND_ANALYSIS, "p1", "c1", "v1"),
         {"analysisState": "NOT_AFFECTED", "analysisDetails": "why", "isSuppressed": True},
     )
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         finding = connection.execute(
             "SELECT component_uuid, vulnerability_uuid, vuln_id, severity, "
             "component_name, component_version FROM source_findings"
@@ -199,7 +201,7 @@ async def test_cache_manager_serves_an_existing_json_cache_from_the_database(
     projects = _legacy_cache(tmp_path)
 
     manager = CacheManager(base_path=str(tmp_path))
-    with caplog.at_level("WARNING", logger="dtvp.dt_cache"):
+    with caplog.at_level("WARNING", logger="mosa.dt_cache"):
         manager.load_persisted_runtime_state()
         manager.load_persisted_runtime_state()
     client = AsyncMock()
@@ -237,7 +239,7 @@ async def test_data_survives_a_restart_without_any_json_files(tmp_path):
         for path in tmp_path.iterdir()
         if path.suffix == ".json" and not path.name.startswith(".")
     ) == []
-    assert (tmp_path / ".dtvp-instance.json").exists()
+    assert (tmp_path / ".mosa-instance.json").exists()
     assert not (tmp_path / "findings").exists()
 
     offline = AsyncMock()
@@ -287,8 +289,8 @@ def test_an_existing_database_remembers_the_projects_it_already_lists(tmp_path):
     import shutil
     import sqlite3
 
-    from dtvp.local_store import get_local_store_migrations_path
-    from dtvp.sqlite_migration_services import run_sqlite_migrations
+    from mosa.local_store import get_local_store_migrations_path
+    from mosa.sqlite_migration_services import run_sqlite_migrations
 
     first = tmp_path / "first_migration"
     first.mkdir()
@@ -305,7 +307,8 @@ def test_an_existing_database_remembers_the_projects_it_already_lists(tmp_path):
     connection.commit()
     connection.close()
 
-    described = LocalStore(path).describe_projects(["p1"])
+    with closing(LocalStore(path)) as store:
+        described = store.describe_projects(["p1"])
 
     assert described["p1"] == {
         "name": "Imaging Suite",

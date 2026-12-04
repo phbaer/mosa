@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 import pytest
 
-from dtvp import main
-from dtvp.access_token_services import access_token_store
-from dtvp.mcp_server import McpServerDeps, McpToolError, McpToolService
+from mosa import main
+from mosa.access_token_services import access_token_store
+from mosa.mcp_server import McpServerDeps, McpToolError, McpToolService
 
 VECTOR = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N"
 EXISTING = (
@@ -51,7 +51,7 @@ def project(client, mock_dt_client, tmp_path, monkeypatch):
     mapping = tmp_path / "team_mapping.json"
     mapping.write_text(json.dumps({"library-a": "Team A", "library-b": "Team B"}))
     monkeypatch.setenv("TEAM_MAPPING_PATH", str(mapping))
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
 
     mock_dt_client.__aenter__.return_value = mock_dt_client
     mock_dt_client.__aexit__.return_value = None
@@ -78,7 +78,7 @@ def project(client, mock_dt_client, tmp_path, monkeypatch):
         ],
         "dependencies": [],
     }
-    with patch("dtvp.main.DTClient", return_value=mock_dt_client):
+    with patch("mosa.main.DTClient", return_value=mock_dt_client):
         yield findings
 
 
@@ -290,7 +290,7 @@ async def test_save_records_a_pending_team_draft_with_provenance(service):
         assert "[Reviewed By:" not in details.split("[Team: Team A]")[1]
         assert "[Status: Pending Review]" in details
         assert "Team B is still checking." in details
-        assert stored["dtvpSyncStatus"] == "pending"
+        assert stored["mosaSyncStatus"] == "pending"
 
     audit = access_token_store.list_audit()
     assert len(audit) == 1
@@ -308,7 +308,7 @@ async def test_save_records_a_pending_team_draft_with_provenance(service):
 
 
 async def test_reviewer_owned_token_still_writes_with_analyst_authority(service):
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         await service.save_assessment(
             _token(),
             **{**ARGS, "details": "Not reachable. CVSS:3.1/AV:L/AC:H/PR:H/UI:R/S:U/C:N/I:N/A:N"},
@@ -527,12 +527,12 @@ def _rpc(client, plain, method, params=None, *, path="/mcp"):
 
 
 def test_endpoint_is_absent_while_tokens_are_disabled(client):
-    assert _rpc(client, "dtvp_pat_x", "tools/list").status_code == 404
+    assert _rpc(client, "mosa_pat_x", "tools/list").status_code == 404
 
 
 def test_endpoint_requires_a_valid_token(client, project):
     assert _rpc(client, None, "tools/list").status_code == 401
-    assert _rpc(client, "dtvp_pat_bogus", "tools/list").status_code == 401
+    assert _rpc(client, "mosa_pat_bogus", "tools/list").status_code == 401
 
     record, plain = access_token_store.create(
         username="alice", name="bot", scopes=["read"]
@@ -590,7 +590,7 @@ def test_tools_are_listed_and_callable_over_http(client, project):
     assert "'write' scope" in refused["content"][0]["text"]
 
     rules = json.loads(
-        _rpc(client, plain, "resources/read", {"uri": "dtvp://assessment-rules"})
+        _rpc(client, plain, "resources/read", {"uri": "mosa://assessment-rules"})
         .json()["result"]["contents"][0]["text"]
     )
     assert "NOT_AFFECTED" in rules["analysis_states"]
@@ -709,7 +709,7 @@ async def test_add_code_evidence_records_provenance_and_changes_no_assessment(
 
 
 async def test_reviewer_owned_token_adds_evidence_with_analyst_authority(service):
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         result = await service.add_code_evidence(_token(username="rita"), **EVIDENCE)
     record = main.code_evidence_store.get(result["evidence_id"])
     assert record["author"]["username"] == "rita"
@@ -853,7 +853,7 @@ def test_code_evidence_tools_work_over_http(client, project, mock_dt_client, mon
         return mock_dt_client
 
     monkeypatch.setattr(
-        "dtvp.dt_client._shared_dt_client_provider.get", shared_client
+        "mosa.dt_client._shared_dt_client_provider.get", shared_client
     )
     _record, plain = access_token_store.create(
         username="alice", name="bot", scopes=["read", "write"]
@@ -882,7 +882,7 @@ def test_read_preview_and_save_work_over_http_for_dependency_track_findings(
     async def shared_client(*_args):
         return mock_dt_client
 
-    monkeypatch.setattr("dtvp.dt_client._shared_dt_client_provider.get", shared_client)
+    monkeypatch.setattr("mosa.dt_client._shared_dt_client_provider.get", shared_client)
     _record, plain = access_token_store.create(
         username="alice", name="bot", scopes=["read", "write"]
     )
@@ -1020,7 +1020,7 @@ async def test_mcp_evidence_selection_is_team_scoped_preserved_and_explicitly_re
 
 @pytest.mark.parametrize("case", ["unknown", "withdrawn", "foreign_project", "foreign_finding"])
 async def test_mcp_preview_and_save_reject_invalid_evidence_before_writes(service, case):
-    from dtvp.code_evidence_services import normalize_evidence_input
+    from mosa.code_evidence_services import normalize_evidence_input
     token = _token()
     key = "ev_missing"
     if case != "unknown":
@@ -1061,7 +1061,7 @@ async def test_failed_mcp_save_records_no_evidence_selection(service, monkeypatc
 
 
 async def test_mcp_http_read_exposes_server_recorded_approval_identity_and_time(service, client):
-    from dtvp.assessment_use_cases import AssessmentRequest, save_assessment
+    from mosa.assessment_use_cases import AssessmentRequest, save_assessment
 
     token = _token()
     preview = await service.preview_assessment(token, **ARGS)

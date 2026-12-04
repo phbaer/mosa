@@ -209,24 +209,13 @@ export const buildTeamOverview = (options: TeamOverviewOptions): TeamOverview =>
         .map(entry => entry.row)
 
     const missingTeams = rows.filter(row => row.status === 'missing').map(row => row.team)
-    const counts = new Map<string, string[]>()
-    for (const row of decided) counts.set(row.state, [...(counts.get(row.state) || []), row.team])
-    const stateParts = [...counts.entries()]
-        .sort((left, right) => right[1].length - left[1].length || left[0].localeCompare(right[0]))
-        .map(([state, teams]) => {
-            const named = teamsDisagree && state !== majority ? ` (${teams.join(', ')})` : ''
-            return `${teams.length} ${stateLabel(state)}${named}`
-        })
-    const differFromGlobal = decided.filter(row => row.disagreesWithGlobal).length
-    const parts = [
-        `${rows.length} ${rows.length === 1 ? 'team' : 'teams'}${stateParts.length ? `: ${stateParts.join(', ')}` : ''}`,
-        ...(missingTeams.length ? [`${missingTeams.length} missing (${missingTeams.join(', ')})`] : []),
-        ...(differFromGlobal ? [`${differFromGlobal} differ${differFromGlobal === 1 ? 's' : ''} from Global ${stateLabel(globalState)}`] : []),
-    ]
+    const summary = rows.length
+        ? `${decided.length} of ${rows.length} teams ${decided.length === 1 ? 'has' : 'have'} recorded an assessment.`
+        : 'No team assessments.'
 
     return {
         rows: sorted,
-        summary: parts.join(' · '),
+        summary,
         missingTeams,
         formerCount: options.blocks.filter(block => block.historical && key(block.team) !== 'general').length,
         hasDisagreement: sorted.some(row => row.disagrees),

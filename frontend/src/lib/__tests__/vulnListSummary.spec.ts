@@ -77,6 +77,23 @@ describe('vulnListSummary', () => {
         expect(component).not.toHaveProperty('dependency_chains')
     })
 
+    it('preserves publication and first-seen date sources for card ages', () => {
+        const published = Date.UTC(2026, 2, 1)
+        const firstSeen = Date.UTC(2026, 8, 10)
+        const cutoff_dates = {
+            published: { by_version: { '1.0.0': [published, published] }, unknown: [] },
+            attributed: { by_version: { '1.0.0': [firstSeen, firstSeen] }, unknown: [] },
+        }
+        const group = makeFullGroup()
+        group.list_metadata = { lifecycle: 'OPEN', cutoff_dates }
+        group.affected_versions[0].components[0].published_ms = published
+        group.affected_versions[0].components[0].first_seen_ms = firstSeen
+        const summary = summarizeGroupForList(group, {})
+
+        expect(summary.affected_versions[0].components[0]).toMatchObject({ published_ms: published, first_seen_ms: firstSeen })
+        expect(summary.list_metadata?.cutoff_dates).toEqual(cutoff_dates)
+    })
+
     it('refreshes metadata from updated assessment details', () => {
         const summary = summarizeGroupForList(makeFullGroup({
             tags: ['General'],

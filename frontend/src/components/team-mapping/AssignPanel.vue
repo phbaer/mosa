@@ -5,9 +5,10 @@
 // created, and the effect on findings, previewed while the draft changes.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { X } from '@lucide/vue'
+import { useI18n } from 'vue-i18n'
 import { previewTeamMapping } from '../../lib/api'
 import { documentFromTeams, type Team } from '../../lib/team-config'
-import { describeEntry, plural } from '../../lib/team-mapping-editing'
+import { describeEntry } from '../../lib/team-mapping-editing'
 import { assignEntries, entryFromKey, type MappingPreview, type SuggestedEntry } from '../../lib/team-mapping-insights'
 import TeamCombobox from './TeamCombobox.vue'
 
@@ -27,6 +28,7 @@ const emit = defineEmits<{
     'update-key': [id: string, key: string]
     apply: [team: string, entries: SuggestedEntry[]]
 }>()
+const { t } = useI18n()
 
 const team = ref('')
 const entries = computed(() => props.picked.map(item => entryFromKey(item.key.trim())))
@@ -59,7 +61,7 @@ const runPreview = async () => {
         const result = await previewTeamMapping(draft, projects)
         if (current === request) preview.value = result
     } catch (err: any) {
-        if (current === request) previewError.value = err?.response?.data?.detail || err?.message || 'The preview failed.'
+        if (current === request) previewError.value = err?.response?.data?.detail || err?.message || t('teamMapping.previewFailed')
     } finally {
         if (current === request) previewing.value = false
     }
@@ -87,34 +89,34 @@ const apply = () => {
 }
 
 const heading = computed(() => props.picked.length === 1
-    ? `Assign ${props.picked[0].name} to a team`
-    : `Assign ${props.picked.length} picks to a team`)
+    ? t('teamMapping.assignOne', { name: props.picked[0].name })
+    : t('teamMapping.assignMany', { count: props.picked.length }))
 </script>
 
 <template>
   <section ref="panel" data-testid="assign-panel" aria-labelledby="assign-panel-heading" class="mt-4 rounded border border-blue-700 bg-blue-950/30 p-3 text-xs">
     <div class="mb-2 flex items-center gap-2">
       <h5 id="assign-panel-heading" class="font-semibold text-gray-100">{{ heading }}</h5>
-      <button type="button" data-testid="assign-cancel" class="ml-auto rounded px-2 py-0.5 text-gray-300 hover:bg-gray-700 hover:text-white" @click="emit('cancel')">
-        Cancel
+      <button type="button" data-testid="assign-cancel" class="ml-auto rounded px-2 py-0.5 text-gray-300 hover:bg-gray-700 hover:text-gray-100" @click="emit('cancel')">
+        {{ t('teamMapping.cancel') }}
       </button>
     </div>
     <ul class="mb-3 space-y-2">
       <li v-for="(item, index) in picked" :key="item.id" class="rounded border border-gray-700 bg-gray-900/60 p-2">
         <div class="flex items-center gap-2">
           <span class="font-medium text-gray-100">{{ item.name }}</span>
-          <span v-if="item.project" class="text-gray-400">in {{ item.project }}</span>
+          <span v-if="item.project" class="text-gray-400">{{ t('teamMapping.inProject', { project: item.project }) }}</span>
           <button
             v-if="picked.length > 1"
             type="button"
-            class="ml-auto rounded p-0.5 text-gray-400 hover:bg-gray-700 hover:text-white"
-            :aria-label="`Leave ${item.name} out`"
-            :title="`Leave ${item.name} out`"
+            class="ml-auto rounded p-0.5 text-gray-400 hover:bg-gray-700 hover:text-gray-100"
+            :aria-label="t('teamMapping.leaveOut', { name: item.name })"
+            :title="t('teamMapping.leaveOut', { name: item.name })"
             @click="emit('unpick', item.id)"
           ><X :size="14" /></button>
         </div>
         <label class="mt-1 flex flex-wrap items-center gap-2 text-gray-300">
-          <span class="w-12 shrink-0">Entry</span>
+          <span class="w-12 shrink-0">{{ t('teamMapping.entry') }}</span>
           <input
             :value="item.key"
             :data-testid="`assign-entry-${item.name}`"
@@ -132,7 +134,7 @@ const heading = computed(() => props.picked.length === 1
 
     <div class="flex flex-wrap items-end gap-3">
       <div class="w-64">
-        <TeamCombobox v-model="team" :teams="teams" label="Team" testid="assign-team" />
+        <TeamCombobox v-model="team" :teams="teams" :label="t('teamMapping.team')" testid="assign-team" />
       </div>
       <button
         type="button"
@@ -140,23 +142,23 @@ const heading = computed(() => props.picked.length === 1
         :disabled="!canApply"
         class="rounded bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
         @click="apply"
-      >Add to {{ team.trim() || 'team' }}</button>
+      >{{ t('teamMapping.addToTeam', { team: team.trim() || t('teamMapping.team') }) }}</button>
     </div>
 
     <div class="mt-3 border-t border-gray-700 pt-2" aria-live="polite" data-testid="assign-preview-result">
-      <p v-if="!team.trim()" class="text-gray-300">Choose a team to see how many findings change owner.</p>
-      <p v-else-if="invalid" class="text-red-300">Correct the entry to see its effect.</p>
-      <p v-else-if="previewing" class="text-gray-300">Working out the effect…</p>
+      <p v-if="!team.trim()" class="text-gray-300">{{ t('teamMapping.chooseTeamPreview') }}</p>
+      <p v-else-if="invalid" class="text-red-300">{{ t('teamMapping.correctEntry') }}</p>
+      <p v-else-if="previewing" class="text-gray-300">{{ t('teamMapping.previewWorking') }}</p>
       <p v-else-if="previewError" class="text-red-300">{{ previewError }}</p>
       <template v-else-if="preview">
         <p class="text-gray-200">
-          <span class="font-semibold">{{ plural(preview.changed, 'finding') }}</span> of {{ preview.findings }} change owner:
+          <span class="font-semibold">{{ t('teamMapping.changedOf', { changed: preview.changed, total: preview.findings }) }}</span>
           <span v-for="(move, moveIndex) in preview.moves" :key="`${move.from}-${move.to}`">
-            {{ move.from || 'no owner' }} → {{ move.to || 'no owner' }} ({{ move.findings }})<span v-if="moveIndex < preview.moves.length - 1">, </span>
-          </span><span v-if="!preview.moves.length">none.</span>
+            {{ move.from || t('teamMapping.noOwner') }} → {{ move.to || t('teamMapping.noOwner') }} ({{ move.findings }})<span v-if="moveIndex < preview.moves.length - 1">, </span>
+          </span><span v-if="!preview.moves.length">{{ t('teamMapping.noMoves') }}</span>
         </p>
         <p v-if="preview.projects.length" class="mt-0.5 text-gray-400">
-          In {{ preview.projects.map(project => `${project.name} (${project.changed})`).join(', ') }}. Compared with the saved mapping; nothing is saved yet.
+          {{ t('teamMapping.projectPreview', { projects: preview.projects.map(project => `${project.name} (${project.changed})`).join(', ') }) }}
         </p>
       </template>
     </div>

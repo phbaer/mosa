@@ -30,10 +30,14 @@ export interface FilterState {
     cvssVersionMismatchOnly: boolean
     notRescoredOnly?: boolean
     newFindingsOnly?: boolean
+    reopenReasonFilter?: string
+    reopenedOnly?: boolean
     awaitingReviewOnly?: boolean
     /** First-seen cutoff (ADR 0015): `YYYY-MM-DD`, `<N>d`, or ''. */
     cutoff: string
-    cutoffMode: 'before' | 'after'
+    cutoffMode: 'before' | 'after' | 'between'
+    cutoffStart?: string
+    cutoffEnd?: string
     /** Which date the cutoff compares: published (default) or first attributed. */
     cutoffBasis: 'published' | 'attributed'
 }
@@ -65,7 +69,7 @@ export interface FilterPreset {
  * and every filter under More filters.
  */
 export const FILTER_PRESETS: readonly FilterPreset[] = [
-    { key: 'needs-assessment', label: 'Needs my assessment', detail: 'Open or incomplete; with teams selected, theirs is missing' },
+    { key: 'needs-assessment', label: 'Mine', detail: 'Open or incomplete; with teams selected, theirs is missing' },
     { key: 'awaiting-review', label: 'Awaiting review', detail: 'Submitted, not yet approved' },
     { key: 'conflicting', label: 'Conflicting', detail: 'Assessments disagree or need repair' },
     { key: 'new-findings', label: 'New findings', detail: 'Reported after the assessment' },
@@ -85,6 +89,8 @@ const presetStatus = (key: FilterPresetKey, state: FilterState, context: PresetC
         awaitingReviewOnly: false,
         inconsistencyReasonFilters: [] as InconsistencyReason[],
         newFindingsOnly: false,
+        reopenReasonFilter: '',
+        reopenedOnly: false,
         teamAssessmentFilter: 'ANY',
     }
     if (key === 'needs-assessment') {
@@ -120,5 +126,7 @@ export const activeFilterPreset = (
         && !!state.awaitingReviewOnly === status.awaitingReviewOnly
         && sameSet(state.inconsistencyReasonFilters || [], status.inconsistencyReasonFilters)
         && !!state.newFindingsOnly === status.newFindingsOnly
+        && !state.reopenReasonFilter
+        && !!state.reopenedOnly === status.reopenedOnly
         && (state.teamAssessmentFilter || 'ANY') === status.teamAssessmentFilter
 })?.key

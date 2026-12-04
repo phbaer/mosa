@@ -2,7 +2,7 @@ from unittest.mock import mock_open, patch
 
 import pytest
 
-from dtvp import main
+from mosa import main
 
 
 # Override auth

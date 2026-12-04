@@ -1,0 +1,43 @@
+/* Shared by the backend startup page and the frontend before Vue starts. */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --mosa-water: #82999d;
+  --mosa-canvas: #26282c;
+  --mosa-surface: #303237;
+  --mosa-text: #f1eee5;
+  --mosa-muted: #c6c3bc;
+  --mosa-action: #a6b9bb;
+  --mosa-warning: #e4bc79;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --mosa-water: #7b9195;
+  --mosa-canvas: #f1efea;
+  --mosa-surface: #fbf9f5;
+  --mosa-text: #3f4144;
+  --mosa-muted: #6b6b67;
+  --mosa-action: #5c737a;
+  --mosa-warning: #805521;
+}
+
+:root {
+  --app-bg: var(--mosa-canvas);
+  --app-text: var(--mosa-text);
+  /* A tiny monochrome noise tile dithers the canvas without covering UI.
+     Inline SVG also works before the backend can serve frontend assets. */
+  --app-bg-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' viewBox='0 0 128 128'%3E%3Cfilter id='n' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='.035'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --app-bg-image:
+    var(--app-bg-noise),
+    radial-gradient(circle 40rem at top left,
+      color-mix(in srgb, var(--mosa-water) 12%, transparent) 0%,
+      color-mix(in srgb, var(--mosa-water) 11%, transparent) 20%,
+      color-mix(in srgb, var(--mosa-water) 8%, transparent) 40%,
+      color-mix(in srgb, var(--mosa-water) 4%, transparent) 60%,
+      color-mix(in srgb, var(--mosa-water) 1%, transparent) 80%,
+      transparent 100%),
+    linear-gradient(135deg, var(--mosa-canvas) 0%, var(--mosa-surface) 48%, var(--mosa-canvas) 100%);
+  --app-bg-size: 128px 128px, cover, cover;
+  --app-bg-repeat: repeat, no-repeat, no-repeat;
+}

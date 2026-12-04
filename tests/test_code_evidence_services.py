@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from dtvp import main
-from dtvp.code_analysis_result_services import CodeAnalysisResultStore
-from dtvp.code_evidence_services import (
+from mosa import main
+from mosa.code_analysis_result_services import CodeAnalysisResultStore
+from mosa.code_evidence_services import (
     MAX_ACTIVE_PER_VULNERABILITY,
     CodeEvidenceError,
     CodeEvidenceNotFoundError,
@@ -17,7 +17,7 @@ from dtvp.code_evidence_services import (
     normalize_evidence_input,
     resolve_targets,
 )
-from dtvp.sqlite_migration_services import run_sqlite_migrations
+from mosa.sqlite_migration_services import run_sqlite_migrations
 
 GROUP = {
     "id": "CVE-2026-0001",
@@ -91,7 +91,7 @@ def test_migration_applies_to_an_existing_results_database(tmp_path):
     assert {"code_evidence", "code_evidence_vuln_ids", "code_evidence_applications"} <= tables
 
     # A database migrated up to 0003 gains the tables on the next connect.
-    from dtvp.code_analysis_result_services import get_code_analysis_result_migrations_path
+    from mosa.code_analysis_result_services import get_code_analysis_result_migrations_path
 
     earlier = tmp_path / "earlier_migrations"
     earlier.mkdir()
@@ -178,7 +178,7 @@ def test_a_reused_idempotency_key_for_different_evidence_is_rejected(store, over
 
 
 def test_active_entries_are_capped(store, monkeypatch):
-    monkeypatch.setattr("dtvp.code_evidence_services.MAX_ACTIVE_PER_VULNERABILITY", 2)
+    monkeypatch.setattr("mosa.code_evidence_services.MAX_ACTIVE_PER_VULNERABILITY", 2)
     first, _ = _add(store)
     _add(store)
     with pytest.raises(CodeEvidenceError, match="withdraw entries first"):
@@ -295,8 +295,8 @@ def _record_run(results, run_id, finished_at):
 
 def test_analyzer_retention_never_prunes_evidence(tmp_path, monkeypatch):
     path = str(tmp_path / "results.sqlite")
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_RESULTS_MAX_RECORDS", "1")
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_RESULTS_RETENTION_DAYS", "1")
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS", "1")
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_RETENTION_DAYS", "1")
     results = CodeAnalysisResultStore(path_provider=lambda: path)
     evidence = CodeEvidenceStore(path_provider=lambda: path)
     record, _ = _add(evidence)
@@ -331,7 +331,7 @@ def test_migrations_are_idempotent(tmp_path):
     store = CodeEvidenceStore(path_provider=lambda: str(path))
     _add(store)
     with closing(sqlite3.connect(path)) as connection:
-        from dtvp.code_analysis_result_services import get_code_analysis_result_migrations_path
+        from mosa.code_analysis_result_services import get_code_analysis_result_migrations_path
 
         run_sqlite_migrations(
             connection,
@@ -387,7 +387,7 @@ def test_attachment_versions_package_integrity_and_archive_round_trip(store, tmp
 
 def test_attachment_limits_paths_withdrawal_and_corruption(store):
     import json
-    from dtvp.code_evidence_services import MAX_ATTACHMENT_BYTES
+    from mosa.code_evidence_services import MAX_ATTACHMENT_BYTES
     record, _ = _add(store)
     key = record['evidence_id']
     for name, content in [('../report', b'x'), ('CON.txt', b'x'), ('report:stream', b'x'), ('trailing.', b'x'), ('a/b', b'x'), ('a\\b', b'x'), ('bad\nname', b'x'), ('report', b''), ('report', b'x' * (MAX_ATTACHMENT_BYTES + 1))]:

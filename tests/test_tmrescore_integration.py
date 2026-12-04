@@ -8,26 +8,26 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-import dtvp.main as main_module
-from dtvp.tmrescore_cache_services import (
+import mosa.main as main_module
+from mosa.tmrescore_cache_services import (
     load_tmrescore_project_cache,
     persist_tmrescore_project_snapshot,
 )
-from dtvp.tmrescore_execution_services import (
+from mosa.tmrescore_execution_services import (
     TMRescoreInventoryRequest,
     submit_tmrescore_inventory,
     wait_for_tmrescore_completion,
 )
-from dtvp.tmrescore_integration import (
+from mosa.tmrescore_integration import (
     build_analysis_sbom,
-    build_dtvp_vulnerability_proposals,
+    build_mosa_vulnerability_proposals,
     build_tmrescore_proposals,
     get_tmrescore_generated_at,
     is_meaningful_tmrescore_proposal,
     normalize_tmrescore_snapshot,
 )
-from dtvp.tmrescore_routes import _tmrescore_task_for_user
-from dtvp.tmrescore_task_services import (
+from mosa.tmrescore_routes import _tmrescore_task_for_user
+from mosa.tmrescore_task_services import (
     calculate_tmrescore_progress,
     get_latest_tmrescore_project_task,
     prune_tmrescore_analysis_tasks,
@@ -164,7 +164,7 @@ def test_prune_tmrescore_analysis_tasks_removes_expired_terminal_entries():
     }
 
     with patch.dict(
-        os.environ, {"DTVP_TMRESCORE_TASK_TTL_SECONDS": "3600"}, clear=False
+        os.environ, {"MOSA_TMRESCORE_TASK_TTL_SECONDS": "3600"}, clear=False
     ):
         prune_tmrescore_analysis_tasks(
             main_module.tmrescore_task_service_deps, now=4000.0
@@ -362,24 +362,24 @@ def test_build_analysis_sbom_merged_versions_namespaces_components():
     )
 
     component_refs = {component["bom-ref"] for component in sbom["components"]}
-    assert "urn:dtvp:tmrescore:ExampleApp:aggregate" in component_refs
-    assert "urn:dtvp:tmrescore:proj-1:root" in component_refs
-    assert "urn:dtvp:tmrescore:proj-2:root" in component_refs
+    assert "urn:mosa:tmrescore:ExampleApp:aggregate" in component_refs
+    assert "urn:mosa:tmrescore:proj-1:root" in component_refs
+    assert "urn:mosa:tmrescore:proj-2:root" in component_refs
 
     vulnerabilities = sbom["vulnerabilities"]
     assert len(vulnerabilities) == 1
     affects = {item["ref"] for item in vulnerabilities[0]["affects"]}
     assert any(
-        ref.startswith("urn:dtvp:tmrescore:proj-1:component:") for ref in affects
+        ref.startswith("urn:mosa:tmrescore:proj-1:component:") for ref in affects
     )
     assert any(
-        ref.startswith("urn:dtvp:tmrescore:proj-2:component:") for ref in affects
+        ref.startswith("urn:mosa:tmrescore:proj-2:component:") for ref in affects
     )
 
     source_versions = next(
         prop["value"]
         for prop in vulnerabilities[0]["properties"]
-        if prop["name"] == "dtvp:sourceVersions"
+        if prop["name"] == "mosa:sourceVersions"
     )
     assert source_versions == "1.9.0, 1.10.0"
 
@@ -462,9 +462,9 @@ def test_tmrescore_sbom_download_endpoint_returns_synthetic_analysis_sbom(
 
     payload = response.json()
     component_refs = {component["bom-ref"] for component in payload["components"]}
-    assert "urn:dtvp:tmrescore:ExampleApp:aggregate" in component_refs
-    assert "urn:dtvp:tmrescore:proj-1:root" in component_refs
-    assert "urn:dtvp:tmrescore:proj-2:root" in component_refs
+    assert "urn:mosa:tmrescore:ExampleApp:aggregate" in component_refs
+    assert "urn:mosa:tmrescore:proj-1:root" in component_refs
+    assert "urn:mosa:tmrescore:proj-2:root" in component_refs
 
 
 def test_tmrescore_sbom_summary_endpoint_returns_preflight_counts(
@@ -554,13 +554,13 @@ def test_tmrescore_context_endpoint_uses_remote_health_for_ollama_availability(
     with patch.dict(
         os.environ,
         {
-            "DTVP_TMRESCORE_URL": "http://tmrescore.local",
-            "OLLAMA_HOST": "http://local-dtvp-host:11434",
+            "MOSA_TMRESCORE_URL": "http://tmrescore.local",
+            "OLLAMA_HOST": "http://local-mosa-host:11434",
         },
         clear=False,
     ):
         with patch(
-            "dtvp.main.TMRescoreClient.get_health",
+            "mosa.main.TMRescoreClient.get_health",
             new=AsyncMock(return_value={"status": "ok", "ollama_configured": False}),
         ):
             response = client.get("/api/projects/ExampleApp/tmrescore/context")
@@ -585,10 +585,10 @@ def test_tmrescore_context_endpoint_reports_remote_ollama_when_available(
     ]
 
     with patch.dict(
-        os.environ, {"DTVP_TMRESCORE_URL": "http://tmrescore.local"}, clear=False
+        os.environ, {"MOSA_TMRESCORE_URL": "http://tmrescore.local"}, clear=False
     ):
         with patch(
-            "dtvp.main.TMRescoreClient.get_health",
+            "mosa.main.TMRescoreClient.get_health",
             new=AsyncMock(
                 return_value={
                     "status": "ok",
@@ -622,10 +622,10 @@ def test_tmrescore_context_endpoint_reports_unreachable_when_health_check_fails(
     ]
 
     with patch.dict(
-        os.environ, {"DTVP_TMRESCORE_URL": "http://tmrescore.local"}, clear=False
+        os.environ, {"MOSA_TMRESCORE_URL": "http://tmrescore.local"}, clear=False
     ):
         with patch(
-            "dtvp.main.TMRescoreClient.get_health",
+            "mosa.main.TMRescoreClient.get_health",
             new=AsyncMock(side_effect=httpx.ConnectError("health failed")),
         ):
             response = client.get("/api/projects/ExampleApp/tmrescore/context")
@@ -644,7 +644,7 @@ def test_tmrescore_context_endpoint_reports_unreachable_when_health_check_fails(
 def test_tmrescore_analyze_rejects_llm_enrichment_in_offline_mode(client):
     with patch.dict(
         os.environ,
-        {"DTVP_TMRESCORE_URL": "http://tmrescore.local"},
+        {"MOSA_TMRESCORE_URL": "http://tmrescore.local"},
         clear=False,
     ):
         response = client.post(
@@ -683,7 +683,7 @@ def test_tmrescore_project_cache_persists_to_disk(tmp_path):
     }
 
     with patch.dict(
-        os.environ, {"DTVP_TMRESCORE_CACHE_PATH": str(cache_file)}, clear=False
+        os.environ, {"MOSA_TMRESCORE_CACHE_PATH": str(cache_file)}, clear=False
     ):
         main_module.tmrescore_project_cache.clear()
         persist_tmrescore_project_snapshot(
@@ -726,7 +726,7 @@ def test_tmrescore_project_cache_load_preserves_provided_scores(tmp_path):
     )
 
     with patch.dict(
-        os.environ, {"DTVP_TMRESCORE_CACHE_PATH": str(cache_file)}, clear=False
+        os.environ, {"MOSA_TMRESCORE_CACHE_PATH": str(cache_file)}, clear=False
     ):
         reloaded = load_tmrescore_project_cache(
             main_module.tmrescore_cache_service_deps
@@ -933,8 +933,8 @@ def test_is_meaningful_tmrescore_proposal_requires_actual_change():
     )
 
 
-def test_build_dtvp_vulnerability_proposals_extracts_original_scores_from_loaded_findings():
-    proposals = build_dtvp_vulnerability_proposals(
+def test_build_mosa_vulnerability_proposals_extracts_original_scores_from_loaded_findings():
+    proposals = build_mosa_vulnerability_proposals(
         [
             {
                 "vulnerabilities": [
@@ -1077,15 +1077,15 @@ def test_tmrescore_analyze_endpoint_builds_synthetic_sbom(client, mock_dt_client
     with patch.dict(
         os.environ,
         {
-            "DTVP_TMRESCORE_URL": "http://tmrescore.local",
+            "MOSA_TMRESCORE_URL": "http://tmrescore.local",
             "OLLAMA_HOST": "http://ollama.local:11434",
         },
     ):
         with patch(
-            "dtvp.main.TMRescoreClient.create_session",
+            "mosa.main.TMRescoreClient.create_session",
             new=AsyncMock(return_value={"session_id": "session-1"}),
         ), patch(
-            "dtvp.main.TMRescoreClient.get_health",
+            "mosa.main.TMRescoreClient.get_health",
             new=AsyncMock(
                 return_value={
                     "status": "ok",
@@ -1096,9 +1096,9 @@ def test_tmrescore_analyze_endpoint_builds_synthetic_sbom(client, mock_dt_client
                 }
             ),
         ):
-            with patch("dtvp.main.TMRescoreClient.analyze_inventory", new=analyze_mock):
+            with patch("mosa.main.TMRescoreClient.analyze_inventory", new=analyze_mock):
                 with patch(
-                    "dtvp.main.TMRescoreClient.get_results_vex",
+                    "mosa.main.TMRescoreClient.get_results_vex",
                     new=AsyncMock(
                         return_value={
                             "metadata": {"timestamp": "2026-03-30T00:00:00Z"},
@@ -1188,17 +1188,17 @@ def test_tmrescore_analyze_endpoint_polls_progress_after_gateway_timeout(
         response=httpx.Response(504, request=request),
     )
 
-    with patch.dict(os.environ, {"DTVP_TMRESCORE_URL": "http://tmrescore.local"}):
+    with patch.dict(os.environ, {"MOSA_TMRESCORE_URL": "http://tmrescore.local"}):
         with patch(
-            "dtvp.main.TMRescoreClient.create_session",
+            "mosa.main.TMRescoreClient.create_session",
             new=AsyncMock(return_value={"session_id": "session-1"}),
         ):
             with patch(
-                "dtvp.main.TMRescoreClient.analyze_inventory",
+                "mosa.main.TMRescoreClient.analyze_inventory",
                 new=AsyncMock(side_effect=timeout_error),
             ):
                 with patch(
-                    "dtvp.main.TMRescoreClient.get_progress",
+                    "mosa.main.TMRescoreClient.get_progress",
                     new=AsyncMock(
                         side_effect=[
                             {
@@ -1217,7 +1217,7 @@ def test_tmrescore_analyze_endpoint_polls_progress_after_gateway_timeout(
                     ),
                 ) as get_progress_mock:
                     with patch(
-                        "dtvp.main.TMRescoreClient.get_results",
+                        "mosa.main.TMRescoreClient.get_results",
                         new=AsyncMock(
                             return_value={
                                 "session_id": "session-1",
@@ -1231,7 +1231,7 @@ def test_tmrescore_analyze_endpoint_polls_progress_after_gateway_timeout(
                         ),
                     ):
                         with patch(
-                            "dtvp.main.TMRescoreClient.get_results_vex",
+                            "mosa.main.TMRescoreClient.get_results_vex",
                             new=AsyncMock(
                                 return_value={
                                     "metadata": {"timestamp": "2026-03-30T00:00:00Z"},
@@ -1372,9 +1372,9 @@ def test_tmrescore_backend_api_end_to_end_against_mock_service(client, mock_dt_c
             timeout=timeout,
         )
 
-    with patch.dict(os.environ, {"DTVP_TMRESCORE_URL": "http://mock-tmrescore.test"}):
+    with patch.dict(os.environ, {"MOSA_TMRESCORE_URL": "http://mock-tmrescore.test"}):
         with patch(
-            "dtvp.tmrescore_integration.httpx.AsyncClient",
+            "mosa.tmrescore_integration.httpx.AsyncClient",
             side_effect=build_mock_async_client,
         ):
             response = client.post(

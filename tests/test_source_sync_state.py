@@ -5,9 +5,9 @@ from unittest.mock import AsyncMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dtvp.dt_cache import CacheManager
-from dtvp.local_store import LocalStore
-from dtvp.source_sync_state import (
+from mosa.dt_cache import CacheManager
+from mosa.local_store import LocalStore
+from mosa.source_sync_state import (
     KIND_BOM,
     KIND_FINDINGS,
     KIND_VULNS,
@@ -17,7 +17,7 @@ from dtvp.source_sync_state import (
     findings_digests,
     vulns_digest,
 )
-from dtvp.sync_routes import create_sync_router
+from mosa.sync_routes import create_sync_router
 
 
 def _finding(component, vuln="v1", state="NOT_SET", details=""):
@@ -84,7 +84,7 @@ def test_the_project_list_adds_versions_and_marks_missing_ones_gone(tmp_path):
     local, store = _store(tmp_path)
     store.record_project_list(
         [
-            {"uuid": "p1", "name": "App", "version": "1", "dtvpSourceMarks": {"bom": 5}},
+            {"uuid": "p1", "name": "App", "version": "1", "mosaSourceMarks": {"bom": 5}},
             {"uuid": "p2", "name": "App", "version": "2"},
         ],
         at="2026-11-21T10:00:00+00:00",
@@ -152,9 +152,9 @@ async def test_the_import_records_digests_and_tells_echoes_from_changes(tmp_path
     [row] = manager.sync_state.list_versions()
     assert row["status"] == "synced" and row["generation"] == 1
 
-    # DTVP's own value comes back from the source after its export: an
+    # mosa's own value comes back from the source after its export: an
     # echo, not a change. A newer local value waiting for export does not
-    # change that: the source holds what DTVP last exported.
+    # change that: the source holds what mosa last exported.
     await manager.persist_assessment_updates(
         [{"project_uuid": "p1", "component_uuid": "c1", "vulnerability_uuid": "v1",
           "state": "NOT_AFFECTED", "details": "Ours.", "suppressed": False}],
@@ -207,8 +207,11 @@ async def test_the_project_list_bom_and_vulnerabilities_are_recorded(tmp_path):
     await manager.close()
 
 
-def test_the_risk_score_is_not_part_of_the_grouped_revision(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+def test_the_risk_score_is_not_part_of_the_grouped_revision(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     version = {"uuid": "p1", "name": "App", "version": "1", "lastRiskScore": 1.0}
     before = manager.get_grouped_cache_revision(versions=[version])
     after = manager.get_grouped_cache_revision(versions=[{**version, "lastRiskScore": 9.0}])
@@ -259,7 +262,7 @@ def test_the_routes_report_versions_and_status(tmp_path):
 async def test_a_change_read_before_a_crash_is_seen_again(tmp_path):
     """Staged digests wait beside the committed ones; a crash drops them, so
     the next sync still sees the change and moves the generation."""
-    from dtvp.dt_cache import CacheManager
+    from mosa.dt_cache import CacheManager
 
     manager = CacheManager(base_path=str(tmp_path))
     store = manager.sync_state
@@ -273,7 +276,7 @@ async def test_a_change_read_before_a_crash_is_seen_again(tmp_path):
 
 
 async def test_a_failed_request_path_read_keeps_the_schedulers_stage(tmp_path):
-    from dtvp.dt_cache import CacheManager
+    from mosa.dt_cache import CacheManager
 
     manager = CacheManager(base_path=str(tmp_path))
     store = manager.sync_state
@@ -286,8 +289,8 @@ async def test_a_failed_request_path_read_keeps_the_schedulers_stage(tmp_path):
 
 
 async def test_a_refused_call_is_not_the_versions_failure(tmp_path):
-    from dtvp.dt_cache import CacheManager
-    from dtvp.source_sync_state import SourceUnavailable
+    from mosa.dt_cache import CacheManager
+    from mosa.source_sync_state import SourceUnavailable
 
     manager = CacheManager(base_path=str(tmp_path))
     store = manager.sync_state
@@ -299,12 +302,12 @@ async def test_a_refused_call_is_not_the_versions_failure(tmp_path):
 
 async def test_a_commit_marks_only_the_signals_of_what_it_read(tmp_path):
     """And a request made while the sync ran stays pending."""
-    from dtvp.dt_cache import CacheManager
+    from mosa.dt_cache import CacheManager
 
     manager = CacheManager(base_path=str(tmp_path))
     store = manager.sync_state
     marks = {"bom": "b1", "analysis": "a1"}
-    store.record_project_list([{"uuid": "p", "name": "App", "version": "1", "dtvpSourceMarks": marks}])
+    store.record_project_list([{"uuid": "p", "name": "App", "version": "1", "mosaSourceMarks": marks}])
     store.stage("p", at="2026-11-21T10:00:00+00:00")
     connection = store._connection()
     with connection:
@@ -323,8 +326,8 @@ def test_the_upgrade_counts_earlier_reads_as_read(tmp_path):
     does not re-read its whole portfolio at once."""
     import sqlite3
 
-    from dtvp.local_store import get_local_store_migrations_path
-    from dtvp.sqlite_migration_services import run_sqlite_migrations
+    from mosa.local_store import get_local_store_migrations_path
+    from mosa.sqlite_migration_services import run_sqlite_migrations
 
     path = tmp_path / "store.sqlite3"
     connection = sqlite3.connect(path)

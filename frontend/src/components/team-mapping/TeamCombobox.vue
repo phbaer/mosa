@@ -3,6 +3,7 @@
 // name no team has, "Create team …". The ARIA combobox pattern with a
 // list box: arrows move, Enter picks, Escape closes.
 import { computed, nextTick, ref, useId, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ChevronDown, Plus } from '@lucide/vue'
 import type { Team } from '../../lib/team-config'
 
@@ -11,10 +12,20 @@ const props = defineProps<{
     label: string
     testid?: string
 }>()
+const { t } = useI18n()
 const model = defineModel<string>({ required: true })
 
 const id = useId()
 const open = ref(false)
+const inputElement = ref<HTMLInputElement | null>(null)
+const menuExtendsRight = ref(false)
+const menuStyle = ref<Record<string, string>>({})
+const openMenu = () => {
+    open.value = true
+    const width = inputElement.value?.getBoundingClientRect().width || 0
+    menuExtendsRight.value = width < 256
+    menuStyle.value = { '--mosa-dropdown-trigger-width': `${width}px` }
+}
 const active = ref(0)
 const text = ref(model.value)
 watch(model, (value) => {
@@ -43,21 +54,21 @@ const options = computed<Option[]>(() => {
             : undefined
         const entries = team.components.filter(key => key !== '*').length
         const owns = [
-            team.projects.length ? `${team.projects.length} ${team.projects.length === 1 ? 'project' : 'projects'}` : '',
-            team.components.includes('*') ? 'catch-all' : '',
-            `${entries} ${entries === 1 ? 'entry' : 'entries'}`,
+            team.projects.length ? t(team.projects.length === 1 ? 'teamMapping.oneProject' : 'teamMapping.manyProjects', { count: team.projects.length }) : '',
+            team.components.includes('*') ? t('teamMapping.catchall') : '',
+            t(entries === 1 ? 'teamMapping.oneEntry' : 'teamMapping.manyEntries', { count: entries }),
         ].filter(Boolean).join(' · ')
         return {
             id: `${id}-option-${index}`,
             value: team.name,
             label: team.name,
-            hint: alias ? `former name ${alias} · ${owns}` : owns,
+            hint: alias ? t('teamMapping.formerName', { alias, owns }) : owns,
             create: false,
         }
     })
     const exact = named.some(team => lower(team.name) === needle || team.aliases.some(alias => lower(alias) === needle))
     if (needle && !exact) {
-        result.push({ id: `${id}-option-new`, value: text.value.trim(), label: `Create team “${text.value.trim()}”`, hint: 'new team', create: true })
+        result.push({ id: `${id}-option-new`, value: text.value.trim(), label: t('teamMapping.createTeamOption', { name: text.value.trim() }), hint: t('teamMapping.newTeam'), create: true })
     }
     return result
 })
@@ -74,7 +85,7 @@ const choose = (option: Option) => {
 
 const onInput = (event: Event) => {
     text.value = (event.target as HTMLInputElement).value
-    open.value = true
+    openMenu()
     active.value = 0
     // A typed name that is a team (or a former name of one) is that team.
     const needle = lower(text.value)
@@ -93,12 +104,12 @@ const onKeydown = (event: KeyboardEvent) => {
     const count = options.value.length
     if (event.key === 'ArrowDown') {
         event.preventDefault()
-        if (!open.value) { open.value = true; return }
+        if (!open.value) { openMenu(); return }
         active.value = count ? (active.value + 1) % count : 0
         scrollActive()
     } else if (event.key === 'ArrowUp') {
         event.preventDefault()
-        if (!open.value) { open.value = true; return }
+        if (!open.value) { openMenu(); return }
         active.value = count ? (active.value - 1 + count) % count : 0
         scrollActive()
     } else if (event.key === 'Enter') {
@@ -124,6 +135,7 @@ const isNew = computed(() => Boolean(model.value.trim())
     <label :for="`${id}-input`" class="mb-1 block text-xs text-gray-300">{{ label }}</label>
     <div class="relative">
       <input
+        ref="inputElement"
         :id="`${id}-input`"
         :value="text"
         role="combobox"
@@ -132,12 +144,13 @@ const isNew = computed(() => Boolean(model.value.trim())
         :data-testid="testid"
         :aria-expanded="open"
         :aria-controls="`${id}-listbox`"
+        :data-connected-dropdown-trigger="open ? 'below' : undefined"
         aria-autocomplete="list"
         :aria-activedescendant="open && options[active] ? options[active].id : undefined"
-        placeholder="Choose or create a team"
+        :placeholder="t('teamMapping.chooseCreateTeam')"
         class="w-full rounded border border-gray-600 bg-gray-900 py-1 pl-2 pr-7 text-xs text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
         @input="onInput"
-        @click="open = true"
+        @click="openMenu"
         @blur="open = false"
         @keydown="onKeydown"
       />
@@ -149,7 +162,10 @@ const isNew = computed(() => Boolean(model.value.trim())
       ref="listbox"
       role="listbox"
       :aria-label="label"
-      class="absolute z-40 mt-1 max-h-60 w-full min-w-[16rem] overflow-y-auto rounded border border-gray-600 bg-gray-900 py-1 text-xs shadow-xl"
+      data-connected-dropdown-panel="below"
+      :data-connected-dropdown-extend="menuExtendsRight ? 'right' : undefined"
+      :style="menuStyle"
+      class="mosa-dropdown-surface absolute left-0 top-full z-40 max-h-60 w-full min-w-[16rem] overflow-y-auto rounded border border-gray-600 bg-gray-900 py-1 text-xs shadow-xl"
     >
       <li
         v-for="(option, index) in options"
@@ -167,6 +183,6 @@ const isNew = computed(() => Boolean(model.value.trim())
         <span :class="['ml-auto truncate', index === active ? 'text-blue-100' : 'text-gray-400']">{{ option.hint }}</span>
       </li>
     </ul>
-    <p v-if="isNew" class="mt-1 text-[11px] text-amber-200">A new team {{ model.trim() }} is created.</p>
+    <p v-if="isNew" class="mt-1 text-xs text-amber-200">{{ t('teamMapping.newTeamCreated', { name: model.trim() }) }}</p>
   </div>
 </template>

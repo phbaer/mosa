@@ -37,10 +37,14 @@ export interface BuildTaskVulnGroupListQueryInput {
     cvssVersionMismatchOnly: boolean
     notRescoredOnly?: boolean
     newFindingsOnly?: boolean
+    reopenReasonFilter?: string
+    reopenedOnly?: boolean
     awaitingReviewOnly?: boolean
     cutoff: string
-    cutoffMode: 'before' | 'after'
+    cutoffMode: 'before' | 'after' | 'between'
     cutoffBasis: 'published' | 'attributed'
+    cutoffStart?: string
+    cutoffEnd?: string
     tmrescoreFilters: readonly TMRescoreProposalFilter[]
     allTMRescoreFilterValues: readonly TMRescoreProposalFilter[]
     meaningfulTMRescoreProposalIds: readonly string[]
@@ -128,10 +132,14 @@ export function buildTaskVulnGroupListQuery({
     cvssVersionMismatchOnly,
     notRescoredOnly,
     newFindingsOnly,
+    reopenReasonFilter,
+    reopenedOnly,
     awaitingReviewOnly,
     cutoff,
     cutoffMode,
     cutoffBasis,
+    cutoffStart,
+    cutoffEnd,
     tmrescoreFilters,
     allTMRescoreFilterValues,
     meaningfulTMRescoreProposalIds,
@@ -191,9 +199,13 @@ export function buildTaskVulnGroupListQuery({
         cvss_mismatch: cvssVersionMismatchOnly || parsedSearch.cvssMismatchOnly,
         not_rescored: notRescoredOnly || parsedSearch.notRescoredOnly,
         new_findings: newFindingsOnly || parsedSearch.newFindingsOnly,
+        reopen_reason: reopenReasonFilter || undefined,
+        reopened: reopenedOnly,
         awaiting_review: awaitingReviewOnly || parsedSearch.awaitingReviewOnly,
-        cutoff: cutoff || '',
-        cutoff_mode: cutoffMode,
+        cutoff: cutoffMode === 'between' ? '' : cutoff || '',
+        cutoff_start: cutoffMode === 'between' && cutoffStart && cutoffEnd ? cutoffStart : undefined,
+        cutoff_end: cutoffMode === 'between' && cutoffStart && cutoffEnd ? cutoffEnd : undefined,
+        cutoff_mode: cutoffMode === 'between' && !(cutoffStart && cutoffEnd) ? 'before' : cutoffMode,
         cutoff_basis: cutoffBasis,
         tmrescore: isTMRescoreRestricted ? tmrescore : [],
         // Proposal IDs are also needed when the selection is unrestricted so

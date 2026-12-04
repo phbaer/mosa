@@ -1,3 +1,4 @@
+import { sourceWritesDisabled } from './sourceWritePolicy'
 import type { Release } from './whatsNew';
 import type { TeamDocument } from './team-config';
 import type {
@@ -26,7 +27,7 @@ import type {
     ProjectArchiveSnapshot,
     ProjectArchiveTask,
     BackendPerformanceStatus,
-    DTVPVersionInfo,
+    MOSAVersionInfo,
 } from '../types';
 import { API_BASE, AUTH_BASE, BASE_WITH_CONTEXT } from './apiBase';
 import { notifyAuthExpired } from './authSession';
@@ -104,8 +105,9 @@ export const getTaskStatistics = async (taskId: string): Promise<Statistics> => 
     return res.data;
 };
 
-export const getVersion = async (): Promise<DTVPVersionInfo> => {
-    const res = await api.get('/version');
+export const getVersion = async (): Promise<MOSAVersionInfo> => {
+    const res = await api.get<MOSAVersionInfo>('/version');
+    sourceWritesDisabled.value = res.data.export_mode === 'disabled';
     return res.data;
 };
 
@@ -186,7 +188,7 @@ export const listProjectArchiveSnapshots = async (): Promise<ProjectArchiveSnaps
     return res.data;
 };
 
-/** One assessment DTVP still holds for a gone finding of a vulnerability. */
+/** One assessment mosa still holds for a gone finding of a vulnerability. */
 export interface EarlierAssessment {
     component_uuid: string;
     component_name: string | null;
@@ -249,7 +251,7 @@ export const applyGoneFindingToAlias = async (
 };
 
 /** Confirm (or withdraw) that a gone finding is the same issue as the
- * reported one DTVP proposed for it, although no source links them. */
+ * reported one mosa proposed for it, although no source links them. */
 export const confirmGoneFindingSameIssue = async (
     projectUuid: string,
     componentUuid: string,
@@ -397,9 +399,13 @@ export interface TaskVulnGroupListQuery {
     cvss_mismatch?: boolean;
     not_rescored?: boolean;
     new_findings?: boolean;
+    reopen_reason?: string;
+    reopened?: boolean;
     awaiting_review?: boolean;
     cutoff?: string;
-    cutoff_mode?: 'before' | 'after';
+    cutoff_mode?: 'before' | 'after' | 'between';
+    cutoff_start?: string;
+    cutoff_end?: string;
     cutoff_basis?: 'published' | 'attributed';
     tmrescore?: string[];
     tmrescore_proposal_ids?: string[];
@@ -557,6 +563,8 @@ export interface TaskVulnGroupListCounts {
     cvss_version_mismatch: number;
     not_rescored?: number;
     new_findings?: number;
+    reopen_reason?: Record<string, number>;
+    reopened?: number;
     awaiting_review?: number;
     ids?: Record<string, number>;
     versions: Record<string, number>;
@@ -1335,7 +1343,15 @@ export const applyAssessmentCleanup = async (request: AssessmentCleanupRequest) 
     return res.data;
 };
 
+export interface AssessmentApproval {
+    team: string;
+    reviewer: string;
+    reviewed_at_ms: number | null;
+}
+
 export interface AssessmentRevision {
+    approvals?: AssessmentApproval[];
+    withdrawn_approvals?: (AssessmentApproval & { reason: string })[];
     revision: number;
     analysisState: string;
     analysisDetails: string;
@@ -1875,7 +1891,7 @@ export interface CodeAnalysisDashboardStatus {
         capacity: number;
         running_count?: number;
         available_slots?: number;
-        dtvp_worker_busy: boolean;
+        mosa_worker_busy: boolean;
         waiting_for_slot: boolean;
         counts_by_status: Record<string, number>;
         counts_by_source: Record<string, number>;
@@ -2305,12 +2321,12 @@ export interface CodeAnalysisCleanupResponse {
     };
     matched: {
         assessments: number;
-        dtvp_runs: number;
+        mosa_runs: number;
         agentyzer_jobs: number;
     };
     removed: {
         assessments: number;
-        dtvp_runs: number;
+        mosa_runs: number;
         agentyzer_jobs: number;
     };
     removed_assessment_ids: string[];
@@ -2660,7 +2676,7 @@ export interface ExportQueueItem {
 }
 
 export interface ExportQueue {
-    mode: 'auto' | 'manual';
+    mode: 'auto' | 'manual' | 'disabled';
     pending: ExportQueueItem[];
 }
 

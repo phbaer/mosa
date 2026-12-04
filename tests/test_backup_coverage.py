@@ -8,9 +8,9 @@ from contextlib import closing
 
 import pytest
 
-from dtvp.backup import entities, migration_effects, upcasters
-from dtvp.backup.entities import COLUMN_MAP, MIGRATION_PATHS, TABLE_MAP
-from dtvp.sqlite_migration_services import load_sqlite_migrations, run_sqlite_migrations
+from mosa.backup import entities, migration_effects, upcasters
+from mosa.backup.entities import COLUMN_MAP, MIGRATION_PATHS, TABLE_MAP
+from mosa.sqlite_migration_services import load_sqlite_migrations, run_sqlite_migrations
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ def migrated(tmp_path):
 
 def test_every_table_and_column_is_mapped(migrated):
     unmapped_tables = sorted(set(migrated) - set(COLUMN_MAP) - set(TABLE_MAP))
-    assert unmapped_tables == [], "map these tables in dtvp/backup/entities.py"
+    assert unmapped_tables == [], "map these tables in mosa/backup/entities.py"
     stale_tables = sorted((set(COLUMN_MAP) | set(TABLE_MAP)) - set(migrated))
     assert stale_tables == []
     assert not set(COLUMN_MAP) & set(TABLE_MAP)
@@ -77,7 +77,7 @@ def test_every_data_changing_migration_has_a_record_effect():
                 changing.add((namespace, migration.version))
     effects = migration_effects.MIGRATION_RECORD_EFFECTS
     missing = sorted(changing - set(effects))
-    assert missing == [], "add these to dtvp/backup/migration_effects.py"
+    assert missing == [], "add these to mosa/backup/migration_effects.py"
     assert sorted(set(effects) - known) == []
     for key, effect in effects.items():
         assert isinstance(

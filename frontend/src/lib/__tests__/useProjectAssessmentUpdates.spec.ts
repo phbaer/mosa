@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
@@ -106,7 +107,7 @@ describe('useProjectAssessmentUpdates', () => {
         const details = `--- [Team: General] [State: NOT_SET] [SSVC: ${encodeURIComponent(JSON.stringify(record))}] ---`
         const updated = applyAssessmentDataToGroup(group, {
             analysis_details: details,
-            dtvp_results: [{ uuid: first.finding_uuid, new_details: details }, { uuid: 'finding-2', new_details: 'No SSVC' }],
+            mosa_results: [{ uuid: first.finding_uuid, new_details: details }, { uuid: 'finding-2', new_details: 'No SSVC' }],
         })
         expect(updated.affected_versions[0]!.components[1]!.analysis_details).toBe('No SSVC')
         expect(updated.ssvc_summary).toMatchObject({ status: 'INCOMPLETE', assessed: 1, missing: 1 })
@@ -138,7 +139,7 @@ describe('useProjectAssessmentUpdates', () => {
             analysis_state: 'NOT_AFFECTED',
             analysis_details: 'Reviewed',
             is_suppressed: false,
-            dtvp_results: [{
+            mosa_results: [{
                 uuid: 'finding-1',
                 revision: 4,
                 sync_status: 'pending',
@@ -148,10 +149,10 @@ describe('useProjectAssessmentUpdates', () => {
         })
 
         expect(updated.affected_versions[0].components[0]).toMatchObject({
-            dtvp_revision: 4,
-            dtvp_sync_status: 'pending',
-            dtvp_update_id: 'update-4',
-            dtvp_sync_error: null,
+            mosa_revision: 4,
+            mosa_sync_status: 'pending',
+            mosa_update_id: 'update-4',
+            mosa_sync_error: null,
         })
     })
 
@@ -263,7 +264,7 @@ describe('changes that are not saves', () => {
 
         // An export that went through for the first finding only, as the card reports it.
         const updated = applyAssessmentDataToGroup(group, {
-            dtvp_results: [{
+            mosa_results: [{
                 uuid: 'finding-1',
                 new_state: 'EXPLOITABLE',
                 new_details: 'Theirs',
@@ -280,7 +281,7 @@ describe('changes that are not saves', () => {
             analysis_details: 'Theirs',
             is_suppressed: false,
             justification: 'CODE_NOT_PRESENT',
-            dtvp_revision: 2,
+            mosa_revision: 2,
             sync_status: 'synced',
             source_assessment: null,
         })
@@ -316,7 +317,7 @@ describe('applyAssessmentDataToGroup without finding keys', () => {
             affected_versions: [{ components: [instance('c1', 'First text'), instance('c2', 'Second text')] }],
         }
         const updated = applyAssessmentDataToGroup(group, {
-            dtvp_results: [{ uuid: null, new_state: 'NOT_AFFECTED', new_details: 'Only for c1' }],
+            mosa_results: [{ uuid: null, new_state: 'NOT_AFFECTED', new_details: 'Only for c1' }],
         })
         const details = updated.affected_versions[0]!.components.map((c: any) => c.analysis_details)
         expect(details).toEqual(['First text', 'Second text'])
@@ -330,7 +331,7 @@ describe('Global-only cleanup result', () => {
         const teamText = '--- [Team: Core] [State: NOT_AFFECTED] [Assessed By: analyst] ---\nKept evidence.'
         const updated = applyAssessmentDataToGroup(group, {
             rescored_cvss: null, rescored_vector: null,
-            dtvp_results: [{ uuid: 'finding-1', new_state: 'NOT_AFFECTED', new_details: teamText, suppressed: false, revision: 2 }],
+            mosa_results: [{ uuid: 'finding-1', new_state: 'NOT_AFFECTED', new_details: teamText, suppressed: false, revision: 2 }],
         })
         expect(updated.rescored_cvss).toBeNull()
         expect(updated.rescored_vector).toBeNull()

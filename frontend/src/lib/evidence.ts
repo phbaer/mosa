@@ -12,7 +12,7 @@ export const EVIDENCE_OPTIONS = [
 export const evidenceLabel = (value: string) => EVIDENCE_OPTIONS.find(option => option.value === value)?.label || value
 export const evidenceSources = (group: GroupedVuln): string[] => group.evidence_sources
     ?? ([group.id, ...(group.aliases || [])].some(id => /^CVE-\d{4}-\d{4,19}$/i.test(id.trim())) ? ['NOT_CHECKED'] : ['NO_CVE'])
-export const EVIDENCE_UPDATED_EVENT = 'dtvp-evidence-updated'
+export const EVIDENCE_UPDATED_EVENT = 'mosa-evidence-updated'
 
 export interface EvidenceLookupSource {
     source: string

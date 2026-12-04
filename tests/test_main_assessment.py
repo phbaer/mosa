@@ -3,8 +3,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from dtvp import main
-from dtvp.ssvc_services import SsvcInput, new_record, read_record, write_record
+from mosa import main
+from mosa.ssvc_services import SsvcInput, new_record, read_record, write_record
 
 
 # Override dependencies
@@ -47,7 +47,7 @@ def test_reviewer_save_records_assessor_without_claiming_approval(override_deps,
     }
 
     # Mock get_user_role to return REVIEWER (so no extra pending flag)
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         resp = client.post("/api/assessment", json=payload)
         assert resp.status_code == 200
         assert resp.json()[0]["status"] == "success"
@@ -78,9 +78,9 @@ def test_ssvc_rules_and_reviewer_only_write_preservation(override_deps, mock_cli
     selection = {"model": "ssvc:DT_DP", "version": "1.0.0", "answers": {}, "rationale": "To assess"}
     instance = {"project_uuid": "p1", "component_uuid": "c1", "vulnerability_uuid": "v1", "finding_uuid": "f1"}
     payload = {"instances": [instance], "state": "NOT_SET", "details": "Assessment", "ssvc": selection}
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         assert client.post("/api/assessment", json=payload).status_code == 403
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         assert client.post("/api/assessment", json={**payload, "team": "Team A"}).status_code == 403
         assert client.post("/api/assessment", json={**payload, "ssvc": {**selection, "version": "unknown"}}).status_code == 422
         assert client.post("/api/assessment", json={**payload, "ssvc": {**selection, "exploitation_evidence": "forged"}}).status_code == 422
@@ -95,7 +95,7 @@ def test_ssvc_rules_and_reviewer_only_write_preservation(override_deps, mock_cli
         assert "SSVC priority: Incomplete" in saved.json()[0]["new_details"]
     # Client metadata cannot forge or clear reviewer-owned SSVC, even in REPLACE mode.
     forged = write_record("", new_record(SsvcInput(**{**selection, "rationale": "Forged"}), "attacker"))
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         for details in ("Team update", forged):
             updated = client.post("/api/assessment", json={
                 "instances": [{**instance, "analysis_details": forged}],
@@ -105,7 +105,7 @@ def test_ssvc_rules_and_reviewer_only_write_preservation(override_deps, mock_cli
             assert updated.status_code == 200
             assert read_record(updated.json()[0]["new_details"]) == record
             assert updated.json()[0]["new_details"].count("SSVC priority: Incomplete") == 1
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         cleared = client.post("/api/assessment", json={**payload, "ssvc": None})
         assert cleared.status_code == 200
         assert read_record(cleared.json()[0]["new_details"]) is None
@@ -118,7 +118,7 @@ def test_ssvc_exploitation_route_validates_and_forwards_refresh(override_deps):
     client = TestClient(main.app)
     assert client.get("/api/ssvc/exploitation?cve=invalid").status_code == 422
     assert client.get("/api/ssvc/exploitation?cve=CVE-2024-25522").json()["enabled"] is False
-    with patch("dtvp.general_api_routes.get_ssvc_enrichment_service") as get_service:
+    with patch("mosa.general_api_routes.get_ssvc_enrichment_service") as get_service:
         get_service.return_value.lookup = AsyncMock(return_value={"sources": [], "suggestion": None})
         response = client.get("/api/ssvc/exploitation?cve=CVE-2024-25522&cve=CVE-2024-4947&refresh=true")
         assert response.status_code == 200
@@ -144,7 +144,7 @@ def test_update_assessment_analyst_pending_flag(override_deps, mock_client):
     }
 
     # Mock get_user_role to return ANALYST
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         resp = client.post("/api/assessment", json=payload)
         assert resp.status_code == 200
 
@@ -178,7 +178,7 @@ def test_update_assessment_analyst_cannot_rescore(override_deps, mock_client):
     }
 
     # Mock get_user_role to return ANALYST
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         resp = client.post("/api/assessment", json=payload)
         assert resp.status_code == 200
 
@@ -210,7 +210,7 @@ def test_update_assessment_replaces_duplicate_pending_update(
     }
 
     # The request durably queues without waiting for Dependency-Track.
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         resp = client.post("/api/assessment", json=payload)
         assert resp.status_code == 200
         assert resp.json()[0]["status"] == "success"
@@ -218,7 +218,7 @@ def test_update_assessment_replaces_duplicate_pending_update(
 
     # Second request for the same finding should replace the pending update.
     payload2 = {**payload, "details": "Second update"}
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         resp2 = client.post("/api/assessment", json=payload2)
         assert resp2.status_code == 200
         assert resp2.json()[0]["status"] == "success"
@@ -248,12 +248,12 @@ def test_update_assessment_rejects_stale_local_revision(
             "f1": {
                 "analysisState": "NOT_SET",
                 "analysisDetails": "",
-                "dtvpRevision": 0,
+                "mosaRevision": 0,
             }
         },
     }
 
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         first_response = client.post("/api/assessment", json=first)
         stale_response = client.post(
             "/api/assessment",
@@ -268,8 +268,8 @@ def test_update_assessment_rejects_stale_local_revision(
     assert first_response.json()[0]["revision"] == 1
     assert stale_response.status_code == 409
     conflict = stale_response.json()["conflicts"][0]
-    assert conflict["current"]["dtvpRevision"] == 1
-    assert conflict["current"]["dtvpSyncStatus"] == "pending"
+    assert conflict["current"]["mosaRevision"] == 1
+    assert conflict["current"]["mosaSyncStatus"] == "pending"
     assert "First update" in conflict["current"]["analysisDetails"]
     assert mock_client.get_analysis.await_count == 0
     assert mock_client.update_analysis.await_count == 0
@@ -338,7 +338,7 @@ def test_the_response_is_saved_validated_and_returned_as_a_field(override_deps, 
                "fields": {"response": "UPDATE", "teams": [general]}}
     query = {key: instance[key] for key in ("project_uuid", "component_uuid", "vulnerability_uuid")}
 
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         # An unknown value is refused, in the fields and beside a text.
         for bad in (
             {**payload, "fields": {"response": "MAYBE_LATER", "teams": [general]}},
@@ -353,7 +353,7 @@ def test_the_response_is_saved_validated_and_returned_as_a_field(override_deps, 
         assert saved.json()[0]["new_details"].startswith("[Response: UPDATE]\n\n--- [Team: General]")
         assert client.get("/api/assessments/fields", params=query).json()["response"] == "UPDATE"
 
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         # A team save cannot change it, and cannot name one beside a text.
         team = {"team": "Team A", "state": "EXPLOITABLE", "details": "Confirmed."}
         kept = client.post("/api/assessment", json={
@@ -367,7 +367,7 @@ def test_the_response_is_saved_validated_and_returned_as_a_field(override_deps, 
             "team": "Team A", "response": "ROLLBACK",
         }).status_code == 403
 
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         cleared = client.post("/api/assessment", json={
             **payload, "fields": {"response": None, "teams": [general]},
         })
@@ -385,7 +385,7 @@ def test_a_stale_save_of_a_dependency_track_shaped_finding_is_rejected(
     finding the browser saves must still carry a key, or the original
     analysis the browser sends matches no finding and the stale-write check
     is silently skipped."""
-    from dtvp.logic import group_vulnerabilities
+    from mosa.logic import group_vulnerabilities
 
     [group] = group_vulnerabilities([{
         "version": {"name": "App", "version": "1.0", "uuid": "p1"},
@@ -408,11 +408,11 @@ def test_a_stale_save_of_a_dependency_track_shaped_finding_is_rejected(
             instance["finding_uuid"]: {
                 "analysisState": "NOT_SET",
                 "analysisDetails": "",
-                "dtvpRevision": 0,
+                "mosaRevision": 0,
             }
         },
     }
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         first_response = client.post("/api/assessment", json=first)
         stale_response = client.post(
             "/api/assessment",
@@ -421,4 +421,4 @@ def test_a_stale_save_of_a_dependency_track_shaped_finding_is_rejected(
 
     assert first_response.status_code == 200
     assert stale_response.status_code == 409
-    assert stale_response.json()["conflicts"][0]["current"]["dtvpRevision"] == 1
+    assert stale_response.json()["conflicts"][0]["current"]["mosaRevision"] == 1

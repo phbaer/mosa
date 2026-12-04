@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { getProjectArchiveTaskDownloadUrl, getProjects, startProjectArchiveExport, waitForProjectArchiveTask } from '../lib/api'
 import { getRuntimeConfig } from '../lib/env'
 import type { Project, ProjectArchiveTask } from '../types'
-import { Archive, Download, Loader2, Search } from '@lucide/vue'
+import { Archive, ArrowRight, Download, FolderKanban, Loader2, Search } from '@lucide/vue'
 
-const query = ref(getRuntimeConfig('DTVP_DEFAULT_PROJECT_FILTER', '')) // Kept for client-side filtering
-const cveFilter = ref('') // Optional global CVE filter
+const query = ref(getRuntimeConfig('MOSA_DEFAULT_PROJECT_FILTER', '')) // Kept for client-side filtering
+const { t } = useI18n()
+const cveFilter = ref('')
+const findingQuery = computed(() => {
+    const id = cveFilter.value.trim()
+    return id ? { id } : {}
+})
 const realRole = inject<any>('realRole', ref('ANALYST'))
 const allProjects = ref<Project[]>([])
 const loading = ref(false)
@@ -33,7 +39,7 @@ const fetchProjects = async () => {
         allProjects.value = data
     } catch (err) {
         console.error(err)
-        alert('Failed to fetch projects')
+        alert(t('projectList.fetchFailed'))
     } finally {
         loading.value = false
     }
@@ -100,7 +106,7 @@ const groupedProjects = computed(() => {
 const exportProject = async (name: string) => {
     exportingProject.value = name
     exportTask.value = null
-    exportMessage.value = `Queueing archive export for ${name}...`
+    exportMessage.value = t('projectList.queueExport', { name })
     exportError.value = ''
     try {
         const { task_id } = await startProjectArchiveExport({ project_name: name, refresh: true })
@@ -108,7 +114,7 @@ const exportProject = async (name: string) => {
             id: task_id,
             kind: 'export',
             status: 'pending',
-            message: `Queued archive export for ${name}`,
+            message: t('projectList.archiveQueued', { name }),
             progress: 0,
         }
         const task = await waitForProjectArchiveTask(task_id, (status) => {
@@ -116,10 +122,10 @@ const exportProject = async (name: string) => {
             exportMessage.value = status.message
         })
         exportTask.value = task
-        exportMessage.value = `Archive ready for ${name}`
+        exportMessage.value = t('projectList.archiveReady', { name })
         window.location.href = getProjectArchiveTaskDownloadUrl(task.id)
     } catch (err: any) {
-        exportError.value = err.message || 'Project archive export failed'
+        exportError.value = err.message || t('projectList.archiveFailed')
     } finally {
         exportingProject.value = ''
     }
@@ -127,39 +133,36 @@ const exportProject = async (name: string) => {
 </script>
 
 <template>
-  <div class="w-full px-6 sm:px-8">
-    <div class="flex flex-col gap-6 md:justify-between md:items-start mb-8">
-        <h2 class="text-3xl font-bold pb-4 mt-4">Projects</h2>
-        <div class="sticky top-20 z-30 pb-4 pt-4 sm:pt-6 -mx-6 sm:-mx-8 px-6 sm:px-8">
-            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-2">
-                <div class="flex flex-col gap-2 w-full max-w-sm">
-                    <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Project filter</label>
-                    <div class="relative w-full">
-                        <span class="absolute inset-y-0 left-0 flex items-center pl-3">
-                            <Search :size="20" class="text-gray-500" />
-                        </span>
-                        <input 
-                            type="text" 
-                            v-model="query"
-                            placeholder="Filter projects..."
-                            class="bg-black/40 border border-white/10 rounded-xl px-3 h-10 text-sm font-medium focus:outline-none focus:border-blue-500/50 transition-all placeholder:text-gray-600 w-full pl-10"
-                        />
-                    </div>
+  <div class="w-full">
+    <h1 class="mb-4 flex items-center gap-2 text-2xl font-bold text-[var(--mosa-strong-text)]">
+        <FolderKanban :size="23" class="text-[var(--mosa-action)]" aria-hidden="true" />
+        {{ t('projectList.heading') }}
+    </h1>
+
+    <div class="sticky top-0 z-30 mb-6">
+        <div class="mosa-surface-shadow grid gap-3 rounded-2xl border border-[var(--mosa-glass-border)] p-3 sm:grid-cols-[minmax(0,1fr)_minmax(15rem,22rem)] sm:gap-4">
+            <div class="min-w-0">
+                <label for="project-search" class="mb-1.5 block text-xs font-semibold text-gray-300">{{ t('projectList.search') }}</label>
+                <div class="relative">
+                    <Search :size="16" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" aria-hidden="true" />
+                    <input
+                        id="project-search"
+                        v-model="query"
+                        type="search"
+                        :placeholder="t('projectList.searchPlaceholder')"
+                        class="h-10 w-full rounded-xl border border-gray-600/50 bg-slate-950/45 pl-9 pr-3 text-sm font-medium text-gray-100 placeholder:text-gray-500 focus-visible:outline-2 focus-visible:outline-[var(--mosa-action)]"
+                    />
                 </div>
-                <div class="flex flex-col gap-2 w-full max-w-sm">
-                    <label class="text-[10px] font-medium text-gray-500 uppercase tracking-widest">CVE filter</label>
-                    <div class="relative w-full">
-                        <span class="absolute inset-y-0 left-0 flex items-center pl-3">
-                            <Search :size="20" class="text-gray-500" />
-                        </span>
-                        <input 
-                            type="text" 
-                            v-model="cveFilter"
-                            placeholder="Global CVE filter..."
-                            class="bg-black/40 border border-white/10 rounded-xl px-3 h-10 text-sm font-medium focus:outline-none focus:border-blue-500/50 transition-all placeholder:text-gray-600 w-full pl-10"
-                        />
-                    </div>
-                </div>
+            </div>
+            <div class="min-w-0">
+                <label for="project-cve" class="mb-1.5 block text-xs font-semibold text-gray-300">{{ t('projectList.cvePrompt') }} <span class="font-normal text-gray-400">{{ t('projectList.optional') }}</span></label>
+                <input
+                    id="project-cve"
+                    v-model="cveFilter"
+                    type="search"
+                    :placeholder="t('projectList.cvePlaceholder')"
+                    class="h-10 w-full rounded-xl border border-gray-600/50 bg-slate-950/45 px-3 text-sm font-medium text-gray-100 placeholder:text-gray-500 focus-visible:outline-2 focus-visible:outline-[var(--mosa-action)]"
+                />
             </div>
         </div>
     </div>
@@ -177,70 +180,72 @@ const exportProject = async (name: string) => {
                 class="inline-flex items-center gap-1 rounded border border-green-500/30 bg-green-600/20 px-2 py-1 text-xs font-bold text-green-100 transition-colors hover:bg-green-600/30"
             >
                 <Download :size="13" />
-                Download
+                {{ t('projectList.download') }}
             </a>
         </div>
-        <div v-if="exportTask && !exportError && exportTask.status !== 'completed'" class="mt-3 h-2 overflow-hidden rounded bg-black/30">
+        <div v-if="exportTask && !exportError && exportTask.status !== 'completed'" class="mt-3 h-2 overflow-hidden rounded bg-gray-950/30">
             <div class="h-full bg-blue-400 transition-all" :style="{ width: `${exportProgress}%` }"></div>
         </div>
     </div>
     
-    <div v-if="loading" class="text-center text-gray-500 py-8">Loading projects...</div>
+    <p v-if="loading" class="mosa-surface-shadow rounded-2xl border border-[var(--mosa-glass-border)] px-4 py-6 text-center text-sm text-gray-400" role="status">
+        <Loader2 :size="16" class="mr-1 inline animate-spin" aria-hidden="true" /> {{ t('projectList.loading') }}
+    </p>
+    <p v-else-if="groupedProjects.length === 0" class="mosa-surface-shadow rounded-2xl border border-[var(--mosa-glass-border)] px-4 py-6 text-center text-sm text-gray-400" role="status">
+        {{ t(query ? 'projectList.noMatch' : 'projectList.noneAvailable') }}
+    </p>
 
-    <div v-else class="space-y-8">
-        <div v-for="group in groupedProjects" :key="group.classifier">
-            <h3 class="text-xl font-semibold mb-4 text-gray-400 uppercase tracking-wider text-sm">{{ group.classifier }}</h3>
-            
-            <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                <div 
-                    v-for="p in group.projects" 
-                    :key="p.name"
-                    class="bg-gray-800 border border-gray-700 rounded p-4 flex flex-col gap-2"
+    <div v-else class="space-y-6">
+        <section v-for="group in groupedProjects" :key="group.classifier">
+            <h2 class="mb-2.5 text-xs font-bold uppercase tracking-wider text-gray-400">{{ group.classifier }}</h2>
+
+            <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <article
+                    v-for="project in group.projects"
+                    :key="project.name"
+                    class="mosa-surface-shadow flex min-w-0 flex-col rounded-2xl border border-[var(--mosa-glass-border)]"
                 >
-                    <div class="flex items-start justify-between gap-3">
-                        <router-link 
-                            :to="{ path: `/project/${p.name}`, query: cveFilter ? { id: cveFilter } : {} }"
-                            class="font-bold text-lg text-blue-400 hover:text-blue-300 hover:underline"
+                    <h3 class="text-base font-bold">
+        <router-link
+                            :to="{ path: `/project/${encodeURIComponent(project.name)}`, query: findingQuery }"
+                            class="group flex items-center justify-between gap-3 rounded-t-2xl px-4 pb-2 pt-4 text-[var(--mosa-strong-text)] hover:text-[var(--mosa-action)] focus-visible:outline-2 focus-visible:outline-[var(--mosa-action)]"
                         >
-                            {{ p.name }}
+                            <span class="min-w-0 wrap-anywhere group-hover:underline">{{ project.name }}</span>
+                            <ArrowRight :size="16" class="shrink-0 text-[var(--mosa-action)]" aria-hidden="true" />
                         </router-link>
-                        <router-link
-                            v-if="realRole === 'REVIEWER'"
-                            :to="`/project/${p.name}/tmrescore`"
-                            class="shrink-0 rounded-lg border border-blue-500/30 bg-blue-600/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-blue-200 transition-colors hover:bg-blue-600/20"
+                    </h3>
+                    <div class="flex flex-wrap gap-1.5 px-4 pb-4">
+                        <span
+                            v-for="version in project.versions"
+                            :key="version.uuid"
+                            class="mosa-filter-chip max-w-full wrap-anywhere rounded-full border border-gray-600/50 bg-slate-950/30 px-2.5 py-0.5 text-xs font-medium text-gray-400"
                         >
-                            Threat Model
-                        </router-link>
-                        <button
-                            v-if="realRole === 'REVIEWER'"
-                            type="button"
-                            :disabled="exportingProject === p.name"
-                            class="inline-flex h-7 shrink-0 items-center justify-center rounded-lg border border-gray-600 bg-gray-900/70 px-2 text-gray-300 transition-colors hover:bg-gray-700 hover:text-white disabled:cursor-wait disabled:opacity-60"
-                            title="Export project archive"
-                            @click="exportProject(p.name)"
-                        >
-                            <Loader2 v-if="exportingProject === p.name" :size="14" class="animate-spin" />
-                            <Archive v-else :size="14" />
-                            <span class="sr-only">Export {{ p.name }}</span>
-                        </button>
-                    </div>
-                    
-                    <div class="flex flex-wrap gap-2 mt-2">
-                        <span 
-                            v-for="ver in p.versions"
-                            :key="ver.uuid"
-                            class="px-2 py-1 bg-gray-700 rounded text-sm text-gray-300 border border-gray-600"
-                        >
-                            v{{ ver.version }}
+                            v{{ version.version }}
                         </span>
                     </div>
-                </div>
-            </div>
-        </div>
 
-        <div v-if="groupedProjects.length === 0 && !loading" class="text-center text-gray-500">
-            No projects found matching your filter.
-        </div>
+                    <div v-if="realRole === 'REVIEWER'" class="mt-auto flex flex-wrap items-center justify-end gap-2 border-t border-[var(--mosa-glass-border)] px-4 py-2">
+                        <router-link
+                            :to="`/project/${encodeURIComponent(project.name)}/tmrescore`"
+                            class="mosa-header-button mosa-header-button-default"
+                        >
+                            {{ t('projectList.threatModel') }}
+                        </router-link>
+                        <button
+                            type="button"
+                            :disabled="exportingProject === project.name"
+                            class="mosa-header-button mosa-header-button-default disabled:cursor-wait disabled:opacity-60"
+                            :title="t('projectList.exportTitle')"
+                            @click="exportProject(project.name)"
+                        >
+                            <Loader2 v-if="exportingProject === project.name" :size="14" class="animate-spin" aria-hidden="true" />
+                            <Archive v-else :size="14" aria-hidden="true" />
+                            <span class="sr-only">{{ t('projectList.exportAria', { name: project.name }) }}</span>
+                        </button>
+                    </div>
+                </article>
+            </div>
+        </section>
     </div>
   </div>
 </template>

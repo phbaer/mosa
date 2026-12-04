@@ -29,9 +29,10 @@ counts leave out their own category. The sidebar is described in the
 | Status: Open, Incomplete (with Conflicting), Ready for approval, Assessed | Sidebar | `lifecycle` (role default; old values `CONFLICTING`, `INCONSISTENT`, `ASSESSED_LEGACY` are mapped, `NEEDS_APPROVAL` see Awaiting review) |
 | Analysis state | Sidebar | `analysis` (all) |
 | Project versions | Sidebar | `versions` (all) |
-| [Cutoff](#cutoff) | Sidebar | `cutoff` (`YYYY-MM-DD` or `<N>d`), `cutoff_mode` (`before`), `cutoff_basis` (`published`; or `attributed`); old links: `attributed_before_days`, `attribution_mode`, `age_days`, `attribution_age_days` |
+| [Cutoff](#cutoff) | Sidebar | `cutoff` (`YYYY-MM-DD` or `<N>d`) with `cutoff_mode` (`before`, `after`), or inclusive `cutoff_start` + `cutoff_end` with `cutoff_mode=between`; `cutoff_basis` (`published`; or `attributed`); old links: `attributed_before_days`, `attribution_mode`, `age_days`, `attribution_age_days` |
 | Sort | Sidebar | `sort`, `order` (`rescored-severity`, `desc`) |
 | Conflict reason | More filters | `inconsistency_reason` (none) |
+| Reopened after approval, reopening reason | More filters | `reopened` (off), `reopen_reason` (any) |
 | New findings, not rescored, CVSS version mismatch | More filters | `new_findings`, `not_rescored`, `cvss_mismatch` (off) |
 | Original severity, SSVC priority, KEV/CISA evidence | More filters | `original_severity`, `ssvc`, `evidence` (none) |
 | Dependency | More filters | `dependency` (all) |
@@ -113,7 +114,11 @@ The cutoff lists what was known by a date, on one of two dates
   before the date, the whole day included (UTC). **After** lists what is
   dated later.
 - The date is `YYYY-MM-DD`, or **rolling** `<N>d`: N days before today,
-  moving with the date (presets from `DTVP_CUTOFF_PRESET_DAYS`).
+  moving with the date (presets from `MOSA_CUTOFF_PRESET_DAYS`).
+- **Between dates** uses `cutoff_start` and `cutoff_end`, both inclusive UTC
+  dates (`YYYY-MM-DD`). A vulnerability passes when a finding in scope has a
+  date inside that interval. Both bounds are required; a range cannot be
+  combined with the single-date `cutoff` parameter.
 - Findings without a date on the basis are **listed**, never hidden, and the
   sidebar says how many vulnerabilities are listed for that reason only
   (`counts.filtered.cutoff_unknown`).
@@ -136,7 +141,7 @@ It applies on the server to the list, the option counts, Bulk Changes
 
 ### Cutoff and the FDA guidance
 
-DTVP supports these processes; it is not regulatory advice.
+mosa supports these processes; it is not regulatory advice.
 
 - **Premarket.** FDA, "Cybersecurity in Medical Devices: Quality Management
   System Considerations and Content of Premarket Submissions", issued
@@ -233,7 +238,7 @@ project version (or a re-imported BOM) contains a vulnerability again. Next to
 the assessed findings of the other versions this looks like an assessment that
 was lost; it is a finding nobody has assessed yet.
 
-DTVP marks such a finding as **new**: it has neither a state nor text, and it
+mosa marks such a finding as **new**: it has neither a state nor text, and it
 was first reported after the vulnerability's assessment was written (the
 oldest team block date; for assessments without dated blocks, after every
 assessed finding was reported). A finding that was merely left out when the
@@ -322,7 +327,7 @@ opened vulnerability card; multiple teams leave its full context visible:
 affected and triggering components, project
 versions, header component/count/age metadata, current-assessment rows,
 dependency context, code-analysis targets, and run history show only the
-selected team's closest mapped components. Saved analyzer runs with explicit
+selected team's closest mapped components. Saved analyser runs with explicit
 `target_team` metadata must also match the canonical team or one of its
 configured aliases; legacy component-scoped runs without that metadata remain
 visible for compatibility. Team mappings are compiled and component ownership
@@ -364,7 +369,7 @@ Complete task-wide facets remain available as filter choices even when their
 current filtered count is zero. Overlapping properties such as teams and
 inconsistency reasons can therefore have counts whose sum exceeds the final
 result count.
-When groups are configured, the Results tab renders one Per Group table with
+When groups are configured, filtered statistics show a Per Group table with
 indented nested groups, direct team members, and non-grouped teams at the root,
 so each parent total can be compared with its subgroup and team totals without
 a duplicate Per Team box. Group totals expand the hierarchy and deduplicate
@@ -387,17 +392,12 @@ The detail workspace provides:
 
 | Tab | Purpose |
 | :--- | :--- |
-| Context | Three ordered sections: advisory and references; where it was found, a matrix of components by project versions with each component's team, the assessment state of each finding and the dependency chains of a component behind its row, and below it the team-mapped components that give those teams; existing assessment evidence |
-| Code Evidence | One list of analyzer runs and agent evidence grouped by component, with source filters; a row opens a reader with provenance, sanitised Markdown, collapsed technical details, and a separate "Apply to the assessment" box; Run analysis and More in the header; the worst case of the latest analyzer results at the bottom. See [Code evidence reader](screens.md#code-evidence-reader) |
-| Assessment | The Global or team tabs, a short advisory summary, then the decision and rationale. The tabs and actions stay visible while the card scrolls; CVSS vector or score edits enable saving; analyzer proposals for team decisions; reviewer-only synchronization for incomplete coverage, with its reasons; why the vulnerability is inconsistent is stated once, in the banner above the tabs; global CVSS/rescoring controls |
+| Context | Reopening cause, approval blockers, advisory and references, affected findings by version and team, dependency chains and existing assessment evidence |
+| Assessment | Select Global or a team in the editor to review or change its decision and rationale. Team decisions and full rationale appear beside the Global editor. Reviewers can rescore or synchronize incomplete assessments. |
+| Code Evidence | One list of analyser runs and agent evidence grouped by component, with source filters; a row opens a reader with provenance, sanitised Markdown, collapsed technical details, and a separate "Apply to the assessment" box; Run analysis and More in the header; the worst case of the latest analyser results at the bottom. See [Code evidence reader](screens.md#code-evidence-reader) |
+| History | Revisions, previous approvers, and the reason each approval was withdrawn. |
 
-From a 1280px wide viewport the detail can also open as a full-screen
-[assessment workspace](screens.md#assessment-workspace): the Context or Code
-Evidence tab on the left and the Assessment form always visible on the right,
-each scrolling on its own. Review checks such as 'Evidence reviewed' and
-'Version coverage checked' can then be ticked while the evidence is in view.
-Leaving the workspace (its button or Esc) keeps every unsaved edit and lands on
-the Assessment tab.
+Opening a finding keeps a selectable, independently scrolling backlog on desktop. Narrow screens show one finding at a time. Previous and Next follow the filtered list. Back to findings restores it. The editor keeps drafts when switching between tabs and owners.
 
 Compact vulnerability rows expose the current workflow state, such as mapping
 needed, analysis running, result ready, assessment needed, awaiting review, or
@@ -413,7 +413,7 @@ work is filled, the others are outlined.
 
 Dependency-Track can stop reporting a finding: its component was replaced by
 a new one with the same package URL, removed from the BOM, or no longer
-matches the vulnerability. DTVP keeps such a finding as **gone**, with the
+matches the vulnerability. mosa keeps such a finding as **gone**, with the
 reason and dates. Right after a BOM upload a finding can be gone for one read
 and come back, or be replaced, at the next; see [Findings that disappear](import-export.md#findings-that-disappear).
 
@@ -458,7 +458,7 @@ Opened, it shows a dialog above the page:
   or `superseded` once carried over), and its tickets.
 - **Why, where the BOM tells:** a finding no longer matched on a component
   that is unchanged except for its CPE says so: "CPE changed from *old* to
-  *new*". DTVP compares the BOM it stored before the read with the one read
+  *new*". mosa compares the BOM it stored before the read with the one read
   now. It reads the BOM for this only when it reads it anyway, or when ten or
   more findings went no longer matched in one read.
 - **The same vulnerability under another id:** when a gone finding's
@@ -486,7 +486,7 @@ Opened, it shows a dialog above the page:
   ids share on one component is a template (boilerplate of a distribution or
   a scanner) and matches nothing. The same affected range and CWE are not
   enough: on one package they matched many different vulnerabilities. It is
-  DTVP's guess: reviewers first
+  mosa's guess: reviewers first
   **Confirm same issue** (or later **Not the same**), only then **Apply to
   *id*** works as for an alias, saved pending review with origin
   `carried-over-by-same-issue`. Reported findings on one component that are
@@ -498,8 +498,8 @@ Opened, it shows a dialog above the page:
   (`VulnerabilityFacts`); no source call. A confirmation is kept with the
   finding, in the instance dump too, and exported (see
   [CycloneDX export](cyclonedx-export.md)).
-- **A gone finding whose component DTVP never knew:** a record from before
-  DTVP tracked findings, whose component Dependency-Track has since recreated
+- **A gone finding whose component mosa never knew:** a record from before
+  mosa tracked findings, whose component Dependency-Track has since recreated
   under a new UUID, cannot be carried over: nothing says which package it was
   on. When the same vulnerability is reported in the same version, the gone
   finding says "Probably the same as *id* on *component version* (same
@@ -507,11 +507,11 @@ Opened, it shows a dialog above the page:
   same issue**, **Apply to *id*** copies the assessment to that finding,
   pending review (origin `carried-over-by-same-issue`). Nothing is exported
   for such a confirmation: the id is the same. When the vulnerability is
-  reported on more than one component of the version, DTVP picks none: the
+  reported on more than one component of the version, mosa picks none: the
   gone finding lists every candidate with **Confirm and apply here**, and
   **Apply to all N** applies to each of them explicitly.
-- Components of findings recorded before DTVP tracked findings are known only
-  by their Dependency-Track UUID. When gone findings are shown, DTVP looks
+- Components of findings recorded before mosa tracked findings are known only
+  by their Dependency-Track UUID. When gone findings are shown, mosa looks
   their name, version and package URL up once in local sources (the stored
   BOM of the version, then project archives, newest first; never
   Dependency-Track) and stores them. Components no source names show as
@@ -566,9 +566,7 @@ most common one) and the findings that differ are outlined.
 assessor, reviewer and date). Only the fields that differ are listed unless
 "Show equal fields too" is ticked. A reviewer can put one of them into the
 Global assessment form with "Use for all findings"; it applies to every
-finding once saved. In tab mode this switches to the Assessment tab; in the
-assessment workspace the comparison stays open on the left and the form stays
-visible on the right.
+finding once saved. This opens the Assessment tab.
 
 The SSVC record is one of the fields shown ("Global · SSVC"): findings of a
 version added after the SSVC decision lack it. That alone is not a conflict
@@ -606,22 +604,14 @@ approval (422). A reviewer can still complete a vulnerability without every
 team's own assessment: save the final Global decision first (it stays
 pending and makes the vulnerability Ready for approval), then approve it.
 
-A reviewer who opens a pending assessment lands on the Global assessment. If no
-Global assessment exists yet, the form is filled from the team assessments: the
-worst state, its justification and the combined rationale, with the rescoring
-rule for that state applied. An existing Global assessment is never replaced.
-Nothing is saved at this point. Above the form, the
-[team overview](screens.md#team-overview) lists every required team with its
-state, justification, status, assessor and date, components and the first line
-of its rationale; teams that disagree with each other or with the Global
-decision come first and are highlighted, missing teams next. **Open** switches
-to a team's tab and keeps the Global draft; **Use as Global** takes over a
-team's state and justification without its text. The reviewer adjusts the
+A reviewer opens a pending finding in Context. **Review Global decision**
+selects the Global editor. Team rationale and any saved Global decision are
+visible during review. **Copy to Global draft** takes a team’s decision and
+justification while keeping the reviewer’s rationale. **Open** selects a team
+and keeps the Global draft. The reviewer adjusts the
 decision or the CVSS vector where needed and presses Approve, which saves the Global assessment and
 removes the pending status in one step. On a collapsed card the Approve button
-in the header opens this view; it does not approve by itself. In the assessment
-workspace the form is always visible, so on the Global form the button reads
-Approve directly once the Global decision is recorded or the reviewer has
+in the header opens this view; it does not approve by itself. On the Global form the button reads Approve once the Global decision is recorded or the reviewer has
 prepared a draft with **Review & approve**.
 
 Approval removes the pending status while recording a Global decision. The server asks for it in so
@@ -686,7 +676,7 @@ assessment…** (see [Inconsistencies and differences](#inconsistencies-and-diff
 **Clear assessment…** and, for reviewers on the Global assessment, suppressing
 the finding in Dependency-Track.
 
-**Decision & rationale** offers a clear button for the saved assessment that
+The selected editor offers a clear button for the saved assessment that
 is open. Choosing **Not Set** for a saved decision opens the same scoped
 confirmation. Clearing Global returns its editor to **Not Set**. The team
 verdicts still determine the effective state. Reviewers can use the **More**
@@ -702,12 +692,12 @@ CVSS and rescoring controls appear in the reviewer-only Global subview of
 Assessment so the score and assessment can be evaluated and saved together.
 Team subviews omit global rescoring controls. Analysts see mapped ownership and
 triggering components in Context and can launch analysis for owned targets.
-Each team subview shows the latest scoped analyzer assessment as a proposal,
+Each team subview shows the latest scoped analyser assessment as a proposal,
 including its state, summary, and rationale. The subview identifies the mapped
 repository component or components for the selected team and provides a direct
-copy action when the analyzer supplied a remediation ticket. A user can copy
+copy action when the analyser supplied a remediation ticket. A user can copy
 that proposal into the editable draft, but a saved or manually edited team
-assessment remains authoritative. Reviewers use the latest analyzer result only
+assessment remains authoritative. Reviewers use the latest analyser result only
 as a fallback for a team without a manual assessment; the effective summary and
 Global draft use the worst state across those per-team sources. This source
 precedence is intentional rather than timestamp-based, so a newer automated run
@@ -735,7 +725,7 @@ Global included, stays chosen, with every team draft kept, through saves,
 other detail tabs and the assessment workspace. Analyst submission requires a mapped
 team, a non-empty analysis
 state and details, and a justification for `NOT_AFFECTED`; the action is
-explicitly labeled as a submission for reviewer approval. Assessment contains
+explicitly labelled as a submission for reviewer approval. Assessment contains
 only Global (for reviewers) and real mapped teams; automatic analysis and
 tmrescore remain supporting context rather than a synthetic `automation` team.
 A tmrescore proposal stages a normal Global draft and waits for the explicit
@@ -756,7 +746,7 @@ remain visible without blocking another edit. Per-finding local revisions are
 retained across list updates so subsequent edits keep conflict protection.
 A save that names no revisions (the overwrite offered after a conflict, an
 approval, a save from an agent) is guarded as well: it is checked against the
-revision DTVP read when it began handling that save, and fails with 409 when
+revision mosa read when it began handling that save, and fails with 409 when
 another save was stored in between.
 Each vulnerability card can reload its current assessment directly from
 Dependency-Track; the refreshed task snapshot updates the card, lifecycle
@@ -790,9 +780,9 @@ vulnerability the earlier apply changed.
 
 | Workflow | Candidates and action |
 | :--- | :--- |
-| Apply Automatic Assessments | Usable, unapplied analyzer assessments; writes one assessment per owning team plus a global assessment with the worst verdict and its CVSS rescore |
+| Apply Automatic Assessments | Usable, unapplied analyser assessments; writes one assessment per owning team plus a global assessment with the worst verdict and its CVSS rescore |
 | Repair Assessments | Every safe, rule-based repair in one operation; each vulnerability lists the repairs that apply |
-| Restore Team Assessments From Export | Team assessments that a Dependency-Track export, or Dependency-Track's audit trail of the findings in view, has and DTVP has in no form; adds them as historical blocks and changes no state ([details](#restore-team-assessments-from-an-export)) |
+| Restore Team Assessments From Export | Team assessments that a Dependency-Track export, or Dependency-Track's audit trail of the findings in view, has and mosa has in no form; adds them as historical blocks and changes no state ([details](#restore-team-assessments-from-an-export)) |
 
 **Repair Assessments** also runs for one vulnerability: **Repair…** on the
 card (on the inconsistency banner, beside **Sync all**, and in **More**) is
@@ -821,7 +811,7 @@ label per applicable repair and count only the findings that change.
 | Repair rescoring | Findings where a configured state-based CVSS rescore is missing, incomplete, or incorrect | The rule's vector and score are written |
 
 **Unknown component** (never preselected) carries the assessment of a gone
-finding whose component DTVP never knew to the finding of the same
+finding whose component mosa never knew to the finding of the same
 vulnerability reported now in the same version, when that finding has no
 assessment. The preview names the state, teams and date of the gone record
 and the target. It is copied as the gone findings panel applies a confirmed
@@ -837,7 +827,7 @@ conflicting; neither is applied. A finding saved since the preview is skipped, a
 finds nothing left to carry.
 
 **Earlier assessments.** When no finding of a vulnerability has an
-assessment, its assessment form lists what DTVP still holds for gone findings
+assessment, its assessment form lists what mosa still holds for gone findings
 of the same vulnerability (and of its aliases) in the same project versions:
 the component (or "unknown component"), state, justification, date and the
 start of the text. **Use this** fills the form (state, justification,
@@ -854,7 +844,7 @@ decision pending review covers the team, the vulnerability is Ready for
 approval (or becomes it once Repair synchronizes its findings), and the
 preview says "Core has no assessment of their own; the global assessment
 covers them and is pending review: approve the Global assessment to complete
-it"; the card shows the same under **What completes it**. A team counts as having
+it"; the card explains coverage under **Needs attention → What approval covers**. A team counts as having
 assessed when a current block carries its name or one of its aliases from
 the team mapping (a team's `aliases`), compared
 without case and surrounding space; the vulnerability list, the card's
@@ -918,7 +908,7 @@ combined decision is new: it is marked pending review, and approving it
 completes the vulnerability. Conflicts that involve a current team's assessment still need a
 manual decision.
 
-Tickets are restored from DTVP's own [history](import-export.md#history). A
+Tickets are restored from mosa's own [history](import-export.md#history). A
 ticket counts as dropped when one version of a finding's assessment had it in
 a team's ticket field, the next version was written by a bulk workflow and
 names it nowhere, and the current text does not name it either. It returns to
@@ -964,7 +954,7 @@ former team's decision into the selected team.
 
 `Apply Automatic Assessments` rows likewise show the current vulnerability
 CVSS and the automatic rescore that will be written to every eligible finding,
-together with the teams that receive an assessment and any analyzed component
+together with the teams that receive an assessment and any analysed component
 without a team.
 Its composable selection filters cover every automatic-analysis outcome and
 every proposed CVSS severity, plus candidates with no rescore or a vector-only
@@ -978,8 +968,8 @@ full results.
 
 ### Restore team assessments from an export
 
-Dependency-Track keeps the text DTVP last exported for each finding, team
-blocks included. When a team block was lost in DTVP (a save from an
+Dependency-Track keeps the text mosa last exported for each finding, team
+blocks included. When a team block was lost in mosa (a save from an
 incomplete view, a raw-text edit, an older repair), a VDR that
 Dependency-Track exported before the loss still has it. This workflow reads
 such an export and brings each lost block back as a `[Historical: yes]`
@@ -988,10 +978,10 @@ block, so the record has it again. It follows
 changes no state.
 
 **Input.** A CycloneDX VDR (JSON, specification 1.4 to 1.6) that
-Dependency-Track exported for one project. DTVP's own
+Dependency-Track exported for one project. mosa's own
 [CycloneDX export](cyclonedx-export.md) is refused: it carries the
 rationale, not the team blocks. A file written by another tool is read with
-a warning. The reviewer uploads it in the dialog; DTVP keeps it in memory
+a warning. The reviewer uploads it in the dialog; mosa keeps it in memory
 only, per reviewer (up to four uploads, six hours each; nothing is written to
 disk or logged), so after a restart it is uploaded again. The limit is
 128 MiB.
@@ -1002,8 +992,8 @@ current view instead (a polled task, at most 20000 findings, six requests at
 a time). Dependency-Track records every changed analysis text as a comment
 `Details: <the new text>` (`AnalysisCommentUtil.makeDetailsCommentIfChanged`
 in 4.x) and returns the comments, oldest first, with the analysis
-(`GET /api/v1/analysis`). DTVP reads those texts and the current one through
-the source's optional `AssessmentHistorySource` (`dtvp/ports.py`); state,
+(`GET /api/v1/analysis`). mosa reads those texts and the current one through
+the source's optional `AssessmentHistorySource` (`mosa/ports.py`); state,
 justification, response, suppression and free comments are not texts and
 are ignored. From all texts of a finding the team blocks are taken as from
 one text: per team the newest live block (by `Date`, then the longer text)
@@ -1035,7 +1025,7 @@ finding is no longer reported, or the current filters exclude it),
 
 **In no form.** A source block is restored only when the finding has
 nothing of its team today: no block under the team's name or one of its
-[aliases](assessment-model.md#team-mapping-and-analyzer-guidance), live or
+[aliases](assessment-model.md#team-mapping-and-analyser-guidance), live or
 historical, and no `Former team assessment (...)` note naming it. A live
 block that only says `See global assessment.`, or one without a decision,
 text or ticket, records nothing of the team's assessment and does not count. A note
@@ -1064,7 +1054,7 @@ undated last; the rescoring, response and text ahead of the blocks, the SSVC
 record and the pending-review marker stay as they are. State,
 justification, suppression, response and rescoring of the finding never
 change: a historical block's rescoring tags and quoted vectors are not read
-as the finding's rescoring, so the score, vector and severity DTVP derives
+as the finding's rescoring, so the score, vector and severity mosa derives
 stay as they were. Each write is checked: a finding whose aggregated state
 would change, or whose text cannot be read, is skipped and counted. A
 finding whose stored assessment differs from the one the preview read, or
@@ -1074,7 +1064,7 @@ prepare the preview again to include it. The writes go through the
 normal path with origin `bulk-workflow` and the reviewer as author, so
 [History](import-export.md#history) shows them and the next export writes
 them to Dependency-Track, where they appear as `historical_assessment` in
-DTVP's [CycloneDX export](cyclonedx-export.md).
+mosa's [CycloneDX export](cyclonedx-export.md).
 
 **Review first.** A vulnerability starts unselected when a restored block
 has a worse state than its finding has today, when a finding has no
@@ -1183,13 +1173,13 @@ that server-side property; the browser does not download result payloads or
 assemble a parallel ID filter. Existing stores backfill metadata once through
 the numbered SQLite migration path.
 
-For apply, all relevant analyzer runs are combined using the most severe
+For apply, all relevant analyser runs are combined using the most severe
 overall verdict: Affected becomes `EXPLOITABLE`; Probably Affected and Uncertain
 become `IN_TRIAGE`; Not Affected becomes `NOT_AFFECTED`.
 
 Applied details carry one assessment block per owning team plus the global
 block, matching the vulnerability card's `Apply all to <n> teams` action. A
-team's block holds the analyzer evidence for the components it owns and its own
+team's block holds the analyser evidence for the components it owns and its own
 worst-wins state and justification; ownership uses the same team mapping and
 dependency-path resolution as automatic scan targets, with the run's recorded
 target team as fallback. The global block carries the worst state across all
@@ -1223,9 +1213,56 @@ vulnerability details, and normalized assessments.
 - Apply: `POST /api/project-archives/imports/{task_id}/apply` with
   `create_missing` or `update`
 - Stored snapshots: `GET /api/project-archives/snapshots`
-- Schema: `dtvp.project-archive/v1`
+- Schema: `mosa.project-archive/v2`
+
+In [disabled export mode](import-export.md#export), you can download and
+preview archives. Applying an import returns HTTP 409 because it writes to
+Dependency-Track.
 
 Restore matches project name/version first, then remaps changed UUIDs by
 component PURL/name/version/BOM ref and vulnerability ID/name/aliases. Audit
 history and comments are not replayed. ZIPs default to `data/project_archives`;
 optional Git-friendly expanded trees default to `data/project_archives_git`.
+
+
+## Reopened assessments
+
+A finding reopened since approval displays **Reopened after approval** in
+**Needs attention** and in the submission confirmation. The notice shows each
+recorded reason and identifies the person and time of the change when known.
+**Review Global decision** opens the Global editor. Draft edits leave the notice
+visible. Approval closes the current review cycle and its previous approvers and
+withdrawal reasons remain in [History](import-export.md#history).
+
+Initial submissions show their submission status. If the history lookup fails,
+**Reload details** retries it.
+Reloading an assessment refreshes its per-finding `reopening` records through
+`POST /api/assessments/details`, independently of cached group detail. A history
+read failure leaves the technical assessment available and the UI identifies the
+missing history. Background provenance refreshes after saving preserve drafts.
+
+Under **More filters**, **Reopened after approval** limits the vulnerability list
+to the current reopened review cycles. **Reopening reason** narrows it further:
+
+| Reason | Recorded evidence |
+| :--- | :--- |
+| Assessment changed | Decision, justification, rationale, CVSS, SSVC, source, shared response or suppression changed; the notice lists changed fields. |
+| Assessment cleared | A clear action removed an approved assessment while the finding still awaits review. |
+| Team removed or historical | An approved team's active block disappeared or became historical. |
+| Changes requested | Removal of approval is accompanied by a saved reviewer request; the notice includes its rationale. |
+| Resubmitted without a recorded change | Review became pending while previous team approvals remained and no compared content field changed. |
+| Reason unknown | Previous reviewer metadata disappeared without a more specific recorded cause. |
+
+These are explanations from saved revisions, not personal motives. An ordinary
+replacement approval remains in History and does not by itself reopen an
+assessment. Legacy data without reviewer metadata cannot establish a previous
+approval. **New findings** remains available separately for newly added coverage.
+
+The URL and grouped-list API parameters are `reopened=true` and optional
+`reopen_reason=assessment_changed|assessment_cleared|team_removed|changes_requested|resubmitted|unknown`
+(one reason value). A reason alone implies the restriction. Filters combine with
+other selections, persist in saved views, and narrow Bulk Changes. Counts exclude
+their own filter category. Group details expose `reopening` entries; summary
+metadata exposes `reopened` and `reopen_reasons`. Reopening lookup reads the full
+current pending cycle, including its preceding non-pending revision, independently
+of History's 50-revision display window. Existing stored revisions are unchanged.

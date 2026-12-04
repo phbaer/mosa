@@ -1,20 +1,23 @@
 """Rules and store of the finding lifecycle (synthetic data only)."""
 
+from contextlib import closing
 import sqlite3
 
 import pytest
 
-from dtvp.finding_lifecycle_services import (
+from mosa.finding_lifecycle_services import (
     FindingLifecycleStore,
     PresencePlan,
     ReportedIndex,
     choose_carry_over,
     classify_gone,
+    get_finding_lifecycle_migrations_path,
     index_bom,
     plan_carry_over,
     plan_gone,
     reported_finding,
 )
+from mosa.sqlite_migration_services import load_sqlite_migrations, run_sqlite_migrations
 
 
 # -- why a finding went -----------------------------------------------------
@@ -201,8 +204,53 @@ def test_carry_over_needs_agreement_except_for_the_review_marker():
 # -- the store --------------------------------------------------------------
 
 
+@pytest.mark.parametrize("deployed_version", [1, 3, 4])
+def test_the_store_upgrades_deployed_mosa_migrations(tmp_path, deployed_version):
+    # Checksums shipped before the rename (main 7d9ced5d). Comments are part
+    # of the checksum too; fresh-database tests cannot detect edits to them.
+    deployed_checksums = {
+        1: "5755986ea714d744f4f0b62c8a840da791bcf2d86c3c3f428b4618cd0deb5a05",
+        2: "ccd0657234578b536e98390d23c23184dd6c288c2f581dc31820727715014b94",
+        3: "ca07de0525b2561bfbae77e1ecb4954652b660b02e7d39f73d51ef44283b3897",
+        4: "73566a2bf9a904955336ec53301db261ff3f0f4c539d1a3563b49bb3943f4206",
+    }
+    migrations = load_sqlite_migrations(get_finding_lifecycle_migrations_path())
+    deployed_path = tmp_path / "deployed_migrations"
+    deployed_path.mkdir()
+    for migration in migrations:
+        if migration.version <= deployed_version:
+            (deployed_path / migration.path.name).write_text(migration.sql, encoding="utf-8")
+
+    path = tmp_path / "mosa.sqlite3"
+    with closing(sqlite3.connect(path)) as connection, connection:
+        run_sqlite_migrations(connection, namespace="finding_lifecycle", migrations_path=deployed_path)
+        connection.executemany(
+            "UPDATE schema_migrations SET checksum = ? WHERE namespace = 'finding_lifecycle' AND version = ?",
+            [(checksum, version) for version, checksum in deployed_checksums.items() if version <= deployed_version],
+        )
+        connection.execute(
+            """INSERT INTO finding_presence (
+                project_uuid, component_uuid, vulnerability_uuid, first_seen_at, status, gone_reason
+            ) VALUES ('p1', 'c1', 'v1', '2026-11-01', 'gone', 'component_removed')"""
+        )
+
+    # Same entry point used by CacheManager during application startup.
+    store = FindingLifecycleStore(str(path))
+    assert store.backfill_once(lambda: []) == 0
+    row = store.gone_row(("p1", "c1", "v1"))
+    assert row["first_seen_at"] == "2026-11-01"
+    assert row["gone_reason"] == "component_removed"
+    assert FindingLifecycleStore(str(path)).backfill_once(lambda: []) is None
+    with closing(sqlite3.connect(path)) as connection, connection:
+        applied = dict(connection.execute(
+            "SELECT version, checksum FROM schema_migrations WHERE namespace = 'finding_lifecycle'"
+        ))
+    assert set(applied) == {migration.version for migration in migrations}
+    assert {version: applied[version] for version in deployed_checksums} == deployed_checksums
+
+
 def test_the_store_migrates_and_backfills_once(tmp_path):
-    path = str(tmp_path / "dtvp.sqlite3")
+    path = str(tmp_path / "mosa.sqlite3")
     calls = []
 
     def rows():
@@ -224,7 +272,7 @@ def test_the_store_migrates_and_backfills_once(tmp_path):
     assert (row["status"], row["component_identity"], row["first_seen_at"]) == (
         "reported", "pkg:npm/lib-a", "2026-11-01T00:00:00+00:00",
     )
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         versions = connection.execute(
             "SELECT version FROM schema_migrations WHERE namespace = 'finding_lifecycle'"
         ).fetchall()
@@ -232,7 +280,7 @@ def test_the_store_migrates_and_backfills_once(tmp_path):
 
 
 def test_a_finding_gone_at_export_is_marked_once(tmp_path):
-    store = FindingLifecycleStore(str(tmp_path / "dtvp.sqlite3"))
+    store = FindingLifecycleStore(str(tmp_path / "mosa.sqlite3"))
     store.backfill_once(lambda: [("p1", {"component": {"uuid": "c1"},
                                          "vulnerability": {"uuid": "v1"}}, "t0")])
     assert store.mark_gone(("p1", "c1", "v1"), reason="missing_at_export", at="t1")
@@ -246,9 +294,9 @@ def test_a_finding_gone_at_export_is_marked_once(tmp_path):
 
 
 def _store_with_gone(tmp_path):
-    from dtvp.finding_lifecycle_services import FindingLifecycleStore
+    from mosa.finding_lifecycle_services import FindingLifecycleStore
 
-    store = FindingLifecycleStore(str(tmp_path / "dtvp.sqlite3"))
+    store = FindingLifecycleStore(str(tmp_path / "mosa.sqlite3"))
     base = {
         "vuln_id": "CVE-2026-1", "component_name": "lib-a", "component_version": "1.0",
         "component_purl": "pkg:npm/lib-a@1.0", "component_identity": "pkg:npm/lib-a",
@@ -306,7 +354,7 @@ class _Outbox:
 
 
 def test_only_an_uncarried_assessment_with_a_value_needs_attention(tmp_path):
-    from dtvp.finding_lifecycle_services import describe_gone_findings
+    from mosa.finding_lifecycle_services import describe_gone_findings
 
     store, gone = _store_with_gone(tmp_path)
     more = [
@@ -377,7 +425,7 @@ def _value_record(state, details, sync_status="inactive"):
 
 
 def test_an_exploitable_or_ticketed_gone_finding_needs_attention_whatever_the_reason(tmp_path):
-    from dtvp.finding_lifecycle_services import describe_gone_findings
+    from mosa.finding_lifecycle_services import describe_gone_findings
 
     store, gone = _store_with_gone(tmp_path)
     store.record_read("p1", [
@@ -408,7 +456,7 @@ def test_an_exploitable_or_ticketed_gone_finding_needs_attention_whatever_the_re
 
 
 def test_risky_stays_marked_when_acknowledged_so_a_group_acknowledge_can_ask(tmp_path):
-    from dtvp.finding_lifecycle_services import describe_gone_findings
+    from mosa.finding_lifecycle_services import describe_gone_findings
 
     store, gone = _store_with_gone(tmp_path)
     store.record_read("p1", [
@@ -435,7 +483,7 @@ def test_risky_stays_marked_when_acknowledged_so_a_group_acknowledge_can_ask(tmp
 
 
 def test_a_mass_disappearance_is_flagged_by_count_or_share():
-    from dtvp.finding_lifecycle_services import mass_disappearance
+    from mosa.finding_lifecycle_services import mass_disappearance
 
     assert mass_disappearance({"no_longer_matched": 1743}, 2355) == {
         "reason": "no_longer_matched", "count": 1743, "share": 0.425, "findings_before": 4098,
@@ -449,7 +497,7 @@ def test_a_mass_disappearance_is_flagged_by_count_or_share():
 
 
 def test_the_description_names_a_mass_disappearance_at_the_last_read(tmp_path):
-    from dtvp.finding_lifecycle_services import describe_gone_findings
+    from mosa.finding_lifecycle_services import describe_gone_findings
 
     store, _gone = _store_with_gone(tmp_path)
     store.record_read("p1", [], summary={
@@ -470,7 +518,7 @@ def _cpe_bom(cpe, ref="c1", extra=()):
 
 
 def test_a_cpe_change_is_told_only_when_nothing_else_changed():
-    from dtvp.finding_lifecycle_services import cpe_change
+    from mosa.finding_lifecycle_services import cpe_change
 
     old = _cpe_bom("cpe:2.3:a:cure53:dompurify:3.2.7:*:*:*:*:*:*:*")
     new = _cpe_bom("cpe:2.3:a:dompurify:dompurify:3.2.7:*:*:*:*:node.js:*:*")
@@ -518,7 +566,7 @@ def test_a_bulk_loss_records_the_cpe_change_and_a_single_one_reads_no_bom():
 
 
 def test_a_gone_cve_whose_advisory_is_still_reported_proposes_its_assessment(tmp_path):
-    from dtvp.finding_lifecycle_services import alias_proposal, describe_gone_findings
+    from mosa.finding_lifecycle_services import alias_proposal, describe_gone_findings
 
     store, gone = _store_with_gone(tmp_path)
     store.record_read("p1", [
@@ -556,7 +604,7 @@ def test_a_gone_cve_whose_advisory_is_still_reported_proposes_its_assessment(tmp
 
 
 def test_reported_aliases_on_one_component_that_disagree_are_listed(tmp_path):
-    from dtvp.finding_lifecycle_services import describe_gone_findings
+    from mosa.finding_lifecycle_services import describe_gone_findings
 
     store, gone = _store_with_gone(tmp_path)
     reported = {**gone, "status": "reported", "gone_at": None, "gone_reason": None, "carry_over": None}
@@ -591,7 +639,7 @@ def test_an_inactive_record_on_a_recreated_component_is_no_longer_matched_and_ne
     """CVE-2026-79651's case (a): a build before tracking retired the record
     (inactive); the component was recreated since and its identity is still
     in the BOM. The finding is followed, no longer matched, and flagged."""
-    from dtvp.finding_lifecycle_services import (
+    from mosa.finding_lifecycle_services import (
         FindingLifecycleStore, describe_gone_findings,
     )
 
@@ -608,7 +656,7 @@ def test_an_inactive_record_on_a_recreated_component_is_no_longer_matched_and_ne
     assert row["component_identity"] == "pkg:npm/lib-a"
     assert plan.went == {}  # not counted as gone at this read
 
-    store = FindingLifecycleStore(str(tmp_path / "dtvp.sqlite3"))
+    store = FindingLifecycleStore(str(tmp_path / "mosa.sqlite3"))
     store.record_read("p", [plan.rows[k] for k in plan.changed])
     [finding] = describe_gone_findings(store, _Outbox({key: exploitable}), "p")["findings"]
     assert finding["needs_attention"] is True
@@ -639,9 +687,9 @@ def test_an_earlier_component_removed_becomes_no_longer_matched_once_its_identit
 
 
 def test_untracked_records_are_backfilled_once(tmp_path):
-    from dtvp.finding_lifecycle_services import FindingLifecycleStore
+    from mosa.finding_lifecycle_services import FindingLifecycleStore
 
-    store = FindingLifecycleStore(str(tmp_path / "dtvp.sqlite3"))
+    store = FindingLifecycleStore(str(tmp_path / "mosa.sqlite3"))
     store.record_read("p", [_row("c-known")])
     records = [
         (("p", "c-known", "v1"), {"sync_status": "synced"}),  # has a row: kept
@@ -673,9 +721,9 @@ def test_a_gone_cve_proposes_for_its_advisory_on_the_recreated_component(tmp_pat
     """The GHSA is reported on a component of the same identity and version
     under another UUID: proposed, pending review; a conflict when the GHSA is
     assessed differently."""
-    from dtvp.finding_lifecycle_services import FindingLifecycleStore, describe_gone_findings
+    from mosa.finding_lifecycle_services import FindingLifecycleStore, describe_gone_findings
 
-    store = FindingLifecycleStore(str(tmp_path / "dtvp.sqlite3"))
+    store = FindingLifecycleStore(str(tmp_path / "mosa.sqlite3"))
     cve = {**_row("c-old", vuln="v-cve"), "vuln_id": "CVE-2026-79651", "status": "gone",
            "gone_reason": "no_longer_matched", "gone_at": "t1"}
     ghsa = {**_row("c-new", vuln="v-ghsa"), "vuln_id": "GHSA-aaaa-bbbb-cccc"}
@@ -825,7 +873,7 @@ def test_a_tracked_removal_costs_no_bom_read_at_later_reads():
 
 
 def test_a_returning_finding_loses_its_cause_and_a_predating_row_is_no_return():
-    from dtvp.finding_lifecycle_services import plan_reported
+    from mosa.finding_lifecycle_services import plan_reported
 
     gone = {**_row("c1"), "status": "gone", "gone_reason": "no_longer_matched",
             "gone_cause": "CPE changed from a to b", "predates_tracking": 0}
@@ -838,9 +886,9 @@ def test_a_returning_finding_loses_its_cause_and_a_predating_row_is_no_return():
 
 
 def test_followed_since_leaves_predating_rows_out(tmp_path):
-    from dtvp.finding_lifecycle_services import FindingLifecycleStore
+    from mosa.finding_lifecycle_services import FindingLifecycleStore
 
-    store = FindingLifecycleStore(str(tmp_path / "dtvp.sqlite3"))
+    store = FindingLifecycleStore(str(tmp_path / "mosa.sqlite3"))
     store.record_read("p", [
         {**_row("c1"), "first_seen_at": "2026-11-20T00:00:00+00:00"},
         {**_row("c2"), "status": "gone", "gone_reason": "undetermined", "gone_at": "t1",
@@ -850,9 +898,9 @@ def test_followed_since_leaves_predating_rows_out(tmp_path):
 
 
 def test_the_backfill_skips_versions_without_known_findings(tmp_path):
-    from dtvp.finding_lifecycle_services import FindingLifecycleStore
+    from mosa.finding_lifecycle_services import FindingLifecycleStore
 
-    store = FindingLifecycleStore(str(tmp_path / "dtvp.sqlite3"))
+    store = FindingLifecycleStore(str(tmp_path / "mosa.sqlite3"))
     store.record_read("known", [_row("c-known")])
     made = store.backfill_untracked_records_once(
         lambda: [(("known", "c-old", "v1"), {"sync_status": "inactive"}),
@@ -866,7 +914,7 @@ def test_the_backfill_skips_versions_without_known_findings(tmp_path):
 
 
 def _tracked(component, name, version):
-    """A row of a finding DTVP saw reported, without a package URL."""
+    """A row of a finding mosa saw reported, without a package URL."""
     return {**_row(component, name=name, version=version), "vuln_id": "CVE-1",
             "component_purl": None, "component_identity": name, "predates_tracking": 0}
 

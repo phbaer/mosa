@@ -3,16 +3,16 @@ from unittest.mock import Mock
 
 import pytest
 
-from dtvp.runtime_value_services import get_env_int_with_floor, parse_iso_timestamp
+from mosa.runtime_value_services import get_env_int_with_floor, parse_iso_timestamp
 
 
 def test_get_env_int_with_floor_uses_default_and_minimum(monkeypatch):
-    monkeypatch.delenv("DTVP_TEST_LIMIT", raising=False)
+    monkeypatch.delenv("MOSA_TEST_LIMIT", raising=False)
     logger = Mock()
 
     assert (
         get_env_int_with_floor(
-            "DTVP_TEST_LIMIT",
+            "MOSA_TEST_LIMIT",
             default=10,
             minimum=2,
             logger=logger,
@@ -20,10 +20,10 @@ def test_get_env_int_with_floor_uses_default_and_minimum(monkeypatch):
         == 10
     )
 
-    monkeypatch.setenv("DTVP_TEST_LIMIT", "1")
+    monkeypatch.setenv("MOSA_TEST_LIMIT", "1")
     assert (
         get_env_int_with_floor(
-            "DTVP_TEST_LIMIT",
+            "MOSA_TEST_LIMIT",
             default=10,
             minimum=2,
             logger=logger,
@@ -34,11 +34,11 @@ def test_get_env_int_with_floor_uses_default_and_minimum(monkeypatch):
 
 
 def test_get_env_int_with_floor_warns_and_falls_back_for_invalid_value(monkeypatch):
-    monkeypatch.setenv("DTVP_TEST_LIMIT", "many")
+    monkeypatch.setenv("MOSA_TEST_LIMIT", "many")
     logger = Mock()
 
     result = get_env_int_with_floor(
-        "DTVP_TEST_LIMIT",
+        "MOSA_TEST_LIMIT",
         default=10,
         minimum=2,
         logger=logger,
@@ -47,7 +47,7 @@ def test_get_env_int_with_floor_warns_and_falls_back_for_invalid_value(monkeypat
     assert result == 10
     logger.warning.assert_called_once_with(
         "Invalid %s=%r, falling back to %s",
-        "DTVP_TEST_LIMIT",
+        "MOSA_TEST_LIMIT",
         "many",
         10,
     )

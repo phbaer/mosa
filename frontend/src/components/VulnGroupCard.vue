@@ -2,11 +2,11 @@
 import { ref, computed, watch, inject, onMounted, onUnmounted, nextTick, type Component, type Ref } from 'vue'
 import { updateAssessment, getAssessmentDetails, getKnownUsers, deleteAssessment, previewGroupRepair, requestAssessmentChanges } from '../lib/api'
 import type { AssessmentChangesTarget, EarlierAssessment } from '../lib/api'
+import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
 import EarlierAssessments from './EarlierAssessments.vue'
-import { marked } from 'marked'
 
-import type { GroupedVuln, AssessmentPayload, TMRescoreProposal } from '../types'
-import { ChevronDown, ChevronUp, Shield, RefreshCw, AlertTriangle, Calculator, ExternalLink, CheckCircle, RotateCcw, Zap, X, Loader2, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, Info } from '@lucide/vue'
+import type { GroupedVuln, AssessmentPayload, AssessmentReopening, TMRescoreProposal } from '../types'
+import { ChevronDown, ChevronUp, Shield, RefreshCw, Calculator, ExternalLink, CheckCircle, RotateCcw, Zap, X, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, Info, List, History } from '@lucide/vue'
 
 import { ANALYSIS_RESPONSE_OPTIONS, parseAssessmentResponse, parseAssessmentBlocks, getAssessmentSyncDraft, parseJustificationFromText, getAssessedTeams, isPendingReview as isPendingReviewHelper, getGroupGlobalDecision, getGroupLifecycle, getGroupTechnicalState, sanitizeAssessmentDetails, normalizeTags, STATE_PRIORITY, assessmentTeamKey, assessmentVariantKey, type AssessmentBlock } from '../lib/assessment-helpers'
 import { AMBIGUOUS_SCOPE, BASE_SCOPE, getAssessmentScopes } from '../lib/assessmentScopes'
@@ -14,7 +14,8 @@ import { cleanStructuredAssessmentDetails, resolveAssessmentFormValues, resolveD
 import { getApprovalUnavailableReason, getGroupAssessmentSyncIssues } from '../lib/assessmentSyncIssues'
 import { getGroupChangesRequestedTeams, teamChangesRequestsForFindings } from '../lib/assessmentChanges'
 import { evidenceSources } from '../lib/evidence'
-import { cardSeverityTint, savedRescoredScore } from '../lib/vulnCardSeverity'
+import { savedRescoredScore } from '../lib/vulnCardSeverity'
+import VulnSeverityRail from './VulnSeverityRail.vue'
 import { hasPendingReviewMarker } from '../lib/assessmentScopes'
 import { buildRescoredVectorForState, normalizeCvssVectorInstance, type CvssVersion } from '../lib/cvssRescore'
 import { buildMergedAssessmentData } from '../lib/mergedAssessmentData'
@@ -38,11 +39,15 @@ import ConflictResolutionModal from './ConflictResolutionModal.vue'
 import ClearAssessmentModal from './ClearAssessmentModal.vue'
 import BulkWorkflowModal from './BulkWorkflowModal.vue'
 import AssessmentHistory from './AssessmentHistory.vue'
+import AssessmentReopeningBanner from './AssessmentReopeningBanner.vue'
+import { mergeReopeningReasons } from '../lib/assessmentReopening'
 import GenericModal from './GenericModal.vue'
 import AssessmentReviewModal from './AssessmentReviewModal.vue'
 import RequestAssessmentChangesDialog from './RequestAssessmentChangesDialog.vue'
 import CodeAnalysisPanel from './CodeAnalysisPanel.vue'
 import DetailSection from './DetailSection.vue'
+import SavedAssessmentDecisions from './SavedAssessmentDecisions.vue'
+import { savedDecisionRows } from '../lib/savedDecisionRows'
 import VulnAboutSummary from './VulnAboutSummary.vue'
 import TeamAssessmentOverview from './TeamAssessmentOverview.vue'
 import { buildTeamOverview, resolveTeamAlias, stateLabel as stateLabelOf } from '../lib/teamOverview'
@@ -53,6 +58,8 @@ import { originalSeverityOf, scoreSeverity, parseAttributionTimestamp, type Auto
 const props = defineProps<{
     group: GroupedVuln
     inModal?: boolean
+    /** The vulnerability list remains visible beside this detail card. */
+    listVisible?: boolean
     hasAutomaticAssessment?: boolean
     automaticAssessmentStatus?: AutomaticAssessmentStatus | null
     activeTeamFilter?: string
@@ -60,24 +67,9 @@ const props = defineProps<{
     workspace?: boolean
     /** The host can open the assessment workspace (wide enough viewport). */
     workspaceAvailable?: boolean
+    /** In the mobile inspector, keep the card header and tabs fixed. */
+    scrollTabsOnly?: boolean
 }>()
-
-const DESCRIPTION_FALLBACK = 'No description available.'
-
-const sanitizeRenderedMarkdown = (html: string): string => html
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
-    .replace(/<(iframe|object|embed|form|input|button|textarea|select|option|link|meta)\b[^>]*>/gi, '')
-    .replace(/<\/(iframe|object|embed|form|input|button|textarea|select|option)>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/\s(?:href|src)\s*=\s*(['"])\s*(?:javascript:|data:text\/html)[\s\S]*?\1/gi, '')
-
-const renderAdvisoryMarkdown = (text?: string): string => {
-    const source = text?.trim() || DESCRIPTION_FALLBACK
-    return sanitizeRenderedMarkdown(marked.parse(source) as string)
-}
-
-const renderedDescription = computed(() => renderAdvisoryMarkdown(props.group.description))
 
 const handleCloseOnEscape = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -99,7 +91,7 @@ onMounted(() => {
     globalThis.addEventListener('keydown', handleCloseOnEscape)
     globalThis.addEventListener('resize', handleViewportResize)
     getKnownUsers().then(users => { knownUsers.value = users }).catch(() => {})
-    if (props.inModal && canApprove.value) void openApproval(false)
+    if (props.inModal && isPendingReview.value && props.group.reopening === undefined) void refreshReopening()
 })
 
 onUnmounted(() => {
@@ -125,6 +117,7 @@ const emit = defineEmits([
     'update:assessment',
     'toggle-expand',
     'close',
+    'reveal-in-list',
     'toggle-workspace',
 ])
 
@@ -155,7 +148,7 @@ const RESPONSE_OPTIONS = ANALYSIS_RESPONSE_OPTIONS.map(option => ({ ...option })
 let openCardCount = 0
 let bodyScrollLockY = 0
 
-const isDebugPersistenceEnabled = () => globalThis.localStorage?.getItem?.('dtvp_debug_persistence') === 'true'
+const isDebugPersistenceEnabled = () => globalThis.localStorage?.getItem?.('mosa_debug_persistence') === 'true'
 
 const lockBodyScroll = () => {
     if (props.inModal) return
@@ -185,7 +178,8 @@ const unlockBodyScroll = () => {
 }
 
 const expanded = ref(props.inModal ? true : false)
-type DetailTab = 'overview' | 'analysis' | 'review'
+type DetailTab = 'overview' | 'analysis' | 'review' | 'history'
+const viewingLocations = ref(false)
 // In the assessment workspace this is only ever 'overview' or 'analysis': it
 // says what the left pane shows, and the form is always visible beside it.
 const activeDetailTab = ref<DetailTab>('overview')
@@ -216,19 +210,19 @@ const showConflictModal = ref(false)
 const conflictData = ref<any>(null)
 const originalAnalysis = ref<Record<string, any>>({}) // Map finding_uuid -> Analysis Object
 const syncStatusOf = (analysis: any): string =>
-    String(analysis?.dtvpSyncStatus || analysis?.dtvp_sync_status || '').toLowerCase()
+    String(analysis?.mosaSyncStatus || analysis?.mosa_sync_status || '').toLowerCase()
 
-// DTVP is the record. While an export is waiting or failing, the backend
+// mosa is the record. While an export is waiting or failing, the backend
 // reports what Dependency-Track still holds when that differs; the export
 // overwrites it. This is information only, there is nothing to decide.
 const sourceOutOfDate = computed(() => allInstances.value.some((instance: any) => {
     // A reload or save gives the freshest state; until then the state
     // that came with the vulnerability detail is what we know.
     const analysis = originalAnalysis.value[instance.finding_uuid] ?? {
-        dtvpSyncStatus: instance.sync_status || instance.dtvp_sync_status,
-        dtvpRemote: instance.source_assessment,
+        mosaSyncStatus: instance.sync_status || instance.mosa_sync_status,
+        mosaRemote: instance.source_assessment,
     }
-    return !!analysis?.dtvpRemote
+    return !!analysis?.mosaRemote
         && ['pending', 'syncing', 'error', 'failed'].includes(syncStatusOf(analysis))
 }))
 
@@ -238,15 +232,15 @@ const sourceOutOfDate = computed(() => allInstances.value.some((instance: any) =
 const emitRefreshedAssessment = (globalCleared = false) => {
     emit('update:assessment', {
         ...(globalCleared ? { rescored_cvss: null, rescored_vector: null } : {}),
-        dtvp_results: allInstances.value.map((instance: any) => ({
+        mosa_results: allInstances.value.map((instance: any) => ({
             status: 'success',
             uuid: instance.finding_uuid,
             new_state: instance.analysis_state,
             new_details: instance.analysis_details,
             suppressed: instance.is_suppressed,
-            revision: instance.dtvp_revision,
-            sync_status: instance.dtvp_sync_status,
-            update_id: instance.dtvp_update_id,
+            revision: instance.mosa_revision,
+            sync_status: instance.mosa_sync_status,
+            update_id: instance.mosa_update_id,
             source_assessment: instance.source_assessment ?? null,
         })),
     })
@@ -281,7 +275,7 @@ const assessedTeamNames = computed(() => {
 const actionButton = 'inline-flex h-8 items-center gap-1.5 rounded border px-3 text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50'
 const actionButtonPrimary = 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
 const actionButtonApprove = 'border-green-600 bg-green-600 text-white hover:bg-green-700'
-const actionButtonSecondary = 'border-gray-600 bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-white'
+const actionButtonSecondary = 'border-gray-600 bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-gray-100'
 const findingMatrixRef = ref<{ openDifferences: () => void } | null>(null)
 const assessmentVariantCount = computed(() => groupedAssessments.value.length)
 // Version overrides (ADR 0010), read-only until scoped saves exist: which
@@ -336,7 +330,7 @@ const matrixInstances = computed(() => {
  * In the workspace this changes only the left pane; the form stays in view.
  */
 const openDifferences = async () => {
-    setDetailTab('overview')
+    showLocations()
     await nextTick()
     findingMatrixRef.value?.openDifferences()
     await nextTick()
@@ -363,6 +357,15 @@ const onEvidenceAdoptTeam = async (block: AssessmentBlock) => {
 }
 
 const showMoreMenu = ref(false)
+const assessmentMoreTrigger = ref<HTMLButtonElement | null>(null)
+const assessmentMoreMenuStyle = ref<Record<string, string>>({})
+const toggleAssessmentMoreMenu = () => {
+    showMoreMenu.value = !showMoreMenu.value
+    if (showMoreMenu.value) {
+        const width = assessmentMoreTrigger.value?.getBoundingClientRect().width || 0
+        assessmentMoreMenuStyle.value = { '--mosa-dropdown-trigger-width': `${width}px` }
+    }
+}
 const canChangeSuppression = computed(() => (
     isReviewer.value && (!activeTeamScope.value || showAllAssessmentTeams.value || !selectedTeam.value)
 ))
@@ -486,7 +489,6 @@ const confirmClearAssessment = async (team: string | null) => {
                 ssvcTouched.value = false
                 responseTouched.value = false
                 pendingSsvc.value = savedSsvc.value.record
-                approvalPrefilled.value = false
             }
             if (clearedKey === assessmentTeamKey(selectedTeam.value || 'General')) {
                 formTouched.value = false
@@ -506,10 +508,11 @@ const confirmClearAssessment = async (team: string | null) => {
 }
 
 const assessmentPersistenceStatus = computed(() => {
+    if (sourceWritesDisabled.value) return null
     const analyses = Object.values(originalAnalysis.value)
     const failed = analyses.find(analysis =>
         ['error', 'failed'].includes(
-            String(analysis?.dtvpSyncStatus || analysis?.dtvp_sync_status || '').toLowerCase(),
+            String(analysis?.mosaSyncStatus || analysis?.mosa_sync_status || '').toLowerCase(),
         ),
     )
     if (failed) {
@@ -518,13 +521,13 @@ const assessmentPersistenceStatus = computed(() => {
             label: sourceOutOfDate.value
                 ? 'Saved locally — Dependency-Track is out of date, export is retrying'
                 : 'Saved locally — Dependency-Track sync is retrying',
-            detail: failed.dtvpSyncError || failed.dtvp_sync_error || '',
+            detail: failed.mosaSyncError || failed.mosa_sync_error || '',
         }
     }
 
     const queued = analyses.some(analysis =>
         ['pending', 'syncing'].includes(
-            String(analysis?.dtvpSyncStatus || analysis?.dtvp_sync_status || '').toLowerCase(),
+            String(analysis?.mosaSyncStatus || analysis?.mosa_sync_status || '').toLowerCase(),
         ),
     )
     return queued
@@ -655,6 +658,7 @@ const onAssigneeInput = () => {
 const headerEl = ref<HTMLElement | null>(null)
 const detailsEl = ref<HTMLElement | null>(null)
 const cardEl = ref<HTMLElement | null>(null)
+const tabContentEl = ref<HTMLElement | null>(null)
 // The two panes of the assessment workspace; plain wrappers in tab mode.
 const contextPaneEl = ref<HTMLElement | null>(null)
 const assessmentPaneEl = ref<HTMLElement | null>(null)
@@ -692,7 +696,13 @@ const updateExpandedDetailsMaxHeight = () => {
     detailsMaxHeight.value = `${Math.max(220, availableHeight)}px`
 }
 
+// A fixed header can consume almost the entire editor on short phone screens.
+const shortPhoneViewport = () => globalThis.innerWidth < 768 && globalThis.innerHeight < 680
+const shortViewport = ref(shortPhoneViewport())
+const fixedCardHeader = computed(() => props.scrollTabsOnly && !shortViewport.value)
+
 const handleViewportResize = () => {
+    shortViewport.value = shortPhoneViewport()
     if (expanded.value) {
         updateExpandedDetailsMaxHeight()
     }
@@ -780,7 +790,13 @@ const handleReviewCancel = () => {
 }
 
 const confirmApplyDraftBeforeLeave = async (): Promise<boolean> => {
-    if (!hasUnsavedDraft.value) return true
+    if (!hasUnsavedDraft.value) {
+        const owner = teamDrafts.value.keys().next().value
+        if (!owner) return true
+        chooseTeamTab(owner === 'General' ? '' : owner)
+        setDetailTab('review', true)
+        await nextTick()
+    }
 
     const resubmit = Boolean(selectedTeamChangeRequests.value.length)
     const actionLabel = resubmit ? 'Resubmit' : isReviewer.value ? 'Save' : 'Submit'
@@ -1058,7 +1074,7 @@ const cvssVectorEntries = computed(() => {
     if (codeAnalysisVector && codeAnalysisVector !== props.group.cvss_vector && !entries.some(entry => entry.vector === codeAnalysisVector)) {
         entries.push({
             vector: codeAnalysisVector,
-            label: 'Analyzer',
+            label: 'Analyser',
             theme: 'purple',
         })
     }
@@ -1359,7 +1375,7 @@ const handleApplyAllCodeAnalysisResults = async (runs: CodeAnalysisComponentRun[
         codeAnalysisDraftApplied.value = true
         codeAnalysisRunIds.value = [...prepared.runIds]
         codeAnalysisDraftSummary.value = [
-            `Applied ${scopedRuns.length} scoped analyzer assessment${scopedRuns.length === 1 ? '' : 's'}`,
+            `Applied ${scopedRuns.length} scoped analyser assessment${scopedRuns.length === 1 ? '' : 's'}`,
             `to ${scopedDraft.team}.`,
             `Combined state: ${scopedDraft.state.replace(/_/g, ' ')}.`,
         ].join(' ')
@@ -1446,10 +1462,10 @@ const handleApplyAllCodeAnalysisResults = async (runs: CodeAnalysisComponentRun[
     codeAnalysisDraftApplied.value = true
     codeAnalysisRunIds.value = [...prepared.runIds]
     codeAnalysisDraftSummary.value = [
-        `Applied ${runs.length} analyzer assessment${runs.length === 1 ? '' : 's'}`,
+        `Applied ${runs.length} analyser assessment${runs.length === 1 ? '' : 's'}`,
         `to ${fallbackTeams.length} team${fallbackTeams.length === 1 ? '' : 's'}`,
         fallbackTeams.length ? `(${fallbackTeams.join(', ')}).` : '',
-        fallbackTeams.length ? 'Analyzer proposals fill only teams without a saved assessment.' : '',
+        fallbackTeams.length ? 'Analyser proposals fill only teams without a saved assessment.' : '',
         preservedTeams.length ? `Preserved saved team assessments for ${preservedTeams.join(', ')}.` : '',
         globalReference
             ? `The global assessment references those team blocks and uses the effective worst result: ${state.value.replace(/_/g, ' ')}.`
@@ -1500,7 +1516,7 @@ const applySelectedAutomaticProposal = () => {
         ...automaticFallbackTeams.value,
         team.toLocaleLowerCase(),
     ])
-    codeAnalysisDraftSummary.value = `Analyzer proposal selected for ${team}. Review it before saving or submitting.`
+    codeAnalysisDraftSummary.value = `Analyser proposal selected for ${team}. Review it before saving or submitting.`
 }
 
 const markSelectedTeamAssessmentManual = () => {
@@ -1549,8 +1565,6 @@ const isRescoredOrModified = computed(() => {
 const hasSavedGlobalAssessment = computed(() => activeAssessmentBlocks.value.some(block =>
     assessmentTeamKey(block.team) === 'general' && block.state !== 'NOT_SET'
 ))
-/** True while the Global form holds a decision taken over from the teams. */
-const approvalPrefilled = ref(false)
 
 const whenDetailsLoaded = () => loadingDetails.value
     ? new Promise<void>(resolve => {
@@ -1578,7 +1592,6 @@ const openApproval = async (prefill = true) => {
     if (selectedTeam.value) await moveToGlobalForm()
     if (prefill && !hasSavedGlobalAssessment.value && !formTouched.value && effectiveAssessmentWorst.value) {
         await applyEffectiveAssessmentSummary()
-        approvalPrefilled.value = true
     }
 }
 
@@ -1611,13 +1624,10 @@ const approveAssessment = async () => {
     updating.value = true
     try {
         await handleUpdate(true, true) // force=true, isApprove=true
-        approvalPrefilled.value = false
     } finally {
         updating.value = false
     }
 }
-
-
 
 watch([showCalculatorModal, pendingVector], () => {
     if (showCalculatorModal.value) {
@@ -2142,8 +2152,6 @@ watch(formTouched, (touched) => {
     }
 })
 
-
-
 watch(expanded, (isOpen) => {
     emit('toggle-expand', props.group.id, isOpen)
 
@@ -2152,7 +2160,6 @@ watch(expanded, (isOpen) => {
         const shouldLockAfterScroll = openCardCount === 0
         openCardCount += 1
         refreshDetails()
-        if (canApprove.value) void openApproval(false)
         nextTick(() => {
             // Position the card header below the sticky app header.
             nextTick(() => {
@@ -2228,7 +2235,61 @@ watch(state, (newState, oldState) => {
     }
 }, { flush: 'sync' })
 
+// A details refresh also refreshes reopening provenance, independently of
+// the group's cached list/detail metadata. Null means history was unavailable.
+const refreshedReopening = ref<AssessmentReopening[] | null>(null)
+const reopeningRefreshFailed = ref(false)
+const reopeningLoading = ref(false)
+const currentReopening = computed(() => reopeningRefreshFailed.value ? [] : refreshedReopening.value ?? props.group.reopening ?? [])
+const reopeningHistoryAvailable = computed(() => !reopeningRefreshFailed.value
+    && (refreshedReopening.value !== null || props.group.reopening !== undefined))
+watch(() => props.group.id, () => {
+    ++reopeningRequest
+    refreshedReopening.value = null
+    reopeningRefreshFailed.value = false
+    reopeningLoading.value = false
+    if (props.inModal && isPendingReview.value && props.group.reopening === undefined) void refreshReopening()
+})
+
+const acceptReopeningDetails = (detailsList: any[], instances: typeof allInstances.value) => {
+    const historyAvailable = detailsList.length === instances.length
+        && detailsList.every((item: any) => !item.error && Array.isArray(item.reopening))
+    reopeningRefreshFailed.value = !historyAvailable && !props.group.reopening?.length
+    if (!historyAvailable) return
+    refreshedReopening.value = mergeReopeningReasons(detailsList.flatMap((item: any) => {
+        const instance = instances.find(instance => instance.project_uuid === item.project_uuid
+            && instance.component_uuid === item.component_uuid && instance.vulnerability_uuid === item.vulnerability_uuid)
+        return item.reopening.map((reason: AssessmentReopening) => ({
+            ...reason, project_version: instance?.project_version, component_name: instance?.component_name,
+        }))
+    }))
+}
+let reopeningRequest = 0
+watch(() => props.group.reopening, () => {
+    refreshedReopening.value = null
+    reopeningRefreshFailed.value = false
+})
+// Saving changes can leave this card open while the parent refreshes its list.
+// Fetch provenance without resetting the form or discarding an unsaved draft.
+const refreshReopening = async () => {
+    if (!isPendingReview.value || !expanded.value) return
+    const groupId = props.group.id
+    const request = ++reopeningRequest
+    reopeningLoading.value = true
+    const instances = [...allInstances.value]
+    try {
+        const details = await getAssessmentDetails(instances)
+        if (groupId === props.group.id && request === reopeningRequest) acceptReopeningDetails(details || [], instances)
+    } catch {
+        if (groupId === props.group.id && request === reopeningRequest) reopeningRefreshFailed.value = true
+    } finally {
+        if (request === reopeningRequest) reopeningLoading.value = false
+    }
+}
+watch(historyRefreshKey, () => { void refreshReopening() })
+
 const refreshDetails = async () => {
+    const groupId = props.group.id
     loadingDetails.value = true
     try {
         const instances = allInstances.value
@@ -2236,11 +2297,14 @@ const refreshDetails = async () => {
         if (instances.length === 0) return
 
         const detailsList = await getAssessmentDetails(instances)
+        if (groupId !== props.group.id) return
 
         if (!detailsList) {
             console.error('Failed to fetch assessment details: getAssessmentDetails returned undefined')
             return
         }
+
+        acceptReopeningDetails(detailsList, instances)
 
         // Update local state and originalAnalysis map
         const newOriginals: Record<string, any> = {}
@@ -2272,12 +2336,12 @@ const refreshDetails = async () => {
                              c.analysis_details = item.analysis.analysisDetails || item.analysis.analysis_details
                              c.is_suppressed = item.analysis.isSuppressed || item.analysis.is_suppressed
                              c.justification = item.analysis.analysisJustification || item.analysis.justification || parseJustificationFromText(item.analysis.analysisDetails || item.analysis.analysis_details || '') || 'NOT_SET'
-                             c.dtvp_revision = item.analysis.dtvpRevision ?? item.analysis.dtvp_revision
-                             c.dtvp_sync_status = item.analysis.dtvpSyncStatus || item.analysis.dtvp_sync_status
-                             c.sync_status = c.dtvp_sync_status
-                             c.source_assessment = item.analysis.dtvpRemote || null
-                             c.dtvp_update_id = item.analysis.dtvpUpdateId || item.analysis.dtvp_update_id
-                             c.dtvp_sync_error = item.analysis.dtvpSyncError || item.analysis.dtvp_sync_error
+                             c.mosa_revision = item.analysis.mosaRevision ?? item.analysis.mosa_revision
+                             c.mosa_sync_status = item.analysis.mosaSyncStatus || item.analysis.mosa_sync_status
+                             c.sync_status = c.mosa_sync_status
+                             c.source_assessment = item.analysis.mosaRemote || null
+                             c.mosa_update_id = item.analysis.mosaUpdateId || item.analysis.mosa_update_id
+                             c.mosa_sync_error = item.analysis.mosaSyncError || item.analysis.mosa_sync_error
                              const comments = item.analysis.analysisComments || item.analysis.analysis_comments
                              if (comments) {
                                   c.analysis_comments = comments
@@ -2298,6 +2362,7 @@ const refreshDetails = async () => {
         initialScore.value = pendingScore.value
 
     } catch (e) {
+        reopeningRefreshFailed.value = true
         console.error("Failed to refresh details", e)
     } finally {
         loadingDetails.value = false
@@ -2433,13 +2498,9 @@ const handleMappingUpdated = async () => {
 
 const originalSeverity = computed(() => originalSeverityOf(props.group))
 const savedRescore = computed(() => savedRescoredScore(props.group))
-const displayedRescore = computed(() => savedRescore.value
-    ?? (isRescoredOrModified.value ? pendingScore.value : null))
-const rescoredSeverity = computed(() => displayedRescore.value == null
-    ? null : scoreSeverity(displayedRescore.value))
-const severityTint = computed(() => cardSeverityTint(
-    originalSeverity.value, savedRescore.value == null ? null : scoreSeverity(savedRescore.value),
-))
+const rescoredSeverity = computed(() => savedRescore.value == null
+    ? null : scoreSeverity(savedRescore.value))
+const savedSeverity = computed(() => savedRescore.value == null ? originalSeverity.value : scoreSeverity(savedRescore.value))
 
 const dependencyRelationship = dependencyInfo.dependencyRelationship
 const sortedAffectedProjectVersions = dependencyInfo.sortedAffectedProjectVersions
@@ -2527,8 +2588,9 @@ const ticketRequirementHelp = computed(() => {
 
 const detailTabs = computed<Array<{ id: DetailTab, label: string, icon: Component }>>(() => [
     { id: 'overview', label: 'Context', icon: FileText },
-    { id: 'analysis', label: 'Code Evidence', icon: Bot },
     { id: 'review', label: 'Assessment', icon: ShieldCheck },
+    { id: 'analysis', label: 'Code Evidence', icon: Bot },
+    { id: 'history', label: 'History', icon: History },
 ])
 
 // The workspace shows the form beside the tabs, so its tab goes away there.
@@ -2547,7 +2609,7 @@ const detailTabStatus = (tab: DetailTab) => {
     }
     if (tab === 'review') {
         if (assessmentSubmitted.value || pendingReviewForScope.value) return 'Pending'
-        if (assessmentCompleteForScope.value) return 'Done'
+        if (assessmentCompleteForScope.value) return ''
         if (hasUnsavedDraft.value) return assessmentMissingFields.value.length ? 'Incomplete' : 'Draft'
         return activeTeamScope.value ? 'Needed' : ''
     }
@@ -2576,6 +2638,7 @@ const autoSelectReviewTeam = () => {
 }
 
 const setDetailTab = (tab: DetailTab, preserveReviewTeam = false) => {
+    viewingLocations.value = false
     if (isWorkspace.value) {
         // The form is always visible in the workspace: the review "tab" only
         // scrolls its pane, every other tab changes the left pane alone.
@@ -2595,6 +2658,10 @@ const setDetailTab = (tab: DetailTab, preserveReviewTeam = false) => {
     if (tab === 'review' && !preserveReviewTeam) autoSelectReviewTeam()
     activeDetailTab.value = tab
     nextTick(() => {
+        if (fixedCardHeader.value) {
+            tabContentEl.value?.scrollTo?.({ top: 0 })
+            return
+        }
         const details = detailsEl.value
         const card = cardEl.value
         if (props.inModal && card && details) {
@@ -2671,7 +2738,7 @@ const usePreviousTeamAssessment = (block: AssessmentBlock) => {
     formTouched.value = true
 }
 
-// No finding of the vulnerability has an assessment: offer what DTVP still
+// No finding of the vulnerability has an assessment: offer what mosa still
 // holds for gone findings of it in the same versions (EarlierAssessments).
 const assessmentEmpty = computed(() => allInstances.value.length > 0 && allInstances.value.every((instance: any) =>
     String(instance.analysis_state || instance.analysisState || 'NOT_SET') === 'NOT_SET'
@@ -2861,7 +2928,7 @@ const openTeamFromOverview = (team: string) => {
 }
 /** Former teams' assessments are listed with the stored evidence on the Context tab. */
 const showFormerTeamAssessments = async () => {
-    setDetailTab('overview')
+    showLocations()
     await nextTick()
     detailsEl.value?.querySelector?.('[data-testid="vulnerability-assessments"]')
         ?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
@@ -2875,6 +2942,11 @@ const scopedAssessmentTeam = computed(() => {
     if (!activeTeamScope.value || visibleInstances.value.length === 0) return ''
     const activeKey = activeTeamScope.value.toLocaleLowerCase()
     return allAssessmentTeams.value.find(team => team.toLocaleLowerCase() === activeKey) || ''
+})
+const changedReviewTeam = computed(() => {
+    const teams = new Set(currentReopening.value.map(entry => canonicalReviewTeam(entry.team)))
+    if (teams.size !== 1) return ''
+    return teamTabs.value.find(team => teams.has(canonicalReviewTeam(team))) || ''
 })
 const teamTabs = computed(() => {
     if (!activeTeamScope.value || (isReviewer.value && showAllAssessmentTeams.value)) {
@@ -2943,6 +3015,15 @@ const scopedHeaderTags = computed(() => activeTeamScope.value
     ? [activeTeamScope.value]
     : normalizedTags.value
 )
+const headerWorkflowFlags = computed(() => {
+    const flags: string[] = []
+    if (changesRequestedTeams.value.length) flags.push('Changes requested')
+    if (!['ASSESSED', 'ASSESSED_LEGACY', 'NEEDS_APPROVAL'].includes(displayState.value)) {
+        if (normalizedTags.value.filter(team => team.toLocaleLowerCase() !== 'automation').length === 0) flags.push('Needs mapping')
+        else if (props.hasAutomaticAssessment || props.automaticAssessmentStatus) flags.push('Result ready')
+    }
+    return flags
+})
 const scopedComponentSummary = computed(() => {
     const names = uniqueComponents.value.map(component => component.name)
     if (names.length <= 2) return names.join(', ')
@@ -2950,7 +3031,7 @@ const scopedComponentSummary = computed(() => {
 })
 const scopedOldestAttributedOnMs = computed(() => {
     const values = visibleInstances.value
-        .map(instance => parseAttributionTimestamp(instance.attributed_on))
+        .map(instance => instance.first_seen_ms ?? parseAttributionTimestamp(instance.attributed_on))
         .filter((value): value is number => value != null)
     return values.length ? Math.min(...values) : null
 })
@@ -3009,7 +3090,7 @@ const applySuccessfulAssessmentUpdate = (success: any, results: any[], finalStat
     })
     emit('update:assessment', {
         ...savedResult.emittedAssessment,
-        dtvp_results: results.filter(result => result.status === 'success'),
+        mosa_results: results.filter(result => result.status === 'success'),
     })
 
     isInternalUpdate.value = true
@@ -3186,7 +3267,7 @@ const openReviewChangeAction = (team: string, withdraw = false) => {
     for (const instance of allInstances.value) {
         if (!instance.finding_uuid) continue
         const stored = originalAnalysis.value[instance.finding_uuid]
-        revisions[instance.finding_uuid] = stored?.dtvpRevision ?? stored?.dtvp_revision ?? instance.dtvp_revision ?? 0
+        revisions[instance.finding_uuid] = stored?.mosaRevision ?? stored?.mosa_revision ?? instance.mosa_revision ?? 0
     }
     requestChangesError.value = ''
     requestChangesStale.value = false
@@ -3205,7 +3286,7 @@ const submitRequestChanges = async (rationale: string) => {
         reviewRequest.value = null
         await refreshDetails()
         historyRefreshKey.value += 1
-        emit('update:assessment', { dtvp_results: results })
+        emit('update:assessment', { mosa_results: results })
     } catch (error: any) {
         requestChangesStale.value = error?.response?.status === 409
         requestChangesError.value = requestChangesStale.value
@@ -3237,6 +3318,60 @@ const visibleProjectVersions = computed(() => {
     )), true)
 })
 
+// DOM and reading order match: first resolve blockers, then review changes,
+// then optional comparisons and background progress.
+const canSyncIncomplete = computed(() => isReviewer.value && !selectedTeam.value
+    && displayState.value === 'INCOMPLETE' && activeAssessmentBlocks.value.length > 0)
+const editingGlobal = computed(() => reviewVisible.value && isReviewer.value && !selectedTeam.value)
+const savedDecisionChanged = computed(() => editingGlobal.value && groupGlobalDecision.value.source === 'manual'
+    && state.value !== groupGlobalDecision.value.state)
+const suggestTeamDecision = computed(() => editingGlobal.value && effectiveAssessmentWorst.value
+    && state.value !== effectiveAssessmentWorst.value.state)
+const attentionItems = computed(() => {
+    const blocked = inconsistencyIssues.value.length > 0
+        || (canSyncIncomplete.value && incompleteIssues.value.some(issue => issue.code !== 'CHANGES_REQUESTED'))
+        || Boolean(approvalUnavailableReason.value && !visibleChangeRequests.value.length)
+    const ordered = [
+        visibleChangeRequests.value.length && 'requests',
+        blocked && 'differences',
+        reviewVisible.value && assessmentMissingFields.value.length && 'required',
+        assessmentPersistenceStatus.value?.kind === 'error' && 'export',
+        isPendingReview.value && 'review',
+        (savedDecisionChanged.value || suggestTeamDecision.value) && 'decision',
+        (codeAnalysisDraftApplied.value || (hasUnsavedDraft.value && !savedDecisionChanged.value)) && 'draft',
+        !blocked && assessmentVariantCount.value > 1 && 'differences',
+        assessmentPersistenceStatus.value && assessmentPersistenceStatus.value.kind !== 'error' && 'export',
+    ]
+    return ordered.filter((item): item is string => Boolean(item))
+})
+
+const showLocations = () => {
+    setDetailTab('overview')
+    viewingLocations.value = true
+}
+const savedDecisions = computed(() => savedDecisionRows(matrixInstances.value, teamAliasGroups.value))
+const savedGlobalRows = computed(() => savedDecisions.value.filter(row => row.global))
+const coverageTeams = computed(() => [...new Map(scopedHeaderTags.value
+    .map(team => resolveTeamAlias(team, teamAliasGroups.value))
+    .filter(team => team.trim() && team.toLowerCase() !== 'automation')
+    .map(team => [team.toLowerCase(), team])).values()])
+const globalCoversScope = computed(() => savedGlobalRows.value.some(row => row.state !== 'NOT_SET' && !row.partial))
+const uncoveredTeams = computed(() => coverageTeams.value.filter(team =>
+    !savedDecisions.value.some(row => !row.global && row.state !== 'NOT_SET' && canonicalReviewTeam(row.owner) === canonicalReviewTeam(team))))
+const approvalsInContext = computed(() => {
+    const records = new Map<string, { owner: string; reviewer: string; at?: number | null; withdrawn: boolean }>()
+    const add = (owner: string, reviewer: string, at: number | null | undefined, withdrawn: boolean) => {
+        records.set(JSON.stringify([owner, reviewer, at, withdrawn]), { owner, reviewer, at, withdrawn })
+    }
+    for (const row of savedDecisions.value) {
+        if (row.reviewer) add(row.owner, row.reviewer, row.reviewedAt, false)
+    }
+    for (const entry of currentReopening.value) {
+        if (entry.reviewer) add(entry.team === 'General' ? 'Global' : entry.team, entry.reviewer, entry.reviewed_at_ms, true)
+    }
+    return [...records.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+})
+
 const teamBlockStateColor = (state?: string): string => {
     if (!state || state === 'NOT_SET') return 'bg-gray-500'
     if (state === 'EXPLOITABLE' || state === 'IN_TRIAGE') return 'bg-red-500'
@@ -3256,38 +3391,43 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
         ref="cardEl"
         class="vuln-card relative rounded-lg border transition-colors"
         :class="[
-            isWorkspace ? 'flex h-full flex-col overflow-hidden'
-                : inModal ? 'h-full min-h-0 overflow-y-auto overscroll-contain'
-                : expanded ? 'overflow-visible z-40' : 'overflow-hidden',
+            isWorkspace ? 'flex min-h-0 flex-auto flex-col overflow-hidden'
+                : fixedCardHeader ? 'flex min-h-0 flex-auto flex-col overflow-hidden mosa-expanded-vuln-card'
+                : inModal ? 'min-h-0 overflow-y-auto overscroll-contain mosa-expanded-vuln-card'
+                : expanded ? 'overflow-visible z-40 mosa-expanded-vuln-card' : 'overflow-hidden',
             'border-gray-700 bg-gray-800',
         ]"
     >
     <!-- Header -->
-    <div
+    <header
         ref="headerEl"
         data-testid="expanded-vulnerability-header"
         @click="!inModal && (expanded = !expanded)"
-        class="flex items-start px-4 py-2 transition-colors"
-        :style="{ backgroundColor: severityTint }"
-        :class="[inModal ? '' : 'cursor-pointer', isWorkspace ? 'shrink-0' : '']"
+        class="relative flex gap-3 rounded-t-[inherit] transition-colors"
+        data-header-layout="full"
+        :class="[
+            inModal ? 'mosa-dialog-header mosa-dialog-header--pond' : 'items-start py-2 pr-2.5 pl-8',
+            inModal ? '' : 'cursor-pointer', isWorkspace || fixedCardHeader ? 'shrink-0' : '',
+        ]"
     >
-
+        <VulnSeverityRail v-if="!inModal" :severity="savedSeverity" :rescored="savedRescore != null" :style="expanded ? { borderEndStartRadius: '0px' } : undefined" />
         <VulnGroupCardHeader
             :group="group"
             :displayState="displayState"
             :technicalState="technicalState"
             :originalSeverity="originalSeverity"
             :rescoredSeverity="rescoredSeverity"
-            :rescoredScore="displayedRescore"
+            :rescoredScore="savedRescore"
             :normalizedTags="scopedHeaderTags"
             :assessedTeams="assessedTeams"
-            :missingAssessmentTeams="teamOverview.missingTeams"
+            :dialog-heading="inModal"
             @copy-id="copyId"
             :expanded="expanded"
             :canApprove="canApprove"
             :approvalUnavailableReason="approvalUnavailableReason"
             :isPendingReview="isPendingReview"
             :dependencyRelationship="dependencyRelationship"
+            :workflowFlags="headerWorkflowFlags"
             :showExpandToggle="!inModal"
             :hasAutomaticAssessment="props.hasAutomaticAssessment"
             :automaticAssessmentStatus="props.automaticAssessmentStatus"
@@ -3300,47 +3440,78 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
             :oldestAttributedOnMsOverride="scopedOldestAttributedOnMs"
             :componentSummaryOverride="scopedComponentSummary"
             @approve-assessment="requestApproval"
+        />
+        <div
+            v-if="inModal"
+            data-testid="header-action-toolbar"
+            role="group"
+            aria-label="Vulnerability controls"
+            class="mosa-dialog-header__actions z-30 self-start"
         >
-            <template v-if="inModal" #actions>
-                <button
-                    v-if="workspaceAvailable"
-                    type="button"
-                    data-testid="workspace-toggle"
-                    class="relative z-30 mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border transition-colors"
-                    :class="isWorkspace
-                        ? 'border-cyan-600/70 bg-cyan-950/60 text-cyan-100 hover:bg-cyan-900/60'
-                        : 'border-gray-700/80 bg-gray-950/70 text-gray-300 hover:bg-gray-800 hover:text-white'"
-                    :title="isWorkspace ? 'Leave assessment workspace' : 'Open assessment workspace'"
-                    :aria-label="isWorkspace ? 'Leave assessment workspace' : 'Open assessment workspace'"
-                    :aria-pressed="isWorkspace ? 'true' : 'false'"
-                    @click.stop="toggleWorkspace"
-                >
-                    <Minimize2 v-if="isWorkspace" :size="15" aria-hidden="true" />
-                    <Maximize2 v-else :size="15" aria-hidden="true" />
-                </button>
-                <button
-                    type="button"
-                    class="relative z-30 mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-gray-700/80 bg-gray-950/70 text-gray-300 transition-colors hover:bg-gray-800 hover:text-white"
-                    title="Close details"
-                    @click.stop="requestClose"
-                >
-                    <X :size="15" />
-                    <span class="sr-only">Close details</span>
-                </button>
-            </template>
-        </VulnGroupCardHeader>
-    </div>
+            <button
+                type="button"
+                data-testid="reload-vulnerability-details"
+                class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-gray-700/80 bg-gray-950/70 text-gray-300 transition-colors hover:bg-gray-800 hover:text-gray-100 disabled:cursor-wait disabled:opacity-60"
+                title="Reload assessment from server (discard local changes)"
+                aria-label="Reload assessment from server"
+                :disabled="updating || loadingDetails"
+                @click.stop="refreshDetails"
+            ><RefreshCw :size="14" :class="{ 'animate-spin': loadingDetails }" aria-hidden="true" /></button>
+            <button
+                v-if="listVisible"
+                type="button"
+                data-testid="show-vulnerability-in-list"
+                class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-gray-700/80 bg-gray-950/70 text-gray-300 transition-colors hover:bg-gray-800 hover:text-gray-100"
+                title="Show in list"
+                aria-label="Show in list"
+                @click.stop="emit('reveal-in-list')"
+            ><List :size="15" aria-hidden="true" /></button>
+            <button
+                v-if="workspaceAvailable"
+                type="button"
+                data-testid="workspace-toggle"
+                class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border transition-colors"
+                :class="isWorkspace
+                    ? 'border-cyan-600/70 bg-cyan-950/60 text-cyan-100 hover:bg-cyan-900/60'
+                    : 'border-gray-700/80 bg-gray-950/70 text-gray-300 hover:bg-gray-800 hover:text-gray-100'"
+                :title="isWorkspace ? 'Leave assessment workspace' : 'Open assessment workspace'"
+                :aria-label="isWorkspace ? 'Leave assessment workspace' : 'Open assessment workspace'"
+                :aria-pressed="isWorkspace ? 'true' : 'false'"
+                @click.stop="toggleWorkspace"
+            >
+                <Minimize2 v-if="isWorkspace" :size="15" aria-hidden="true" />
+                <Maximize2 v-else :size="15" aria-hidden="true" />
+            </button>
+            <button
+                type="button"
+                data-testid="close-vulnerability-details"
+                class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-rose-400/50 bg-rose-500/10 text-rose-100 transition-colors hover:bg-rose-500/20 hover:text-white"
+                title="Close details"
+                aria-label="Close details"
+                @click.stop="requestClose"
+            >
+                <X :size="15" />
+                <span class="sr-only">Close details</span>
+            </button>
+        </div>
+    </header>
             <!-- Expanded Details -->
     <div
         v-if="expanded"
         ref="detailsEl"
         :class="isWorkspace
             ? 'flex min-h-0 flex-1 flex-col overflow-hidden px-4 border-t border-gray-700'
-            : ['px-4 pb-4 border-t border-gray-700', !inModal && 'overflow-y-auto']"
+            : fixedCardHeader
+                ? 'grid min-h-0 flex-auto grid-rows-[auto_minmax(0,1fr)] px-4 border-t border-gray-700'
+                : ['px-4 border-t border-gray-700', !inModal && 'w-[calc(100%_+_0.5rem)] -mr-2 pr-6 overflow-y-auto pb-4']"
         :style="inModal ? undefined : { maxHeight: detailsMaxHeight }"
     >
-        <div data-vuln-card-sticky-nav class="sticky top-0 z-30 -mx-4 mb-5 border-b border-gray-700/80 bg-gray-900/95 px-4 shadow-lg backdrop-blur" :class="isWorkspace ? 'shrink-0' : ''">
-            <div class="-mx-4 flex flex-wrap items-end gap-2 px-4">
+        <div
+            data-vuln-card-sticky-nav
+            class="detail-nav sticky top-0 z-30 shrink-0 border-b border-gray-700/80 bg-transparent px-4 shadow-lg"
+            :class="[isWorkspace || fixedCardHeader ? 'shrink-0' : '', fixedCardHeader ? 'mb-0' : 'mb-5']"
+        >
+            <div class="detail-toolbar -mx-4 flex flex-wrap items-end gap-2 px-4">
                 <div class="flex min-w-0 grow basis-[min(100%,22rem)] flex-wrap items-end" role="tablist" aria-label="Vulnerability detail sections">
                     <button
                         v-for="tab in visibleDetailTabs"
@@ -3350,7 +3521,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                         role="tab"
                         :aria-selected="activeDetailTab === tab.id ? 'true' : 'false'"
                         :aria-controls="detailTabPanelId(tab.id)"
-                        class="-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-[11px] font-semibold uppercase tracking-wide transition-colors"
+                        class="-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold uppercase tracking-wide transition-colors"
                         :class="detailTabClass(tab.id)"
                         @click="setDetailTab(tab.id)"
                     >
@@ -3362,33 +3533,19 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                             :data-testid="tab.id === 'analysis' && codeAnalysisAvailableForScope ? 'automatic-assessment-badge' : undefined"
                             aria-hidden="true"
                         />
-                        {{ tab.label }}
+                        <span>{{ tab.label }}</span>
                         <span
                             v-if="detailTabStatus(tab.id)"
-                            class="rounded-full border border-current/20 bg-black/20 px-1.5 py-0.5 text-[9px] normal-case tracking-normal opacity-80"
+                            class="rounded-full border border-current/20 bg-gray-950/20 px-1.5 py-0.5 text-micro normal-case tracking-normal opacity-80"
                             :data-testid="`detail-tab-status-${tab.id}`"
                         >
                             {{ detailTabStatus(tab.id) }}
                         </span>
                     </button>
                 </div>
-                <div
-                    v-if="assessmentPersistenceStatus"
-                    data-testid="assessment-persistence-status"
-                    class="my-1.5 inline-flex shrink-0 items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-semibold"
-                    :class="assessmentPersistenceStatus.kind === 'error'
-                        ? 'border-red-800/70 bg-red-950/50 text-red-300'
-                        : 'border-amber-700/70 bg-amber-950/40 text-amber-200'"
-                    :title="assessmentPersistenceStatus.detail || assessmentPersistenceStatus.label"
-                    role="status"
-                >
-                    <AlertTriangle v-if="assessmentPersistenceStatus.kind === 'error'" :size="12" />
-                    <Loader2 v-else :size="12" class="animate-spin" />
-                    {{ assessmentPersistenceStatus.label }}
-                </div>
                 <div class="my-1.5 flex max-w-full flex-wrap items-center gap-2" data-testid="assessment-actions">
                     <button
-                        v-if="canApprove"
+                        v-if="canApprove && reviewVisible"
                         type="button"
                         :disabled="approvalAtForm && !canApproveNow"
                         :title="approvalAtForm
@@ -3405,6 +3562,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                     </button>
                     <button
                         type="button"
+                        v-show="reviewVisible"
                         @click="() => handleUpdate(false, false, selectedTeamChangeRequests.length > 0)"
                         :disabled="!canApplyAssessment"
                         :title="canApprove ? 'Saves your changes. The assessment stays pending review until you approve it.' : undefined"
@@ -3417,6 +3575,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                         type="button"
                         @click="refreshDetails"
                         :disabled="updating || loadingDetails"
+                        v-if="!inModal"
                         :class="[actionButton, actionButtonSecondary]"
                         title="Reload from server (discard local changes)"
                         aria-label="Reload assessment from server"
@@ -3425,23 +3584,29 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                     </button>
                     <div class="relative">
                         <button
+                            ref="assessmentMoreTrigger"
                             type="button"
                             :class="[actionButton, actionButtonSecondary]"
                             title="More actions"
                             aria-label="More actions"
                             aria-haspopup="menu"
                             :aria-expanded="showMoreMenu ? 'true' : 'false'"
+                            :data-connected-dropdown-trigger="showMoreMenu ? 'below' : undefined"
                             data-testid="assessment-more-button"
-                            @click="showMoreMenu = !showMoreMenu"
+                            @click="toggleAssessmentMoreMenu"
                         >
                             <MoreHorizontal :size="14" />
+                            <ChevronDown :size="11" class="text-gray-500" aria-hidden="true" />
                         </button>
                         <div v-if="showMoreMenu" class="fixed inset-0 z-40" aria-hidden="true" @click="showMoreMenu = false"></div>
                         <div
                             v-if="showMoreMenu"
                             role="menu"
                             data-testid="assessment-more-menu"
-                            class="absolute right-0 z-50 mt-1 w-64 rounded border border-gray-700 bg-gray-900 py-1 text-left text-xs shadow-xl"
+                            data-connected-dropdown-panel="below"
+                            data-connected-dropdown-extend="left"
+                            :style="assessmentMoreMenuStyle"
+                            class="mosa-dropdown-surface absolute right-0 top-full z-50 w-64 rounded border border-gray-700 bg-gray-900 py-1 text-left text-xs shadow-xl"
                             @keydown.esc.prevent="showMoreMenu = false"
                         >
                             <label
@@ -3460,7 +3625,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                                 />
                                 <span>
                                     <span class="flex items-center gap-1.5 font-semibold"><EyeOff :size="12" /> Suppress in Dependency-Track</span>
-                                    <span class="mt-0.5 block text-[10px] leading-snug text-gray-500">Takes effect when the assessment is saved.</span>
+                                    <span class="mt-0.5 block text-micro leading-snug text-gray-500">Takes effect when the assessment is saved.</span>
                                 </span>
                             </label>
                             <button
@@ -3486,7 +3651,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                                 <Wrench :size="12" class="mt-0.5 shrink-0" />
                                 <span>
                                     Repair…
-                                    <span class="mt-0.5 block text-[10px] font-normal leading-snug text-gray-500">{{ repairStages.map(stage => stage.label).join(', ') }}</span>
+                                    <span class="mt-0.5 block text-micro font-normal leading-snug text-gray-500">{{ repairStages.map(stage => stage.label).join(', ') }}</span>
                                 </span>
                             </button>
                             <button
@@ -3503,16 +3668,15 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                     </div>
                 </div>
             </div>
-            <div
-                v-if="approvalUnavailableReason"
-                data-testid="approval-unavailable-reason"
-                class="mb-1.5 rounded border border-yellow-700/40 bg-yellow-950/20 px-2 py-1 text-[11px] leading-relaxed text-yellow-100/80"
-            >
-                {{ approvalUnavailableReason }}
-            </div>
         </div>
 
-        <!-- In tab mode these wrappers are display: contents and change nothing. -->
+        <div
+            ref="tabContentEl"
+            :class="fixedCardHeader && !isWorkspace ? 'min-h-0 min-w-0 w-[calc(100%_+_0.5rem)] pr-2 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-4 pt-3' : 'contents'"
+            :data-testid="fixedCardHeader && !isWorkspace ? 'vulnerability-tab-content-scroll' : undefined"
+            :tabindex="fixedCardHeader && !isWorkspace ? 0 : undefined"
+            :aria-label="fixedCardHeader && !isWorkspace ? 'Vulnerability tab content' : undefined"
+        >
         <div
             data-testid="workspace-columns"
             :class="isWorkspace
@@ -3522,14 +3686,142 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
         <div
             ref="contextPaneEl"
             data-testid="workspace-context-pane"
-            :class="isWorkspace ? 'min-h-0 overflow-y-auto overscroll-contain pb-4 pr-1' : 'contents'"
+            :class="isWorkspace ? 'min-h-0 w-[calc(100%_+_0.5rem)] -mr-2 overflow-y-auto overscroll-contain pb-4 pr-3' : 'contents'"
             :role="isWorkspace ? 'region' : undefined"
             :aria-label="isWorkspace ? 'Context' : undefined"
         >
+        <section v-if="attentionItems.length" class="mosa-assessment-notice mb-4 rounded border px-4 py-3 text-sm"
+            :data-inconsistent="inconsistencyIssues.length > 0" :aria-labelledby="`attention-${group.id}`" data-testid="assessment-attention">
+            <h4 :id="`attention-${group.id}`" :class="attentionItems.length === 1 && attentionItems[0] === 'review' ? 'sr-only' : 'mb-2 text-xs font-semibold tracking-wide text-gray-400'">Needs attention</h4>
+            <ul role="list" class="assessment-attention-rows">
+                <li v-for="item in attentionItems" :key="item" :data-notice="item" class="min-w-0 break-words">
+                    <div v-if="item === 'requests'" data-testid="assessment-changes-requested">
+                        <h5 class="font-semibold">Changes requested</h5>
+                        <div
+                            v-for="request in visibleChangeRequests"
+                            :key="`${request.team}-${request.requested_at_ms}-${request.reviewer}-${request.rationale}`"
+                            class="mt-2 space-y-1"
+                        >
+                            <p v-if="!selectedTeam" class="font-semibold">{{ request.team }}</p>
+                            <p class="whitespace-pre-wrap break-words">{{ request.rationale }}</p>
+                            <p class="text-amber-200/75">{{ request.reviewer }} · {{ new Date(request.requested_at_ms).toLocaleDateString() }}</p>
+                        </div>
+                        <p v-if="selectedTeam" class="mt-2 text-amber-200/75">Update this assessment and resubmit it for review.</p>
+                        <div v-if="withdrawableRequestTeams.length" class="mt-2 flex flex-wrap gap-2">
+                            <button
+                                v-for="team in withdrawableRequestTeams"
+                                :key="team"
+                                type="button"
+                                :disabled="updating || loadingDetails"
+                                class="rounded border border-amber-600/50 px-2 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-900/40 disabled:opacity-50"
+                                @click="openReviewChangeAction(team, true)"
+                            >Withdraw request for {{ team }}</button>
+                        </div>
+                    </div>
+                    <div v-else-if="item === 'differences'" data-testid="card-differences-banner"
+                        :data-inconsistent="inconsistencyIssues.length > 0" class="space-y-1">
+                        <h5 class="font-semibold">{{ inconsistencyIssues.length ? 'Why this is inconsistent' : approvalUnavailableReason || canSyncIncomplete ? 'Incomplete assessment' : 'Assessments differ between findings' }}</h5>
+                        <p v-for="issue in inconsistencyIssues" :key="issue.code" data-testid="card-inconsistency-reason">
+                            <strong>{{ issue.label }}</strong> · {{ issue.detail }}
+                        </p>
+                        <div v-if="canSyncIncomplete || (approvalUnavailableReason && !inconsistencyIssues.length)" data-testid="assessment-sync-reasons">
+                            <p v-if="approvalUnavailableReason && !visibleChangeRequests.length" data-testid="approval-unavailable-reason">{{ approvalUnavailableReason }}</p>
+                            <template v-else>
+                                <p v-for="issue in incompleteIssues.filter(issue => issue.code !== 'CHANGES_REQUESTED')" :key="issue.code">{{ issue.label }} · {{ issue.detail }}</p>
+                            </template>
+                        </div>
+                        <p v-if="assessmentVariantCount > 1" data-testid="card-differences-variants">
+                            {{ differingFindingCount }} of {{ visibleInstances.length }} findings differ ({{ assessmentVariantCount }} different assessments).
+                        </p>
+                        <p v-if="conflictingTeamStates.length > 1" data-testid="card-team-states">Team decisions:
+                            <span v-for="(entry, index) in conflictingTeamStates" :key="entry.team">{{ index ? ' · ' : '' }}{{ entry.team }} {{ stateLabelOf(entry.state) }}</span>
+                        </p>
+                        <div class="flex flex-wrap gap-2">
+                            <button
+                                v-if="assessmentVariantCount > 1"
+                                type="button"
+                                :class="[actionButton, actionButtonSecondary]"
+                                data-testid="card-differences-open"
+                                @click="openDifferences"
+                            >
+                                Show differences
+                            </button>
+                            <button
+                                v-if="(inconsistencyIssues.length > 0 || assessmentVariantCount > 1) && assessedTeamNames.length > 0"
+                                type="button"
+                                :class="[actionButton, actionButtonSecondary]"
+                                :disabled="updating || loadingDetails"
+                                title="Keep one version of the assessment for every finding, or clear stray ones, with a preview before saving"
+                                data-testid="card-differences-cleanup"
+                                @click="openCleanupModal"
+                            >
+                                <Brush :size="12" /> Clean up…
+                            </button>
+                            <button
+                                v-if="repairStages.length > 0"
+                                type="button"
+                                :class="[actionButton, actionButtonSecondary]"
+                                :disabled="updating || loadingDetails"
+                                :title="repairTitle"
+                                :aria-label="repairTitle"
+                                data-testid="card-differences-repair"
+                                @click="openRepairModal"
+                            >
+                                <Wrench :size="12" /> Repair…
+                            </button>
+                            <button v-if="canSyncIncomplete && !visibleChangeRequests.length" type="button" :class="[actionButton, actionButtonSecondary]"
+                                data-testid="sync-all-assessments" @click="setDetailTab('review', true); syncAllAssessments()">Sync all</button>
+                        </div>
+                    </div>
+                    <div v-else-if="item === 'required'" data-testid="assessment-completeness">
+                        <h5 class="font-semibold">Still needed to submit</h5>
+                        <p>{{ assessmentMissingFields.join(', ') }}.</p>
+                    </div>
+                    <p v-else-if="item === 'export' && assessmentPersistenceStatus" data-testid="assessment-persistence-status"
+                        role="status" :title="assessmentPersistenceStatus.detail || assessmentPersistenceStatus.label">
+                        {{ assessmentPersistenceStatus.label }}
+                    </p>
+                    <AssessmentReopeningBanner v-else-if="item === 'review'"
+                        :reasons="currentReopening" pending :awaiting-label="displayState === 'NEEDS_APPROVAL' ? 'Awaiting approval' : 'Submitted for review'"
+                        :history-available="reopeningHistoryAvailable" :loading="loadingDetails || reopeningLoading"
+                        @reload="refreshReopening"
+                    >
+                        <button v-if="isReviewer && !reviewVisible" type="button" class="review-link text-cyan-300" data-testid="review-global-decision" @click="chooseTeamTab(''); setDetailTab('review', true)">Review Global decision</button>
+                        <button v-else-if="changedReviewTeam && (!reviewVisible || canonicalReviewTeam(selectedTeam) !== canonicalReviewTeam(changedReviewTeam))" type="button"
+                            class="review-link text-cyan-300" @click="openTeamFromOverview(changedReviewTeam); setDetailTab('review', true)">
+                            Review {{ changedReviewTeam }} assessment
+                        </button>
+                        <details v-if="isReviewer && approvalIssues.length" data-testid="assessment-approval-reasons" class="mt-1">
+                            <summary class="cursor-pointer">What approval covers</summary>
+                            <p v-for="issue in approvalIssues" :key="issue.code">{{ issue.detail }}</p>
+                        </details>
+                    </AssessmentReopeningBanner>
+                    <div v-else-if="item === 'decision'" class="space-y-1">
+                        <h5 class="font-semibold">{{ savedDecisionChanged ? 'Unsaved Global change' : 'Review the Global decision' }}</h5>
+                        <p v-if="savedDecisionChanged" data-testid="review-saved-decision">{{ stateLabelOf(groupGlobalDecision.state) }} → {{ stateLabelOf(state) }}.</p>
+                        <div v-if="suggestTeamDecision && effectiveAssessmentWorst" class="flex flex-wrap items-baseline gap-x-3">
+                            <span data-testid="review-team-context">
+                                {{ effectiveAssessmentWorst.team }} · {{ stateLabelOf(effectiveAssessmentWorst.state) }}{{ effectiveAssessmentWorst.source === 'automatic' ? ' (analyser proposal)' : '' }}.
+                                <template v-if="state !== 'NOT_SET'">Global draft · {{ stateLabelOf(state) }}.</template>
+                                <template v-else>No Global decision selected.</template>
+                            </span>
+                            <button type="button" class="font-semibold text-cyan-300 underline" data-testid="use-effective-assessment-summary" @click="applyEffectiveAssessmentSummary">Copy {{ stateLabelOf(effectiveAssessmentWorst.state) }} to Global draft</button>
+                        </div>
+                    </div>
+                    <div v-else-if="item === 'draft'">
+                        <p v-if="codeAnalysisDraftApplied" data-testid="code-analysis-draft-banner">{{ codeAnalysisDraftSummary || 'Code analysis draft loaded. Review it before saving.' }}</p>
+                        <p v-else-if="!selectedTeam || (!ssvcTouched && !responseTouched)" data-testid="assessment-unsaved-draft">
+                            Unsaved draft{{ selectedTeam ? ' for ' + selectedTeam : isReviewer ? ' for Global' : '' }}.
+                        </p>
+                        <p v-if="selectedTeam && (ssvcTouched || responseTouched)" data-testid="unsaved-response-hint">Unsaved {{ [ssvcTouched && 'SSVC', responseTouched && 'response'].filter(Boolean).join(' and ') }} changes: return to the global assessment to save it.</p>
+                    </div>
+                </li>
+            </ul>
+        </section>
         <div
             v-if="versionOverrideScopes.length > 0"
             data-testid="card-version-scopes"
-            class="mb-3 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-300"
+            class="mb-3 flex flex-wrap items-center gap-1.5 text-xs text-slate-300"
         >
             <span class="text-slate-500">Version overrides:</span>
             <span
@@ -3542,82 +3834,6 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                 {{ scope.label }}<template v-if="scope.versions"> · {{ scope.versions }}</template><template v-if="scope.pending"> · pending approval</template>
             </span>
         </div>
-        <div
-            v-if="inconsistencyIssues.length > 0 || assessmentVariantCount > 1"
-            data-testid="card-differences-banner"
-            :data-inconsistent="inconsistencyIssues.length > 0"
-            class="mb-4 flex flex-wrap items-start justify-between gap-3 rounded border px-3 py-2 text-xs"
-            :class="inconsistencyIssues.length > 0
-                ? 'border-indigo-500/40 bg-indigo-950/30 text-indigo-100'
-                : 'border-white/10 bg-white/[0.03] text-slate-300'"
-            role="status"
-        >
-            <div class="flex min-w-0 grow basis-[min(100%,20rem)] items-start gap-2">
-                <!-- Only an inconsistency is a warning. Findings that carry
-                     different assessments (teams or versions decide
-                     differently) are expected and only noted. -->
-                <AlertTriangle v-if="inconsistencyIssues.length > 0" :size="14" class="mt-0.5 shrink-0 text-indigo-300" />
-                <Info v-else :size="14" class="mt-0.5 shrink-0 text-slate-400" />
-                <div class="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-                    <div :class="inconsistencyIssues.length > 0 ? 'font-bold' : 'font-semibold'">
-                        {{ inconsistencyIssues.length > 0 ? 'Why this is inconsistent' : 'Assessments differ between findings' }}
-                    </div>
-                    <div v-if="assessmentVariantCount > 1" data-testid="card-differences-variants">
-                        <strong>{{ differingFindingCount }} of {{ visibleInstances.length }}</strong>
-                        findings carry a different assessment than the rest
-                        ({{ assessmentVariantCount }} different assessments).
-                    </div>
-                    <div v-for="issue in inconsistencyIssues" :key="issue.code" data-testid="card-inconsistency-reason">
-                        <strong class="text-indigo-200">{{ issue.label }}:</strong> {{ issue.detail }}
-                    </div>
-                    <div v-if="conflictingTeamStates.length > 1" class="flex flex-wrap items-center gap-1.5" data-testid="card-team-states">
-                        <span class="text-indigo-200/80">Team decisions:</span>
-                        <span
-                            v-for="entry in conflictingTeamStates"
-                            :key="entry.team"
-                            class="rounded border border-indigo-400/30 bg-black/20 px-1.5 py-0.5"
-                        >
-                            {{ entry.team }} <strong>{{ entry.state.replaceAll('_', ' ').toLowerCase() }}</strong>
-                        </span>
-                    </div>
-                </div>
-            </div>
-            <div class="flex flex-wrap gap-2">
-                <button
-                    v-if="assessmentVariantCount > 1"
-                    type="button"
-                    :class="[actionButton, actionButtonSecondary]"
-                    data-testid="card-differences-open"
-                    @click="openDifferences"
-                >
-                    Show differences
-                </button>
-                <button
-                    v-if="(inconsistencyIssues.length > 0 || assessmentVariantCount > 1) && assessedTeamNames.length > 0"
-                    type="button"
-                    :class="[actionButton, actionButtonSecondary]"
-                    :disabled="updating || loadingDetails"
-                    title="Keep one version of the assessment for every finding, or clear stray ones, with a preview before saving"
-                    data-testid="card-differences-cleanup"
-                    @click="openCleanupModal"
-                >
-                    <Brush :size="12" /> Clean up…
-                </button>
-                <button
-                    v-if="repairStages.length > 0"
-                    type="button"
-                    :class="[actionButton, actionButtonSecondary]"
-                    :disabled="updating || loadingDetails"
-                    :title="repairTitle"
-                    :aria-label="repairTitle"
-                    data-testid="card-differences-repair"
-                    @click="openRepairModal"
-                >
-                    <Wrench :size="12" /> Repair…
-                </button>
-            </div>
-        </div>
-
         <section
             v-show="activeDetailTab === 'overview'"
             :id="detailTabPanelId('overview')"
@@ -3625,34 +3841,47 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
             class="space-y-5 pt-1"
             role="tabpanel"
         >
-            <DetailSection
-                title="Description & references"
-                help="Understand the advisory before evaluating where it appears in this project."
-            >
-                <p v-if="evidenceSources(group).includes('CISA_SSVC')" class="mb-2 text-xs text-gray-300">
-                    CISA Vulnrichment exploitation assessment available in the SSVC calculator.
-                </p>
-                <div
-                    class="advisory-markdown text-sm text-gray-400 leading-relaxed"
-                    data-testid="vuln-description"
-                    v-html="renderedDescription"
-                ></div>
-                <div v-if="externalLinks.length" class="mt-3 flex flex-wrap items-center gap-2 text-[10px]">
-                    <span class="font-bold uppercase tracking-wider text-gray-600">References</span>
-                    <a
-                        v-for="link in externalLinks"
-                        :key="link.url"
-                        :href="link.url"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-900/30 text-blue-300 border border-blue-800/40 hover:bg-blue-900/50 hover:text-blue-200 transition-colors"
-                    >
-                        <ExternalLink :size="9" />
-                        {{ link.label }}
-                    </a>
+            <div v-show="!viewingLocations" class="review-reading-grid" data-testid="finding-context">
+                <div class="min-w-0">
+                    <h3 class="reading-heading">Decision and rationale</h3>
+                    <p v-if="!savedGlobalRows.length && groupGlobalDecision.source === 'derived'" class="mt-3 text-gray-300">
+                        Global currently follows {{ groupGlobalDecision.teams.join(', ') }} · <strong>{{ stateLabelOf(groupGlobalDecision.state) }}</strong>
+                    </p>
+                    <p v-else-if="!savedDecisions.length" class="my-3 text-gray-400">{{ matrixInstances.length ? 'No assessment recorded in this scope.' : 'No findings in this scope.' }}</p>
+                    <SavedAssessmentDecisions :rows="savedDecisions" />
+                    <p v-if="uncoveredTeams.length" class="border-t border-gray-700/60 py-3 text-sm text-gray-400">
+                        {{ uncoveredTeams.join(', ') }} · {{ globalCoversScope ? 'Using the saved Global decision.' : 'No separate team decision.' }}
+                    </p>
+                    <button v-if="displayState === 'OPEN' && !isPendingReview && !isWorkspace" type="button" class="review-link text-cyan-300" @click="setDetailTab('review')">Record an assessment</button>
                 </div>
-            </DetailSection>
-
+                <aside class="review-reference" aria-label="Finding scope and approval">
+                    <h3 class="reading-heading">Affected scope</h3>
+                    <dl class="review-facts">
+                        <dt>Components</dt><dd>{{ uniqueComponents.map(c => [c.name, c.versions.join(', ')].filter(Boolean).join(' ')).join(' · ') || 'None in scope' }}</dd>
+                        <dt>Project versions</dt><dd>{{ visibleProjectVersions.join(', ') || 'Unavailable' }}</dd>
+                        <dt>Team coverage</dt><dd>{{ coverageTeams.length ? `${coverageTeams.length - uncoveredTeams.length} of ${coverageTeams.length} with a saved team decision` : 'No mapped teams' }}</dd>
+                    </dl>
+                    <button type="button" class="review-link text-cyan-300" @click="showLocations">Inspect finding locations</button>
+                    <h3 class="reading-heading mt-7">Approval record</h3>
+                    <ul v-if="approvalsInContext.length" class="mt-3 space-y-2 text-sm text-gray-300">
+                        <li v-for="record in approvalsInContext" :key="JSON.stringify(record)">
+                            <strong>{{ record.owner }}</strong> · {{ record.withdrawn ? 'Prior approval by' : 'Approved by' }} {{ record.reviewer }}
+                            <span v-if="record.at"> · {{ new Date(record.at).toLocaleDateString() }}</span>
+                        </li>
+                    </ul>
+                    <p v-else class="mt-3 text-sm text-gray-400">No approver recorded on the current assessment.</p>
+                    <button type="button" class="review-link text-cyan-300" @click="setDetailTab('history')">View approval history</button>
+                </aside>
+                <section class="review-advisory min-w-0" aria-label="Advisory">
+                    <h3 class="reading-heading">Advisory</h3>
+                    <p v-if="evidenceSources(group).includes('CISA_SSVC')" class="mt-2 text-sm text-gray-300">CISA Vulnrichment exploitation assessment available in the SSVC calculator.</p>
+                    <VulnAboutSummary class="mt-3" :vulnId="group.id" :title="group.title" :description="group.description"
+                        :cwes="group.cwes" :recommendation="group.recommendation" :cvssVector="group.cvss_vector"
+                        :components="[]" :projectVersions="visibleProjectVersions" :links="externalLinks" />
+                </section>
+            </div>
+            <div v-show="viewingLocations" class="space-y-4">
+            <button type="button" class="review-link text-cyan-300" @click="setDetailTab('overview')">← Back to Context</button>
             <DetailSection
                 title="Where it was found"
                 help="Every affected component by project version, with its team and the assessment of each finding. Open a component to see how it enters the product."
@@ -3670,7 +3899,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                 <div
                     v-if="activeTeamScope && hiddenTeamScopeInstanceCount"
                     data-testid="vulnerability-team-scope"
-                    class="flex flex-wrap items-center justify-between gap-2 rounded border border-blue-800/40 bg-blue-950/20 px-3 py-2 text-[11px] text-blue-200"
+                    class="flex flex-wrap items-center justify-between gap-2 rounded border border-blue-800/40 bg-blue-950/20 px-3 py-2 text-xs text-blue-200"
                 >
                     <span>Owning team scope: <strong>{{ activeTeamScope }}</strong></span>
                     <span class="text-blue-300/70">
@@ -3694,7 +3923,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                 data-testid="triggering-team-components"
                 class="min-w-0 space-y-2 rounded border border-gray-800/80 bg-gray-950/30 p-3"
             >
-                <h5 class="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                <h5 class="flex items-center gap-1.5 text-micro font-bold uppercase tracking-wider text-gray-500">
                     Team-mapped components
                     <span
                         class="inline-flex cursor-help normal-case tracking-normal"
@@ -3709,7 +3938,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                         :key="comp.name"
                         data-testid="triggering-team-component"
                         :data-catch-all="comp.catchAll ? 'true' : undefined"
-                        class="inline-flex shrink-0 items-center whitespace-nowrap px-2 py-0.5 rounded text-[11px] font-mono border"
+                        class="inline-flex shrink-0 items-center whitespace-nowrap px-2 py-0.5 rounded text-xs font-mono border"
                         :class="comp.catchAll ? 'bg-amber-950/30 text-amber-100 border-amber-700/50' : 'bg-gray-800 text-gray-300 border-gray-700'"
                         :title="comp.catchAll
                             ? `Neither this component nor any component of its chain is in the team mapping, so the catch-all '*' gives the team ${comp.tag}. Add one of these names to the mapping to give it a team.`
@@ -3718,7 +3947,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                         {{ comp.name }}
                         <span v-if="comp.versions.length" class="text-gray-500">@{{ comp.versions.join(', ') }}</span>
                         <span v-if="comp.under?.length" class="ml-1 font-sans text-amber-200/70">under {{ comp.under.join(', ') }}</span>
-                        <span class="ml-2 text-[10px] font-normal" :class="comp.catchAll ? 'text-amber-300' : 'text-blue-300'">({{ comp.tag }}<template v-if="comp.catchAll">; no team mapping, catch-all '*'</template>)</span>
+                        <span class="ml-2 text-micro font-normal" :class="comp.catchAll ? 'text-amber-300' : 'text-blue-300'">({{ comp.tag }}<template v-if="comp.catchAll">; no team mapping, catch-all '*'</template>)</span>
                     </span>
                 </div>
             </div>
@@ -3743,6 +3972,11 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                     @mapping-updated="handleMappingUpdated"
                 />
             </DetailSection>
+            </div>
+        </section>
+        <section v-if="activeDetailTab === 'history'" :id="detailTabPanelId('history')" :aria-labelledby="detailTabId('history')" role="tabpanel" data-testid="assessment-history-section">
+            <h3 class="reading-heading mb-4">Approval and assessment history</h3>
+            <AssessmentHistory :instances="matrixInstances" :refresh-key="historyRefreshKey" standalone />
         </section>
 
         <section
@@ -3791,7 +4025,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
         <div
             ref="assessmentPaneEl"
             data-testid="workspace-assessment-pane"
-            :class="isWorkspace ? 'min-h-0 overflow-y-auto overscroll-contain pb-4 pr-1 border-l border-gray-800 pl-4' : 'contents'"
+            :class="isWorkspace ? 'min-h-0 w-[calc(100%_+_0.5rem)] -mr-2 overflow-y-auto overscroll-contain pb-4 pr-3 border-l border-gray-800 pl-4' : 'contents'"
         >
         <h3
             v-if="isWorkspace"
@@ -3800,13 +4034,13 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
             data-testid="workspace-assessment-heading"
             tabindex="-1"
             title="The context is on the left; save with the action bar above."
-            class="mb-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-cyan-100 outline-none"
+            class="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-cyan-100 outline-none"
         >
             <ShieldCheck :size="13" aria-hidden="true" />
             Assessment
             <span
                 v-if="detailTabStatus('review')"
-                class="rounded-full border border-current/20 bg-black/20 px-1.5 py-0.5 text-[9px] normal-case tracking-normal opacity-80"
+                class="rounded-full border border-current/20 bg-gray-950/20 px-1.5 py-0.5 text-micro normal-case tracking-normal opacity-80"
                 data-testid="detail-tab-status-review"
             >
                 {{ detailTabStatus('review') }}
@@ -3819,13 +4053,29 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
             class="space-y-3"
             :role="isWorkspace ? 'region' : 'tabpanel'"
         >
+
             <div class="h-fit space-y-4">
-                    <!-- Who assesses: the Global or a team assessment. The tabs
-                         are the heading; the scope note only says what the team
-                         filter hides. -->
+                    <DetailSection
+                        :title="selectedTeam ? `${selectedTeam} assessment` : isReviewer ? 'Global assessment' : 'Team assessment'"
+                        help="Set the assessment state, justification, technical rationale, ownership, and any reviewer-only rescoring context."
+                        flat data-testid="assessment-decision-section"
+                        :class="formHighlight ? 'ring-2 ring-indigo-400' : ''"
+                    >
+                        <template #actions>
+                            <button
+                                v-if="canClearSelectedAssessment"
+                                type="button"
+                                :class="[actionButton, 'border-red-800/70 text-red-300 hover:bg-red-950/50']"
+                                :disabled="updating || loadingDetails || clearingAssessment"
+                                data-testid="clear-selected-assessment"
+                                @click="openClearModal(true)"
+                            >
+                                Clear {{ selectedAssessmentName }} assessment…
+                            </button>
+                        </template>
                     <section
                         data-testid="assessment-scope"
-                        class="rounded-lg border border-gray-700/70 bg-gray-900/45 px-4 pb-3 pt-2"
+                        class="mb-3"
                         :aria-labelledby="`vuln-${group.id}-assessment-scope-heading`"
                     >
                         <h4 :id="`vuln-${group.id}-assessment-scope-heading`" class="sr-only">
@@ -3871,7 +4121,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                             <div
                                 v-if="activeTeamScope"
                                 data-testid="assessment-team-scope"
-                                class="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-blue-200/70"
+                                class="mb-1 flex flex-wrap items-center gap-2 text-xs text-blue-200/70"
                             >
                                 <span v-if="!isReviewer" :title="`The team filter shows only ${activeTeamScope}.`">
                                     Other teams are hidden by the team filter
@@ -3890,7 +4140,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
 
                         <div
                             v-if="selectedTeam || selectedBlockMetaText"
-                            class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-gray-500"
+                            class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-gray-500"
                         >
                             <span
                                 v-if="selectedTeam"
@@ -3919,40 +4169,12 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                             >Request changes</button>
                         </div>
 
-                        <section
-                            v-if="visibleChangeRequests.length"
-                            data-testid="assessment-changes-requested"
-                            class="mt-3 rounded border border-amber-700/50 bg-amber-950/30 p-3 text-xs text-amber-100"
-                        >
-                            <h5 class="font-semibold">Changes requested</h5>
-                            <div
-                                v-for="request in visibleChangeRequests"
-                                :key="`${request.team}-${request.requested_at_ms}-${request.reviewer}-${request.rationale}`"
-                                class="mt-2 space-y-1"
-                            >
-                                <p v-if="!selectedTeam" class="font-semibold">{{ request.team }}</p>
-                                <p class="whitespace-pre-wrap break-words">{{ request.rationale }}</p>
-                                <p class="text-amber-200/75">{{ request.reviewer }} · {{ new Date(request.requested_at_ms).toLocaleDateString() }}</p>
-                            </div>
-                            <p v-if="selectedTeam" class="mt-2 text-amber-200/75">Update this assessment and resubmit it for review.</p>
-                            <div v-if="withdrawableRequestTeams.length" class="mt-2 flex flex-wrap gap-2">
-                                <button
-                                    v-for="team in withdrawableRequestTeams"
-                                    :key="team"
-                                    type="button"
-                                    :disabled="updating || loadingDetails"
-                                    class="rounded border border-amber-600/50 px-2 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-900/40 disabled:opacity-50"
-                                    @click="openReviewChangeAction(team, true)"
-                                >Withdraw request for {{ team }}</button>
-                            </div>
-                        </section>
-
-                        <div
+                        <details
                             v-if="selectedTeam && previousTeamAssessments.length && !teamBlockMeta(selectedTeam)"
                             data-testid="previous-team-assessments"
-                            class="mt-3 rounded border border-amber-700/40 bg-amber-950/20 p-3 text-xs"
+                            class="mt-2 text-xs"
                         >
-                            <div class="font-semibold text-amber-100">Previous team assessments</div>
+                            <summary class="cursor-pointer font-semibold text-amber-100">Previous team assessments ({{ previousTeamAssessments.length }})</summary>
                             <p class="mt-1 text-amber-200/75">Use an earlier decision as a draft. Check the evidence and version scope before submitting for {{ selectedTeam }}.</p>
                             <div v-for="block in previousTeamAssessments" :key="block.team" class="mt-2 flex items-start justify-between gap-3 border-t border-amber-700/30 pt-2">
                                 <div class="min-w-0 text-amber-100">
@@ -3962,7 +4184,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                                 </div>
                                 <button type="button" :data-testid="`use-previous-team-${block.team}`" class="shrink-0 rounded border border-amber-500/40 px-2 py-1 font-semibold text-amber-100 hover:bg-amber-500/15" @click="usePreviousTeamAssessment(block)">Use as draft</button>
                             </div>
-                        </div>
+                        </details>
 
                         <EarlierAssessments
                             v-if="assessmentEmpty"
@@ -3970,76 +4192,8 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                             @use="useEarlierAssessment"
                         />
 
-                        <div
-                            v-if="approvalPrefilled && !selectedTeam"
-                            data-testid="approval-prefilled-note"
-                            class="mt-3 rounded border border-green-700/40 bg-green-950/20 px-3 py-2 text-[11px] leading-relaxed text-green-100/90"
-                            role="status"
-                        >
-                            No reviewer has set the Global decision, so it is derived: the worst of the team assessments<template v-if="groupGlobalDecision.source === 'derived'">,
-                            {{ stateLabelOf(groupGlobalDecision.state) }} ({{ groupGlobalDecision.teams.join(', ') }})</template>, with the rescoring rule for that state applied.
-                            Approve records it as the Global assessment unless you change it here. Nothing is saved until you press Approve.
-                        </div>
-                        <!-- What each team decided; the worst state is what the
-                             Global decision takes over. -->
-                        <TeamAssessmentOverview
-                            v-if="isReviewer && !selectedTeam && teamOverview.rows.length"
-                            :overview="teamOverview"
-                            :worstState="effectiveAssessmentWorst?.state || ''"
-                            :globalDecision="groupGlobalDecision"
-                            @open="openTeamFromOverview"
-                            @use-as-global="row => handleAdoptTeamBlock(row, false)"
-                            @use-worst="applyEffectiveAssessmentSummary"
-                            @show-former="showFormerTeamAssessments"
-                        />
                     </section>
 
-                    <VulnAboutSummary
-                        :vulnId="group.id"
-                        :title="group.title"
-                        :description="group.description"
-                        :cwes="group.cwes"
-                        :recommendation="group.recommendation"
-                        :cvssVector="group.cvss_vector"
-                        :components="uniqueComponents"
-                        :projectVersions="visibleProjectVersions"
-                        :links="externalLinks"
-                        :collapsed="isWorkspace"
-                    />
-                    <div
-                        v-if="codeAnalysisDraftApplied"
-                        data-testid="code-analysis-draft-banner"
-                        class="rounded border border-cyan-700/40 bg-cyan-950/20 px-3 py-2 text-xs text-cyan-200"
-                    >
-                        {{ codeAnalysisDraftSummary || 'Code analysis draft loaded into the assessment fields.' }}
-                        Review and {{ isReviewer ? 'save' : 'submit' }} when ready.
-                    </div>
-
-                    <DetailSection
-                        title="Decision & rationale"
-                        help="Set the assessment state, justification, technical rationale, ownership, and any reviewer-only rescoring context."
-                        data-testid="assessment-decision-section"
-                        :class="formHighlight ? 'ring-2 ring-indigo-400' : ''"
-                    >
-                        <template #actions>
-                            <button
-                                v-if="canClearSelectedAssessment"
-                                type="button"
-                                :class="[actionButton, 'border-red-800/70 text-red-300 hover:bg-red-950/50']"
-                                :disabled="updating || loadingDetails || clearingAssessment"
-                                data-testid="clear-selected-assessment"
-                                @click="openClearModal(true)"
-                            >
-                                Clear {{ selectedAssessmentName }} assessment…
-                            </button>
-                        </template>
-                    <p
-                        v-if="assessmentMissingFields.length"
-                        data-testid="assessment-completeness"
-                        class="mb-3 text-[11px] text-amber-200/90"
-                    >
-                        Still needed to submit: {{ assessmentMissingFields.join(', ') }}.
-                    </p>
                     <div
                         v-if="selectedTeam && selectedAutomaticProposal"
                         data-testid="automatic-assessment-proposal"
@@ -4048,28 +4202,30 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                         <div class="flex flex-wrap items-start justify-between gap-3">
                             <div class="min-w-0 flex-1">
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <span class="text-[9px] font-bold uppercase tracking-wider text-cyan-300">Analyzer proposal</span>
+                                    <span class="text-micro font-bold uppercase tracking-wider text-cyan-300">Analyser proposal</span>
                                     <span class="text-xs font-bold text-gray-200">{{ selectedAutomaticProposal.state.replaceAll('_', ' ') }}</span>
-                                    <span class="text-[10px] text-gray-500">{{ selectedAutomaticProposalRuns.length }} target{{ selectedAutomaticProposalRuns.length === 1 ? '' : 's' }}</span>
+                                    <span class="text-micro text-gray-500">{{ selectedAutomaticProposalRuns.length }} target{{ selectedAutomaticProposalRuns.length === 1 ? '' : 's' }}</span>
                                 </div>
-                                <p v-if="selectedAutomaticProposalSummary" class="mt-1 text-xs leading-relaxed text-gray-300">
-                                    {{ selectedAutomaticProposalSummary }}
-                                </p>
-                                <p v-if="selectedAutomaticProposalRationale" class="mt-1 text-[11px] leading-relaxed text-gray-500">
-                                    <span class="font-semibold text-gray-400">Rationale:</span> {{ selectedAutomaticProposalRationale }}
-                                </p>
-                                <p class="mt-1.5 text-[10px] text-gray-600">
-                                    {{ teamBlockMeta(selectedTeam)?.state && teamBlockMeta(selectedTeam)?.state !== 'NOT_SET'
-                                        ? 'The saved team assessment remains authoritative unless you choose this proposal and save it.'
-                                        : 'Until the team saves an assessment, reviewers use this proposal as the team fallback.' }}
-                                </p>
+                                <div class="mt-1 text-sm text-gray-400">
+                                    <p v-if="selectedAutomaticProposalSummary" class="mt-1 text-xs leading-relaxed text-gray-300">
+                                        {{ selectedAutomaticProposalSummary }}
+                                    </p>
+                                    <p v-if="selectedAutomaticProposalRationale" class="mt-1 text-xs leading-relaxed text-gray-500">
+                                        <span class="font-semibold text-gray-400">Rationale:</span> {{ selectedAutomaticProposalRationale }}
+                                    </p>
+                                    <p class="mt-1.5 text-micro text-gray-600">
+                                        {{ teamBlockMeta(selectedTeam)?.state && teamBlockMeta(selectedTeam)?.state !== 'NOT_SET'
+                                            ? 'The saved team assessment remains authoritative unless you choose this proposal and save it.'
+                                            : 'Until the team saves an assessment, reviewers use this proposal as the team fallback.' }}
+                                    </p>
+                                </div>
                             </div>
                             <div class="flex shrink-0 flex-wrap items-center gap-2">
                                 <button
                                     v-if="selectedTeamTicketText"
                                     type="button"
                                     data-testid="copy-team-ticket"
-                                    class="rounded border border-cyan-700/70 bg-cyan-950/40 px-2.5 py-1.5 text-[10px] font-bold text-cyan-100 hover:bg-cyan-900/60"
+                                    class="rounded border border-cyan-700/70 bg-cyan-950/40 px-2.5 py-1.5 text-micro font-bold text-cyan-100 hover:bg-cyan-900/60"
                                     :class="assessmentTicketCopyState === 'error' ? 'border-amber-600/80 text-amber-200' : ''"
                                     @click="copySelectedTeamTicket"
                                 >
@@ -4082,7 +4238,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                                 <button
                                     type="button"
                                     data-testid="use-automatic-assessment-proposal"
-                                    class="rounded bg-cyan-700/80 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-cyan-600"
+                                    class="rounded bg-cyan-700/80 px-2.5 py-1.5 text-micro font-bold text-white hover:bg-cyan-600"
                                     @click="applySelectedAutomaticProposal"
                                 >
                                     Use proposal
@@ -4090,14 +4246,12 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                             </div>
                         </div>
                     </div>
-                    <p v-if="ssvcTouched && selectedTeam" class="mb-3 text-xs text-amber-300">Unsaved SSVC changes: return to the global assessment to save them.</p>
-                    <p v-if="responseTouched && selectedTeam" class="mb-3 text-xs text-amber-300" data-testid="unsaved-response-hint">Unsaved response: return to the global assessment to save it.</p>
-                    <div :class="isReviewer && !selectedTeam ? (isWorkspace ? 'grid items-start gap-4' : 'grid items-start gap-4 xl:grid-cols-2') : ''">
+                    <div class="review-reading-grid">
                         <!-- Assessment Section (Reviewer Global or Team Selected) -->
-                        <div v-if="selectedTeam || isReviewer" :class="['border rounded p-3', selectedTeam ? 'border-blue-700/50 bg-blue-950/20' : 'border-purple-700/50 bg-purple-950/20']">
+                        <div v-if="selectedTeam || isReviewer" class="min-w-0">
                             <div class="space-y-3">
                                 <div>
-                                    <label id="analysis-state-label" for="analysis-state-select" class="block text-xs font-semibold text-gray-400 mb-1">Analysis State</label>
+                                    <label id="analysis-state-label" for="analysis-state-select" class="block text-xs font-semibold text-gray-400 mb-1">{{ selectedTeam ? 'Team decision' : canApprove ? 'Global decision to approve' : 'Global decision' }}</label>
                                     <CustomSelect
                                         id="analysis-state-select"
                                         aria-labelledby="analysis-state-label"
@@ -4106,12 +4260,11 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                                         :options="ANALYSIS_STATES"
                                         size="sm"
                                     />
-                                    <p
-                                        v-if="isReviewer && !selectedTeam && state === 'NOT_SET' && groupGlobalDecision.source === 'derived'"
-                                        class="mt-1 text-xs text-gray-400"
-                                    >
-                                        Effective state: {{ stateLabelOf(groupGlobalDecision.state) }}, derived from team assessments.
+                                    <p v-if="selectedTeam && !selectedBlockMeta && groupGlobalDecision.source === 'manual'"
+                                        class="mt-2 text-xs text-gray-400">
+                                        No saved team decision. Global applies: {{ stateLabelOf(groupGlobalDecision.state) }}.
                                     </p>
+
                                 </div>
 
                                 <div v-if="state === 'NOT_AFFECTED'">
@@ -4141,16 +4294,14 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
 
                                 <div>
 
-                                    <section class="mb-3 space-y-1 print:hidden" data-testid="assessment-supporting-evidence">
-                                        <p class="text-xs font-semibold text-gray-400">Supporting evidence (stored in DTVP)</p>
+                                    <section v-if="codeEvidenceIds.length" class="mb-3 space-y-1 print:hidden" data-testid="assessment-supporting-evidence">
+                                        <p class="text-xs font-semibold text-gray-400">Supporting evidence (stored in mosa)</p>
                                         <div v-for="id in codeEvidenceIds" :key="id" class="flex items-center gap-2 text-xs text-gray-300">
                                             <button type="button" class="text-cyan-300 underline" @click="openSupportingEvidence(id)">{{ codeEvidenceTitles[id] || 'Supporting evidence' }}</button>
                                             <button type="button" class="text-amber-300" :aria-label="`Remove supporting evidence ${codeEvidenceTitles[id] || ''}`" @click="removeSelectedEvidence(id)">Remove</button>
                                         </div>
-                                        <p v-if="!codeEvidenceIds.length" class="text-xs text-gray-500">No supporting evidence selected. The assessment rationale must explain the decision.</p>
                                     </section>
-                                    <label for="analysis-details-textarea" class="block text-xs font-semibold text-gray-400 mb-1">{{ selectedTeam ? 'Analysis Details' : 'Global rationale' }}</label>
-                                    <p v-if="isReviewer && !selectedTeam" data-testid="global-rationale-guidance" class="mb-2 text-xs text-gray-400">Review the team rationales above and write a synthesis here, preserving consumer and release differences. Saving records it in the Global assessment; a derived state alone is not a reviewer rationale.</p>
+                                    <label for="analysis-details-textarea" class="block text-xs font-semibold text-gray-400 mb-1">{{ selectedTeam ? 'Team rationale' : 'Global rationale' }}</label>
                                     <textarea
                                         id="analysis-details-textarea"
                                         v-model="details"
@@ -4167,10 +4318,10 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                                         <span
                                             v-for="assignee in currentAssigned"
                                             :key="assignee"
-                                            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-200 text-[11px] font-medium"
+                                            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-200 text-xs font-medium"
                                         >
                                             {{ assignee }}
-                                            <button @click="removeAssignee(assignee)" class="hover:text-white text-blue-300/70 leading-none cursor-pointer">&times;</button>
+                                            <button @click="removeAssignee(assignee)" class="hover:text-gray-100 text-blue-300/70 leading-none cursor-pointer">&times;</button>
                                         </span>
                                     </div>
                                     <div class="relative">
@@ -4183,10 +4334,12 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                                             type="text"
                                             placeholder="Type username and press Enter..."
                                             class="w-full p-1.5 rounded bg-gray-900 border border-gray-600 focus:border-blue-500 text-xs"
+                                            :data-connected-dropdown-trigger="assigneeSuggestionsVisible && filteredUserSuggestions.length ? 'below' : undefined"
                                             @blur="assigneeSuggestionsVisible = false"
                                         />
                                         <div v-if="assigneeSuggestionsVisible && filteredUserSuggestions.length > 0"
-                                             class="absolute z-50 mt-1 w-full bg-gray-800 border border-gray-600 rounded shadow-lg max-h-32 overflow-y-auto">
+                                             data-connected-dropdown-panel="below"
+                                             class="mosa-dropdown-surface mosa-no-shadow absolute left-0 top-full z-50 w-full bg-gray-800 border border-gray-600 rounded shadow-lg max-h-32 overflow-y-auto">
                                             <button
                                                 v-for="suggestion in filteredUserSuggestions"
                                                 :key="suggestion"
@@ -4199,18 +4352,18 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                                     </div>
                                 </div>
 
-                                <div v-if="isReviewer" data-testid="review-context" class="rounded border border-gray-700 bg-gray-900/45 p-3">
+                                <div v-if="isReviewer" data-testid="review-context" class="border-t border-gray-700/60 pt-3">
                                     <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-                                        <h5 class="text-xs font-bold uppercase tracking-wider text-gray-400">Review Context</h5>
+                                        <h5 class="text-xs font-bold uppercase tracking-wider text-gray-400">Review checks</h5>
                                         <span
-                                            class="text-[10px] font-semibold"
+                                            class="text-micro font-semibold"
                                             :class="ticketReferenceMissing ? 'text-amber-300' : 'text-gray-500'"
                                         >
                                             {{ reviewContextRequiredCompleted }}/{{ reviewContextRequiredTotal }} required
                                         </span>
                                     </div>
-                                    <div class="grid gap-2 sm:grid-cols-2">
-                                        <label class="flex items-center gap-2 rounded border border-gray-800 bg-gray-950/40 px-2 py-1.5 text-xs text-gray-300">
+                                    <div class="review-checks grid gap-2">
+                                        <label class="flex items-center gap-2 py-1 text-xs text-gray-300">
                                             <input
                                                 v-model="evidenceReviewed"
                                                 type="checkbox"
@@ -4219,7 +4372,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                                             />
                                             Evidence reviewed
                                         </label>
-                                        <label class="flex items-center gap-2 rounded border border-gray-800 bg-gray-950/40 px-2 py-1.5 text-xs text-gray-300">
+                                        <label class="flex items-center gap-2 py-1 text-xs text-gray-300">
                                             <input
                                                 v-model="versionCoverageChecked"
                                                 type="checkbox"
@@ -4228,12 +4381,12 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                                             />
                                             Version coverage checked
                                         </label>
-                                        <label class="sm:col-span-2">
+                                        <label class="col-span-full">
                                             <span class="mb-1 flex flex-wrap items-center justify-between gap-2">
-                                                <span class="block text-[11px] font-semibold uppercase tracking-wide text-gray-500">Ticket reference</span>
+                                                <span class="block text-xs font-semibold uppercase tracking-wide text-gray-500">Ticket reference</span>
                                                 <span
                                                     data-testid="ticket-requirement-badge"
-                                                    class="rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide"
+                                                    class="rounded border px-1.5 py-0.5 text-micro font-bold uppercase tracking-wide"
                                                     :class="isTicketReferenceRequired
                                                         ? 'border-amber-700/50 bg-amber-950/30 text-amber-200'
                                                         : 'border-gray-700 bg-gray-950/50 text-gray-500'"
@@ -4250,168 +4403,174 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                                                 :class="ticketReferenceMissing ? 'border-amber-600/80' : 'border-gray-700'"
                                                 @input="formTouched = true"
                                             />
-                                            <span class="mt-1 block text-[10px] text-gray-600">{{ ticketRequirementHelp }}</span>
+                                            <span class="mt-1 block text-micro text-gray-600">{{ ticketRequirementHelp }}</span>
                                         </label>
                                     </div>
                                 </div>
                             </div>
                         </div>
+                        <aside class="review-reference" aria-label="Assessment reference">
+                            <TeamAssessmentOverview v-if="isReviewer && !selectedTeam && teamOverview.rows.length"
+                                :overview="teamOverview" :globalDecision="groupGlobalDecision" inline
+                                @open="openTeamFromOverview" @use-as-global="row => handleAdoptTeamBlock(row, false)" @show-former="showFormerTeamAssessments" />
+                            <template v-else>
+                                <h4 class="reading-heading">Saved Global decision</h4>
+                                <SavedAssessmentDecisions v-if="savedGlobalRows.length" :rows="savedGlobalRows" />
+                                <p v-else class="mt-2 text-gray-400">{{ groupGlobalDecision.source === 'derived' ? 'Derived from ' + groupGlobalDecision.teams.join(', ') + ' · ' + stateLabelOf(groupGlobalDecision.state) : 'No Global decision recorded.' }}</p>
+                            </template>
+                            <button type="button" class="review-link text-cyan-300" @click="setDetailTab('analysis')">Inspect code evidence</button>
+                        </aside>
                         <section
                             v-if="isReviewer && !selectedTeam"
                             data-testid="global-cvss-rescoring"
-                            class="min-w-0 space-y-4 rounded border border-gray-700 bg-gray-900/45 p-3"
+                            class="scoring-section col-span-full min-w-0 border-t border-gray-700/60 pt-4"
                         >
-                            <div class="flex flex-wrap items-center justify-between gap-2">
-                                <h5 class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-gray-300">
-                                    <Calculator :size="13" class="text-purple-300" />
-                                    CVSS & SSVC
-                                </h5>
-                                <span class="text-[10px] text-gray-500">Applied with the global assessment</span>
-                            </div>
+                            <div class="scoring-tools">
+                                <div class="min-w-0 space-y-3" data-testid="cvss-tool">
+                                    <div class="space-y-2">
+                                        <h5 class="mb-2 flex items-center gap-2 text-xs font-bold text-gray-300">
+                                            <Calculator :size="14" class="shrink-0" aria-hidden="true" />
+                                            CVSS Calculator
+                                        </h5>
 
-                            <div class="rounded border border-gray-700 bg-gray-800 p-3">
-                                <h6 class="mb-2 flex items-center gap-2 text-xs font-bold text-gray-300">
-                                    <Calculator :size="12" />
-                                    CVSS Calculator
-                                </h6>
-
-                                <div class="mb-2">
-                                    <label for="cvss-vector-input" class="mb-1 flex justify-between text-xs font-semibold text-gray-500">
-                                        <span>Vector String</span>
-                                        <div class="flex items-center gap-2">
-                                            <button
-                                                @click="resetVector"
-                                                class="flex cursor-pointer items-center gap-1 text-gray-400 hover:text-white"
-                                                title="Reset to Original"
-                                            >
-                                                <RotateCcw :size="10" />
-                                            </button>
-                                            <button
-                                                v-if="rescoreRulesOutOfSync"
-                                                data-testid="sync-rescore-rules"
-                                                @click="syncRescoreRules"
-                                                class="flex cursor-pointer items-center gap-1 text-amber-300 hover:text-amber-200"
-                                                title="Apply the configured rules for the current assessment state; then save the assessment"
-                                            >
-                                                <RefreshCw :size="10" /> Sync rules
-                                            </button>
-                                            <button
-                                                @click="cleanRescoredVector"
-                                                class="flex cursor-pointer items-center gap-1 text-purple-300 hover:text-purple-200"
-                                                title="Clean unresolved modifiers/requirements"
-                                            >
-                                                Clean
-                                            </button>
-                                            <button
-                                                @click="showCalculatorModal = true"
-                                                class="flex cursor-pointer items-center gap-1 text-blue-400 hover:text-blue-300"
-                                            >
-                                                <ExternalLink :size="10" /> Visual Calculator
-                                            </button>
+                                        <div class="mb-2">
+                                            <label for="cvss-vector-input" class="mb-1 flex justify-between text-xs font-semibold text-gray-500">
+                                                <span>Vector String</span>
+                                                <div class="flex items-center gap-2">
+                                                    <button
+                                                        @click="resetVector"
+                                                        class="flex cursor-pointer items-center gap-1 text-gray-400 hover:text-gray-100"
+                                                        title="Reset to Original"
+                                                    >
+                                                        <RotateCcw :size="10" />
+                                                    </button>
+                                                    <button
+                                                        v-if="rescoreRulesOutOfSync"
+                                                        data-testid="sync-rescore-rules"
+                                                        @click="syncRescoreRules"
+                                                        class="flex cursor-pointer items-center gap-1 text-amber-300 hover:text-amber-200"
+                                                        title="Apply the configured rules for the current assessment state; then save the assessment"
+                                                    >
+                                                        <RefreshCw :size="10" /> Sync rules
+                                                    </button>
+                                                    <button
+                                                        @click="cleanRescoredVector"
+                                                        class="flex cursor-pointer items-center gap-1 text-purple-300 hover:text-purple-200"
+                                                        title="Clean unresolved modifiers/requirements"
+                                                    >
+                                                        Clean
+                                                    </button>
+                                                    <button
+                                                        @click="showCalculatorModal = true"
+                                                        class="flex cursor-pointer items-center gap-1 text-blue-400 hover:text-blue-300"
+                                                    >
+                                                        <ExternalLink :size="10" /> Visual Calculator
+                                                    </button>
+                                                </div>
+                                            </label>
+                                            <input
+                                                id="cvss-vector-input"
+                                                v-model="pendingVector"
+                                                type="text"
+                                                placeholder="CVSS:4.0/AV:N/..."
+                                                class="w-full rounded border border-gray-600 bg-gray-900 p-1.5 font-mono text-xs focus:border-blue-500"
+                                            />
+                                            <div v-if="group.cvss_vector && group.cvss_vector !== pendingVector" class="mt-1 flex gap-1.5 truncate text-micro text-gray-500/60">
+                                                <span class="shrink-0 font-bold uppercase">Original:</span>
+                                                <span class="truncate italic">{{ group.cvss_vector }}</span>
+                                            </div>
+                                            <p v-if="resetRescoring" data-testid="rescore-reset-hint" role="status" class="mt-1 text-xs text-amber-200">
+                                                Rescoring will be removed when you save the Global assessment.
+                                            </p>
                                         </div>
-                                    </label>
-                                    <input
-                                        id="cvss-vector-input"
-                                        v-model="pendingVector"
-                                        type="text"
-                                        placeholder="CVSS:4.0/AV:N/..."
-                                        class="w-full rounded border border-gray-600 bg-gray-900 p-1.5 font-mono text-xs focus:border-blue-500"
-                                    />
-                                    <div v-if="group.cvss_vector && group.cvss_vector !== pendingVector" class="mt-1 flex gap-1.5 truncate text-[9px] text-gray-500/60">
-                                        <span class="shrink-0 font-bold uppercase">Original:</span>
-                                        <span class="truncate italic">{{ group.cvss_vector }}</span>
-                                    </div>
-                                    <p v-if="resetRescoring" data-testid="rescore-reset-hint" role="status" class="mt-1 text-xs text-amber-200">
-                                        Rescoring will be removed when you save the Global assessment.
-                                    </p>
-                                </div>
 
-                                <div class="flex items-center justify-between">
-                                    <label for="cvss-score-input" class="block text-xs font-semibold text-gray-500">Score</label>
-                                    <input
-                                        id="cvss-score-input"
-                                        v-model.number="pendingScore"
-                                        type="number"
-                                        :readonly="!canEditBase"
-                                        step="0.1"
-                                        min="0"
-                                        max="10"
-                                        class="w-16 rounded border border-gray-600 bg-gray-900 p-1.5 text-right text-sm font-bold text-yellow-400 focus:border-blue-500 disabled:opacity-50"
-                                        :class="{ 'cursor-not-allowed text-gray-500': !canEditBase }"
-                                    />
-                                </div>
-                            </div>
-
-                            <section v-if="cvssVectorEntries.length || matchedProposal || latestCodeAnalysisCvssAdjustment" class="space-y-3">
-                                <div v-if="matchedProposal" class="flex justify-end">
-                                    <button
-                                        @click="applyProposal"
-                                        class="inline-flex cursor-pointer items-center gap-1 rounded border border-teal-500/40 bg-teal-600/25 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-teal-200 transition-colors hover:bg-teal-600/45 hover:text-white"
-                                    >
-                                        <Zap :size="10" />
-                                        Use Proposal Draft
-                                    </button>
-                                </div>
-
-                                <CvssVectorDisplay
-                                    v-if="cvssVectorEntries.length"
-                                    :vectors="cvssVectorEntries"
-                                />
-
-                                <div
-                                    v-if="hasCodeAnalysisCvssNotes && latestCodeAnalysisCvssAdjustment"
-                                    class="rounded border border-gray-800 bg-gray-900/45 px-3 py-2 text-xs leading-relaxed text-gray-400"
-                                >
-                                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                        <span class="font-bold uppercase tracking-wider text-gray-500">Analyzer notes</span>
-                                        <span v-if="codeAnalysisCvssComponentLabel" class="text-[10px] font-semibold uppercase tracking-wide text-gray-600">
-                                            {{ codeAnalysisCvssComponentLabel }}
-                                        </span>
-                                    </div>
-                                    <p v-if="latestCodeAnalysisCvssAdjustment.summary" class="mt-1">
-                                        {{ latestCodeAnalysisCvssAdjustment.summary }}
-                                    </p>
-                                    <ul v-if="latestCodeAnalysisCvssAdjustment.reasons?.length" class="mt-1 list-inside list-disc space-y-0.5 text-gray-500">
-                                        <li v-for="(reason, idx) in latestCodeAnalysisCvssAdjustment.reasons" :key="idx">{{ reason }}</li>
-                                    </ul>
-                                </div>
-
-                                <div v-if="matchedProposal" class="rounded border border-teal-800/45 bg-teal-950/15 p-3">
-                                    <div class="mb-2 flex items-center justify-between gap-2">
-                                        <h6 class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-teal-300">
-                                            <Zap :size="12" />
-                                            Threat Model Proposal
-                                        </h6>
-                                        <div class="flex items-center gap-3 text-xs">
-                                            <div class="font-bold text-teal-300">
-                                                {{ matchedProposal.rescored_score ?? 'N/A' }}
-                                                <span v-if="matchedProposal.rescored_severity" class="ml-1 text-[9px] uppercase opacity-70">({{ matchedProposal.rescored_severity }})</span>
-                                            </div>
-                                            <div v-if="matchedProposal.original_score != null" class="text-gray-500">
-                                                <span class="text-[9px] uppercase">from</span>
-                                                {{ matchedProposal.original_score }}
-                                                <span v-if="matchedProposal.original_severity" class="ml-1 text-[9px] uppercase opacity-70">({{ matchedProposal.original_severity }})</span>
-                                            </div>
+                                        <div class="flex items-center justify-between">
+                                            <label for="cvss-score-input" class="block text-xs font-semibold text-gray-500">Score</label>
+                                            <input
+                                                id="cvss-score-input"
+                                                v-model.number="pendingScore"
+                                                type="number"
+                                                :readonly="!canEditBase"
+                                                step="0.1"
+                                                min="0"
+                                                max="10"
+                                                class="w-16 rounded border border-gray-600 bg-gray-900 p-1.5 text-right text-sm font-bold text-yellow-400 focus:border-blue-500 disabled:opacity-50"
+                                                :class="{ 'cursor-not-allowed text-gray-500': !canEditBase }"
+                                            />
                                         </div>
                                     </div>
-                                    <div v-if="matchedProposal.analysis?.detail" class="mt-2 border-t border-teal-800/30 pt-2 text-xs leading-relaxed text-gray-400">
-                                        <span class="mb-0.5 block text-[9px] font-bold uppercase text-gray-500">Reasoning</span>
-                                        {{ matchedProposal.analysis.detail }}
-                                    </div>
-                                    <div v-if="matchedProposal.analysis?.response?.length" class="mt-2 border-t border-teal-800/30 pt-2 text-xs leading-relaxed text-gray-400">
-                                        <span class="mb-0.5 block text-[9px] font-bold uppercase text-gray-500">Analysis</span>
-                                        <ul class="list-inside list-disc space-y-0.5">
-                                            <li v-for="(resp, idx) in matchedProposal.analysis.response" :key="idx">
-                                                {{ typeof resp === 'string' ? resp : (resp.detail || resp.title || '') }}
-                                            </li>
-                                        </ul>
-                                    </div>
-                                </div>
-                            </section>
 
-                            <SsvcCalculator :model-value="pendingSsvc" :summary="savedSsvc" :disabled="updating || loadingDetails"
-                                :cves="[group.id, ...(group.aliases || [])]" :active="reviewVisible"
-                                :allow-autofill="!ssvcTouched && savedSsvc.status === 'UNASSESSED'" @update:model-value="changeSsvc" />
+                                    <section v-if="cvssVectorEntries.length || matchedProposal || latestCodeAnalysisCvssAdjustment" class="space-y-3">
+                                        <div v-if="matchedProposal" class="flex justify-end">
+                                            <button
+                                                @click="applyProposal"
+                                                class="inline-flex cursor-pointer items-center gap-1 rounded border border-teal-500/40 bg-teal-600/25 px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-teal-200 transition-colors hover:bg-teal-600/45 hover:text-gray-100"
+                                            >
+                                                <Zap :size="10" />
+                                                Use Proposal Draft
+                                            </button>
+                                        </div>
+
+                                        <CvssVectorDisplay
+                                            v-if="cvssVectorEntries.length"
+                                            :vectors="cvssVectorEntries"
+                                        />
+
+                                        <div
+                                            v-if="hasCodeAnalysisCvssNotes && latestCodeAnalysisCvssAdjustment"
+                                            class="border-l-2 border-gray-700 pl-3 text-xs leading-relaxed text-gray-400"
+                                        >
+                                            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                                <span class="font-bold uppercase tracking-wider text-gray-500">Analyser notes</span>
+                                                <span v-if="codeAnalysisCvssComponentLabel" class="text-micro font-semibold uppercase tracking-wide text-gray-600">
+                                                    {{ codeAnalysisCvssComponentLabel }}
+                                                </span>
+                                            </div>
+                                            <p v-if="latestCodeAnalysisCvssAdjustment.summary" class="mt-1">
+                                                {{ latestCodeAnalysisCvssAdjustment.summary }}
+                                            </p>
+                                            <ul v-if="latestCodeAnalysisCvssAdjustment.reasons?.length" class="mt-1 list-inside list-disc space-y-0.5 text-gray-500">
+                                                <li v-for="(reason, idx) in latestCodeAnalysisCvssAdjustment.reasons" :key="idx">{{ reason }}</li>
+                                            </ul>
+                                        </div>
+
+                                        <div v-if="matchedProposal" class="border-t border-gray-700/60 pt-3">
+                                            <div class="mb-2 flex items-center justify-between gap-2">
+                                                <h6 class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-teal-300">
+                                                    <Zap :size="12" />
+                                                    Threat Model Proposal
+                                                </h6>
+                                                <div class="flex items-center gap-3 text-xs">
+                                                    <div class="font-bold text-teal-300">
+                                                        {{ matchedProposal.rescored_score ?? 'N/A' }}
+                                                        <span v-if="matchedProposal.rescored_severity" class="ml-1 text-micro uppercase opacity-70">({{ matchedProposal.rescored_severity }})</span>
+                                                    </div>
+                                                    <div v-if="matchedProposal.original_score != null" class="text-gray-500">
+                                                        <span class="text-micro uppercase">from</span>
+                                                        {{ matchedProposal.original_score }}
+                                                        <span v-if="matchedProposal.original_severity" class="ml-1 text-micro uppercase opacity-70">({{ matchedProposal.original_severity }})</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div v-if="matchedProposal.analysis?.detail" class="mt-2 border-t border-teal-800/30 pt-2 text-xs leading-relaxed text-gray-400">
+                                                <span class="mb-0.5 block text-micro font-bold uppercase text-gray-500">Reasoning</span>
+                                                {{ matchedProposal.analysis.detail }}
+                                            </div>
+                                            <div v-if="matchedProposal.analysis?.response?.length" class="mt-2 border-t border-teal-800/30 pt-2 text-xs leading-relaxed text-gray-400">
+                                                <span class="mb-0.5 block text-micro font-bold uppercase text-gray-500">Analysis</span>
+                                                <ul class="list-inside list-disc space-y-0.5">
+                                                    <li v-for="(resp, idx) in matchedProposal.analysis.response" :key="idx">
+                                                        {{ typeof resp === 'string' ? resp : (resp.detail || resp.title || '') }}
+                                                    </li>
+                                                </ul>
+                                            </div>
+                                        </div>
+                                    </section>
+                                </div>
+                                <SsvcCalculator :model-value="pendingSsvc" :summary="savedSsvc" :disabled="updating || loadingDetails"
+                                    :cves="[group.id, ...(group.aliases || [])]" :active="reviewVisible"
+                                    :allow-autofill="!ssvcTouched && savedSsvc.status === 'UNASSESSED'" @update:model-value="changeSsvc" />
+                            </div>
                         </section>
 
                     </div>
@@ -4442,8 +4601,8 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                             Show generated text
                         </button>
                         <div v-if="showGeneratedText" class="mt-1 space-y-1">
-                            <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-gray-600">
-                                <span>As stored and exported to Dependency-Track; generated from the assessment fields, read-only.</span>
+                            <div class="flex flex-wrap items-center justify-between gap-2 text-micro text-gray-600">
+                                <span>Saved assessment text generated from the fields above.</span>
                                 <button
                                     type="button"
                                     data-testid="copy-generated-assessment-text"
@@ -4455,88 +4614,17 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                             </div>
                             <pre
                                 data-testid="generated-assessment-text-body"
-                                class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border border-gray-800 bg-gray-950/60 p-2 font-mono text-[11px] text-gray-400"
+                                class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded border border-gray-800 bg-gray-950/60 p-2 font-mono text-xs text-gray-400"
                             >{{ generatedAssessmentText }}</pre>
                         </div>
                     </div>
 
-
-                    <!-- Ready for approval although teams have no block of their
-                         own: approving the Global assessment completes it. -->
-                    <div
-                        v-if="isReviewer && !selectedTeam && displayState === 'NEEDS_APPROVAL' && approvalIssues.length > 0"
-                        data-testid="assessment-approval-reasons"
-                        class="pt-2 border-t border-gray-700 mt-2"
-                    >
-                        <div class="rounded border border-purple-600/30 bg-purple-950/20 p-2.5">
-                            <div class="mb-1.5 text-[10px] font-black uppercase tracking-widest text-purple-300">
-                                What completes it
-                            </div>
-                            <div
-                                v-for="issue in approvalIssues"
-                                :key="issue.code"
-                                class="text-[11px] leading-relaxed text-purple-100/80"
-                            >
-                                <span class="font-bold text-purple-300">{{ issue.label }}:</span>
-                                {{ issue.detail }}
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Why the coverage is incomplete, with the repair. Why it is
-                         inconsistent is said once, in the banner above the tabs. -->
-                    <div
-                        v-if="isReviewer && !selectedTeam && mergedAssessmentData.blocks.length > 0 && displayState === 'INCOMPLETE'"
-                        class="pt-2 border-t border-gray-700 mt-2"
-                    >
-                        <div
-                            v-if="incompleteIssues.length > 0"
-                            data-testid="assessment-sync-reasons"
-                            class="mb-2 rounded border border-amber-600/30 bg-amber-950/20 p-2.5"
-                        >
-                            <div class="mb-1.5 text-[10px] font-black uppercase tracking-widest text-amber-400">
-                                Why synchronization is needed
-                            </div>
-                            <div
-                                v-for="issue in incompleteIssues"
-                                :key="issue.code"
-                                class="text-[11px] leading-relaxed text-amber-100/80"
-                            >
-                                <span class="font-bold text-amber-300">{{ issue.label }}:</span>
-                                {{ issue.detail }}
-                            </div>
-                        </div>
-                        <button
-                            data-testid="sync-all-assessments"
-                            @click="syncAllAssessments"
-                            class="w-full mb-2 bg-yellow-600/20 hover:bg-yellow-600/30 text-yellow-500 border border-yellow-600/50 font-bold py-1.5 rounded text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                            <AlertTriangle :size="14" />
-                            Sync all
-                        </button>
-                        <button
-                            v-if="repairStages.length > 0"
-                            type="button"
-                            data-testid="sync-repair"
-                            :title="repairTitle"
-                            class="w-full mb-2 bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-600 font-bold py-1.5 rounded text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                            @click="openRepairModal"
-                        >
-                            <Wrench :size="14" />
-                            Repair… <span class="font-normal text-gray-400">({{ repairStages.map(stage => stage.label).join(', ') }})</span>
-                        </button>
-                    </div>
                     </DetailSection>
 
-                    <DetailSection
-                        title="History"
-                        help="Every version of this assessment recorded in DTVP: who changed it, when, and how, including deletions and values adopted from Dependency-Track."
-                        data-testid="assessment-history-section"
-                    >
-                        <AssessmentHistory :instances="allInstances" :refresh-key="historyRefreshKey" />
-                    </DetailSection>
+
             </div>
         </section>
+        </div>
         </div>
         </div>
 
@@ -4621,12 +4709,16 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
 
     <AssessmentReviewModal
       :show="reviewModal.show"
+      :reopening="isPendingReview ? currentReopening : []"
+      :pending-review="isPendingReview"
+      :history-available="reopeningHistoryAvailable"
       :blocks="reviewModal.blocks"
       :aggregatedState="reviewModal.aggregatedState"
       :sanitizedText="reviewModal.sanitizedText"
       :duplicatesRemoved="reviewModal.duplicatesRemoved"
       :isReviewer="isReviewer"
       :selectedTeam="selectedTeam"
+      @reload="refreshReopening"
       @confirm="handleReviewConfirm"
       @cancel="handleReviewCancel"
     />
@@ -4635,6 +4727,38 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
 
 <style scoped>
 @reference "../style.css";
+
+.vuln-card { container: finding / inline-size; }
+.vuln-card section:has(> .review-reading-grid), [data-testid="assessment-decision-section"] { container: reading-pane / inline-size; }
+.review-reading-grid { display: grid; gap: 1.5rem; align-items: start; padding-block: .5rem; }
+.review-advisory { max-width: 80ch; }
+.reading-heading { font-size: 1.12rem; font-weight: 700; line-height: 1.45; }
+.review-reference { min-width: 0; border-top: 1px solid var(--color-gray-700); padding-top: 1rem; }
+.review-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .65rem 1rem; margin-block: 1rem .5rem; font-size: .9375rem; }
+.review-facts dt { color: var(--color-gray-400); }
+.review-facts dd { overflow-wrap: anywhere; }
+.review-link { margin-block: .5rem; font-weight: 600; font-size: .875rem; text-decoration: underline; text-underline-offset: .2em; }
+@container reading-pane (min-width: 45rem) {
+    .review-reading-grid { grid-template-columns: minmax(0, 1.6fr) minmax(18rem, 1fr); gap: clamp(2rem, 4cqi, 4rem); }
+    [data-testid="finding-context"] > .review-reference { grid-column: 2; grid-row: 1 / span 2; }
+    .review-reference { border-top: 0; border-inline-start: 1px solid var(--color-gray-700); padding: 0 0 0 1.75rem; }
+}
+.detail-nav { container: detail-nav / inline-size; }
+.scoring-section { container: scoring / inline-size; }
+@container scoring (min-width: 53.5rem) {
+    .scoring-tools > [data-testid="ssvc-calculator"] { padding-top: 0; border-top: 0; }
+}
+.scoring-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 1.5rem; align-items: start; }
+.scoring-tools > * { min-width: 0; }
+.review-checks { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+
+@container detail-nav (max-width: 38rem) {
+    .detail-toolbar { row-gap: 0; }
+    .detail-toolbar [role="tablist"] { flex: 1 0 100%; display: grid; align-items: stretch; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; }
+    .detail-toolbar [role="tab"] { display: grid; grid-template-rows: auto auto; justify-items: center; align-content: start; gap: 2px; padding: 5px 2px; }
+    .detail-toolbar [role="tab"] > svg { display: none; }
+    .detail-toolbar [data-testid="assessment-actions"] { margin-inline-start: auto; gap: 4px; }
+}
 
 .scale-in-center {
 	animation: scale-in-center 0.15s cubic-bezier(0.250, 0.460, 0.450, 0.940) both;
@@ -4649,48 +4773,9 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
         45deg,
         transparent,
         transparent 10px,
-        rgba(99, 102, 241, 0.03) 10px,
-        rgba(99, 102, 241, 0.03) 20px
+        rgba(0, 189, 170, 0.04) 10px,
+        rgba(0, 189, 170, 0.04) 20px
     );
 }
 
-.advisory-markdown :deep(p) {
-    @apply mb-3 last:mb-0;
-}
-
-.advisory-markdown :deep(ul) {
-    @apply mb-3 ml-5 list-disc space-y-1;
-}
-
-.advisory-markdown :deep(ol) {
-    @apply mb-3 ml-5 list-decimal space-y-1;
-}
-
-.advisory-markdown :deep(li) {
-    @apply pl-1;
-}
-
-.advisory-markdown :deep(a) {
-    @apply text-blue-300 underline decoration-blue-500/60 underline-offset-2 break-words;
-}
-
-.advisory-markdown :deep(code) {
-    @apply rounded bg-gray-900 px-1.5 py-0.5 font-mono text-[0.95em] text-pink-300;
-}
-
-.advisory-markdown :deep(pre) {
-    @apply mb-3 overflow-x-auto rounded-lg border border-gray-800 bg-gray-950 p-3 text-gray-200;
-}
-
-.advisory-markdown :deep(pre code) {
-    @apply bg-transparent p-0 text-inherit;
-}
-
-.advisory-markdown :deep(blockquote) {
-    @apply mb-3 border-l-2 border-gray-700 pl-4 italic text-gray-300;
-}
-
-.advisory-markdown :deep(strong) {
-    @apply font-semibold text-gray-200;
-}
 </style>

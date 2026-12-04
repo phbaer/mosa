@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watchEffect } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { Statistics } from '../types'
 import { ShieldAlert, CheckCircle2, Info } from '@lucide/vue'
 import { sortVersions } from '../lib/version'
@@ -15,18 +16,33 @@ const props = withDefaults(defineProps<{
 }>(), {
     projectName: ''
 })
+const { t } = useI18n()
 
 const severityOrder = Object.keys(SEVERITY_CHART_COLORS)
 const severityPlotOrder = [...severityOrder].reverse()
 const severitySvgColors = SEVERITY_CHART_COLORS
+const severityLabel = (label: string) => {
+    const key = label.toUpperCase().replaceAll(' ', '')
+    const translation: Record<string, string> = {
+        CRITICAL: 'severityCritical', HIGH: 'severityHigh', MEDIUM: 'severityMedium', LOW: 'severityLow', INFO: 'severityInfo', UNKNOWN: 'severityUnknown',
+    }
+    return translation[key] ? t(`statistics.${translation[key]}`) : label
+}
+const analysisLabel = (label: string) => {
+    const key = label.toUpperCase().replaceAll(' ', '_')
+    const translation: Record<string, string> = {
+        EXPLOITABLE: 'stateExploitable', IN_TRIAGE: 'stateInTriage', FALSE_POSITIVE: 'stateFalsePositive', NOT_AFFECTED: 'stateNotAffected', RESOLVED: 'stateResolved', NOT_SET: 'stateNotSet', MIXED: 'stateMixed',
+    }
+    return translation[key] ? t(`statistics.${translation[key]}`) : label
+}
 const severitySegments = computed(() => distributionSegments(
     props.distributionCounts?.original_severity ?? props.stats.severity_counts,
     SEVERITY_CHART_COLORS,
-))
+).map(segment => ({ ...segment, label: severityLabel(segment.label) })))
 const analysisSegments = computed(() => distributionSegments(
     props.distributionCounts?.analysis ?? props.stats.state_counts,
     ANALYSIS_CHART_COLORS,
-))
+).map(segment => ({ ...segment, label: analysisLabel(segment.label) })))
 
 const selectedMajor = ref<string>('')
 
@@ -169,20 +185,20 @@ function stackedSeverityValue(seriesKey: string, index: number): number {
   <div class="space-y-8 animate-in fade-in duration-500">
     <!-- Overview Cards -->
     <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div class="bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl shadow-lg backdrop-blur-sm">
-            <div class="text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-2">Unique Vulns</div>
+        <div class="mosa-surface-shadow bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl backdrop-blur-sm">
+            <div class="text-gray-400 text-micro font-bold uppercase tracking-wider mb-2">{{ t('statistics.uniqueVulnerabilities') }}</div>
             <div class="text-4xl font-black text-white">{{ stats.total_unique }}</div>
         </div>
-        <div class="bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl shadow-lg backdrop-blur-sm">
-            <div class="text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-2">Total Findings</div>
+        <div class="mosa-surface-shadow bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl backdrop-blur-sm">
+            <div class="text-gray-400 text-micro font-bold uppercase tracking-wider mb-2">{{ t('statistics.totalFindings') }}</div>
             <div class="text-4xl font-black text-blue-400">{{ stats.total_findings }}</div>
         </div>
-        <div class="bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl shadow-lg backdrop-blur-sm">
-            <div class="text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-2">Projects Affected</div>
+        <div class="mosa-surface-shadow bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl backdrop-blur-sm">
+            <div class="text-gray-400 text-micro font-bold uppercase tracking-wider mb-2">{{ t('statistics.projectsAffected') }}</div>
             <div class="text-4xl font-black text-purple-400">{{ stats.affected_projects_count }}</div>
         </div>
-        <div class="bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl shadow-lg backdrop-blur-sm">
-            <div class="text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-2">High+ Criticality</div>
+        <div class="mosa-surface-shadow bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl backdrop-blur-sm">
+            <div class="text-gray-400 text-micro font-bold uppercase tracking-wider mb-2">{{ t('statistics.highCriticality') }}</div>
             <div class="text-4xl font-black text-red-500">
                 {{ (stats.severity_counts['CRITICAL'] || 0) + (stats.severity_counts['HIGH'] || 0) }}
             </div>
@@ -190,37 +206,37 @@ function stackedSeverityValue(seriesKey: string, index: number): number {
     </div>
 
     <p v-if="distributionCounts" class="text-sm text-gray-400">
-        Distributions for current filters · {{ distributionsUpdating ? 'Updating…' : `${distributionCounts.total} vulnerabilities` }}
+        {{ t('statistics.distributionsForFilters') }} · {{ distributionsUpdating ? t('statistics.updating') : t('statistics.vulnerabilityCount', { count: distributionCounts.total }) }}
     </p>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <!-- Severity Distribution -->
-        <div class="bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl shadow-lg backdrop-blur-sm">
+        <div class="mosa-surface-shadow bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl backdrop-blur-sm">
             <h3 class="text-lg font-black mb-6 flex items-center gap-2 uppercase tracking-tight">
                 <ShieldAlert :size="18" class="text-red-500" />
-                Severity Distribution
+                {{ t('statistics.severityDistribution') }}
             </h3>
-            <DonutChart title="Severity distribution" :segments="severitySegments" :updating="distributionsUpdating" />
+            <DonutChart :title="t('statistics.severityDistributionAccessible')" :segments="severitySegments" :updating="distributionsUpdating" />
         </div>
 
         <!-- Analysis State Distribution -->
-        <div class="bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl shadow-lg backdrop-blur-sm">
+        <div class="mosa-surface-shadow bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl backdrop-blur-sm">
             <h3 class="text-lg font-black mb-6 flex items-center gap-2 uppercase tracking-tight">
                 <CheckCircle2 :size="18" class="text-green-500" />
-                Analysis Progress
+                {{ t('statistics.analysisProgress') }}
             </h3>
-            <DonutChart title="Analysis state distribution" :segments="analysisSegments" :updating="distributionsUpdating" />
+            <DonutChart :title="t('statistics.analysisStateDistribution')" :segments="analysisSegments" :updating="distributionsUpdating" />
         </div>
     </div>
 
     <!-- Per-Major / Version Graph -->
-    <div v-if="majorKeys.length > 0" class="bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl shadow-lg backdrop-blur-sm">
+    <div v-if="majorKeys.length > 0" class="mosa-surface-shadow bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl backdrop-blur-sm">
         <h3 class="text-lg font-black mb-4 flex items-center gap-2 uppercase tracking-tight">
             <Info :size="18" class="text-cyan-400" />
-            Vulnerabilities by Version (Major grouping)
+            {{ t('statistics.vulnerabilitiesByVersion') }}
         </h3>
 
         <div class="mb-4 flex flex-wrap items-center gap-2">
-            <span class="text-xs font-bold text-gray-400">Major:</span>
+            <span class="text-xs font-bold text-gray-400">{{ t('statistics.major') }}</span>
             <button
                 v-for="major in majorKeys"
                 :key="major"
@@ -233,14 +249,14 @@ function stackedSeverityValue(seriesKey: string, index: number): number {
         </div>
 
         <div class="mb-3 text-sm font-bold text-gray-200">
-            Stacked vulnerability totals by severity (per version) for v{{ selectedMajor }}
+            {{ t('statistics.stackedBySeverity', { major: selectedMajor }) }}
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-4 mb-4">
             <div class="overflow-x-auto border border-gray-700/40 rounded-lg bg-gray-900/10 p-2">
                 <svg :width="chartDimensions.width" :height="chartDimensions.height">
-                    <line :x1="24" :y1="chartDimensions.height - 24" :x2="chartDimensions.width - 24" :y2="chartDimensions.height - 24" stroke="#4b5563" stroke-width="1" />
-                    <line :x1="24" :y1="24" :x2="24" :y2="chartDimensions.height - 24" stroke="#4b5563" stroke-width="1" />
+                    <line :x1="24" :y1="chartDimensions.height - 24" :x2="chartDimensions.width - 24" :y2="chartDimensions.height - 24" stroke="var(--mosa-chart-grid)" stroke-width="1" />
+                    <line :x1="24" :y1="24" :x2="24" :y2="chartDimensions.height - 24" stroke="var(--mosa-chart-grid)" stroke-width="1" />
 
                     <template v-for="tick in yAxisTicks" :key="`y-axis-${tick}`">
                         <line
@@ -248,7 +264,7 @@ function stackedSeverityValue(seriesKey: string, index: number): number {
                             :y1="chartDimensions.height - 24 - (tick / maxLineValue) * (chartDimensions.height - 48)"
                             :x2="chartDimensions.width - 24"
                             :y2="chartDimensions.height - 24 - (tick / maxLineValue) * (chartDimensions.height - 48)"
-                            stroke="#374151"
+                            stroke="var(--mosa-chart-grid)"
                             stroke-width="1"
                             stroke-dasharray="2 2"
                         />
@@ -256,7 +272,7 @@ function stackedSeverityValue(seriesKey: string, index: number): number {
                             x="18"
                             :y="chartDimensions.height - 24 - (tick / maxLineValue) * (chartDimensions.height - 48) + 4"
                             text-anchor="end"
-                            fill="#9ca3af"
+                            fill="var(--mosa-chart-label)"
                             font-size="10"
                         >
                             {{ tick }}
@@ -293,7 +309,7 @@ function stackedSeverityValue(seriesKey: string, index: number): number {
                                 :x="versionsForSelectedMajor.length > 1 ? 24 + (chartDimensions.width - 48) * i / (versionsForSelectedMajor.length - 1) : chartDimensions.width / 2"
                                 :y="chartDimensions.height - 24 - (stackedSeverityValue(series.key, i) / maxLineValue) * (chartDimensions.height - 48) - 8"
                                 text-anchor="middle"
-                                fill="#d1d5db"
+                                fill="var(--mosa-chart-label)"
                                 font-size="8"
                             >
                                 {{ value }}
@@ -306,7 +322,7 @@ function stackedSeverityValue(seriesKey: string, index: number): number {
                             :x="versionsForSelectedMajor.length > 1 ? 24 + (chartDimensions.width - 48) * i / (versionsForSelectedMajor.length - 1) : chartDimensions.width / 2"
                             :y="chartDimensions.height - 6"
                             text-anchor="middle"
-                            fill="#d1d5db"
+                            fill="var(--mosa-chart-label)"
                             font-size="10"
                         >
                             {{ version }}
@@ -316,16 +332,16 @@ function stackedSeverityValue(seriesKey: string, index: number): number {
             </div>
 
             <div class="space-y-2 p-2 border border-gray-700/40 bg-gray-900/10 rounded-lg">
-                <div class="text-xs font-bold text-gray-300 uppercase tracking-wide">Legend</div>
+                <div class="text-xs font-bold text-gray-300 uppercase tracking-wide">{{ t('statistics.legend') }}</div>
                 <div v-for="sev in severityOrder" :key="sev" class="flex items-center gap-2 text-xs">
                     <span class="w-3 h-3 rounded" :style="{ backgroundColor: severitySvgColors[sev] }"></span>
-                    <span class="text-gray-200">{{ sev }}</span>
+                    <span class="text-gray-200">{{ severityLabel(sev) }}</span>
                 </div>
             </div>
         </div>
 
         <div class="mt-2 text-xs text-gray-400">
-            Y-axis: vulnerability count; X-axis: version (sorted semver).
+            {{ t('statistics.axisDescription') }}
         </div>
     </div>
 
@@ -333,9 +349,9 @@ function stackedSeverityValue(seriesKey: string, index: number): number {
     <div v-if="!projectName" class="bg-blue-600/5 border border-blue-500/20 p-6 rounded-xl flex items-start gap-4">
         <Info :size="24" class="text-blue-500 shrink-0 mt-1" />
         <div>
-            <h4 class="font-black text-blue-400 mb-1 uppercase text-sm tracking-tight">Global Intelligence</h4>
+            <h4 class="font-black text-blue-400 mb-1 uppercase text-sm tracking-tight">{{ t('statistics.globalIntelligence') }}</h4>
             <p class="text-xs text-gray-400 leading-relaxed font-medium">
-                This view shows unique vulnerabilities across your entire catalog. Vulnerabilities appearing in multiple projects or versions are de-duplicated using DTVP's canonical ID mapping.
+                {{ t('statistics.globalSummary') }}
             </p>
         </div>
     </div>

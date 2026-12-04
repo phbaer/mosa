@@ -1,10 +1,10 @@
-"""CycloneDX inventory and VDR built from DTVP's records."""
+"""CycloneDX inventory and VDR built from mosa's records."""
 
 import json
 from datetime import UTC, datetime
 
-from dtvp.assessment_model import parse_assessment
-from dtvp.cyclonedx_export import (
+from mosa.assessment_model import parse_assessment
+from mosa.cyclonedx_export import (
     build_inventory,
     build_vdr,
     complete_findings,
@@ -177,7 +177,7 @@ def test_free_text_is_the_rationale_or_a_property():
     )
     entry = both["vulnerabilities"][0]
     assert entry["analysis"]["detail"] == "Reason."
-    assert {"name": "dtvp:free_text", "value": "Side note."} in entry["properties"]
+    assert {"name": "mosa:free_text", "value": "Side note."} in entry["properties"]
 
 
 def test_property_prefix_must_be_an_identifier():
@@ -388,7 +388,7 @@ def test_published_and_updated_are_date_times():
     assert "published" not in unreadable and "updated" not in unreadable
 
     assert _valid(document)
-    # The validation checks the format: the value DTVP wrote before fails.
+    # The validation checks the format: the value mosa wrote before fails.
     former = [{**document["vulnerabilities"][0], "published": "1777058234490"}]
     assert not _valid({"vulnerabilities": former})
 
@@ -407,16 +407,16 @@ def test_ticket_keys_in_the_texts_of_assessments_are_exported():
     # The recorded ticket first, then what the texts mention, also those of
     # former and historical assessments: a ticket is about the vulnerability,
     # not about who owned the component. No key of another project.
-    assert _property(entry, "dtvp:spr") == [
+    assert _property(entry, "mosa:spr") == [
         "EXP-1001, EXP-2001, SEC_OPS-5, EXP-9, EXP-8, EXP-7"
     ]
     metadata = document["metadata"]["properties"]
-    assert {"name": "dtvp:export_ticket_prefixes", "value": "EXP, SEC_OPS"} in metadata
-    assert {"name": "dtvp:export_text_only_tickets", "value": "1"} in metadata
+    assert {"name": "mosa:export_ticket_prefixes", "value": "EXP, SEC_OPS"} in metadata
+    assert {"name": "mosa:export_text_only_tickets", "value": "1"} in metadata
 
-    # Without configured keys DTVP recognises none and says nothing about it.
+    # Without configured keys mosa recognises none and says nothing about it.
     entry, document = _entry(text, "EXPLOITABLE")
-    assert _property(entry, "dtvp:spr") == ["EXP-1001"]
+    assert _property(entry, "mosa:spr") == ["EXP-1001"]
     assert not any("ticket" in item["name"] for item in document["metadata"]["properties"])
 
 
@@ -426,12 +426,12 @@ def test_a_reviewer_named_inside_the_text_is_exported():
         "Not shipped.\n[Reviewed by: rita]\n[Assessed by: alice]"
     )
     entry, _ = _entry(text)
-    assert _property(entry, "dtvp:reviewed_by") == ["rita"]
-    assert _property(entry, "dtvp:assessed_by") == ["alice"]
+    assert _property(entry, "mosa:reviewed_by") == ["rita"]
+    assert _property(entry, "mosa:assessed_by") == ["alice"]
     assert entry["analysis"]["detail"] == "Not shipped."
 
     legacy, _ = _entry("Not shipped. [Reviewed By: rita] [Rescored: 0.0]")
-    assert _property(legacy, "dtvp:reviewed_by") == ["rita"]
+    assert _property(legacy, "mosa:reviewed_by") == ["rita"]
     assert legacy["analysis"]["detail"] == "Not shipped."
     assert legacy["ratings"][-1]["justification"] == "Not shipped."
 
@@ -448,9 +448,9 @@ def test_an_assessment_without_a_team_names_no_team():
     # A text that only points to the General assessment is no annotation; a
     # team the project has keeps its state.
     assert "annotations" not in document
-    assert _property(entry, "dtvp:team_state") == ["Core=NOT_AFFECTED"]
+    assert _property(entry, "mosa:team_state") == ["Core=NOT_AFFECTED"]
     # Its state is exported without the name, keyed by the assessor.
-    assert _property(entry, "dtvp:unassigned_state") == ["rita=NOT_AFFECTED"]
+    assert _property(entry, "mosa:unassigned_state") == ["rita=NOT_AFFECTED"]
     assert "Unknown" not in str(document)
     assert _valid(document)
 
@@ -464,23 +464,23 @@ def test_an_assessment_without_a_team_names_no_team():
         {"individual": {"name": "rita"}},
         {"organization": {"name": "Core", "contact": [{"name": "bob"}]}},
     ]
-    assert _property(entry, "dtvp:team_state") == ["Core=EXPLOITABLE"]
-    assert _property(entry, "dtvp:unassigned_state") == ["rita=EXPLOITABLE"]
+    assert _property(entry, "mosa:team_state") == ["Core=EXPLOITABLE"]
+    assert _property(entry, "mosa:unassigned_state") == ["rita=EXPLOITABLE"]
     assert "Unknown" not in str(document)
     assert _valid(document)
 
     anonymous = "--- [Team: Unknown] [State: EXPLOITABLE] ---\nReachable."
     entry, document = _entry(anonymous, "EXPLOITABLE", unowned_teams=["Unknown"])
     assert "annotations" not in document
-    assert _property(entry, "dtvp:unassigned_assessment") == ["Reachable."]
-    assert _property(entry, "dtvp:unassigned_state") == ["-=EXPLOITABLE"]
+    assert _property(entry, "mosa:unassigned_assessment") == ["Reachable."]
+    assert _property(entry, "mosa:unassigned_state") == ["-=EXPLOITABLE"]
     assert "Unknown" not in str(document)
     assert _valid(document)
 
     # A project that has a team of this name keeps it.
     entry, document = _entry(own, "EXPLOITABLE")
-    assert "Unknown=EXPLOITABLE" in _property(entry, "dtvp:team_state")
-    assert _property(entry, "dtvp:unassigned_state") == []
+    assert "Unknown=EXPLOITABLE" in _property(entry, "mosa:team_state")
+    assert _property(entry, "mosa:unassigned_state") == []
 
     # Several names for no team: one state each, in block order.
     two = (
@@ -489,8 +489,8 @@ def test_an_assessment_without_a_team_names_no_team():
         "--- [Team: Nobody] [State: IN_TRIAGE] ---\nLooking."
     )
     entry, document = _entry(two, "EXPLOITABLE", unowned_teams=["Unknown", "Nobody"])
-    assert _property(entry, "dtvp:unassigned_state") == ["rita=EXPLOITABLE", "-=IN_TRIAGE"]
-    assert _property(entry, "dtvp:team_state") == ["Core=NOT_AFFECTED"]
+    assert _property(entry, "mosa:unassigned_state") == ["rita=EXPLOITABLE", "-=IN_TRIAGE"]
+    assert _property(entry, "mosa:team_state") == ["Core=NOT_AFFECTED"]
     assert "Unknown" not in str(document) and "Nobody" not in str(document)
     assert _valid(document)
 
@@ -504,7 +504,7 @@ def test_the_state_of_an_assessment_without_a_team_pairs_with_its_text():
     )
     entry, document = _entry(text, "EXPLOITABLE", unowned_teams=["Unknown", "Nobody"])
     states = dict(
-        value.split("=", 1) for value in _property(entry, "dtvp:unassigned_state")
+        value.split("=", 1) for value in _property(entry, "mosa:unassigned_state")
     )
     texts = {
         item["annotator"]["individual"]["name"]: item["text"]
@@ -514,7 +514,7 @@ def test_the_state_of_an_assessment_without_a_team_pairs_with_its_text():
     assert states["rita"] == "EXPLOITABLE" and texts["rita"] == "Reachable."
     # ... and the state without an assessor with the text without one.
     assert states["-"] == "IN_TRIAGE"
-    assert _property(entry, "dtvp:unassigned_assessment") == ["Looking."]
+    assert _property(entry, "mosa:unassigned_assessment") == ["Looking."]
     assert "Unknown" not in str(document) and "Nobody" not in str(document)
     assert _valid(document)
 
@@ -533,8 +533,8 @@ def test_findings_that_differ_in_the_state_without_a_team_are_separate_entries()
     )
     first, second = document["vulnerabilities"]
     assert (first["bom-ref"], second["bom-ref"]) == ("v1", "v1#2")
-    assert _property(first, "dtvp:unassigned_state") == ["-=EXPLOITABLE"]
-    assert _property(second, "dtvp:unassigned_state") == ["-=NOT_AFFECTED"]
+    assert _property(first, "mosa:unassigned_state") == ["-=EXPLOITABLE"]
+    assert _property(second, "mosa:unassigned_state") == ["-=NOT_AFFECTED"]
     assert "Unknown" not in str(document)
     assert _valid(document)
 
@@ -554,18 +554,18 @@ def test_former_team_assessments_are_not_part_of_the_rationale():
     entry, _ = _entry(text)
     assert entry["analysis"]["detail"] == "The parser is never called."
     assert entry["ratings"][-1]["justification"] == "The parser is never called."
-    assert _property(entry, "dtvp:former_assessment") == [first, second]
+    assert _property(entry, "mosa:former_assessment") == [first, second]
 
     # Only former assessments: there is no rationale.
     only, _ = _entry(
         f"--- [Team: General] [State: NOT_AFFECTED] [Assessed By: rita] ---\n{second}"
     )
     assert "detail" not in only["analysis"]
-    assert _property(only, "dtvp:former_assessment") == [second]
+    assert _property(only, "mosa:former_assessment") == [second]
 
 
 def test_the_former_team_note_earlier_repairs_wrote_is_recognised():
-    from dtvp.assessment_model import FORMER_TEAM_NOTE
+    from mosa.assessment_model import FORMER_TEAM_NOTE
 
     # As earlier repairs wrote it; the repair now keeps historical blocks.
     note = f"{FORMER_TEAM_NOTE} (TeamA; NOT_AFFECTED; assessed by alice):\nNot reachable."
@@ -574,12 +574,12 @@ def test_the_former_team_note_earlier_repairs_wrote_is_recognised():
         f"Approved.\n\n{note}"
     )
     assert entry["analysis"]["detail"] == "Approved."
-    assert _property(entry, "dtvp:former_assessment") == [note]
+    assert _property(entry, "mosa:former_assessment") == [note]
 
 
 def test_a_repaired_former_team_is_exported_as_historical_with_the_decision():
-    from dtvp.bulk_workflows.assessment_repair import _render, _repair_former_teams
-    from dtvp.bulk_workflows.incomplete_sync import _parse_blocks
+    from mosa.bulk_workflows.assessment_repair import _render, _repair_former_teams
+    from mosa.bulk_workflows.incomplete_sync import _parse_blocks
 
     former = (
         "--- [Team: TeamA] [State: NOT_AFFECTED] [Assessed By: alice] "
@@ -596,7 +596,7 @@ def test_a_repaired_former_team_is_exported_as_historical_with_the_decision():
     # The decision General took comes with the former team's rationale.
     assert entry["analysis"]["state"] == "not_affected"
     assert entry["analysis"]["detail"] == "The parser is never called."
-    (historical,) = _property(entry, "dtvp:historical_assessment")
+    (historical,) = _property(entry, "mosa:historical_assessment")
     assert json.loads(historical) == {
         "team": "TeamA",
         "state": "NOT_AFFECTED",
@@ -606,8 +606,8 @@ def test_a_repaired_former_team_is_exported_as_historical_with_the_decision():
         "ticket": "EXP-31",
         "text": "The parser is never called.",
     }
-    assert _property(entry, "dtvp:spr") == ["EXP-31"]
-    assert _property(entry, "dtvp:former_assessment") == []
+    assert _property(entry, "mosa:spr") == ["EXP-31"]
+    assert _property(entry, "mosa:former_assessment") == []
     # The findings and annotations against the published schema.
     assert _valid(document)
 
@@ -615,7 +615,7 @@ def test_a_repaired_former_team_is_exported_as_historical_with_the_decision():
 def test_a_rescoring_without_a_vector_says_so():
     entry, document = _entry("[Rescored: 5.3]\n\nLower in this product.")
     assert entry["ratings"][-1] == {
-        "source": {"name": "DTVP"}, "score": 5.3, "severity": "medium",
+        "source": {"name": "MOSA"}, "score": 5.3, "severity": "medium",
         "method": "other", "justification": "Lower in this product.",
     }
     assert _valid(document)
@@ -658,9 +658,9 @@ def test_a_historical_team_assessment_is_exported_with_its_ticket():
 
     # The former owner's assessment is neither a live team state nor an
     # annotation, and it is not lost either.
-    assert _property(entry, "dtvp:team_state") == ["Core=NOT_AFFECTED"]
+    assert _property(entry, "mosa:team_state") == ["Core=NOT_AFFECTED"]
     assert [item["annotator"]["organization"]["name"] for item in document["annotations"]] == ["Core"]
-    (historical,) = _property(entry, "dtvp:historical_assessment")
+    (historical,) = _property(entry, "mosa:historical_assessment")
     assert json.loads(historical) == {
         "team": "D-Web",
         "state": "NOT_AFFECTED",
@@ -673,8 +673,8 @@ def test_a_historical_team_assessment_is_exported_with_its_ticket():
     }
     # Its recorded ticket still tracks the vulnerability, with or without
     # configured ticket prefixes.
-    assert _property(entry, "dtvp:spr") == ["VP-4711"]
-    assert {"name": "dtvp:export_historical_assessments", "value": "1"} in (
+    assert _property(entry, "mosa:spr") == ["VP-4711"]
+    assert {"name": "mosa:export_historical_assessments", "value": "1"} in (
         document["metadata"]["properties"]
     )
     assert _valid(document)
@@ -697,10 +697,10 @@ def test_a_teams_historical_record_beside_its_current_assessment_is_exported():
     )
     entry, document = _entry(text)
 
-    assert _property(entry, "dtvp:team_state") == ["Core=EXPLOITABLE"]
+    assert _property(entry, "mosa:team_state") == ["Core=EXPLOITABLE"]
     assert sorted(
         (record["assessed_by"], record["ticket"], record["text"])
-        for record in map(json.loads, _property(entry, "dtvp:historical_assessment"))
+        for record in map(json.loads, _property(entry, "mosa:historical_assessment"))
     ) == [("olga", "VP-1", "Old reason."), ("oskar", "VP-2", "Older reason.")]
     assert _valid(document)
 
@@ -758,9 +758,9 @@ def test_an_undated_annotation_takes_the_date_of_the_assessment():
     assert _timestamps(document)["Core"] == entry["analysis"]["lastUpdated"] == (
         "2026-11-13T09:14:49.026000+00:00"
     )
-    assert _property(entry, "dtvp:undated_annotation") == []
+    assert _property(entry, "mosa:undated_annotation") == []
     # The date is the assessment's, not the team's own: the team is named.
-    assert _property(entry, "dtvp:annotation_dated_by_assessment") == ["Core"]
+    assert _property(entry, "mosa:annotation_dated_by_assessment") == ["Core"]
     assert _valid(document)
 
     # Without a General assessment, the latest date of the live teams.
@@ -772,16 +772,16 @@ def test_an_undated_annotation_takes_the_date_of_the_assessment():
     assert _timestamps(document) == {
         "Edge": "2026-11-06T21:20:00+00:00", "Core": "2026-11-06T21:20:00+00:00",
     }
-    assert _property(entry, "dtvp:undated_annotation") == []
+    assert _property(entry, "mosa:undated_annotation") == []
     # Another team's date is not Core's own; Edge has its own.
-    assert _property(entry, "dtvp:annotation_dated_by_assessment") == ["Core"]
+    assert _property(entry, "mosa:annotation_dated_by_assessment") == ["Core"]
     assert _valid(document)
 
     # A dated team annotation keeps its own date, also beside a later General one.
     entry, document = _entry(general + edge)
     assert entry["analysis"]["lastUpdated"] == "2026-11-13T09:14:49.026000+00:00"
     assert _timestamps(document)["Edge"] == "2026-11-06T21:20:00+00:00"
-    assert _property(entry, "dtvp:annotation_dated_by_assessment") == []
+    assert _property(entry, "mosa:annotation_dated_by_assessment") == []
     assert _valid(document)
 
     # A former owner's later date is not the assessment's.
@@ -791,7 +791,7 @@ def test_an_undated_annotation_takes_the_date_of_the_assessment():
     )
     entry, document = _entry(edge + undated_core + historical)
     assert _timestamps(document)["Core"] == "2026-11-06T21:20:00+00:00"
-    assert _property(entry, "dtvp:undated_annotation") == []
+    assert _property(entry, "mosa:undated_annotation") == []
     assert _valid(document)
 
 
@@ -801,8 +801,8 @@ def test_an_annotation_without_any_date_is_named():
     # The schema requires a timestamp: the export time, and the vulnerability
     # says whose annotation has no date of its own.
     assert _timestamps(document)["Core"] == document["metadata"]["timestamp"] == NOW.isoformat()
-    assert _property(entry, "dtvp:undated_annotation") == ["Core"]
-    assert _property(entry, "dtvp:annotation_dated_by_assessment") == []
+    assert _property(entry, "mosa:undated_annotation") == ["Core"]
+    assert _property(entry, "mosa:annotation_dated_by_assessment") == []
     assert "lastUpdated" not in entry["analysis"]
     assert _valid(document)
     assert _schema_errors({**SCHEMA_BOM, "specVersion": "1.6", **{
@@ -814,7 +814,7 @@ def test_an_annotation_without_any_date_is_named():
         "--- [Team: Unknown] [State: EXPLOITABLE] [Assessed By: rita] ---\nReachable."
     )
     entry, document = _entry(unowned, "EXPLOITABLE", unowned_teams=["Unknown"])
-    assert _property(entry, "dtvp:undated_annotation") == ["rita"]
+    assert _property(entry, "mosa:undated_annotation") == ["rita"]
     assert _timestamps(document)["rita"] == NOW.isoformat()
     assert "Unknown" not in str(document)
     assert _valid(document)
@@ -822,7 +822,7 @@ def test_an_annotation_without_any_date_is_named():
     # The property has the configured prefix.
     entry, document = _entry(undated_core, property_prefix="acme")
     assert _property(entry, "acme:undated_annotation") == ["Core"]
-    assert _property(entry, "dtvp:undated_annotation") == []
+    assert _property(entry, "mosa:undated_annotation") == []
     assert _valid(document)
 
     # Without an analysis, a General date still dates the annotation.
@@ -833,7 +833,7 @@ def test_an_annotation_without_any_date_is_named():
     entry, document = _entry(dated_general, "NOT_SET")
     assert "analysis" not in entry
     assert _timestamps(document)["Core"] == "2026-11-13T09:14:49.026000+00:00"
-    assert _property(entry, "dtvp:undated_annotation") == []
+    assert _property(entry, "mosa:undated_annotation") == []
     assert _valid(document)
 
 
@@ -894,7 +894,7 @@ def test_the_vdr_names_the_inventory_it_describes():
         assert document["externalReferences"] == [
             {"type": "bom", "url": link, "comment": "The inventory this report describes"}
         ]
-        assert {"name": "dtvp:export_inventory", "value": link} in (
+        assert {"name": "mosa:export_inventory", "value": link} in (
             document["metadata"]["properties"]
         )
         assert _valid(document)
@@ -1037,12 +1037,12 @@ def test_a_recommendation_is_derived_from_the_fixed_version():
     assert entry["recommendation"] == (
         "Upgrade lib-a 1.0 to 1.2.3 or later. Later versions are affected too: >=2.0.0 <2.0.1."
     )
-    assert _property(entry, "dtvp:recommendation_source") == ["fixed_version"]
-    assert _property(entry, "dtvp:recommendation_fixed_by") == ["GITHUB", "OSV"]
+    assert _property(entry, "mosa:recommendation_source") == ["fixed_version"]
+    assert _property(entry, "mosa:recommendation_fixed_by") == ["GITHUB", "OSV"]
     metadata = _metadata(document)
-    assert metadata["dtvp:export_derived_recommendations"] == "1"
-    assert metadata["dtvp:export_fixed_versions_read_at"] == READ_AT
-    assert "dtvp:export_fixed_versions_unread" not in metadata
+    assert metadata["mosa:export_derived_recommendations"] == "1"
+    assert metadata["mosa:export_fixed_versions_read_at"] == READ_AT
+    assert "mosa:export_fixed_versions_unread" not in metadata
     assert _valid(document)
 
 
@@ -1053,9 +1053,9 @@ def test_the_recommendation_dependency_track_has_is_kept():
         fixed_versions=fixed,
     )
     assert entry["recommendation"] == "Apply the vendor patch."
-    assert _property(entry, "dtvp:recommendation_source") == ["advisory"]
-    assert _property(entry, "dtvp:recommendation_fixed_by") == []
-    assert _metadata(document)["dtvp:export_derived_recommendations"] == "0"
+    assert _property(entry, "mosa:recommendation_source") == ["advisory"]
+    assert _property(entry, "mosa:recommendation_fixed_by") == []
+    assert _metadata(document)["mosa:export_derived_recommendations"] == "0"
     assert _valid(document)
 
 
@@ -1066,8 +1066,8 @@ def test_without_a_fix_there_is_no_recommendation():
     )}
     entry, document = _entry("", "NOT_SET", _finding(PA), fixed_versions=fixed)
     assert "recommendation" not in entry
-    assert _property(entry, "dtvp:recommendation_source") == []
-    assert _metadata(document)["dtvp:export_derived_recommendations"] == "0"
+    assert _property(entry, "mosa:recommendation_source") == []
+    assert _metadata(document)["mosa:export_derived_recommendations"] == "0"
     assert _valid(document)
 
 
@@ -1083,7 +1083,7 @@ def test_several_affected_components_have_one_sentence_each():
     assert entry["recommendation"] == (
         "Upgrade lib-a 1.0 to 1.1 or later. Upgrade lib-b 2.0 to 2.1 or later."
     )
-    assert _property(entry, "dtvp:recommendation_fixed_by") == ["GITHUB", "OSV"]
+    assert _property(entry, "mosa:recommendation_fixed_by") == ["GITHUB", "OSV"]
     assert _valid(document)
 
 
@@ -1136,19 +1136,19 @@ def test_the_document_counts_derived_and_unread_entries():
     ]
     document = _vdr(findings, [("NOT_SET", "")] * len(findings), fixed_versions=fixed)
     metadata = _metadata(document)
-    assert metadata["dtvp:export_derived_recommendations"] == "1"
-    assert metadata["dtvp:export_fixed_versions_unread"] == "3"
-    assert metadata["dtvp:export_fixed_versions_read_at"] == "2026-11-10T00:00:00+00:00"
+    assert metadata["mosa:export_derived_recommendations"] == "1"
+    assert metadata["mosa:export_fixed_versions_unread"] == "3"
+    assert metadata["mosa:export_fixed_versions_read_at"] == "2026-11-10T00:00:00+00:00"
     trivy = next(e for e in document["vulnerabilities"] if e["id"] == "CVE-2026-6")
     assert "recommendation" not in trivy
-    assert _property(trivy, "dtvp:recommendation_source") == []
-    assert _property(trivy, "dtvp:patched_versions") == ["2.0.4"]
+    assert _property(trivy, "mosa:recommendation_source") == []
+    assert _property(trivy, "mosa:patched_versions") == ["2.0.4"]
     assert _valid(document)
 
     # Without looked-up ranges nothing counts as unread.
     without = _vdr(findings, [("NOT_SET", "")] * len(findings))
-    assert "dtvp:export_fixed_versions_unread" not in _metadata(without)
-    assert _metadata(without)["dtvp:export_derived_recommendations"] == "0"
+    assert "mosa:export_fixed_versions_unread" not in _metadata(without)
+    assert _metadata(without)["mosa:export_derived_recommendations"] == "0"
 
 
 def test_a_whole_vdr_with_derived_recommendations_is_valid_and_keeps_the_inventory():
@@ -1178,9 +1178,9 @@ def test_a_whole_vdr_with_derived_recommendations_is_valid_and_keeps_the_invento
         "Upgrade lib-a 1.0 to 1.0.5 or later.",
     ]
     # The inventory does not change with the recommendation.
-    assert _metadata(derived)["dtvp:export_inventory"] == _metadata(plain)["dtvp:export_inventory"]
+    assert _metadata(derived)["mosa:export_inventory"] == _metadata(plain)["mosa:export_inventory"]
     assert build_inventory(SCHEMA_BOM, findings)["serialNumber"] == (
-        _metadata(derived)["dtvp:export_inventory"].removeprefix("urn:cdx:")
+        _metadata(derived)["mosa:export_inventory"].removeprefix("urn:cdx:")
         .removesuffix("/1").join(["urn:uuid:", ""])
     )
 
@@ -1217,10 +1217,10 @@ def test_gone_findings_that_need_attention_are_counted():
         SCHEMA_BOM, [_finding(C1)], [parse_assessment("NOT_SET", "", False)],
         generated_at=NOW, findings_gone=summary,
     )
-    assert _metadata(document)["dtvp:export_findings_gone_attention"] == "2"
+    assert _metadata(document)["mosa:export_findings_gone_attention"] == "2"
     assert _schema_errors(document) is None
     none = _vdr([_finding(C1)], [("NOT_SET", "")], findings_gone={**summary, "attention": 0})
-    assert "dtvp:export_findings_gone_attention" not in _metadata(none)
+    assert "mosa:export_findings_gone_attention" not in _metadata(none)
 
 
 def test_predating_gone_findings_are_exported_apart():
@@ -1230,12 +1230,12 @@ def test_predating_gone_findings_are_exported_apart():
         generated_at=NOW, findings_gone=summary,
     )
     metadata = _metadata(document)
-    assert metadata["dtvp:export_findings_gone"] == "no_longer_matched=3"
-    assert metadata["dtvp:export_findings_gone_predating"] == "undetermined=4945"
+    assert metadata["mosa:export_findings_gone"] == "no_longer_matched=3"
+    assert metadata["mosa:export_findings_gone_predating"] == "undetermined=4945"
     assert _schema_errors(document) is None
     # Only predating rows: still stated, apart.
     only = _vdr([_finding(C1)], [("NOT_SET", "")], findings_gone={"gone": {}, "predating": {"undetermined": 2}})
-    assert _metadata(only)["dtvp:export_findings_gone_predating"] == "undetermined=2"
+    assert _metadata(only)["mosa:export_findings_gone_predating"] == "undetermined=2"
 
 
 def test_a_general_assessment_does_not_hide_the_teams_assessors():
@@ -1268,7 +1268,7 @@ OVERRIDDEN = (
 
 def _scope(entry):
     return {
-        name: _property(entry, f"dtvp:{name}")
+        name: _property(entry, f"mosa:{name}")
         for name in (
             "assessment_scope", "version_override", "version_override_reason",
             "version_override_status",
@@ -1293,7 +1293,7 @@ def test_an_approved_override_is_named_on_every_finding_of_the_version():
             "version_override_status": ["approved"],
         }
         # The finding's own pending marker is a different thing.
-        assert _property(entry, "dtvp:pending_review") == []
+        assert _property(entry, "mosa:pending_review") == []
     assert _valid(document)
 
 
@@ -1307,11 +1307,11 @@ def test_a_pending_override_is_pending_also_on_an_inherited_finding():
     )
 
     by_ref = {entry["affects"][0]["ref"]: entry for entry in document["vulnerabilities"]}
-    assert {tuple(_property(entry, "dtvp:version_override_status")) for entry in by_ref.values()} == {
+    assert {tuple(_property(entry, "mosa:version_override_status")) for entry in by_ref.values()} == {
         ("pending",)
     }
     # Only the finding whose own text is pending says so.
-    assert sorted(len(_property(entry, "dtvp:pending_review")) for entry in by_ref.values()) == [0, 1]
+    assert sorted(len(_property(entry, "mosa:pending_review")) for entry in by_ref.values()) == [0, 1]
     assert _valid(document)
 
 
@@ -1367,7 +1367,7 @@ def test_packages_with_the_same_fix_share_one_sentence():
         "Upgrade lib-a 1.0, 1.2; lib-b 2.0 to 3.0 or later. "
         "No fixed version is known for lib-c 4.0; lib-d 5.0."
     )
-    assert _property(entry, "dtvp:recommendation_fixed_by") == ["GITHUB", "OSV"]
+    assert _property(entry, "mosa:recommendation_fixed_by") == ["GITHUB", "OSV"]
     assert _valid(document)
 
 

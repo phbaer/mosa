@@ -1,7 +1,7 @@
 import { getRuntimeConfig } from './env'
 
 export const DEFAULT_CUTOFF_PRESET_DAYS = [7, 14, 28]
-export const CUTOFF_PRESET_DAYS_CONFIG_KEY = 'DTVP_CUTOFF_PRESET_DAYS'
+export const CUTOFF_PRESET_DAYS_CONFIG_KEY = 'MOSA_CUTOFF_PRESET_DAYS'
 
 const DEFAULT_CUTOFF_PRESET_DAYS_VALUE = DEFAULT_CUTOFF_PRESET_DAYS
     .map(day => `${day}d`)

@@ -66,7 +66,7 @@ export const analyzerRow = (record: CodeAnalysisResultRecord): EvidenceRow => {
             || 'No summary recorded',
         decision: String((summary as any).verdict || '').trim(),
         confidence: String((summary as any).confidence || '').trim(),
-        sourceLabel: 'Analyzer',
+        sourceLabel: 'Analyser',
         author: String(record.submitted_by || '').trim() || (record.source === 'automatic' ? 'automatic' : ''),
         used: Boolean(record.used_in_assessment),
         withdrawn: false,

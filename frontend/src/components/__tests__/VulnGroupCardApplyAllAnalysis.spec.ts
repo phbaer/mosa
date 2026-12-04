@@ -165,7 +165,7 @@ describe('VulnGroupCard apply-all analyzer assessments', () => {
         expect(vm.teamDrafts.get('TEAM-A').details).not.toContain('Summary for lib-b.')
 
         const banner = wrapper.get('[data-testid="code-analysis-draft-banner"]').text()
-        expect(banner).toContain('Applied 2 analyzer assessments to 2 teams (TEAM-A, TEAM-B).')
+        expect(banner).toContain('Applied 2 analyser assessments to 2 teams (TEAM-A, TEAM-B).')
         expect(banner).toContain('worst result: EXPLOITABLE')
     })
 
@@ -188,7 +188,7 @@ describe('VulnGroupCard apply-all analyzer assessments', () => {
         expect(vm.teamDrafts.get('General').details).not.toContain('Summary for lib-a.')
         expect(vm.codeAnalysisRunIds).toEqual(['run-a'])
         expect(wrapper.get('[data-testid="code-analysis-draft-banner"]').text())
-            .toContain('Applied 1 scoped analyzer assessment to TEAM-A.')
+            .toContain('Applied 1 scoped analyser assessment to TEAM-A.')
     })
 
     it('writes every team block and the global worst state in a single update', async () => {
@@ -264,7 +264,7 @@ describe('VulnGroupCard apply-all analyzer assessments', () => {
         await applyAll(wrapper)
 
         const banner = wrapper.get('[data-testid="code-analysis-draft-banner"]').text()
-        expect(banner).toContain('Applied 2 analyzer assessments to 1 team (TEAM-A).')
+        expect(banner).toContain('Applied 2 analyser assessments to 1 team (TEAM-A).')
         expect(banner).toContain('No team is mapped for lib-b.')
         expect((wrapper.vm as any).state).toBe('EXPLOITABLE')
     })

@@ -7,6 +7,7 @@ import type { Instance } from '../types'
 import { readTeamChangesRequests, stripTeamChangesRequests } from '../lib/assessmentChanges'
 
 const props = defineProps<{
+    standalone?: boolean
     instances: Instance[]
     /** Bumped by the parent after a save, a clear, or conflict resolution. */
     refreshKey?: number
@@ -39,10 +40,13 @@ interface HistoryEntry {
     analysisState: string
     analysisDetails: string
     isSuppressed: boolean
+    approvals: NonNullable<AssessmentRevision['approvals']>
+    withdrawn_approvals: NonNullable<AssessmentRevision['withdrawn_approvals']>
     findings: string[]
 }
 
-const open = ref(false)
+const open = ref(!!props.standalone)
+let request = 0
 const loading = ref(false)
 const error = ref('')
 const entries = ref<HistoryEntry[]>([])
@@ -51,7 +55,7 @@ const expanded = ref<Set<string>>(new Set())
 
 const eligible = computed(() => props.instances.filter(instance =>
     instance.project_uuid && instance.component_uuid && instance.vulnerability_uuid))
-const truncated = computed(() => eligible.value.length > MAX_FINDINGS)
+const remainingFindings = computed(() => Math.max(0, eligible.value.length - loadedFindings.value))
 
 const findingLabel = (instance: Instance): string =>
     [instance.project_version, [instance.component_name, instance.component_version].filter(Boolean).join('@')]
@@ -60,11 +64,13 @@ const findingLabel = (instance: Instance): string =>
 
 const formatDate = (value: string): string => new Date(value).toLocaleString()
 
-const load = async () => {
+const load = async (append = false) => {
+    const sequence = ++request
     loading.value = true
     error.value = ''
     try {
-        const targets = eligible.value.slice(0, MAX_FINDINGS)
+        const offset = append ? loadedFindings.value : 0
+        const targets = eligible.value.slice(offset, offset + MAX_FINDINGS)
         const histories = await Promise.all(targets.map(async instance => ({
             label: findingLabel(instance),
             revisions: await getAssessmentHistory({
@@ -75,9 +81,16 @@ const load = async () => {
         })))
         // One save usually writes the same value to every finding at the
         // same instant; show that as one entry.
-        const merged = new Map<string, HistoryEntry>()
+        if (sequence !== request) return
+        const merged = new Map(append ? entries.value.map(entry => [entry.key, entry] as const) : [])
         for (const history of histories) {
-            for (const revision of history.revisions as AssessmentRevision[]) {
+            for (const [index, revision] of history.revisions.entries()) {
+                // A revision carries an approval snapshot. Repeating the same
+                // reviewer and timestamp on a later save is not a new sign-off.
+                const prior = history.revisions[index + 1]?.approvals || []
+                const approvals = (revision.approvals || []).filter(approval => !prior.some(previous =>
+                    previous.team.toLowerCase() === approval.team.toLowerCase()
+                    && previous.reviewer === approval.reviewer && previous.reviewed_at_ms === approval.reviewed_at_ms))
                 const key = [
                     revision.created_at,
                     revision.author || '',
@@ -85,6 +98,8 @@ const load = async () => {
                     revision.analysisState,
                     revision.isSuppressed,
                     revision.analysisDetails,
+                    JSON.stringify(approvals),
+                    JSON.stringify(revision.withdrawn_approvals || []),
                 ].join('\u0000')
                 const existing = merged.get(key)
                 if (existing) {
@@ -98,6 +113,8 @@ const load = async () => {
                         analysisState: revision.analysisState,
                         analysisDetails: revision.analysisDetails,
                         isSuppressed: revision.isSuppressed,
+                        approvals,
+                        withdrawn_approvals: revision.withdrawn_approvals || [],
                         findings: [history.label],
                     })
                 }
@@ -105,11 +122,12 @@ const load = async () => {
         }
         entries.value = Array.from(merged.values())
             .sort((left, right) => right.created_at.localeCompare(left.created_at))
-        loadedFindings.value = targets.length
+        loadedFindings.value = offset + targets.length
     } catch (err: any) {
+        if (sequence !== request) return
         error.value = err?.response?.data?.detail || err?.message || 'Failed to load the history'
     } finally {
-        loading.value = false
+        if (sequence === request) loading.value = false
     }
 }
 
@@ -125,9 +143,12 @@ const toggleEntry = (key: string) => {
     expanded.value = next
 }
 
-watch(() => props.refreshKey, () => {
+watch([() => props.refreshKey, () => eligible.value.map(i => [i.project_uuid, i.component_uuid, i.vulnerability_uuid].join('/')).join('|')], () => {
+    entries.value = []
+    loadedFindings.value = 0
+    expanded.value = new Set()
     if (open.value) load()
-})
+}, { immediate: true })
 </script>
 
 <template>
@@ -137,6 +158,7 @@ watch(() => props.refreshKey, () => {
                 type="button"
                 class="inline-flex items-center gap-2 rounded border border-gray-600 bg-gray-800 px-3 py-1.5 text-xs font-semibold text-gray-200 hover:bg-gray-700"
                 :aria-expanded="open"
+                v-if="!standalone"
                 data-testid="assessment-history-toggle"
                 @click="toggleOpen"
             >
@@ -149,26 +171,31 @@ watch(() => props.refreshKey, () => {
                 class="inline-flex items-center gap-1 rounded border border-gray-700 px-2 py-1.5 text-xs text-gray-400 hover:bg-gray-800 disabled:opacity-50"
                 :disabled="loading"
                 aria-label="Reload history"
-                @click="load"
+                @click="load()"
             >
                 <RefreshCw :size="12" :class="{ 'animate-spin': loading }" aria-hidden="true" />
             </button>
-            <span v-if="open && truncated" class="text-[11px] text-amber-300" data-testid="assessment-history-truncated">
+            <span v-if="open && loadedFindings && remainingFindings" class="text-xs text-amber-300" data-testid="assessment-history-truncated">
                 Showing the first {{ loadedFindings }} of {{ eligible.length }} findings.
+                <button type="button" class="ml-1 text-cyan-300 underline" :disabled="loading" @click="load(true)">
+                    Load {{ Math.min(remainingFindings, MAX_FINDINGS) }} more
+                </button>
             </span>
         </div>
 
         <div v-if="open" class="mt-3">
+            <p class="mb-2 text-xs text-gray-500">Latest 50 revisions per finding. Withdrawal causes come from recorded changes.</p>
             <p v-if="error" role="alert" class="rounded border border-red-800 bg-red-900/30 p-2 text-xs text-red-300">{{ error }}</p>
-            <p v-else-if="loading && entries.length === 0" class="text-xs text-gray-500">Loading history…</p>
-            <p v-else-if="entries.length === 0" class="text-xs text-gray-500" data-testid="assessment-history-empty">
-                No assessment has been recorded in DTVP for this vulnerability yet.
+            <p v-if="loading && entries.length === 0" class="text-xs text-gray-500">Loading history…</p>
+            <p v-else-if="!eligible.length" class="text-sm text-gray-400">No finding with a history identifier in this scope.</p>
+            <p v-else-if="!error && entries.length === 0" class="text-xs text-gray-500" data-testid="assessment-history-empty">
+                No recorded revisions for the {{ remainingFindings || loadedFindings !== instances.length ? 'loaded findings' : 'findings in this scope' }}.
             </p>
-            <ol v-else class="space-y-2">
+            <ol v-else-if="entries.length" class="divide-y divide-gray-700/60">
                 <li
                     v-for="entry in entries"
                     :key="entry.key"
-                    class="rounded border border-gray-800 bg-gray-950/40 p-3"
+                    class="py-3"
                     data-testid="assessment-history-entry"
                 >
                     <div class="flex flex-wrap items-baseline justify-between gap-2 text-xs">
@@ -180,11 +207,11 @@ watch(() => props.refreshKey, () => {
                         </span>
                         <time class="text-gray-500" :datetime="entry.created_at">{{ formatDate(entry.created_at) }}</time>
                     </div>
-                    <div class="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-gray-400">
+                    <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-400">
                         <span class="rounded bg-gray-800 px-1.5 py-0.5 font-mono text-gray-200">{{ entry.analysisState }}</span>
                         <span v-if="entry.isSuppressed" class="rounded bg-gray-800 px-1.5 py-0.5">suppressed</span>
                         <span :title="entry.findings.join('\n')">
-                            {{ entry.findings.length === loadedFindings && loadedFindings > 1
+                            {{ entry.findings.length === eligible.length && eligible.length > 1
                                 ? `all ${loadedFindings} findings`
                                 : entry.findings.length === 1 ? entry.findings[0] : `${entry.findings.length} findings` }}
                         </span>
@@ -198,6 +225,18 @@ watch(() => props.refreshKey, () => {
                             {{ expanded.has(entry.key) ? 'Hide text' : 'Show text' }}
                         </button>
                     </div>
+                    <ul v-if="entry.approvals.length || entry.withdrawn_approvals.length" class="mt-2 space-y-1 text-xs" aria-label="Approval history">
+                        <li v-for="(approval, index) in entry.approvals" :key="`approved-${index}`" class="text-gray-300" data-testid="history-approval">
+                            {{ approval.team === 'General' ? 'Global' : approval.team }} · Approved by {{ approval.reviewer }}
+                            <time v-if="approval.reviewed_at_ms" :datetime="new Date(approval.reviewed_at_ms).toISOString()"> · {{ formatDate(new Date(approval.reviewed_at_ms).toISOString()) }}</time>
+                            <span v-else> · Approval time not recorded</span>
+                        </li>
+                        <li v-for="(approval, index) in entry.withdrawn_approvals" :key="`withdrawn-${index}`" class="text-amber-200" data-testid="history-withdrawn-approval">
+                            {{ approval.team === 'General' ? 'Global' : approval.team }} · Approval by {{ approval.reviewer }} withdrawn
+                            <span v-if="approval.reviewed_at_ms"> (approved {{ formatDate(new Date(approval.reviewed_at_ms).toISOString()) }})</span>
+                            · {{ approval.reason }}
+                        </li>
+                    </ul>
                     <div v-if="expanded.has(entry.key)" class="mt-2 space-y-2">
                         <p
                             v-for="request in readTeamChangesRequests(entry.analysisDetails)"
@@ -205,7 +244,7 @@ watch(() => props.refreshKey, () => {
                             class="whitespace-pre-wrap break-words text-xs text-amber-200"
                         ><strong>{{ request.team }}</strong> · {{ request.reviewer }} · {{ request.rationale }}</p>
                         <pre
-                            class="max-h-64 overflow-auto whitespace-pre-wrap rounded border border-gray-800 bg-gray-900 p-2 text-[11px] text-gray-300"
+                            class="max-h-64 overflow-auto whitespace-pre-wrap border-l-2 border-gray-700 pl-3 text-xs text-gray-300"
                         >{{ stripTeamChangesRequests(entry.analysisDetails) || '(No assessment text)' }}</pre>
                     </div>
                 </li>

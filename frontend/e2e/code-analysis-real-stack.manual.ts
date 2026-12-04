@@ -1,39 +1,25 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
+import { loginAsReviewer } from './helpers/mock-sso'
 
-const runAgainstRealStack = process.env.DTVP_E2E_REAL_STACK === 'true'
-
-async function loginAsReviewer(page: Page) {
-    await page.goto('/login')
-    await page.getByRole('button', { name: 'Sign in with SSO' }).click()
-    await page.waitForURL(/.*:8081\/auth\/authorize/, { timeout: 15000 })
-    await page.getByRole('button', { name: 'Login as Reviewer' }).click()
-    await page.waitForURL(/\/$/, { timeout: 15000 })
-}
+const runAgainstRealStack = process.env.MOSA_E2E_REAL_STACK === 'true'
 
 test.describe('Code Analysis UI Flow (Real Stack)', () => {
-    test.skip(!runAgainstRealStack, 'Set DTVP_E2E_REAL_STACK=true and start the pm2 mock stack to run this spec.')
-
-    test.beforeEach(async ({ page }) => {
-        await page.addInitScript(() => {
-            window.localStorage.setItem('dtvp_last_seen_version', '1.0.6')
-        })
-    })
+    test.skip(!runAgainstRealStack, 'Set MOSA_E2E_REAL_STACK=true and start the pm2 mock stack to run this spec.')
 
     test('shows queue operations, saved-result cache policy, and analyzer status', async ({ page }) => {
         await loginAsReviewer(page)
 
+        const statusResponse = page.waitForResponse(response =>
+            new URL(response.url()).pathname === '/api/code-analysis/status')
         await page.goto('/code-analysis')
-
-        await expect(page.getByRole('heading', { name: 'Code Analysis' })).toBeVisible({ timeout: 20000 })
-        await expect(page.getByRole('heading', { name: 'DTVP Queue' })).toBeVisible()
-        await expect(page.getByRole('heading', { name: 'Result Cache' })).toBeVisible()
-        await expect(page.getByRole('heading', { name: 'Analyzer Configuration' })).toBeVisible()
-        await expect(page.getByText(/saved runs|not reported/i)).toBeVisible()
-
-        const status = await page.request.get('/api/code-analysis/status')
+        const status = await statusResponse
         expect(status.ok()).toBeTruthy()
         const payload = await status.json()
         expect(payload).toHaveProperty('queue')
-        expect(payload).toHaveProperty('result_cache')
+        expect(payload.result_cache.record_count).toEqual(expect.any(Number))
+        await expect(page.getByRole('heading', { name: 'mosa Queue' })).toBeVisible()
+        await expect(page.getByRole('heading', { name: 'Analyser Configuration' })).toBeVisible()
+        const cacheSummary = page.getByRole('heading', { name: 'Result Cache' }).locator('+ div')
+        await expect(cacheSummary).toHaveText(`${payload.result_cache.record_count} saved runs`)
     })
 })

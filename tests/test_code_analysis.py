@@ -8,15 +8,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-import dtvp.agentizer_integration as agentizer
-import dtvp.code_analysis_integration as code_analysis
-from dtvp import main
-from dtvp.auto_analysis_services import (
+import mosa.agentizer_integration as agentizer
+import mosa.code_analysis_integration as code_analysis
+from mosa import main
+from mosa.auto_analysis_services import (
     AutoAnalysisQueueCandidate,
     AutoAnalysisQueuePlan,
     AutoAnalysisSweepPlan,
 )
-from dtvp.analysis_queue_services import (
+from mosa.analysis_queue_services import (
     AnalysisQueueServiceDeps,
     AnalysisQueueRuntimeDeps,
     _extract_status_logs,
@@ -97,13 +97,13 @@ def disable_global_analysis_worker(monkeypatch):
             agentizer,
             agentizer.AgenyzerSettings,
             agentizer.AgenyzerClient,
-            "DTVP_AGENYZER_URL",
+            "MOSA_AGENYZER_URL",
         ),
         (
             code_analysis,
             code_analysis.CodeAnalysisSettings,
             code_analysis.CodeAnalysisClient,
-            "DTVP_CODE_ANALYSIS_URL",
+            "MOSA_CODE_ANALYSIS_URL",
         ),
     ],
 )
@@ -190,8 +190,8 @@ async def test_agent_client_builds_payloads_and_calls_httpx(
 
 @pytest.mark.asyncio
 async def test_code_analysis_client_compares_benchmark(monkeypatch):
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_URL", "http://example.com/")
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_MODEL", "gpt-benchmark")
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_URL", "http://example.com/")
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_MODEL", "gpt-benchmark")
 
     dummy_client = MagicMock()
     dummy_client.post = AsyncMock(
@@ -215,16 +215,16 @@ async def test_code_analysis_client_compares_benchmark(monkeypatch):
 
 
 def test_code_analysis_endpoints_require_configuration(client):
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": ""}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": ""}):
         response = client.get("/api/code-analysis/health")
         assert response.status_code == 503
         assert "not configured" in response.json()["detail"]
 
 
 def test_code_analysis_endpoints_call_client_methods(client):
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": "http://example.com"}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": "http://example.com"}):
         with patch(
-            "dtvp.main.CodeAnalysisClient.start_assessment",
+            "mosa.main.CodeAnalysisClient.start_assessment",
             new=AsyncMock(return_value={"job_id": "job-1"}),
         ) as assess_mock:
             response = client.post(
@@ -250,7 +250,7 @@ def test_code_analysis_endpoints_call_client_methods(client):
             ]
 
         with patch(
-            "dtvp.main.CodeAnalysisClient.get_job_status",
+            "mosa.main.CodeAnalysisClient.get_job_status",
             new=AsyncMock(return_value={"status": "running"}),
         ):
             response = client.get("/api/code-analysis/jobs/job-1")
@@ -258,7 +258,7 @@ def test_code_analysis_endpoints_call_client_methods(client):
             assert response.json()["status"] == "running"
 
         with patch(
-            "dtvp.main.CodeAnalysisClient.get_job_result",
+            "mosa.main.CodeAnalysisClient.get_job_result",
             new=AsyncMock(return_value={"result": "done"}),
         ):
             response = client.get("/api/code-analysis/jobs/job-1/result")
@@ -266,7 +266,7 @@ def test_code_analysis_endpoints_call_client_methods(client):
             assert response.json()["result"] == "done"
 
         with patch(
-            "dtvp.main.CodeAnalysisClient.health",
+            "mosa.main.CodeAnalysisClient.health",
             new=AsyncMock(return_value={"healthy": True}),
         ):
             response = client.get("/api/code-analysis/health")
@@ -302,13 +302,13 @@ def test_code_analysis_auto_sweep_status_and_manual_run(client):
     with patch.dict(
         os.environ,
         {
-            "DTVP_CODE_ANALYSIS_URL": "http://example.com",
-            "DTVP_AUTO_CODE_ANALYSIS_ENABLED": "true",
-            "DTVP_AUTO_CODE_ANALYSIS_SWEEP_SECONDS": "120",
+            "MOSA_CODE_ANALYSIS_URL": "http://example.com",
+            "MOSA_AUTO_CODE_ANALYSIS_ENABLED": "true",
+            "MOSA_AUTO_CODE_ANALYSIS_SWEEP_SECONDS": "120",
         },
     ):
         with patch(
-            "dtvp.main._run_auto_analysis_sweep_worker",
+            "mosa.main._run_auto_analysis_sweep_worker",
             side_effect=blocking_worker,
         ) as worker_mock:
             status_response = client.get("/api/code-analysis/auto-sweep")
@@ -356,12 +356,12 @@ def test_code_analysis_auto_sweep_manual_run_deduplicates_active_worker(client):
     with patch.dict(
         os.environ,
         {
-            "DTVP_CODE_ANALYSIS_URL": "http://example.com",
-            "DTVP_AUTO_CODE_ANALYSIS_ENABLED": "true",
+            "MOSA_CODE_ANALYSIS_URL": "http://example.com",
+            "MOSA_AUTO_CODE_ANALYSIS_ENABLED": "true",
         },
     ):
         with patch(
-            "dtvp.main._run_auto_analysis_sweep_worker",
+            "mosa.main._run_auto_analysis_sweep_worker",
             side_effect=blocking_worker,
         ) as worker_mock:
             first = client.post("/api/code-analysis/auto-sweep/run")
@@ -401,8 +401,8 @@ async def test_auto_sweep_worker_exception_updates_status(monkeypatch):
     def failing_worker():
         raise RuntimeError("sweep failed")
 
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_URL", "http://example.com")
-    monkeypatch.setenv("DTVP_AUTO_CODE_ANALYSIS_ENABLED", "true")
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_URL", "http://example.com")
+    monkeypatch.setenv("MOSA_AUTO_CODE_ANALYSIS_ENABLED", "true")
     monkeypatch.setattr(main, "_run_auto_analysis_sweep_worker", failing_worker)
 
     status = await main.run_auto_analysis_sweep_once("manual")
@@ -425,7 +425,7 @@ def test_auto_sweep_executor_shutdown_allows_recreation():
 
 
 def test_code_analysis_dashboard_status_disabled(client):
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": ""}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": ""}):
         response = client.get("/api/code-analysis/status?refresh=true")
 
     assert response.status_code == 200
@@ -440,9 +440,9 @@ def test_code_analysis_dashboard_status_reuses_short_lived_snapshot(client):
     health = AsyncMock(return_value={"status": "ok"})
     list_jobs = AsyncMock(return_value={"jobs": []})
 
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": "http://example.com"}):
-        with patch("dtvp.main.CodeAnalysisClient.health", new=health), patch(
-            "dtvp.main.CodeAnalysisClient.list_jobs",
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": "http://example.com"}):
+        with patch("mosa.main.CodeAnalysisClient.health", new=health), patch(
+            "mosa.main.CodeAnalysisClient.list_jobs",
             new=list_jobs,
         ):
             first = client.get("/api/code-analysis/status?refresh=true")
@@ -539,7 +539,7 @@ def test_code_analysis_dashboard_status_reports_queue_and_external_state(client)
     item.model = "gpt-queue"
     item.llm_backend = "openwebui"
     item.llm_provider = "OpenWebUI"
-    item.logs = ["DTVP started scan"]
+    item.logs = ["mosa started scan"]
     item.progress = {
         "completed_steps": 2,
         "total_steps": 4,
@@ -564,9 +564,9 @@ def test_code_analysis_dashboard_status_reports_queue_and_external_state(client)
         submitted_by="testuser",
     )
 
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": "http://example.com"}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": "http://example.com"}):
         with patch(
-            "dtvp.main.CodeAnalysisClient.health",
+            "mosa.main.CodeAnalysisClient.health",
             new=AsyncMock(
                 return_value={
                     "status": "ok",
@@ -597,7 +597,7 @@ def test_code_analysis_dashboard_status_reports_queue_and_external_state(client)
                 }
             ),
         ), patch(
-            "dtvp.main.CodeAnalysisClient.list_jobs",
+            "mosa.main.CodeAnalysisClient.list_jobs",
             new=AsyncMock(
                 return_value={
                     "jobs": [
@@ -620,7 +620,7 @@ def test_code_analysis_dashboard_status_reports_queue_and_external_state(client)
     assert response.status_code == 200
     payload = response.json()
     assert payload["overall_state"] == "running"
-    assert payload["queue"]["dtvp_worker_busy"] is True
+    assert payload["queue"]["mosa_worker_busy"] is True
     assert payload["queue"]["waiting_for_slot"] is True
     assert payload["queue"]["capacity"] == 1
     assert payload["queue"]["available_slots"] == 0
@@ -641,7 +641,7 @@ def test_code_analysis_dashboard_status_reports_queue_and_external_state(client)
     assert payload["llm_backend_source"] == "queue"
     assert payload["llm_provider"] == "OpenWebUI"
     assert payload["llm_provider_source"] == "queue"
-    assert payload["queue"]["active_item"]["logs"] == ["DTVP started scan"]
+    assert payload["queue"]["active_item"]["logs"] == ["mosa started scan"]
     assert payload["external"]["configuration"]["service_name"] == "agentyzer"
     assert (
         payload["external"]["configuration"]["repositories"]["workspace_dir"]
@@ -666,8 +666,8 @@ def test_code_analysis_dashboard_status_uses_configured_queue_capacity(client):
     with patch.dict(
         os.environ,
         {
-            "DTVP_CODE_ANALYSIS_URL": "",
-            "DTVP_ANALYSIS_QUEUE_CAPACITY": "2",
+            "MOSA_CODE_ANALYSIS_URL": "",
+            "MOSA_ANALYSIS_QUEUE_CAPACITY": "2",
         },
     ):
         response = client.get("/api/code-analysis/status?refresh=true")
@@ -683,12 +683,12 @@ def test_code_analysis_dashboard_status_uses_configured_queue_capacity(client):
 
 
 def test_code_analysis_dashboard_status_keeps_external_job_errors(client):
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": "http://example.com"}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": "http://example.com"}):
         with patch(
-            "dtvp.main.CodeAnalysisClient.health",
+            "mosa.main.CodeAnalysisClient.health",
             new=AsyncMock(return_value={"status": "ok"}),
         ), patch(
-            "dtvp.main.CodeAnalysisClient.list_jobs",
+            "mosa.main.CodeAnalysisClient.list_jobs",
             new=AsyncMock(side_effect=RuntimeError("jobs unavailable")),
         ):
             response = client.get("/api/code-analysis/status?refresh=true")
@@ -708,15 +708,15 @@ def test_code_analysis_dashboard_status_times_out_slow_external_health(client):
     with patch.dict(
         os.environ,
         {
-            "DTVP_CODE_ANALYSIS_URL": "http://example.com",
-            "DTVP_CODE_ANALYSIS_STATUS_TIMEOUT_SECONDS": "0.1",
+            "MOSA_CODE_ANALYSIS_URL": "http://example.com",
+            "MOSA_CODE_ANALYSIS_STATUS_TIMEOUT_SECONDS": "0.1",
         },
     ):
         with patch(
-            "dtvp.main.CodeAnalysisClient.health",
+            "mosa.main.CodeAnalysisClient.health",
             new=AsyncMock(side_effect=slow_health),
         ), patch(
-            "dtvp.main.CodeAnalysisClient.list_jobs",
+            "mosa.main.CodeAnalysisClient.list_jobs",
             new=AsyncMock(return_value={"jobs": []}),
         ):
             response = client.get("/api/code-analysis/status?refresh=true")
@@ -789,7 +789,7 @@ def test_analysis_queue_list_is_bounded_and_paginated_newest_first(client):
 def test_analysis_queue_rejects_submissions_beyond_pending_limit(client):
     with patch.dict(
         os.environ,
-        {"DTVP_ANALYSIS_QUEUE_MAX_PENDING": "1"},
+        {"MOSA_ANALYSIS_QUEUE_MAX_PENDING": "1"},
         clear=False,
     ):
         accepted = client.post(
@@ -1102,9 +1102,9 @@ def test_code_analysis_benchmark_result_delegates_to_agentyzer(client):
         "recommendation": "Aligned.",
     }
 
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": "http://example.com"}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": "http://example.com"}):
         with patch(
-            "dtvp.main.CodeAnalysisClient.compare_benchmark",
+            "mosa.main.CodeAnalysisClient.compare_benchmark",
             new=AsyncMock(return_value=agentyzer_payload),
         ) as compare_mock:
             response = client.post(
@@ -1156,9 +1156,9 @@ def test_code_analysis_benchmark_result_falls_back_when_agentyzer_unavailable(cl
         },
     )
 
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": "http://example.com"}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": "http://example.com"}):
         with patch(
-            "dtvp.main.CodeAnalysisClient.compare_benchmark",
+            "mosa.main.CodeAnalysisClient.compare_benchmark",
             new=AsyncMock(side_effect=RuntimeError("offline")),
         ) as compare_mock:
             response = client.post(
@@ -1175,7 +1175,7 @@ def test_code_analysis_benchmark_result_falls_back_when_agentyzer_unavailable(cl
     payload = response.json()
     assert payload["comparison_method"] == "deterministic_fallback"
     assert payload["evaluator"] == {
-        "provider": "dtvp",
+        "provider": "mosa",
         "probabilistic": False,
         "available": False,
         "reason": "Agentyzer benchmark comparison unavailable: offline",
@@ -1291,14 +1291,14 @@ def test_code_analysis_cleanup_removes_correlated_vulnerability_data(client):
             },
         ]
     }
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": "http://example.com"}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": "http://example.com"}):
         with (
             patch(
-                "dtvp.main.CodeAnalysisClient.list_jobs",
+                "mosa.main.CodeAnalysisClient.list_jobs",
                 new=AsyncMock(return_value=jobs),
             ),
             patch(
-                "dtvp.main.CodeAnalysisClient.delete_job",
+                "mosa.main.CodeAnalysisClient.delete_job",
                 new=AsyncMock(return_value=None),
             ) as delete_job,
         ):
@@ -1311,7 +1311,7 @@ def test_code_analysis_cleanup_removes_correlated_vulnerability_data(client):
     assert response.json()["status"] == "cleaned"
     assert response.json()["removed"] == {
         "assessments": 1,
-        "dtvp_runs": 1,
+        "mosa_runs": 1,
         "agentyzer_jobs": 2,
     }
     assert {call.args[0] for call in delete_job.await_args_list} == {
@@ -1361,7 +1361,7 @@ def test_code_analysis_cleanup_can_remove_only_selected_assessments(client):
     assert response.status_code == 200
     assert response.json()["removed"] == {
         "assessments": 1,
-        "dtvp_runs": 0,
+        "mosa_runs": 0,
         "agentyzer_jobs": 0,
     }
     assert main.code_analysis_result_store.get(selected.queue_id) is None
@@ -1392,14 +1392,14 @@ def test_code_analysis_cleanup_requires_opt_in_to_cancel_active_runs(client):
         ]
     }
 
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": "http://example.com"}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": "http://example.com"}):
         with (
             patch(
-                "dtvp.main.CodeAnalysisClient.list_jobs",
+                "mosa.main.CodeAnalysisClient.list_jobs",
                 new=AsyncMock(return_value=jobs),
             ),
             patch(
-                "dtvp.main.CodeAnalysisClient.delete_job",
+                "mosa.main.CodeAnalysisClient.delete_job",
                 new=AsyncMock(return_value=None),
             ) as delete_job,
         ):
@@ -1423,14 +1423,14 @@ def test_code_analysis_cleanup_requires_opt_in_to_cancel_active_runs(client):
     assert removed.status_code == 200
     assert removed.json()["removed"] == {
         "assessments": 0,
-        "dtvp_runs": 1,
+        "mosa_runs": 1,
         "agentyzer_jobs": 1,
     }
     assert main.analysis_queue.get(item.queue_id) is None
 
 
 def test_code_analysis_result_store_can_redact_guidance(client, monkeypatch):
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_RESULTS_STORE_GUIDANCE", "false")
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_STORE_GUIDANCE", "false")
     item = main.analysis_queue.submit(
         vuln_id="CVE-2026-REDACT",
         component_name="owned-api",
@@ -1480,7 +1480,7 @@ def test_code_analysis_result_store_can_redact_guidance(client, monkeypatch):
 
 
 def test_code_analysis_dashboard_status_reports_result_cache_policy(client):
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": ""}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": ""}):
         response = client.get("/api/code-analysis/status?refresh=true")
 
     assert response.status_code == 200
@@ -1491,9 +1491,9 @@ def test_code_analysis_dashboard_status_reports_result_cache_policy(client):
 
 
 def test_code_analysis_prompt_endpoint_proxies_analyzer(client):
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": "http://example.com"}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": "http://example.com"}):
         with patch(
-            "dtvp.main.CodeAnalysisClient.get_prompts",
+            "mosa.main.CodeAnalysisClient.get_prompts",
             new=AsyncMock(
                 return_value={
                     "schema_version": "agentyzer.prompts/v1",
@@ -1656,9 +1656,9 @@ def test_analysis_queue_abort_running_job_success(client):
     item.status = "running"
     item.job_id = "job-abort"
 
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": "http://example.com"}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": "http://example.com"}):
         with patch(
-            "dtvp.main.CodeAnalysisClient.delete_job",
+            "mosa.main.CodeAnalysisClient.delete_job",
             new=AsyncMock(return_value=None),
         ) as delete_mock:
             response = client.delete(f"/api/analysis-queue/{item.queue_id}")
@@ -1679,9 +1679,9 @@ def test_analysis_queue_abort_running_job_refusal_returns_conflict(client):
     item.status = "running"
     item.job_id = "job-refused"
 
-    with patch.dict(os.environ, {"DTVP_CODE_ANALYSIS_URL": "http://example.com"}):
+    with patch.dict(os.environ, {"MOSA_CODE_ANALYSIS_URL": "http://example.com"}):
         with patch(
-            "dtvp.main.CodeAnalysisClient.delete_job",
+            "mosa.main.CodeAnalysisClient.delete_job",
             new=AsyncMock(side_effect=RuntimeError("still running")),
         ):
             response = client.delete(f"/api/analysis-queue/{item.queue_id}")
@@ -1732,13 +1732,13 @@ def test_analysis_queue_submit_once_deduplicates_existing_items(client):
     first, created = main.analysis_queue.submit_once(
         vuln_id="CVE-2026-DEDUPE",
         component_name="libA",
-        submitted_by="dtvp-auto-analysis",
+        submitted_by="mosa-auto-analysis",
         source="automatic",
     )
     second, duplicate_created = main.analysis_queue.submit_once(
         vuln_id="cve-2026-dedupe",
         component_name="LIBA",
-        submitted_by="dtvp-auto-analysis",
+        submitted_by="mosa-auto-analysis",
         source="automatic",
     )
 
@@ -1751,7 +1751,7 @@ def test_analysis_queue_submit_once_deduplicates_existing_items(client):
     completed_duplicate, completed_created = main.analysis_queue.submit_once(
         vuln_id="CVE-2026-DEDUPE",
         component_name="libA",
-        submitted_by="dtvp-auto-analysis",
+        submitted_by="mosa-auto-analysis",
         source="automatic",
     )
 
@@ -1900,9 +1900,9 @@ async def test_analysis_queue_worker_passes_user_guidance_to_client(monkeypatch)
 
     class FakeSettings:
         enabled = True
-        DTVP_CODE_ANALYSIS_MODEL = "gpt-config"
-        DTVP_CODE_ANALYSIS_LLM_BACKEND = "openwebui"
-        DTVP_CODE_ANALYSIS_LLM_PROVIDER = "OpenWebUI"
+        MOSA_CODE_ANALYSIS_MODEL = "gpt-config"
+        MOSA_CODE_ANALYSIS_LLM_BACKEND = "openwebui"
+        MOSA_CODE_ANALYSIS_LLM_PROVIDER = "OpenWebUI"
 
     deps = AnalysisQueueServiceDeps(
         get_code_analysis_settings_cls=lambda: FakeSettings,
@@ -1958,7 +1958,7 @@ async def test_analysis_queue_worker_sends_lean_guidance_to_native_follow_up(
         vuln_id="CVE-2026-FOLLOW",
         component_name="keycloak",
         submitted_by="testuser",
-        user_guidance="DTVP compact prior context that must only be used for fallback",
+        user_guidance="mosa compact prior context that must only be used for fallback",
         parent_job_id="parent-job",
         follow_up_question="Is Keycloak itself vulnerable?",
         follow_up_user_guidance="Reviewer asks about upstream Keycloak itself.",
@@ -1972,9 +1972,9 @@ async def test_analysis_queue_worker_sends_lean_guidance_to_native_follow_up(
 
     class FakeSettings:
         enabled = True
-        DTVP_CODE_ANALYSIS_MODEL = ""
-        DTVP_CODE_ANALYSIS_LLM_BACKEND = ""
-        DTVP_CODE_ANALYSIS_LLM_PROVIDER = ""
+        MOSA_CODE_ANALYSIS_MODEL = ""
+        MOSA_CODE_ANALYSIS_LLM_BACKEND = ""
+        MOSA_CODE_ANALYSIS_LLM_PROVIDER = ""
 
     deps = AnalysisQueueServiceDeps(
         get_code_analysis_settings_cls=lambda: FakeSettings,
@@ -1988,7 +1988,7 @@ async def test_analysis_queue_worker_sends_lean_guidance_to_native_follow_up(
     assert captured["job_id"] == "parent-job"
     assert captured["question"] == "Is Keycloak itself vulnerable?"
     assert captured["user_guidance"] == "Reviewer asks about upstream Keycloak itself."
-    assert "DTVP compact prior context" not in str(captured)
+    assert "mosa compact prior context" not in str(captured)
     assert any("analyzer-native parent context" in line for line in item.logs)
     assert completed["status"] == "completed"
 
@@ -2140,7 +2140,7 @@ def test_analysis_queue_prune_finished_removes_expired_terminal_items():
     cancelled.finished_at = datetime.fromtimestamp(1200, UTC).isoformat()
 
     with patch.dict(
-        os.environ, {"DTVP_ANALYSIS_QUEUE_TTL_SECONDS": "3600"}, clear=False
+        os.environ, {"MOSA_ANALYSIS_QUEUE_TTL_SECONDS": "3600"}, clear=False
     ):
         removed = main.analysis_queue.prune_finished(now=5000)
 
@@ -2161,9 +2161,9 @@ def test_analysis_queue_cleanup_prunes_expired_finished_items(client):
     item.finished_at = datetime.fromtimestamp(1000, UTC).isoformat()
 
     with patch.dict(
-        os.environ, {"DTVP_ANALYSIS_QUEUE_TTL_SECONDS": "3600"}, clear=False
+        os.environ, {"MOSA_ANALYSIS_QUEUE_TTL_SECONDS": "3600"}, clear=False
     ):
-        with patch("dtvp.main.datetime") as mock_datetime:
+        with patch("mosa.main.datetime") as mock_datetime:
             mock_datetime.now.return_value = datetime.fromtimestamp(5000, UTC)
             mock_datetime.fromisoformat.side_effect = datetime.fromisoformat
             list_response = client.get("/api/analysis-queue")
@@ -2179,7 +2179,7 @@ def test_analysis_queue_cleanup_prunes_expired_finished_items(client):
 
 
 def _evidence(author="testuser", components=None, title="Parser not linked"):
-    from dtvp.code_evidence_services import normalize_evidence_input
+    from mosa.code_evidence_services import normalize_evidence_input
 
     targets = [
         {
@@ -2261,7 +2261,7 @@ def test_code_evidence_withdraw_by_reviewer_and_author(client):
     assert refused.status_code == 403
     assert main.code_evidence_store.get(foreign["evidence_id"])["withdrawn"] is None
 
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         accepted = client.post(
             f"/api/code-evidence/{foreign['evidence_id']}/withdraw",
             json={"reason": "Duplicate"},
@@ -2276,9 +2276,9 @@ def test_code_evidence_withdraw_by_reviewer_and_author(client):
 
 
 def test_code_evidence_withdraw_refuses_access_tokens(client, monkeypatch):
-    from dtvp.access_token_services import access_token_store
+    from mosa.access_token_services import access_token_store
 
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
     record = _evidence(author="alice")
     _token, plain = access_token_store.create(
         username="alice", name="bot", scopes=["read", "write"]
@@ -2321,15 +2321,15 @@ def test_evidence_attachment_routes_authorization_and_downloads(client):
     foreign = _evidence(author='alice')
     response = client.post(f"/api/code-evidence/{foreign['evidence_id']}/attachments", params={'filename':'report.txt'}, content=b'report')
     assert response.status_code == 403
-    with patch('dtvp.main.get_user_role', return_value='REVIEWER'):
+    with patch('mosa.main.get_user_role', return_value='REVIEWER'):
         response = client.post(f"/api/code-evidence/{foreign['evidence_id']}/attachments", params={'filename':'report.txt'}, content=b'report')
     assert response.status_code == 200
     assert client.post(base + '/attachments', params={'filename':'../report'}, content=b'report').status_code == 400
 
 
 def test_evidence_attachment_rest_writes_refuse_access_tokens(client, monkeypatch):
-    from dtvp.access_token_services import access_token_store
-    monkeypatch.setenv('DTVP_ACCESS_TOKENS_ENABLED', 'true')
+    from mosa.access_token_services import access_token_store
+    monkeypatch.setenv('MOSA_ACCESS_TOKENS_ENABLED', 'true')
     record = _evidence(author='alice')
     _token, plain = access_token_store.create(username='alice', name='bot', scopes=['read','write'])
     main.app.dependency_overrides.pop(main.get_current_user, None)

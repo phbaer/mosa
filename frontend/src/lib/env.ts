@@ -1,11 +1,11 @@
 export type RuntimeConfigKey =
-    | 'DTVP_CONTEXT_PATH'
-    | 'DTVP_FRONTEND_URL'
-    | 'DTVP_API_URL'
-    | 'DTVP_DEV_DISABLE_AUTH'
-    | 'DTVP_DEFAULT_PROJECT_FILTER'
-    | 'DTVP_CUTOFF_PRESET_DAYS'
-    | 'DTVP_JIRA_CREATE_URL';
+    | 'MOSA_CONTEXT_PATH'
+    | 'MOSA_FRONTEND_URL'
+    | 'MOSA_API_URL'
+    | 'MOSA_DEV_DISABLE_AUTH'
+    | 'MOSA_DEFAULT_PROJECT_FILTER'
+    | 'MOSA_CUTOFF_PRESET_DAYS'
+    | 'MOSA_JIRA_CREATE_URL';
 
 export const getRuntimeConfig = (key: RuntimeConfigKey, defaultValue: string): string => {
     // Primary source: server-side injected config via index.html (window.__env__)

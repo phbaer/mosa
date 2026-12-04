@@ -484,6 +484,7 @@ describe('vulnListViewModel', () => {
             makeGroup({ id: 'CVE-2026-0001', cvss_score: 0 }),
             makeGroup({ id: 'CVE-2026-0002', cvss_score: 9.8 }),
             makeGroup({ id: 'CVE-2026-0003', cvss_score: 5 }),
+            makeGroup({ id: 'CVE-2026-0004', cvss_score: undefined }),
         ], {}, {})
 
         expect(items.find(item => item.id === 'CVE-2026-0002')?.baseSeverityRank).toBe(0)
@@ -491,12 +492,41 @@ describe('vulnListViewModel', () => {
             'CVE-2026-0002',
             'CVE-2026-0003',
             'CVE-2026-0001',
+            'CVE-2026-0004',
         ])
         expect(sortVulnListItems(items, 'severity', 'asc').map(item => item.id)).toEqual([
             'CVE-2026-0001',
+            'CVE-2026-0004',
             'CVE-2026-0003',
             'CVE-2026-0002',
         ])
+    })
+
+    it('sorts on the base score independently of a rescore', () => {
+        const items = buildVulnListItems([
+            { id: 'score', cvss_score: 5, affected_versions: [] },
+            { id: 'cvss', cvss: 3, rescored_cvss: 8, affected_versions: [] },
+            { id: 'no-base-score', rescored_cvss: 7, affected_versions: [] },
+        ], {})
+        expect(sortVulnListItems(items, 'score', 'asc').map(item => item.id)).toEqual(['no-base-score', 'cvss', 'score'])
+        expect(sortVulnListItems(items, 'rescored', 'asc').map(item => item.id)).toEqual(['score', 'no-base-score', 'cvss'])
+    })
+
+    it('sorts absent and legacy null tags before named teams, breaking ties by ID', () => {
+        // Persisted records can contain null tags as well as an empty or missing list.
+        const groups = [
+            { id: 'Z', tags: ['Platform'] }, { id: 'Y', tags: ['Core'] },
+            { id: 'C', tags: [null] }, { id: 'B', tags: null }, { id: 'A', tags: [] },
+        ].map(group => ({ ...group, affected_versions: [] })) as GroupedVuln[]
+        const items = buildVulnListItems(groups, {})
+        expect(sortVulnListItems(items, 'tags', 'asc').map(item => item.id)).toEqual(['A', 'B', 'C', 'Y', 'Z'])
+    })
+
+    it('places unknown analysis states after known states', () => {
+        const items = buildVulnListItems(['UNKNOWN_STATE', 'EXPLOITABLE'].map(state => makeGroup({
+            id: state, list_metadata: { technical_state: state },
+        })), {})
+        expect(sortVulnListItems(items, 'analysis', 'asc').map(item => item.id)).toEqual(['EXPLOITABLE', 'UNKNOWN_STATE'])
     })
 
     it('builds group arrays and ID lookups from list items in one pass', () => {

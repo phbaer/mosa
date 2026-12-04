@@ -1,11 +1,12 @@
 import asyncio
 import pytest
-from dtvp.dt_client import (
+from mosa.dt_client import (
     DTClient,
     DTSettings,
     close_shared_dt_client,
     get_client,
 )
+from mosa.source_write_policy import SourceWritesDisabled
 from unittest.mock import patch
 import respx
 import httpx
@@ -14,6 +15,20 @@ import httpx
 @pytest.fixture
 def dt_client():
     return DTClient("http://dt.example.com", "api-key")
+
+
+async def test_disabled_export_allows_reads_but_sends_no_write_requests(dt_client, respx_mock, monkeypatch):
+    monkeypatch.setenv("MOSA_EXPORT_MODE", "disabled")
+    respx_mock.get("http://dt.example.com/api/v1/project").respond(json=[{"uuid": "p1"}])
+    assert (await dt_client.get_projects())[0]["uuid"] == "p1"
+
+    with pytest.raises(SourceWritesDisabled):
+        await dt_client.update_analysis("p1", "c1", "v1", "NOT_AFFECTED", "Reviewed")
+    with pytest.raises(SourceWritesDisabled):
+        await dt_client.upload_bom({}, project_name="New project", project_version="1.0")
+    with pytest.raises(SourceWritesDisabled):
+        await dt_client.request_analysis("p1")
+    assert [call.request.method for call in respx_mock.calls] == ["GET"]
 
 
 @pytest.mark.asyncio
@@ -34,7 +49,7 @@ async def test_projects_carry_neutral_source_marks(dt_client, respx_mock):
     )
     [project] = await dt_client.get_projects()
     # Generic code compares this value without knowing Dependency-Track's fields.
-    assert project["dtvpSourceMarks"] == {"bom": 10, "analysis": 20}
+    assert project["mosaSourceMarks"] == {"bom": 10, "analysis": 20}
 
 
 @pytest.mark.asyncio
@@ -358,7 +373,7 @@ async def test_find_project_by_name_version_matches_exact_version(dt_client, res
 
     project = await dt_client.find_project_by_name_version("ArchiveApp", "2.0.0")
 
-    assert {key: value for key, value in project.items() if key != "dtvpSourceMarks"} == {
+    assert {key: value for key, value in project.items() if key != "mosaSourceMarks"} == {
         "name": "ArchiveApp", "version": "2.0.0", "uuid": "p2",
     }
 
@@ -390,9 +405,9 @@ async def test_upload_bom_auto_creates_project_version(dt_client, respx_mock):
 def test_settings_properties():
     # Test fallbacks
     s = DTSettings(
-        DTVP_DT_API_URL="",
+        MOSA_DT_API_URL="",
         DEPENDENCY_TRACK_URL="http://fallback",
-        DTVP_DT_API_KEY="change_me",
+        MOSA_DT_API_KEY="change_me",
         DEPENDENCY_TRACK_API_KEY="key",
     )
 
@@ -400,9 +415,9 @@ def test_settings_properties():
     assert s.api_key == "key"
 
     s2 = DTSettings(
-        DTVP_DT_API_URL="",
+        MOSA_DT_API_URL="",
         DEPENDENCY_TRACK_URL=None,
-        DTVP_DT_API_KEY="change_me",
+        MOSA_DT_API_KEY="change_me",
         DEPENDENCY_TRACK_API_KEY=None,
     )
     assert s2.api_url == "http://localhost:8081"
@@ -414,7 +429,7 @@ async def test_get_client():
     from unittest.mock import MagicMock
 
     await close_shared_dt_client()
-    with patch("dtvp.dt_client.DTSettings") as mock_settings_cls:
+    with patch("mosa.dt_client.DTSettings") as mock_settings_cls:
         mock_instance = mock_settings_cls.return_value
         mock_instance.api_url = "http://mock"
         mock_instance.api_key = "mock_key"
@@ -437,7 +452,7 @@ async def test_get_client_does_not_forward_request_credentials():
     from unittest.mock import MagicMock
 
     await close_shared_dt_client()
-    with patch("dtvp.dt_client.DTSettings") as mock_settings_cls:
+    with patch("mosa.dt_client.DTSettings") as mock_settings_cls:
         mock_instance = mock_settings_cls.return_value
         mock_instance.api_url = "http://mock"
         mock_instance.api_key = "mock_key"
@@ -460,7 +475,7 @@ async def test_get_client_reuses_api_key_connection_pool():
     from unittest.mock import MagicMock
 
     await close_shared_dt_client()
-    with patch("dtvp.dt_client.DTSettings") as mock_settings_cls:
+    with patch("mosa.dt_client.DTSettings") as mock_settings_cls:
         mock_instance = mock_settings_cls.return_value
         mock_instance.api_url = "http://mock"
         mock_instance.api_key = "mock_key"
@@ -493,13 +508,13 @@ async def test_get_bom_error():
     # The fixture failure implies base_url was 'http://localhost:8081'.
     # In my test:
     # settings = DTSettings(api_url=..., api_key=...)
-    # But DTSettings is a Pydantic model. fields are DTVP_DT_API_URL etc.
+    # But DTSettings is a Pydantic model. fields are MOSA_DT_API_URL etc.
     # 'api_url' is a computed property! I cannot pass it to constructor unless it's an alias?
-    # No, I should pass DTVP_DT_API_URL="http://dependency-track"
+    # No, I should pass MOSA_DT_API_URL="http://dependency-track"
 
     settings = DTSettings(
-        DTVP_DT_API_URL="http://dependency-track",
-        DTVP_DT_API_KEY="test_key",
+        MOSA_DT_API_URL="http://dependency-track",
+        MOSA_DT_API_KEY="test_key",
     )
 
     # We also mocked respx specific URL.

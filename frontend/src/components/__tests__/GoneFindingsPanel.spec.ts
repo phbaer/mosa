@@ -112,7 +112,7 @@ describe('GoneFindingsPanel', () => {
         expect(dialog()!.getAttribute('role')).toBe('dialog')
 
         // Needs attention: only the two of 1.0, small enough to show open.
-        expect(texts('[data-testid="gone-findings-version"] .font-mono.text-xs')).toEqual(['1.0'])
+        expect(texts('[data-testid="gone-findings-version"] > div > .font-mono.text-xs')).toEqual(['1.0'])
         // Groups by size, then name.
         expect(texts('[data-testid="gone-finding"] .font-mono.font-semibold')).toEqual(['CVE-2026-3', 'CVE-2026-2'])
         expect(texts('[data-testid="gone-findings-reason-chip"]')).toEqual(['Component removed · 1', 'Replaced · 1'])

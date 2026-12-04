@@ -21,7 +21,7 @@ const emit = defineEmits<{
 
 const filters: Array<{ value: EvidenceFilter; label: string }> = [
     { value: 'all', label: 'All' },
-    { value: 'analyzer', label: 'Analyzer' },
+    { value: 'analyzer', label: 'Analyser' },
     { value: 'agent', label: 'Agents' },
 ]
 
@@ -56,14 +56,14 @@ const isSelected = (row: EvidenceRow) => props.selectedKey === row.key
                     type="button"
                     :data-testid="`evidence-filter-${option.value}`"
                     :aria-pressed="filter === option.value ? 'true' : 'false'"
-                    class="px-2.5 py-1 text-[11px] font-semibold transition-colors"
+                    class="px-2.5 py-1 text-xs font-semibold transition-colors"
                     :class="filter === option.value ? 'bg-cyan-800/60 text-cyan-100' : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200'"
                     @click="emit('update:filter', option.value)"
                 >
                     {{ option.label }}
                 </button>
             </div>
-            <label v-if="withdrawnCount > 0" class="inline-flex items-center gap-1.5 text-[11px] text-gray-400">
+            <label v-if="withdrawnCount > 0" class="inline-flex items-center gap-1.5 text-xs text-gray-400">
                 <input
                     type="checkbox"
                     data-testid="evidence-show-withdrawn"
@@ -73,9 +73,12 @@ const isSelected = (row: EvidenceRow) => props.selectedKey === row.key
                 />
                 Show withdrawn ({{ withdrawnCount }})
             </label>
-            <span v-if="loading" class="inline-flex items-center gap-1 text-[11px] text-gray-500" aria-live="polite">
+            <span v-if="loading" class="inline-flex items-center gap-1 text-xs text-gray-500" aria-live="polite">
                 <Loader2 :size="11" class="animate-spin" /> Loading evidence
             </span>
+            <div class="ml-auto flex items-center gap-2">
+                <slot name="actions" />
+            </div>
         </div>
 
         <p v-if="!loading && groups.length === 0" class="rounded border border-gray-800 bg-gray-950/25 px-3 py-3 text-xs text-gray-500" data-testid="evidence-empty">
@@ -85,11 +88,11 @@ const isSelected = (row: EvidenceRow) => props.selectedKey === row.key
         <div
             v-for="group in groups"
             :key="group.key"
-            class="overflow-hidden rounded border border-gray-800/90 bg-gray-950/20"
+            class="rounded border border-gray-800/90 bg-gray-950/20"
             data-testid="evidence-group"
             :data-component="group.label"
         >
-            <h4 class="border-b border-gray-800/80 bg-gray-950/40 px-3 py-1.5 font-mono text-[11px] font-semibold text-gray-300">
+            <h4 class="rounded-t-[inherit] border-b border-gray-800/80 bg-gray-950/40 px-3 py-1.5 font-mono text-xs font-semibold text-gray-300">
                 {{ group.label }}
             </h4>
             <ul class="divide-y divide-gray-800/70">
@@ -102,24 +105,24 @@ const isSelected = (row: EvidenceRow) => props.selectedKey === row.key
                             :data-id="row.id"
                             :aria-expanded="isSelected(row) ? 'true' : 'false'"
                             :aria-controls="readerId(row)"
-                            class="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-[11px] transition-colors"
+                            class="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs transition-colors"
                             :class="[isSelected(row) ? 'bg-cyan-950/30' : 'hover:bg-gray-900/60', row.withdrawn ? 'opacity-60' : '']"
                             @click="emit('select', row)"
                         >
                             <component :is="isSelected(row) ? ChevronDown : ChevronRight" :size="12" class="shrink-0 text-gray-500" />
                             <span
-                                class="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold"
+                                class="shrink-0 rounded border px-1.5 py-0.5 text-micro font-bold"
                                 :class="row.kind === 'agent' ? 'border-fuchsia-700/50 bg-fuchsia-950/30 text-fuchsia-200' : 'border-cyan-700/50 bg-cyan-950/30 text-cyan-200'"
                             >{{ row.sourceLabel }}</span>
                             <span v-if="row.decision" class="shrink-0 font-semibold" :class="decisionClass(row)">
                                 {{ row.decision }}<span v-if="row.confidence" class="font-normal text-gray-500"> · {{ row.confidence }}</span>
                             </span>
                             <span class="min-w-0 flex-1 truncate text-gray-200" :class="row.withdrawn ? 'line-through' : ''">{{ row.title }}</span>
-                            <span v-if="row.withdrawn" class="shrink-0 text-[10px] font-semibold uppercase text-amber-300">Withdrawn</span>
-                            <span v-if="row.used" class="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-emerald-300" data-testid="evidence-used">
+                            <span v-if="row.withdrawn" class="shrink-0 text-micro font-semibold uppercase text-amber-300">Withdrawn</span>
+                            <span v-if="row.used" class="inline-flex shrink-0 items-center gap-1 text-micro font-semibold text-emerald-300" data-testid="evidence-used">
                                 <CheckCircle :size="10" /> Used in assessment
                             </span>
-                            <span class="shrink-0 text-[10px] text-gray-500" :title="formatUtcTime(row.createdAt)">
+                            <span class="shrink-0 text-micro text-gray-500" :title="formatUtcTime(row.createdAt)">
                                 <template v-if="row.author">{{ row.author }} · </template>{{ formatRelativeTime(row.createdAt) }}
                             </span>
                         </button>
@@ -134,7 +137,7 @@ const isSelected = (row: EvidenceRow) => props.selectedKey === row.key
                 type="button"
                 data-testid="evidence-earlier-toggle"
                 :aria-expanded="openEarlier.has(group.key) ? 'true' : 'false'"
-                class="flex w-full items-center gap-1 border-t border-gray-800/70 px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wide text-gray-500 hover:text-cyan-300"
+                class="flex w-full items-center gap-1 border-t border-gray-800/70 px-3 py-1.5 text-left text-micro font-semibold uppercase tracking-wide text-gray-500 hover:text-cyan-300"
                 @click="toggleEarlier(group.key)"
             >
                 <component :is="openEarlier.has(group.key) ? ChevronDown : ChevronRight" :size="11" />

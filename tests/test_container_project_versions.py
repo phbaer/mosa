@@ -23,7 +23,7 @@ def _locked_package_version(path: Path, package_name: str) -> str:
     return str(package["version"])
 
 
-def test_dtvp_container_prints_packaged_project_version_before_server_start():
+def test_mosa_container_prints_packaged_project_version_before_server_start():
     start_script = (ROOT / "start.sh").read_text(encoding="utf-8")
     dockerfiles = [
         (ROOT / "Dockerfile").read_text(encoding="utf-8"),
@@ -31,16 +31,16 @@ def test_dtvp_container_prints_packaged_project_version_before_server_start():
     ]
 
     version_lookup = 'open("/app/pyproject.toml", "rb")'
-    version_output = "printf 'DTVP version: %s (build number: %s)\\n'"
+    version_output = "printf 'mosa version: %s (build number: %s)\\n'"
     server_start = "exec /app/.venv/bin/uvicorn"
 
     assert all("ARG BUILD_NUMBER=unknown" in dockerfile for dockerfile in dockerfiles)
     assert all(
-        "DTVP_BUILD_NUMBER=$BUILD_NUMBER" in dockerfile for dockerfile in dockerfiles
+        "MOSA_BUILD_NUMBER=$BUILD_NUMBER" in dockerfile for dockerfile in dockerfiles
     )
     assert version_lookup in start_script
-    assert "DTVP_VERSION=${DTVP_VERSION:-unknown}" in start_script
-    assert "DTVP_BUILD_NUMBER=${DTVP_BUILD_NUMBER:-unknown}" in start_script
+    assert "MOSA_VERSION=${MOSA_VERSION:-unknown}" in start_script
+    assert "MOSA_BUILD_NUMBER=${MOSA_BUILD_NUMBER:-unknown}" in start_script
     assert version_output in start_script
     assert start_script.index(version_output) < start_script.index(server_start)
 
@@ -61,22 +61,25 @@ def test_uv_release_is_discovered_without_a_hard_coded_tool_version():
     dockerfile = (ROOT / "Dockerfile.free-threaded").read_text(encoding="utf-8")
 
     assert "UV_VERSION" not in workflow
-    assert workflow.count("uses: astral-sh/setup-uv@") == 4
+    setup_steps = [step for step in workflow.split("\n      - ") if "uses: astral-sh/setup-uv@" in step]
+    assert setup_steps
+    for step in setup_steps:
+        assert not any(line.strip().startswith("version:") for line in step.splitlines())
     assert "ARG UV_IMAGE=ghcr.io/astral-sh/uv:alpine" in dockerfile
     assert "FROM ${UV_IMAGE}" in dockerfile
     assert "UV_VERSION" not in dockerfile
 
 
-def test_dtvp_release_version_is_validated_before_tagging():
-    dtvp_version = _project_version(ROOT / "pyproject.toml")
+def test_mosa_release_version_is_validated_before_tagging():
+    mosa_version = _project_version(ROOT / "pyproject.toml")
     root_lock = ROOT / "uv.lock"
     workflow = (ROOT / ".github" / "workflows" / "build-publish.yml").read_text(encoding="utf-8")
-    assert _locked_package_version(root_lock, "dtvp") == dtvp_version
+    assert _locked_package_version(root_lock, "mosa") == mosa_version
     assert "Release tag v$RELEASE_VERSION does not match packaged version" in workflow
-    assert "TAG_DTVP_VERSION=$(git show" in workflow
+    assert "TAG_MOSA_VERSION=$(git show" in workflow
 
 
-def test_dtvp_packaging_and_deployment_exclude_bundled_agentyzer():
+def test_mosa_packaging_and_deployment_exclude_bundled_agentyzer():
     workflow = (ROOT / ".github" / "workflows" / "build-publish.yml").read_text(encoding="utf-8")
     compose = (ROOT / "compose.yml").read_text(encoding="utf-8")
     metadata = _project_metadata(ROOT / "pyproject.toml")
@@ -86,8 +89,8 @@ def test_dtvp_packaging_and_deployment_exclude_bundled_agentyzer():
     assert metadata["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
     assert "agentyzer" not in workflow.lower()
     assert "agentyzer" not in compose.lower()
-    assert "DTVP_CODE_ANALYSIS_URL: ${DTVP_CODE_ANALYSIS_URL:-}" in compose
-    assert 'repository="$REGISTRY/$REGISTRY_USER/dtvp"' in workflow
+    assert "MOSA_CODE_ANALYSIS_URL: ${MOSA_CODE_ANALYSIS_URL:-}" in compose
+    assert 'repository="$REGISTRY/$REGISTRY_USER/mosa"' in workflow
     assert 'tags+=("$VERSION")' in workflow
     assert 'tags+=("latest")' in workflow
 

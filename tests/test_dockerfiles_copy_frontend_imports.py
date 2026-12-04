@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "frontend"
-IMPORT = re.compile(r"""(?:from|import)\s*\(?\s*['"]([^'"]+)['"]""")
+IMPORT = re.compile(r"""(?:from|import|@reference)\s*(?:url\s*)?\(?\s*['"]([^'"]+)['"]""")
 
 
 def _outside_imports() -> set[str]:
@@ -15,7 +15,7 @@ def _outside_imports() -> set[str]:
     from outside frontend/."""
     found: set[str] = set()
     for path in (FRONTEND / "src").rglob("*"):
-        if path.suffix not in {".ts", ".vue", ".js"} or "node_modules" in path.parts:
+        if path.suffix not in {".ts", ".vue", ".js", ".css"} or "node_modules" in path.parts:
             continue
         for target in IMPORT.findall(path.read_text(encoding="utf-8")):
             if not target.startswith("."):
@@ -28,13 +28,17 @@ def _outside_imports() -> set[str]:
     return found
 
 
-def _copied(dockerfile: Path) -> list[str]:
+def _copied_before_frontend_build(dockerfile: Path) -> list[str]:
     copied = []
     for line in dockerfile.read_text(encoding="utf-8").splitlines():
         parts = line.split()
-        if parts[:1] == ["COPY"] and not any(p.startswith("--from") for p in parts):
+        if parts[:1] == ["FROM"]:
+            copied.clear()
+        elif parts[:4] == ["RUN", "npm", "run", "build"]:
+            return copied
+        elif parts[:1] == ["COPY"] and not any(p.startswith("--from") for p in parts):
             copied.extend(part.rstrip("/") for part in parts[1:-1])
-    return copied
+    raise AssertionError(f"Missing frontend build in {dockerfile.name}")
 
 
 def test_every_dockerfile_copies_what_the_frontend_imports_from_outside():
@@ -43,7 +47,7 @@ def test_every_dockerfile_copies_what_the_frontend_imports_from_outside():
     dockerfiles = sorted(ROOT.glob("Dockerfile*"))
     assert dockerfiles
     for dockerfile in dockerfiles:
-        copied = _copied(dockerfile)
+        copied = _copied_before_frontend_build(dockerfile)
         missing = sorted(
             target for target in imports
             if not any(target == source or target.startswith(source + "/") for source in copied)

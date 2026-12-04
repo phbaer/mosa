@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from dtvp.event_hub import EventHub
+from mosa.event_hub import EventHub
 
 
 def _hub(**kwargs):

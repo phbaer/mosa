@@ -4,8 +4,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dtvp.app_info_routes import AppInfoRouteDeps, create_app_info_router
-from dtvp.app_info_services import (
+from mosa.app_info_routes import AppInfoRouteDeps, create_app_info_router
+from mosa.app_info_services import (
     build_sbom_html,
     get_sbom_path,
     load_changelog_content,
@@ -54,7 +54,7 @@ def test_changelog_and_sbom_helpers_handle_present_and_missing_files(tmp_path):
 def test_build_sbom_html_embeds_content_and_download_link():
     html = build_sbom_html('{"bomFormat":"CycloneDX"}')
 
-    assert "DTVP CycloneDX SBOM" in html
+    assert "mosa CycloneDX SBOM" in html
     assert "href='/api/sbom'" in html
     assert '<pre>{"bomFormat":"CycloneDX"}</pre>' in html
 
@@ -76,7 +76,7 @@ def app_info_client(tmp_path):
     deps = AppInfoRouteDeps(
         version="2.3.4",
         build_commit="abc123",
-        load_pyproject_metadata=lambda: {"name": "dtvp"},
+        load_pyproject_metadata=lambda: {"name": "mosa"},
         get_cache_status=lambda: {"ready": True},
         get_performance_status=lambda: {"group_queries": {"active": 0}},
         get_runtime_status=lambda: {
@@ -96,7 +96,7 @@ def app_info_client(tmp_path):
         html_sbom_filename="html.json",
         media_type_json="application/json",
     )
-    app = FastAPI(title="DTVP test", version="2.3.4", description="test API")
+    app = FastAPI(title="mosa test", version="2.3.4", description="test API")
     app.include_router(
         create_app_info_router(app, deps, not_found_response={}),
         prefix="/api",
@@ -104,11 +104,13 @@ def app_info_client(tmp_path):
     return TestClient(app), deps, paths
 
 
-def test_app_info_routes_return_metadata_and_generated_openapi(app_info_client):
+def test_app_info_routes_return_metadata_and_generated_openapi(app_info_client, monkeypatch):
     client, _deps, _paths = app_info_client
+    monkeypatch.setenv("MOSA_EXPORT_MODE", "disabled")
 
     assert client.get("/api/version").json() == {
         "version": "2.3.4",
+        "export_mode": "disabled",
         "build": "abc123",
         "runtime": {
             "implementation": "CPython",
@@ -119,7 +121,7 @@ def test_app_info_routes_return_metadata_and_generated_openapi(app_info_client):
             "free_threading_required": True,
         },
     }
-    assert client.get("/api/metadata").json() == {"name": "dtvp"}
+    assert client.get("/api/metadata").json() == {"name": "mosa"}
     assert client.get("/api/cache-status").json() == {"ready": True}
     assert client.get("/api/performance-status").json() == {
         "group_queries": {"active": 0}
@@ -127,7 +129,7 @@ def test_app_info_routes_return_metadata_and_generated_openapi(app_info_client):
     assert client.get("/api/changelog").json() == {"content": "changes", "releases": []}
 
     openapi = client.get("/api/openapi.json").json()
-    assert openapi["info"]["title"] == "DTVP test"
+    assert openapi["info"]["title"] == "mosa test"
     assert "/api/version" in openapi["paths"]
 
 
@@ -159,7 +161,7 @@ def test_app_info_html_sbom_route_renders_file(app_info_client):
     response = client.get("/api/sbom/html")
 
     assert response.status_code == 200
-    assert "DTVP CycloneDX SBOM" in response.text
+    assert "mosa CycloneDX SBOM" in response.text
     assert '{"component":"html"}' in response.text
 
 
@@ -168,15 +170,15 @@ def test_app_info_html_sbom_route_renders_file(app_info_client):
     [
         (
             "/api/sbom",
-            "Backend SBOM not available. Generate in CI and include in container at /sbom/dtvp-backend-cyclonedx.json.",
+            "Backend SBOM not available. Generate in CI and include in container at /sbom/mosa-backend-cyclonedx.json.",
         ),
         (
             "/api/sbom/backend",
-            "Backend SBOM not available. Generate in CI and include in container at /sbom/dtvp-backend-cyclonedx.json.",
+            "Backend SBOM not available. Generate in CI and include in container at /sbom/mosa-backend-cyclonedx.json.",
         ),
         (
             "/api/sbom/frontend",
-            "Frontend SBOM not available. Generate in CI and include in container at /sbom/dtvp-frontend-cyclonedx.json.",
+            "Frontend SBOM not available. Generate in CI and include in container at /sbom/mosa-frontend-cyclonedx.json.",
         ),
         (
             "/api/sbom/html",

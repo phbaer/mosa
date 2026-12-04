@@ -3,7 +3,7 @@ and explicit requests need (ADR 0004 amendment of 2026-11-23, "Idle without
 users"); when someone comes back, one project-list read, then only what
 changed."""
 
-from dtvp.product_interest import ProductInterest
+from mosa.product_interest import ProductInterest
 from tests.test_source_sync import _finding, _marked, _scheduler
 from tests.test_unchanged_read import Assessed
 
@@ -15,7 +15,7 @@ def _non_export(source):
 
 
 async def _imported_then_idle(tmp_path, *, refresh=600):
-    """Two products read while someone used DTVP; then everyone left."""
+    """Two products read while someone used mosa; then everyone left."""
     scheduler, manager, hub, clock = _scheduler(tmp_path, active=False)
     source = Assessed()
     source.projects = [_marked(project, "b1", "a1") for project in source.projects]
@@ -59,7 +59,7 @@ async def test_a_lease_reads_the_list_once_then_only_what_changed(tmp_path):
     clock.advance(scheduler.schedule.safety * 2)  # a long quiet night
     source.projects[1] = _marked(source.projects[1], "b1", "a2")  # DT re-analysed Beta
 
-    scheduler.interest.put("alice", "tab", ["Alpha"])  # someone opens DTVP
+    scheduler.interest.put("alice", "tab", ["Alpha"])  # someone opens mosa
     for _ in range(5):
         clock.advance(60)
         scheduler.interest.put("alice", "tab", ["Alpha"])
@@ -127,7 +127,7 @@ def test_activity_is_a_lease_or_a_recent_request():
 
 
 def test_an_authenticated_request_counts_as_use():
-    from dtvp import auth
+    from mosa import auth
 
     seen = []
     auth.add_request_listener(seen.append)

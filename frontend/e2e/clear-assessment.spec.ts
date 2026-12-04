@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 import { mockGroupedVulnTask } from './helpers/grouped-task';
 import { routeMappingTeams } from './helpers/mapping-teams';
 
@@ -64,12 +64,6 @@ async function mockShell(page: Page, state: { details: string, clears: unknown[]
     await page.route('**/api/gone-findings?*', route => route.fulfill(json({ name: 'TestProject', versions: [] })));
     await page.route('**/api/project/*/earlier-assessments?*', route => route.fulfill(json({ earlier: [] })));
     await page.route('**/api/assessments/history**', route => route.fulfill(json([])));
-    await page.route(url => url.pathname.endsWith('/api/events'), route => route.fulfill({
-        status: 200,
-        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
-        body: 'id: e2e:1\nevent: hello\ndata: {"boot_id":"e2e","seq":1}\n\n',
-    }));
-    await page.route('**/api/events/poll*', route => route.fulfill(json({ boot_id: 'e2e', cursor: 'e2e:1', events: [], resync: null, more: false })));
     await page.route('**/api/sync/status', route => route.fulfill(json({ scheduler_state: {
         source: { name: 'Dependency-Track', can_request_analysis: true },
         progress: { pass: null, running: [], queued: 0, requested: 0, ranges: null },
@@ -120,7 +114,7 @@ async function mockShell(page: Page, state: { details: string, clears: unknown[]
     });
 
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 
@@ -228,7 +222,9 @@ test.describe('Clear assessment', () => {
         expect(state.clears).toEqual([expect.objectContaining({ team: 'General' })]);
         await expect(editor).toContainText('Not Set');
         await expect(rationale).toHaveValue('');
-        await expect(inspector.getByText('Effective state: Not affected, derived from team assessments.')).toBeVisible();
+        const verdict = inspector.getByTestId('analysis-state-badge');
+        await expect(verdict.getByTestId('effective-verdict-label')).toHaveText('Not Affected');
+        await expect(verdict.getByTestId('analysis-state-derived')).toBeVisible();
 
         await inspector.getByTestId('review-team-tab').click();
         await expect(editor).toContainText('Not Affected');

@@ -7,9 +7,9 @@ import zipfile
 
 import pytest
 
-from dtvp.backup import container, schemas, upcasters
-from dtvp.backup.errors import DumpError
-from dtvp.backup.verify import inspect_dump, verify_dump
+from mosa.backup import container, schemas, upcasters
+from mosa.backup.errors import DumpError
+from mosa.backup.verify import inspect_dump, verify_dump
 from tests.dump_helpers import FIXTURE_V1, build_dump, fixture_records, pack_tree
 
 
@@ -90,7 +90,7 @@ def test_c4_too_many_members(dump_path, monkeypatch):
 
 def test_c5_declared_total_over_the_limit(dump_path, monkeypatch):
     build_dump(dump_path)
-    monkeypatch.setenv("DTVP_DUMP_MAX_UNCOMPRESSED_BYTES", "1000")
+    monkeypatch.setenv("MOSA_DUMP_MAX_UNCOMPRESSED_BYTES", "1000")
     _refused(dump_path, "C5")
 
 
@@ -165,14 +165,14 @@ def _manifest(change):
 @pytest.mark.parametrize(
     "code, change",
     [
-        ("F1", lambda m: m.update(format="dtvp.project-archive")),
+        ("F1", lambda m: m.update(format="mosa.project-archive")),
         ("F2", lambda m: m.update(format_version=2)),
         ("F3", lambda m: m["required_features"].append("encryption")),
         ("F4", lambda m: m["scope"].update(kind="projects")),
         ("F5", lambda m: m.pop("cut_point")),
         ("F5", lambda m: m.update(created_at="yesterday")),
-        ("F7", lambda m: m["entities"]["revision"].update(schema="dtvp.dump.revision/2")),
-        ("F8", lambda m: m["entities"]["revision"].update(schema="dtvp.dump.revision/0")),
+        ("F7", lambda m: m["entities"]["revision"].update(schema="mosa.dump.revision/2")),
+        ("F8", lambda m: m["entities"]["revision"].update(schema="mosa.dump.revision/0")),
         ("F9", lambda m: m.update(contains_credentials=False)),
     ],
 )
@@ -193,7 +193,7 @@ def test_f9_tokens_without_the_feature(dump_path):
 def _newer_minor(manifest):
     manifest["format_minor"] = schemas.FORMAT_MINOR + 1
     manifest["future_manifest_field"] = True
-    manifest["entities"]["future_entity"] = {"schema": "dtvp.dump.future_entity/1", "records": 0, "parts": []}
+    manifest["entities"]["future_entity"] = {"schema": "mosa.dump.future_entity/1", "records": 0, "parts": []}
 
 
 def test_f6_newer_minor_is_a_warning_in_verify(dump_path):
@@ -244,7 +244,7 @@ def test_upcaster_chain_is_applied_before_validation(dump_path, monkeypatch):
         dump_path,
         records={"known_project": old},
         change_manifest=_manifest(
-            lambda m: m["entities"]["known_project"].update(schema="dtvp.dump.known_project/0")
+            lambda m: m["entities"]["known_project"].update(schema="mosa.dump.known_project/0")
         ),
     )
     assert verify_dump(str(dump_path)).ok

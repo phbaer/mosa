@@ -80,22 +80,22 @@ const hasGlobalBlock = computed(() => parsedBlocks.value.some(block => block.tea
       <span
         v-for="vg in getVersionGroupedInstances(props.assessment.instances)"
         :key="vg.version"
-        class="px-1.5 py-px text-[10px] font-mono font-bold bg-blue-900/30 text-blue-300 rounded border border-blue-800/30"
+        class="px-1.5 py-px text-micro font-mono font-bold bg-blue-900/30 text-blue-300 rounded border border-blue-800/30"
         :title="vg.components.map(c => c.name + '@' + c.versions.join(', ')).join(' · ')"
         data-testid="assessment-version-chip"
       >{{ vg.version }}</span>
-      <span class="text-[9px] text-gray-600 ml-1">·</span>
+      <span class="text-micro text-gray-600 ml-1">·</span>
       <span
         v-for="comp in getComponentSummary(props.assessment.instances)"
         :key="comp.name"
-        class="px-1 py-px text-[10px] font-mono text-gray-500"
+        class="px-1 py-px text-micro font-mono text-gray-500"
         data-testid="assessment-instance-badge"
       >{{ comp.name }}<span class="text-gray-600">@{{ comp.versions.join(', ') }}</span></span>
       <span class="flex-1"></span>
       <button
         v-if="props.isReviewer && (props.assessment.state !== 'NOT_SET' || props.assessment.details)"
         @click.stop="emit('apply-all', props.assessment.details, props.assessment.state, parsedBlocks[0]?.justification || 'NOT_SET')"
-        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-indigo-900/30 text-indigo-300 border border-indigo-700/40 hover:bg-indigo-800/40 hover:text-indigo-200 transition-colors cursor-pointer shrink-0"
+        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-micro font-bold uppercase tracking-wide bg-indigo-900/30 text-indigo-300 border border-indigo-700/40 hover:bg-indigo-800/40 hover:text-indigo-200 transition-colors cursor-pointer shrink-0"
         title="Apply this entire assessment to the form"
       >
         <ClipboardCopy :size="9" />
@@ -110,12 +110,12 @@ const hasGlobalBlock = computed(() => parsedBlocks.value.some(block => block.tea
         <div v-if="props.assessment.state !== 'NOT_SET' || props.assessment.details" class="space-y-1.5">
           <div
             v-if="responseLabel && !hasGlobalBlock"
-            class="text-[10px] text-gray-500"
+            class="text-micro text-gray-500"
             data-testid="assessment-response"
           >Response: <span class="text-gray-300">{{ responseLabel }}</span></div>
           <div v-for="block in parsedBlocks" :key="block.team">
             <!-- Single-line header: team, state, justification, user, date -->
-            <div class="flex items-center gap-1.5 text-[10px]">
+            <div class="flex items-center gap-1.5 text-micro">
               <span class="px-1.5 py-px rounded font-bold uppercase tracking-wider bg-blue-900/30 text-blue-300 border border-blue-800/40 shrink-0">
                 {{ block.team === 'General' ? 'Global' : resolveTeamAlias(block.team) }}
               </span>
@@ -145,7 +145,7 @@ const hasGlobalBlock = computed(() => parsedBlocks.value.some(block => block.tea
               <button
                 v-if="props.isReviewer"
                 @click.stop="emit('adopt-team', block)"
-                class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[8px] font-bold uppercase tracking-wide bg-teal-900/25 text-teal-400 border border-teal-700/40 hover:bg-teal-800/40 hover:text-teal-200 transition-colors cursor-pointer shrink-0 ml-auto"
+                class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-micro font-bold uppercase tracking-wide bg-teal-900/25 text-teal-400 border border-teal-700/40 hover:bg-teal-800/40 hover:text-teal-200 transition-colors cursor-pointer shrink-0 ml-auto"
                 title="Merge this team assessment into the current form details"
               >
                 <Plus :size="8" />
@@ -153,10 +153,10 @@ const hasGlobalBlock = computed(() => parsedBlocks.value.some(block => block.tea
               </button>
             </div>
             <!-- Details text -->
-            <div v-if="block.details && block.details.trim()" class="text-[11px] text-gray-400 mt-1 pl-2 border-l-2 border-gray-600/40 whitespace-pre-wrap break-words leading-snug">{{ block.details }}</div>
+            <div v-if="block.details && block.details.trim()" class="text-xs text-gray-400 mt-1 pl-2 border-l-2 border-gray-600/40 whitespace-pre-wrap break-words leading-snug">{{ block.details }}</div>
           </div>
         </div>
-        <div v-else-if="props.assessment.comments.length > 0" class="text-[10px] text-gray-600 italic">
+        <div v-else-if="props.assessment.comments.length > 0" class="text-micro text-gray-600 italic">
           No assessment state — comments only.
         </div>
 
@@ -164,21 +164,21 @@ const hasGlobalBlock = computed(() => parsedBlocks.value.some(block => block.tea
         <div v-if="props.assessment.comments.length > 0" class="mt-1.5">
           <button
             @click="showAuditLog = !showAuditLog"
-            class="text-[9px] font-bold uppercase tracking-widest text-gray-600 hover:text-gray-400 transition-colors flex items-center gap-1"
+            class="text-micro font-bold uppercase tracking-widest text-gray-600 hover:text-gray-400 transition-colors flex items-center gap-1"
           >
             <History :size="9" />
             {{ showAuditLog ? 'Hide' : 'Show' }} audit trail ({{ props.assessment.comments.length }})
           </button>
 
           <div v-if="showAuditLog" class="mt-1 space-y-0.5 max-h-[200px] overflow-y-auto bg-gray-950 p-2 rounded border border-gray-800">
-            <div v-for="(c, ci) in props.assessment.comments" :key="ci" class="text-[10px] text-gray-500 pl-2 border-l border-gray-700/50 py-0.5 leading-snug">
+            <div v-for="(c, ci) in props.assessment.comments" :key="ci" class="text-micro text-gray-500 pl-2 border-l border-gray-700/50 py-0.5 leading-snug">
               <span class="text-gray-400">{{ c.comment }}</span>
               <span class="text-gray-600 font-mono ml-1">{{ new Date(c.timestamp).toLocaleDateString() }}</span>
             </div>
           </div>
         </div>
       </div>
-      <div v-else class="text-[10px] text-gray-600 italic">No assessment recorded.</div>
+      <div v-else class="text-micro text-gray-600 italic">No assessment recorded.</div>
 
       <VulnGroupCardDependencies
         v-if="props.showDependencies"

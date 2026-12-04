@@ -85,7 +85,7 @@ onMounted(() => void load())
     <section
         v-if="error || totals.total > 0"
         data-testid="gone-findings-statistics"
-        class="rounded-2xl border border-white/10 bg-slate-950/40 p-4"
+        class="rounded-2xl border border-gray-600/50 bg-slate-950/40 p-4"
     >
         <h3 class="flex items-center gap-2 text-sm font-semibold text-white">
             <CircleSlash :size="15" /> Gone findings
@@ -107,7 +107,7 @@ onMounted(() => void load())
             </p>
             <div class="mt-3 grid gap-4 md:grid-cols-2">
                 <div>
-                    <div class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Why they went</div>
+                    <div class="text-xs font-semibold uppercase tracking-wider text-gray-400">Why they went</div>
                     <ul class="mt-1 space-y-0.5 text-xs" data-testid="gone-findings-statistics-reasons">
                         <li v-for="[reason, count] in sorted(totals.byReason)" :key="reason" class="flex items-center gap-2">
                             <span class="h-2 w-2 rounded-full" :class="REASON_COLORS[reason] || 'bg-gray-400'"></span>
@@ -117,7 +117,7 @@ onMounted(() => void load())
                     </ul>
                 </div>
                 <div>
-                    <div class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Their assessments</div>
+                    <div class="text-xs font-semibold uppercase tracking-wider text-gray-400">Their assessments</div>
                     <ul class="mt-1 space-y-0.5 text-xs" data-testid="gone-findings-statistics-carry-over">
                         <li v-for="[outcome, count] in sorted(totals.byCarryOver)" :key="outcome" class="flex items-center gap-2">
                             <span class="flex-1 text-gray-300">{{ CARRY_OVER[outcome] || outcome }}</span>
@@ -127,7 +127,7 @@ onMounted(() => void load())
                 </div>
             </div>
             <div v-if="trend.length" class="mt-4">
-                <div class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Gone per day</div>
+                <div class="text-xs font-semibold uppercase tracking-wider text-gray-400">Gone per day</div>
                 <div class="mt-2 flex h-24 items-end gap-1" data-testid="gone-findings-statistics-trend">
                     <div
                         v-for="point in trend"
@@ -144,11 +144,11 @@ onMounted(() => void load())
                         ></div>
                     </div>
                 </div>
-                <div class="mt-1 flex justify-between text-[10px] text-gray-500">
+                <div class="mt-1 flex justify-between text-micro text-gray-500">
                     <span>{{ trend[0].day }}</span>
                     <span>{{ trend[trend.length - 1].day }}</span>
                 </div>
-                <p class="mt-1 text-[10px] text-gray-500">
+                <p class="mt-1 text-micro text-gray-500">
                     Counted on the day each finding went; a finding that came back still counts there.
                 </p>
             </div>

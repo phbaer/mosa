@@ -216,15 +216,15 @@ export const getApprovalUnavailableReason = (
         || group.list_metadata?.lifecycle
         || getGroupLifecycle(group, requiredTeamsOrTags, teamMapping)
     if (lifecycle === 'NEEDS_APPROVAL') return ''
-    if (lifecycle === 'OPEN') return 'Approval is possible once it is ready for approval: nothing is decided yet.'
+    if (lifecycle === 'OPEN') return 'Record a decision before approving.'
     if (lifecycle === 'INCONSISTENT') {
-        return 'Approval is possible once it is ready for approval: the findings disagree; resolve the conflict first.'
+        return 'Resolve the conflicting findings before approving.'
     }
     if (lifecycle === 'INCOMPLETE') {
         const details = incompleteIssues(group, requiredTeamsOrTags, teamMapping).map(issue => issue.detail).join(' ')
         const missingTeams = !hasGlobalAssessmentForGroup(group)
             && missingTeamsOf(group, requiredTeamsOrTags, teamMapping).length > 0
-        return `Approval is possible once it is ready for approval. ${details}`
+        return details
             + (missingTeams ? ' Record the Global decision, or the missing team assessments, first.' : '')
     }
     return ''

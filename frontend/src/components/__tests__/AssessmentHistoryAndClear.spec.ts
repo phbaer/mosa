@@ -42,12 +42,12 @@ describe('seenAnalysis', () => {
                 instance('2.0', { analysis_details: 'Shown but reloaded' }),
                 instance('3.0'), // a list row: its text is not loaded
             ],
-            { 'f-2.0': { analysisState: 'NOT_AFFECTED', analysisDetails: 'From reload', dtvpRevision: 4 } },
+            { 'f-2.0': { analysisState: 'NOT_AFFECTED', analysisDetails: 'From reload', mosaRevision: 4 } },
         )
 
         expect(seen).toEqual({
             'f-1.0': { analysisState: 'IN_TRIAGE', analysisDetails: 'Shown text', isSuppressed: true },
-            'f-2.0': { analysisState: 'NOT_AFFECTED', analysisDetails: 'From reload', dtvpRevision: 4 },
+            'f-2.0': { analysisState: 'NOT_AFFECTED', analysisDetails: 'From reload', mosaRevision: 4 },
         })
     })
 
@@ -101,12 +101,56 @@ describe('AssessmentHistory', () => {
         expect(entry.text()).not.toContain('assessment-approval')
     })
 
+    it('shows previous approvers and withdrawal reasons without expanding raw text', async () => {
+        const approval = { team: 'General', reviewer: 'rita', reviewed_at_ms: 1794900000000 }
+        vi.mocked(api.getAssessmentHistory).mockResolvedValue([
+            revision({ revision: 3, author: 'alice', analysisDetails: 'Updated rationale',
+                withdrawn_approvals: [{ ...approval, reason: 'Assessment changed: rationale.' }] }),
+            revision({ revision: 2, approvals: [approval] }),
+        ])
+        const wrapper = mount(AssessmentHistory, { props: { instances: [instance('1.0'), instance('2.0')] } })
+        await wrapper.get('[data-testid="assessment-history-toggle"]').trigger('click')
+        await flushPromises()
+        const withdrawn = wrapper.get('[data-testid="history-withdrawn-approval"]')
+        expect(withdrawn.text()).toContain('Global · Approval by rita withdrawn')
+        expect(withdrawn.text()).toContain('Assessment changed: rationale.')
+        expect(wrapper.findAll('[data-testid="history-withdrawn-approval"]')).toHaveLength(1)
+        expect(wrapper.get('[data-testid="history-approval"]').text()).toContain('Approved by rita')
+    })
+
+    it('shows a carried-forward approval only once across unrelated saves', async () => {
+        const approval = { team: 'Core', reviewer: 'rita', reviewed_at_ms: 1794900000000 }
+        vi.mocked(api.getAssessmentHistory).mockResolvedValue([
+            revision({ revision: 2, approvals: [approval], created_at: '2026-11-18T08:00:00Z' }),
+            revision({ revision: 1, approvals: [approval], created_at: '2026-11-17T08:00:00Z' }),
+        ])
+        const wrapper = mount(AssessmentHistory, { props: { standalone: true, instances: [instance('1.0')] } })
+        await flushPromises()
+        const entries = wrapper.findAll('[data-testid="assessment-history-entry"]')
+        expect(entries).toHaveLength(2)
+        expect(entries[0]!.find('[data-testid="history-approval"]').exists()).toBe(false)
+        expect(entries[1]!.get('[data-testid="history-approval"]').text()).toContain('Approved by rita')
+    })
+
+    it('keeps different withdrawal causes separate across findings', async () => {
+        vi.mocked(api.getAssessmentHistory).mockImplementation(async (target: any) => [revision({
+            withdrawn_approvals: [{ team: 'Core', reviewer: 'rita', reviewed_at_ms: null,
+                reason: target.project_uuid === 'p-1.0' ? 'Assessment cleared.' : 'Approval removed; no reason recorded.' }],
+        })])
+        const wrapper = mount(AssessmentHistory, { props: { instances: [instance('1.0'), instance('2.0')] } })
+        await wrapper.get('[data-testid="assessment-history-toggle"]').trigger('click')
+        await flushPromises()
+        expect(wrapper.findAll('[data-testid="assessment-history-entry"]')).toHaveLength(2)
+        expect(wrapper.text()).toContain('Assessment cleared.')
+        expect(wrapper.text()).toContain('no reason recorded')
+    })
+
     it('labels deletions, reloads when told to, and reports an empty history', async () => {
         vi.mocked(api.getAssessmentHistory).mockResolvedValue([])
         const wrapper = mount(AssessmentHistory, { props: { instances: [instance('1.0')], refreshKey: 0 } })
         await wrapper.get('[data-testid="assessment-history-toggle"]').trigger('click')
         await flushPromises()
-        expect(wrapper.get('[data-testid="assessment-history-empty"]').text()).toContain('No assessment has been recorded')
+        expect(wrapper.get('[data-testid="assessment-history-empty"]').text()).toContain('No recorded revisions for the findings in this scope.')
 
         vi.mocked(api.getAssessmentHistory).mockResolvedValue([
             revision({ origin: 'assessment-deletion', analysisState: 'NOT_SET', analysisDetails: '', author: 'rita' }),
@@ -129,6 +173,15 @@ describe('AssessmentHistory', () => {
         await flushPromises()
         expect(api.getAssessmentHistory).toHaveBeenCalledTimes(30)
         expect(wrapper.get('[data-testid="assessment-history-truncated"]').text()).toContain('first 30 of 35')
+
+        vi.mocked(api.getAssessmentHistory).mockResolvedValue([revision()])
+        const loadMore = wrapper.get('[data-testid="assessment-history-truncated"] button')
+        expect(loadMore.text()).toBe('Load 5 more')
+        await loadMore.trigger('click')
+        await flushPromises()
+        expect(api.getAssessmentHistory).toHaveBeenCalledTimes(35)
+        expect(wrapper.find('[data-testid="assessment-history-truncated"]').exists()).toBe(false)
+        expect(wrapper.get('[data-testid="assessment-history-entry"]').text()).toContain('5 findings')
 
         vi.mocked(api.getAssessmentHistory).mockRejectedValue(new Error('offline'))
         const failing = mount(AssessmentHistory, { props: { instances: [instance('1.0')] } })

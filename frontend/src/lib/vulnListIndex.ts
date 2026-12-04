@@ -1,4 +1,4 @@
-import { cutoffMatch, normalizeCutoff, normalizeCutoffBasis, normalizeCutoffMode, type CutoffBasis, type CutoffMode } from './cutoff'
+import { cutoffMatch, cutoffRangeMatch, normalizeCutoff, normalizeCutoffBasis, normalizeCutoffMode, normalizeCutoffRangeDate, type CutoffBasis, type CutoffMode } from './cutoff'
 import { expandLifecycleSelection } from './projectLifecycleFilters'
 import type { GroupedVuln, InconsistencyReason, TMRescoreProposal } from '../types'
 import type { CodeAnalysisAssessmentIndexRecord } from './api'
@@ -59,7 +59,7 @@ export interface VulnListItem {
     attributedOnMsValues: number[]
     oldestAttributedOnMs: number | null
     /** Per cutoff basis and version label (lower case): [earliest, latest] date, and versions with an undated finding. */
-    cutoffDates: Record<CutoffBasis, { byVersion: Record<string, [number, number]>, unknown: string[] }>
+    cutoffDates: Record<CutoffBasis, { byVersion: Record<string, [number, number, number[]]>, unknown: string[] }>
     instanceCount: number
     componentSummary: string
     searchableTextLower: string
@@ -71,6 +71,8 @@ export interface VulnListItem {
     automaticAssessmentRescore: AutomaticAssessmentRescoreState | null
     cvssVersionMismatch: boolean
     notRescored?: boolean
+    reopenReasons?: string[]
+    reopened?: boolean
     hasNewFindings?: boolean
     assessmentRestoreCount: number
     assessmentRestoreRecoverableCount: number
@@ -119,11 +121,15 @@ export interface VulnListFilterInput {
     versionFilterList?: readonly string[]
     cvssVersionMismatchOnly?: boolean
     notRescoredOnly?: boolean
+    reopenReasonFilter?: string
+    reopenedOnly?: boolean
     newFindingsOnly?: boolean
     awaitingReviewOnly?: boolean
     cutoff?: string
     cutoffMode?: CutoffMode
     cutoffBasis?: CutoffBasis
+    cutoffStart?: string
+    cutoffEnd?: string
 }
 
 export interface CompiledVulnListFilters {
@@ -154,11 +160,15 @@ export interface CompiledVulnListFilters {
     versionSearchTerms: readonly string[]
     cvssVersionMismatchOnly: boolean
     notRescoredOnly?: boolean
+    reopenReasonFilter?: string
+    reopenedOnly?: boolean
     newFindingsOnly?: boolean
     awaitingReviewOnly?: boolean
     cutoff: string
     cutoffMode: CutoffMode
     cutoffBasis: CutoffBasis
+    cutoffStart: string
+    cutoffEnd: string
     cutoffNowMs: number
 }
 
@@ -293,11 +303,11 @@ const firstSeenFields = (
     const result = {} as VulnListItem['cutoffDates']
     const stored = metadata?.cutoff_dates
     for (const basis of ['published', 'attributed'] as const) {
-        const byVersion: Record<string, [number, number]> = {}
+        const byVersion: Record<string, [number, number, number[]]> = {}
         const entry = stored?.[basis]
         if (entry && Array.isArray(entry.unknown)) {
             for (const [label, bounds] of Object.entries(entry.by_version || {})) {
-                if (Array.isArray(bounds) && bounds.length >= 2) byVersion[label.toLowerCase()] = [Number(bounds[0]), Number(bounds[1])]
+                if (Array.isArray(bounds) && bounds.length >= 2) byVersion[label.toLowerCase()] = [Number(bounds[0]), Number(bounds[1]), Array.isArray(bounds[2]) ? bounds[2].map(Number) : []]
             }
             result[basis] = { byVersion, unknown: entry.unknown.map(label => label.toLowerCase()) }
             continue
@@ -314,7 +324,9 @@ const firstSeenFields = (
                     continue
                 }
                 const bounds = byVersion[label]
-                byVersion[label] = bounds ? [Math.min(bounds[0], value), Math.max(bounds[1], value)] : [value, value]
+                const dates = bounds?.[2] || []
+                if (!dates.includes(value)) dates.push(value)
+                byVersion[label] = bounds ? [Math.min(bounds[0], value), Math.max(bounds[1], value), dates] : [value, value, [value]]
             }
         }
         result[basis] = { byVersion, unknown: [...unknown] }
@@ -370,6 +382,8 @@ export interface ParsedVulnSearchQuery {
     tmrescoreTerms: TMRescoreProposalFilter[]
     cvssMismatchOnly: boolean
     notRescoredOnly?: boolean
+    reopenReasonFilter?: string
+    reopenedOnly?: boolean
     newFindingsOnly?: boolean
     awaitingReviewOnly?: boolean
 }
@@ -797,10 +811,11 @@ export function buildVulnListItem(
             .map(value => String(value)),
     ).map(value => Number(value))
     const firstSeen = firstSeenFields(group, metadata)
-    const oldestAttributedOnMs = metadataNumber(metadata?.oldest_attributed_on_ms)
-        ?? (attributedOnMsValues.length
-        ? Math.min(...attributedOnMsValues)
-        : null)
+    const firstSeenValues = Object.values(firstSeen.attributed.byVersion).map(([earliest]) => earliest)
+    const oldestAttributedOnMs = firstSeenValues.length
+        ? Math.min(...firstSeenValues)
+        : metadataNumber(metadata?.oldest_attributed_on_ms)
+            ?? (attributedOnMsValues.length ? Math.min(...attributedOnMsValues) : null)
     const assessmentRestoreCount = metadataNumber(metadata?.assessment_restore_count)
         ?? group.assessment_restore_count
         ?? 0
@@ -904,6 +919,8 @@ export function buildVulnListItem(
             ? metadata.cvss_version_mismatch
             : hasCvssVersionMismatch(group),
         notRescored: group.rescored_cvss == null && !String(group.rescored_vector || '').trim(),
+        reopenReasons: metadata?.reopen_reasons || [],
+        reopened: !!metadata?.reopened,
         hasNewFindings: Number(metadata?.new_finding_count || 0) > 0,
         assessmentRestoreCount,
         assessmentRestoreRecoverableCount,
@@ -1023,11 +1040,15 @@ export function compileVulnListFilters(
         versionSearchTerms: parsedSearch?.versionTerms || [],
         cvssVersionMismatchOnly: !!filters.cvssVersionMismatchOnly,
         notRescoredOnly: !!filters.notRescoredOnly,
+        reopenReasonFilter: filters.reopenReasonFilter || '',
+        reopenedOnly: !!filters.reopenedOnly,
         newFindingsOnly: !!filters.newFindingsOnly,
         awaitingReviewOnly: !!filters.awaitingReviewOnly,
         cutoff: normalizeCutoff(filters.cutoff),
         cutoffMode: normalizeCutoffMode(filters.cutoffMode),
         cutoffBasis: normalizeCutoffBasis(filters.cutoffBasis),
+        cutoffStart: normalizeCutoffRangeDate(filters.cutoffStart || ''),
+        cutoffEnd: normalizeCutoffRangeDate(filters.cutoffEnd || ''),
         cutoffNowMs: nowMs,
     }
 }
@@ -1036,6 +1057,15 @@ export function matchesCompiledCutoffFilter(
     item: VulnListItem,
     filters: CompiledVulnListFilters,
 ): boolean {
+    if (filters.cutoffMode === 'between' && filters.cutoffStart && filters.cutoffEnd) {
+        return cutoffRangeMatch(
+            item.cutoffDates[filters.cutoffBasis].byVersion,
+            item.cutoffDates[filters.cutoffBasis].unknown,
+            filters.cutoffStart,
+            filters.cutoffEnd,
+            [...filters.versionFilterSet],
+        ) != null
+    }
     if (!filters.cutoff) return true
     return matchesCutoffFilter(
         item, filters.cutoff, filters.cutoffMode, [...filters.versionFilterSet], filters.cutoffNowMs, filters.cutoffBasis,
@@ -1244,6 +1274,8 @@ export function matchesCompiledListFilters(
         return false
     }
 
+    if (filters.reopenReasonFilter && !item.reopenReasons?.includes(filters.reopenReasonFilter)) return false
+    if (filters.reopenedOnly && !item.reopened) return false
     if (filters.newFindingsOnly && !item.hasNewFindings) {
         return false
     }

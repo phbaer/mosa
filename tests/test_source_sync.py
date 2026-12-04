@@ -7,10 +7,10 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-from dtvp.dt_cache import CacheManager
-from dtvp.event_producers import AssessmentEventProducer, SourceStateTracker
-from dtvp.product_interest import ProductInterest
-from dtvp.source_sync import (
+from mosa.dt_cache import CacheManager
+from mosa.event_producers import AssessmentEventProducer, SourceStateTracker
+from mosa.product_interest import ProductInterest
+from mosa.source_sync import (
     BREAKER_DOWN,
     BREAKER_MISCONFIGURED,
     BREAKER_OK,
@@ -108,14 +108,14 @@ class PlainSource:
 
 
 class Source(PlainSource):
-    """Like Dependency-Track: change hints under ``dtvpSourceMarks``."""
+    """Like Dependency-Track: change hints under ``mosaSourceMarks``."""
 
     def change_hint_kinds(self):
         return ("bom", "analysis")
 
 
 def _scheduler(tmp_path, *, watched=(), concurrency=2, active=True):
-    """``active``: someone uses DTVP (a request is noted at every clock
+    """``active``: someone uses mosa (a request is noted at every clock
     step), so the scheduler reads the source; ``False`` leaves it idle
     unless a test adds a lease or a request."""
     clock = Clock(on_advance=None)
@@ -496,7 +496,7 @@ class CountingBucket(TokenBucket):
 
 
 def _dt_client(handler):
-    from dtvp.dt_client import DTClient
+    from mosa.dt_client import DTClient
 
     client = DTClient("http://dt", api_key="k")
     client.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -601,7 +601,7 @@ async def test_planning_reads_the_rows_on_a_change_or_a_timer(tmp_path):
 
 
 def _marked(project, bom, analysis):
-    return {**project, "dtvpSourceMarks": {"bom": bom, "analysis": analysis}}
+    return {**project, "mosaSourceMarks": {"bom": bom, "analysis": analysis}}
 
 
 async def test_list_signals_reread_what_they_announce(tmp_path):
@@ -704,13 +704,13 @@ async def test_a_source_without_hints_reads_hourly_and_the_bom_after_changed_fin
 
 
 async def test_the_dependency_track_client_declares_its_hints():
-    from dtvp.dt_client import DTClient
-    from dtvp.ports import ChangeHints, change_hint
+    from mosa.dt_client import DTClient
+    from mosa.ports import ChangeHints, change_hint
 
     assert issubclass(DTClient, ChangeHints) or hasattr(DTClient, "change_hint_kinds")
     assert not isinstance(PlainSource(), ChangeHints)
     assert isinstance(Source(), ChangeHints)
-    assert change_hint({"dtvpSourceMarks": {"bom": 3}}, "bom") == 3
+    assert change_hint({"mosaSourceMarks": {"bom": 3}}, "bom") == 3
     assert change_hint({"name": "x"}, "bom") is None
 
 
@@ -973,7 +973,7 @@ async def test_an_export_waits_for_a_findings_read_of_the_same_project(tmp_path)
 
 async def test_a_findings_read_waits_for_an_export_write_in_flight():
     """Writes of one project share the gate; a read waits until they end."""
-    from dtvp.dt_cache import _ExchangeGate
+    from mosa.dt_cache import _ExchangeGate
 
     gate = _ExchangeGate()
     order = []
@@ -1079,7 +1079,7 @@ async def test_the_loop_keeps_planning_while_an_export_waits(tmp_path):
 
 
 async def test_a_waiting_read_goes_before_new_writes():
-    from dtvp.dt_cache import _ExchangeGate
+    from mosa.dt_cache import _ExchangeGate
 
     gate = _ExchangeGate()
     order = []
@@ -1111,7 +1111,7 @@ async def test_a_waiting_read_goes_before_new_writes():
 
 
 async def test_a_cancelled_holder_frees_the_gate():
-    from dtvp.dt_cache import _ExchangeGate
+    from mosa.dt_cache import _ExchangeGate
 
     gate = _ExchangeGate()
     holding = asyncio.Event()

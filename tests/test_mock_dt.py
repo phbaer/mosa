@@ -2,6 +2,7 @@ import base64
 import hashlib
 from urllib.parse import parse_qs, urlparse
 
+import pytest
 from fastapi.testclient import TestClient
 from jose import jwt
 
@@ -13,19 +14,39 @@ def pkce_challenge(code_verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
-def test_mock_dt_can_override_analysis_state():
-    client = TestClient(mock_dt.app)
+def test_local_mock_includes_published_dates_for_card_age_demo():
+    versions = [mock_dt.PROJECT_UUID, mock_dt.PROJECT_V2_1_UUID]
+    published = {
+        item["vulnId"]: item.get("published")
+        for project_uuid in versions
+        for item in mock_dt.get_vulns(project_uuid)
+    }
+
+    assert published["CVE-2021-44228"] == "2021-12-10T00:00:00Z"
+    assert published["CVE-2025-NEW-03"] == "2026-11-01T00:00:00Z"
+
+
+@pytest.fixture
+def analysis_client(tmp_path, monkeypatch):
+    monkeypatch.setattr(mock_dt, "_runtime_analysis_path", lambda: tmp_path / "analysis.json")
+    monkeypatch.setattr(mock_dt, "mock_analysis", {})
+    mock_dt._initialize_default_analysis()
+    with TestClient(mock_dt.app) as client:
+        yield client
+
+
+def test_mock_dt_can_override_analysis_state(analysis_client):
     params = {
         "project": mock_dt.PROJECT_UUID,
         "component": mock_dt.COMPONENT_UUID,
         "vulnerability": mock_dt.VULN_UUID_1,
     }
 
-    original = client.get("/api/v1/analysis", params=params)
+    original = analysis_client.get("/api/v1/analysis", params=params)
     assert original.status_code == 200
     assert original.json()["analysisState"] != "NOT_AFFECTED"
 
-    override_response = client.post(
+    override_response = analysis_client.post(
         "/api/v1/mock/analysis",
         json={
             "project": mock_dt.PROJECT_UUID,
@@ -40,21 +61,20 @@ def test_mock_dt_can_override_analysis_state():
     assert override_response.json()["analysisState"] == "NOT_AFFECTED"
     assert override_response.json()["analysisDetails"] == "Simulated conflict state"
 
-    updated = client.get("/api/v1/analysis", params=params)
+    updated = analysis_client.get("/api/v1/analysis", params=params)
     assert updated.status_code == 200
     assert updated.json()["analysisState"] == "NOT_AFFECTED"
     assert updated.json()["analysisDetails"] == "Simulated conflict state"
 
 
-def test_mock_dt_can_reset_analysis_state():
-    client = TestClient(mock_dt.app)
+def test_mock_dt_can_reset_analysis_state(analysis_client):
     params = {
         "project": mock_dt.PROJECT_UUID,
         "component": mock_dt.COMPONENT_UUID,
         "vulnerability": mock_dt.VULN_UUID_1,
     }
 
-    client.post(
+    analysis_client.post(
         "/api/v1/mock/analysis",
         json={
             "project": mock_dt.PROJECT_UUID,
@@ -65,11 +85,11 @@ def test_mock_dt_can_reset_analysis_state():
         },
     )
 
-    reset_response = client.post("/api/v1/mock/analysis/reset")
+    reset_response = analysis_client.post("/api/v1/mock/analysis/reset")
     assert reset_response.status_code == 200
     assert reset_response.json()["status"] == "reset"
 
-    restored = client.get("/api/v1/analysis", params=params)
+    restored = analysis_client.get("/api/v1/analysis", params=params)
     assert restored.status_code == 200
     assert restored.json()["analysisState"] != "NOT_AFFECTED"
     assert restored.json()["analysisDetails"] != "Temporary state"

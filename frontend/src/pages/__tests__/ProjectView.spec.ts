@@ -45,6 +45,8 @@ vi.mock('../../lib/api', () => ({
         major_version_details: {},
     })),
     getCacheStatus: vi.fn(() => Promise.resolve({ fully_cached: false, last_refreshed_at: null, projects: 0, active_projects: 0, cached_findings: 0, cached_boms: 0, cached_analyses: 0, pending_updates: 0 })),
+    getTeamMappingTeams: vi.fn(() => Promise.resolve({ format: 'teams', teams: {}, warnings: [] })),
+    listSavedViews: vi.fn(() => Promise.resolve({ personal: [], shared: [] })),
     getTeamMapping: vi.fn(() => Promise.resolve({})),
     getRescoreRules: vi.fn(() => Promise.resolve({ transitions: [] })),
     previewRescoreRuleSync: vi.fn(() => Promise.resolve({ task_id: 'task-1', items: [], summary: { groups: 0 } })),
@@ -64,6 +66,7 @@ vi.mock('../../components/VulnRowCompact.vue', () => ({
         name: 'VulnRowCompact',
         template: `
             <div class="vuln-group-card vuln-card" data-testid="group-card" @click="$emit('select', item.group)">
+                <button data-testid="open-finding">Open {{ item.group.id }}</button>
                 <button data-testid="emit-update" @click="$emit('update', item.group)">emit update</button>
                 <button data-testid="emit-reload" @click.stop="$emit('reload', item.group)">reload</button>
             </div>
@@ -83,7 +86,7 @@ vi.mock('../../components/VulnDetailInspector.vue', () => ({
                 <button data-testid="next-inspector" @click="$emit('request-next')">next</button>
             </aside>
         `,
-        props: ['group', 'hasNextVulnerability'],
+        props: ['group', 'hasNextVulnerability', 'listVisible'],
         emits: ['close', 'update', 'update:assessment', 'request-next']
     }
 }))
@@ -260,15 +263,16 @@ describe('ProjectView.vue', () => {
 
         const wrapper = await mountProjectView({ routeName: 'TestProject' })
 
-        const copyBtn = wrapper.findAll('button').find(b => b.text().includes('Copy filter URL'))
-        expect(copyBtn).toBeDefined()
-        if (!copyBtn) {
-            throw new Error('Copy button not found')
+        await wrapper.get('[data-testid="saved-views-trigger"]').trigger('click')
+        await flushPromises()
+        const menu = document.querySelector('[data-testid="saved-views-menu"]')!
+        try {
+            const copyButton = menu.querySelector<HTMLButtonElement>('[data-testid="copy-link"]')!
+            copyButton.click()
+            expect(writeTextSpy).toHaveBeenCalled()
+        } finally {
+            wrapper.unmount()
         }
-
-        await copyBtn.trigger('click')
-
-        expect(writeTextSpy).toHaveBeenCalled()
     })
 
     it('updates local state on assessment update', async () => {
@@ -312,7 +316,7 @@ describe('ProjectView.vue', () => {
         expect(mockGroup.rescored_cvss).toBeNull()
     })
 
-    it('opens a single detail inspector when selecting a vulnerability row', async () => {
+    it('keeps the same inspector when a filter hides the selected row', async () => {
         const mockGroups = [
             { id: 'CVE-1', title: 'First', affected_versions: [] },
             { id: 'CVE-2', title: 'Second', affected_versions: [] },
@@ -329,13 +333,53 @@ describe('ProjectView.vue', () => {
         expect(replaceSpy).toHaveBeenCalledWith(expect.objectContaining({
             query: expect.objectContaining({ vuln: 'CVE-2' }),
         }))
+        const editor = wrapper.getComponent({ name: 'VulnDetailInspector' }).vm
+        await updateProjectViewState(wrapper, { versionFilterInput: '4.0' })
+        expect(wrapper.findAllComponents({ name: 'VulnRowCompact' })).toHaveLength(0)
+        expect(wrapper.getComponent({ name: 'VulnDetailInspector' }).vm).toBe(editor)
+        expect(wrapper.get('nav[aria-label="Finding navigation"]').text()).toContain('Outside current results')
+        await updateProjectViewState(wrapper, { versionFilterInput: '' })
+        expect(wrapper.findAllComponents({ name: 'VulnRowCompact' })).toHaveLength(2)
+        expect(wrapper.getComponent({ name: 'VulnDetailInspector' }).vm).toBe(editor)
     })
 
-    it.each([
-        [1600, true],
-        [1300, true],
-        [1200, false],
-    ])('tells the detail inspector at %ipx whether the assessment workspace fits', async (width, available) => {
+    it('keeps every summary in order when the desktop inspector opens without reloading the list', async () => {
+        const mockGroups = [
+            { id: 'CVE-1', title: 'First', affected_versions: [] },
+            { id: 'CVE-2', title: 'Second', affected_versions: [] },
+        ]
+        vi.mocked(getGroupedVulns).mockResolvedValue(mockGroups as any)
+        const wrapper = await mountProjectView({ routeName: 'TestProject', viewportWidth: 1600 })
+        await wrapper.findAllComponents({ name: 'VulnRowCompact' })[1]!.vm.$emit('select', mockGroups[1])
+        await flushPromises()
+        const rows = wrapper.get('[data-testid="vuln-list-scroll"]').findAllComponents({ name: 'VulnRowCompact' })
+        expect(rows).toHaveLength(2)
+        expect(rows[0]!.props('item').id).toBe('CVE-1')
+        expect(rows[1]!.props('item').id).toBe('CVE-2')
+        expect(wrapper.find('[data-testid="pinned-vulnerability"]').exists()).toBe(false)
+        expect(getGroupedVulns).toHaveBeenCalledTimes(1)
+    })
+
+    it('returns keyboard focus before the virtual list finishes measuring cards', async () => {
+        const group = { id: 'CVE-1', title: 'First', affected_versions: [] }
+        vi.mocked(getGroupedVulns).mockResolvedValue([group] as any)
+        const wrapper = await mountProjectView({ viewportWidth: 1600, mountOptions: { attachTo: document.body } })
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+        try {
+            const opener = wrapper.get('[data-testid="open-finding"]')
+            await opener.trigger('click')
+            await flushPromises()
+            await wrapper.get('[data-testid="close-inspector"]').trigger('click')
+            await flushPromises()
+            expect(document.activeElement === opener.element).toBe(true)
+        } finally {
+            await vi.runAllTimersAsync()
+            vi.useRealTimers()
+            wrapper.unmount()
+        }
+    })
+
+    it.each([1600, 1300, 390])('opens the same review workspace at %ipx', async width => {
         const mockGroups = [{ id: 'CVE-1', title: 'First', affected_versions: [] }]
         vi.mocked(getGroupedVulns).mockResolvedValue(mockGroups as any)
 
@@ -343,10 +387,11 @@ describe('ProjectView.vue', () => {
         await wrapper.findComponent({ name: 'VulnRowCompact' }).vm.$emit('select', mockGroups[0])
         await flushPromises()
 
-        // >= 1360 is the side panel, below it the overlay; both offer the workspace from 1280.
         const inspectors = wrapper.findAllComponents({ name: 'VulnDetailInspector' })
         expect(inspectors).toHaveLength(1)
-        expect(inspectors[0]!.vm.$attrs.workspaceAvailable).toBe(available)
+        expect(wrapper.get('[data-testid="finding-review-workspace"]').text()).toContain('Back to findings')
+        expect(wrapper.find('[data-testid="review-backlog-heading"]').exists()).toBe(width >= 1200)
+        expect(Boolean(wrapper.get('[data-testid="vuln-list-scroll"]').element.closest('[inert]'))).toBe(width < 1200)
     })
 
     it('reloads a vulnerability card assessment without selecting the card', async () => {
@@ -654,7 +699,7 @@ describe('ProjectView.vue', () => {
         await flushPromises()
         await wrapper.vm.$nextTick()
 
-        expect(wrapper.text()).toContain('1 of 6 vulnerabilities')
+        expect(wrapper.text()).toContain('1 of 6 findings')
         const buttonText = (label: string) => wrapper.findAll('button')
             .find(button => button.text().trim().startsWith(label))?.text() || ''
         expect(buttonText('Open')).toMatch(/Open\s+1/)

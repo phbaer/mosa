@@ -10,10 +10,10 @@ from fastapi.responses import RedirectResponse
 from jose import jwt
 from joserfc.errors import JoseError
 
-from dtvp import auth
-from dtvp.auth import auth_settings, get_oidc_client
-from dtvp.main import app, get_current_user
-from dtvp.session_services import issue_session_token
+from mosa import auth
+from mosa.auth import auth_settings, get_oidc_client
+from mosa.main import app, get_current_user
+from mosa.session_services import issue_session_token
 from test_setup import mock_dt
 
 
@@ -55,7 +55,7 @@ def use_real_auth():
     mock_dt.oidc_authorization_codes.clear()
     if get_current_user in app.dependency_overrides:
         del app.dependency_overrides[get_current_user]
-    with patch("dtvp.auth.auth_settings.DEV_DISABLE_AUTH", False):
+    with patch("mosa.auth.auth_settings.DEV_DISABLE_AUTH", False):
         yield
     auth._create_oidc_client.cache_clear()
     mock_dt.oidc_authorization_codes.clear()
@@ -84,7 +84,7 @@ def test_oidc_client_uses_discovery_pkce_and_configured_auth_method():
 
 
 def test_get_oidc_client_requires_authority_and_client_id():
-    with patch("dtvp.auth.auth_settings") as settings:
+    with patch("mosa.auth.auth_settings") as settings:
         settings.authority = ""
         with pytest.raises(HTTPException) as exc:
             get_oidc_client()
@@ -99,7 +99,7 @@ def test_get_oidc_client_requires_authority_and_client_id():
 
 def test_login_delegates_to_authlib(client):
     oidc_client = fake_oidc_client()
-    with patch("dtvp.auth.get_oidc_client", return_value=oidc_client):
+    with patch("mosa.auth.get_oidc_client", return_value=oidc_client):
         response = client.get("/auth/login", follow_redirects=False)
 
     assert response.status_code == 307
@@ -115,7 +115,7 @@ def test_authlib_oidc_login_round_trip_uses_pkce_and_validates_id_token(client):
     with (
         patch.object(auth_settings, "OIDC_REDIRECT_URI", redirect_uri),
         patch.object(auth_settings, "FRONTEND_URL", "http://testserver"),
-        patch("dtvp.auth.get_oidc_client", return_value=oidc_client),
+        patch("mosa.auth.get_oidc_client", return_value=oidc_client),
     ):
         login_response = client.get("/auth/login", follow_redirects=False)
         authorization_url = urlparse(login_response.headers["location"])
@@ -158,7 +158,7 @@ def test_authlib_oidc_login_round_trip_uses_pkce_and_validates_id_token(client):
         algorithms=["HS256"],
     )
     assert session["sub"] == "reviewer"
-    assert session["typ"] == "dtvp-session"
+    assert session["typ"] == "mosa-session"
     assert session["ver"] == 0
     assert client.cookies.get("oidc_state") is None
 
@@ -173,7 +173,7 @@ def test_callback_uses_validated_authlib_claims(client):
             }
         }
     )
-    with patch("dtvp.auth.get_oidc_client", return_value=oidc_client):
+    with patch("mosa.auth.get_oidc_client", return_value=oidc_client):
         response = client.get(
             "/auth/callback?code=code&state=state", follow_redirects=False
         )
@@ -200,7 +200,7 @@ def test_callback_uses_validated_authlib_claims(client):
 )
 def test_callback_rejects_authlib_validation_errors(client, error, detail):
     oidc_client = fake_oidc_client(error=error)
-    with patch("dtvp.auth.get_oidc_client", return_value=oidc_client):
+    with patch("mosa.auth.get_oidc_client", return_value=oidc_client):
         response = client.get(
             "/auth/callback?code=code&state=state", follow_redirects=False
         )
@@ -221,7 +221,7 @@ def test_callback_rejects_authlib_validation_errors(client, error, detail):
 )
 def test_callback_rejects_missing_identity_claims(client, token, detail):
     oidc_client = fake_oidc_client(token=token)
-    with patch("dtvp.auth.get_oidc_client", return_value=oidc_client):
+    with patch("mosa.auth.get_oidc_client", return_value=oidc_client):
         response = client.get(
             "/auth/callback?code=code&state=state", follow_redirects=False
         )
@@ -247,19 +247,19 @@ def test_me_endpoint(client):
 
 
 def test_redirect_uri_and_cookie_settings():
-    from dtvp.auth import AuthSettings
+    from mosa.auth import AuthSettings
 
     settings = AuthSettings(
-        DTVP_OIDC_REDIRECT_URI=None,
-        DTVP_FRONTEND_URL="https://base.url",
-        DTVP_CONTEXT_PATH="ctx",
+        MOSA_OIDC_REDIRECT_URI=None,
+        MOSA_FRONTEND_URL="https://base.url",
+        MOSA_CONTEXT_PATH="ctx",
     )
     assert settings.redirect_uri == "https://base.url/ctx/auth/callback"
     assert settings.oidc_cookie_path == "/ctx/auth"
     assert settings.application_cookie_path == "/ctx"
     assert settings.secure_cookies is True
 
-    settings = AuthSettings(DTVP_OIDC_REDIRECT_URI="http://custom/callback")
+    settings = AuthSettings(MOSA_OIDC_REDIRECT_URI="http://custom/callback")
     assert settings.redirect_uri == "http://custom/callback"
     assert settings.secure_cookies is False
 
@@ -267,7 +267,7 @@ def test_redirect_uri_and_cookie_settings():
 def test_callback_context_path_slashes(client):
     oidc_client = fake_oidc_client(token={"userinfo": {"sub": "me"}})
     with (
-        patch("dtvp.auth.get_oidc_client", return_value=oidc_client),
+        patch("mosa.auth.get_oidc_client", return_value=oidc_client),
         patch.object(auth_settings, "CONTEXT_PATH", "mycontext"),
     ):
         response = client.get(
@@ -286,26 +286,26 @@ def test_logout_redirects_to_login(client):
 
 @pytest.mark.asyncio
 async def test_get_current_user_dev_disable_auth():
-    from dtvp.auth import get_current_user
+    from mosa.auth import get_current_user
 
     class DummyRequest:
         cookies = {}
         headers = {}
 
-    with patch("dtvp.auth.auth_settings.DEV_DISABLE_AUTH", new=True):
+    with patch("mosa.auth.auth_settings.DEV_DISABLE_AUTH", new=True):
         user = await get_current_user(DummyRequest())
         assert user == "devuser"
 
 
 @pytest.mark.asyncio
-async def test_get_current_user_rejects_request_without_dtvp_session():
-    from dtvp.auth import get_current_user
+async def test_get_current_user_rejects_request_without_mosa_session():
+    from mosa.auth import get_current_user
 
     class DummyRequest:
         cookies = {}
         headers = {}
 
-    with patch("dtvp.auth.auth_settings.DEV_DISABLE_AUTH", new=False):
+    with patch("mosa.auth.auth_settings.DEV_DISABLE_AUTH", new=False):
         with pytest.raises(HTTPException) as exc:
             await get_current_user(DummyRequest())
 
@@ -314,7 +314,7 @@ async def test_get_current_user_rejects_request_without_dtvp_session():
 
 @pytest.mark.asyncio
 async def test_get_current_user_ignores_dependency_track_identity_material():
-    from dtvp.auth import get_current_user
+    from mosa.auth import get_current_user
 
     class DummyRequest:
         cookies = {
@@ -324,7 +324,7 @@ async def test_get_current_user_ignores_dependency_track_identity_material():
         }
         headers = {"Authorization": "Bearer dependency-track-token"}
 
-    with patch("dtvp.auth.auth_settings.DEV_DISABLE_AUTH", new=False):
+    with patch("mosa.auth.auth_settings.DEV_DISABLE_AUTH", new=False):
         with pytest.raises(HTTPException) as exc:
             await get_current_user(DummyRequest())
 
@@ -348,7 +348,7 @@ def _session_cookie_headers(response):
 
 def _login(client, username="testuser"):
     oidc_client = fake_oidc_client(token={"userinfo": {"sub": username}})
-    with patch("dtvp.auth.get_oidc_client", return_value=oidc_client):
+    with patch("mosa.auth.get_oidc_client", return_value=oidc_client):
         response = client.get(
             "/auth/callback?code=code&state=state", follow_redirects=False
         )
@@ -366,7 +366,7 @@ def test_callback_issues_a_typed_expiring_versioned_cookie(client):
     response = _login(client)
 
     claims = _claims(response.cookies["session_token"])
-    assert claims["typ"] == "dtvp-session"
+    assert claims["typ"] == "mosa-session"
     assert claims["sub"] == "testuser"
     assert claims["ver"] == 0
     assert claims["exp"] - claims["iat"] == 12 * 3600
@@ -392,7 +392,7 @@ def test_expired_cookie_is_rejected(client):
 
 
 def test_ssvc_evidence_token_is_not_a_session(client):
-    from dtvp.ssvc_enrichment_services import sign_evidence
+    from mosa.ssvc_enrichment_services import sign_evidence
 
     evidence = sign_evidence({"value": "N", "source": "kev"})
     assert _me(client, evidence).status_code == 401
@@ -463,7 +463,7 @@ def test_callback_reports_an_unreadable_session_store_as_unavailable(client):
     import sqlite3
 
     oidc_client = fake_oidc_client(token={"userinfo": {"sub": "alice"}})
-    with patch("dtvp.auth.get_oidc_client", return_value=oidc_client), patch.object(
+    with patch("mosa.auth.get_oidc_client", return_value=oidc_client), patch.object(
         auth.access_token_store,
         "session_version",
         side_effect=sqlite3.OperationalError("locked"),
@@ -477,7 +477,7 @@ def test_revoking_reports_an_unwritable_session_store_as_unavailable(client):
     import sqlite3
 
     reviewer = _login(client, "rita").cookies["session_token"]
-    with patch("dtvp.auth.get_user_role", return_value="REVIEWER"), patch.object(
+    with patch("mosa.auth.get_user_role", return_value="REVIEWER"), patch.object(
         auth.access_token_store,
         "revoke_sessions",
         side_effect=sqlite3.OperationalError("locked"),
@@ -498,7 +498,7 @@ def test_reviewer_revokes_another_users_sessions(client):
     alice = _login(client, "alice").cookies["session_token"]
     reviewer = _login(client, "rita").cookies["session_token"]
 
-    with patch("dtvp.auth.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.auth.get_user_role", return_value="REVIEWER"):
         response = _revoke(client, reviewer, "  alice ")
 
     assert response.status_code == 200
@@ -512,7 +512,7 @@ def test_analyst_cannot_revoke_another_users_sessions(client):
     bob = _login(client, "bob").cookies["session_token"]
     analyst = _login(client, "ann").cookies["session_token"]
 
-    with patch("dtvp.auth.get_user_role", return_value="ANALYST"):
+    with patch("mosa.auth.get_user_role", return_value="ANALYST"):
         response = _revoke(client, analyst, "bob")
 
     assert response.status_code == 403
@@ -530,7 +530,7 @@ def test_analyst_revokes_own_sessions_and_the_cookie_is_cleared(client):
         auth.session_config, "ann", 0, now=time.time() - 7 * 3600
     )
 
-    with patch("dtvp.auth.get_user_role", return_value="ANALYST"):
+    with patch("mosa.auth.get_user_role", return_value="ANALYST"):
         response = _revoke(client, analyst, "ann")
 
     assert response.status_code == 200
@@ -540,7 +540,7 @@ def test_analyst_revokes_own_sessions_and_the_cookie_is_cleared(client):
 
 
 def test_access_token_cannot_revoke_sessions(client, monkeypatch):
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
     _record, plain = auth.access_token_store.create(
         username="alice", name="agent", scopes=["read", "write"]
     )

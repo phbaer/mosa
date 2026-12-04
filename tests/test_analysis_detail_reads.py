@@ -4,7 +4,7 @@ details"): an unchanged assessed finding costs no request."""
 
 import pytest
 
-from dtvp.dt_cache import CacheManager
+from mosa.dt_cache import CacheManager
 
 PROJECT = "p1"
 
@@ -49,8 +49,11 @@ async def _read(manager: CacheManager, source: ListOnlySource) -> list:
 
 
 @pytest.mark.asyncio
-async def test_an_unchanged_assessed_version_reads_no_analysis(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_an_unchanged_assessed_version_reads_no_analysis(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     source = ListOnlySource(4000)
 
     await _read(manager, source)  # first read: every assessment is adopted
@@ -68,8 +71,11 @@ async def test_an_unchanged_assessed_version_reads_no_analysis(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_only_findings_whose_state_changed_in_the_source_are_read(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_only_findings_whose_state_changed_in_the_source_are_read(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     source = ListOnlySource(50)
     await _read(manager, source)
 
@@ -82,8 +88,11 @@ async def test_only_findings_whose_state_changed_in_the_source_are_read(tmp_path
 
 
 @pytest.mark.asyncio
-async def test_new_assessed_findings_are_read_to_be_adopted(tmp_path):
-    manager = CacheManager(base_path=str(tmp_path))
+async def test_new_assessed_findings_are_read_to_be_adopted(
+    tmp_path,
+    make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
     source = ListOnlySource(10)
     await _read(manager, source)
 
@@ -100,10 +109,13 @@ async def test_new_assessed_findings_are_read_to_be_adopted(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_the_safety_re_read_takes_every_assessment_from_the_source(tmp_path):
-    from dtvp.source_sync_state import FULL_ANALYSIS_DETAILS
+async def test_the_safety_re_read_takes_every_assessment_from_the_source(
+    tmp_path,
+    make_cache_manager,
+):
+    from mosa.source_sync_state import FULL_ANALYSIS_DETAILS
 
-    manager = CacheManager(base_path=str(tmp_path))
+    manager = make_cache_manager(base_path=str(tmp_path))
     source = ListOnlySource(20)
     await _read(manager, source)
 

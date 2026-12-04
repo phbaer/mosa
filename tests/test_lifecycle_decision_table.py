@@ -10,16 +10,16 @@ from pathlib import Path
 
 import pytest
 
-from dtvp.assessment_use_cases import approval_blocker
-from dtvp.bulk_workflows.automatic_assessments import VERDICT_PRIORITY, verdict_state
-from dtvp.logic import (
+from mosa.assessment_use_cases import approval_blocker
+from mosa.bulk_workflows.automatic_assessments import VERDICT_PRIORITY, verdict_state
+from mosa.logic import (
     STATE_ORDER,
     calculate_aggregated_state,
     parse_assessment_blocks,
     with_derived_global_block,
 )
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
-from dtvp.task_group_query_services import (
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.task_group_query_services import (
     build_task_group_query_index,
     query_task_groups,
 )

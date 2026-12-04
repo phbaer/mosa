@@ -3,20 +3,20 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from dtvp.app_wiring import (
+from mosa.app_wiring import (
     build_analysis_queue_service_deps,
     build_general_api_route_deps,
     build_prepare_tmrescore_inventory_or_raise,
     build_tmrescore_execution_service_deps,
 )
-from dtvp.assessment_services import AssessmentServiceDeps
-from dtvp.code_analysis_integration import CodeAnalysisClient, CodeAnalysisSettings
-from dtvp.dt_client import DTClient, DTSettings
-from dtvp.grouped_vuln_services import GroupedVulnServiceDeps
-from dtvp.logic import BOMAnalysisCache
-from dtvp.tmrescore_errors import InventoryPreparationError
-from dtvp.tmrescore_integration import TMRescoreClient
-from dtvp.tmrescore_inventory_services import TMRescoreInventoryServiceDeps
+from mosa.assessment_services import AssessmentServiceDeps
+from mosa.code_analysis_integration import CodeAnalysisClient, CodeAnalysisSettings
+from mosa.dt_client import DTClient, DTSettings
+from mosa.grouped_vuln_services import GroupedVulnServiceDeps
+from mosa.logic import BOMAnalysisCache
+from mosa.tmrescore_errors import InventoryPreparationError
+from mosa.tmrescore_integration import TMRescoreClient
+from mosa.tmrescore_inventory_services import TMRescoreInventoryServiceDeps
 
 
 def test_build_analysis_queue_service_deps_normalizes_direct_client_class():
@@ -94,7 +94,7 @@ async def test_build_prepare_tmrescore_inventory_or_raise_translates_inventory_e
         merge_vulnerability_details=lambda _findings, _full_vulns: {},
         sort_projects_by_version=lambda versions: versions,
         build_analysis_sbom=lambda *args, **kwargs: {},
-        build_dtvp_vulnerability_proposals=lambda _items: {},
+        build_mosa_vulnerability_proposals=lambda _items: {},
         inventory_error_cls=InventoryPreparationError,
     )
     prepare = build_prepare_tmrescore_inventory_or_raise(
@@ -103,7 +103,7 @@ async def test_build_prepare_tmrescore_inventory_or_raise_translates_inventory_e
     )
 
     with patch(
-        "dtvp.app_wiring.prepare_tmrescore_analysis_inventory_impl",
+        "mosa.app_wiring.prepare_tmrescore_analysis_inventory_impl",
         new=AsyncMock(side_effect=InventoryPreparationError(404, "Project not found")),
     ):
         with pytest.raises(HTTPException) as exc_info:

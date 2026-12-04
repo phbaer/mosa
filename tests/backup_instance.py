@@ -1,23 +1,26 @@
-"""A separate DTVP instance in a temporary directory, filled through the real
+"""A separate mosa instance in a temporary directory, filled through the real
 stores, for tests of the instance dump. It is never the conftest instance,
 whose directory the test process holds the instance lock on."""
 
 import json
+import shutil
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from dtvp.access_token_services import AccessTokenStore
-from dtvp.assessment_outbox_services import (
+import pytest
+
+from mosa.access_token_services import AccessTokenStore
+from mosa.assessment_outbox_services import (
     AssessmentOutboxStore,
     get_legacy_assessment_outbox_path,
 )
-from dtvp.code_analysis_result_services import CodeAnalysisResultStore
-from dtvp.code_evidence_services import CodeEvidenceStore
-from dtvp.instance_stores import InstanceStores, resolve_instance_stores
-from dtvp.local_store import (
+from mosa.code_analysis_result_services import CodeAnalysisResultStore
+from mosa.code_evidence_services import CodeEvidenceStore
+from mosa.instance_stores import InstanceStores, resolve_instance_stores
+from mosa.local_store import (
     KIND_ANALYSIS,
     KIND_BOM,
     KIND_FINDINGS,
@@ -28,7 +31,7 @@ from dtvp.local_store import (
     LocalStore,
     get_database_path,
 )
-from dtvp.tmrescore_cache_services import save_tmrescore_project_cache
+from mosa.tmrescore_cache_services import save_tmrescore_project_cache
 
 P1 = "p0000001-0000-4000-8000-000000000001"
 P2 = "p0000002-0000-4000-8000-000000000002"
@@ -78,9 +81,9 @@ class Instance:
 
 
 ENV_UNSET = (
-    "DTVP_DATABASE_PATH",
-    "DTVP_ASSESSMENT_OUTBOX_PATH",
-    "DTVP_ACCESS_TOKENS_PATH",
+    "MOSA_DATABASE_PATH",
+    "MOSA_ASSESSMENT_OUTBOX_PATH",
+    "MOSA_ACCESS_TOKENS_PATH",
 )
 
 
@@ -90,20 +93,33 @@ def configure_instance(monkeypatch, root: Path) -> Instance:
     data.mkdir(parents=True, exist_ok=True)
     for variable in ENV_UNSET:
         monkeypatch.delenv(variable, raising=False)
-    monkeypatch.setenv("DTVP_DT_CACHE_PATH", str(data / "dt_cache"))
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_RESULTS_PATH", str(data / "code_analysis_results.sqlite"))
-    monkeypatch.setenv("DTVP_TMRESCORE_CACHE_PATH", str(data / "tmrescore_proposals.json"))
-    monkeypatch.setenv("DTVP_GROUPED_VULN_SUMMARY_INDEX_PATH", str(data / "grouped_vuln_summary_index.sqlite"))
-    monkeypatch.setenv("DTVP_SSVC_CACHE_PATH", str(data / "dt_cache" / "ssvc_enrichment.sqlite3"))
+    monkeypatch.setenv("MOSA_DT_CACHE_PATH", str(data / "dt_cache"))
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_PATH", str(data / "code_analysis_results.sqlite"))
+    monkeypatch.setenv("MOSA_TMRESCORE_CACHE_PATH", str(data / "tmrescore_proposals.json"))
+    monkeypatch.setenv("MOSA_GROUPED_VULN_SUMMARY_INDEX_PATH", str(data / "grouped_vuln_summary_index.sqlite"))
+    monkeypatch.setenv("MOSA_SSVC_CACHE_PATH", str(data / "dt_cache" / "ssvc_enrichment.sqlite3"))
     monkeypatch.setenv("TEAM_MAPPING_PATH", str(data / "team_mapping.json"))
     monkeypatch.setenv("TEAM_GROUPS_PATH", str(data / "team_groups.json"))
     monkeypatch.setenv("USER_ROLES_PATH", str(data / "user_roles.json"))
     monkeypatch.setenv("RESCORE_RULES_PATH", str(data / "rescore_rules.json"))
-    monkeypatch.setenv("DTVP_AUTO_ANALYSIS_GUIDANCE_PATH", str(data / "auto_analysis_guidance.json"))
-    monkeypatch.setenv("DTVP_BACKUP_PATH", str(root / "backups"))
-    monkeypatch.setenv("DTVP_DT_API_URL", "https://user:secret@dtrack.example.test:8443/api/?apiKey=x#frag")
+    monkeypatch.setenv("MOSA_AUTO_ANALYSIS_GUIDANCE_PATH", str(data / "auto_analysis_guidance.json"))
+    monkeypatch.setenv("MOSA_BACKUP_PATH", str(root / "backups"))
+    monkeypatch.setenv("MOSA_DT_API_URL", "https://user:secret@dtrack.example.test:8443/api/?apiKey=x#frag")
     (data / "dt_cache").mkdir(parents=True, exist_ok=True)
     return Instance(root)
+
+
+def copy_populated_instance(template, monkeypatch, root):
+    """Copy closed stores and settings; the destination has its own output directory."""
+    instance = configure_instance(monkeypatch, root)
+    shutil.copytree(template.root / "data", root / "data", dirs_exist_ok=True)
+    instance.keys = template.keys.copy()
+    return instance
+
+
+@pytest.fixture
+def backup_instance(tmp_path, monkeypatch, populated_backup_template):
+    return copy_populated_instance(populated_backup_template, monkeypatch, tmp_path / "instance")
 
 
 def _text(team, state, body):
@@ -240,8 +256,8 @@ def populate(instance: Instance) -> dict:
     tokens.revoke_sessions("alice")
 
     # What happened to findings: one gone and carried over, one reported.
-    from dtvp.assessment_outbox_services import get_assessment_outbox_path
-    from dtvp.finding_lifecycle_services import FindingLifecycleStore
+    from mosa.assessment_outbox_services import get_assessment_outbox_path
+    from mosa.finding_lifecycle_services import FindingLifecycleStore
 
     lifecycle = FindingLifecycleStore(get_assessment_outbox_path(str(instance.dt_cache)))
     base_row = {
@@ -358,7 +374,7 @@ def populate(instance: Instance) -> dict:
     )
 
     # Saved views and defaults (ADR 0015).
-    from dtvp.saved_view_services import SavedViewStore
+    from mosa.saved_view_services import SavedViewStore
 
     views = SavedViewStore(instance.database)
     mine = views.create(

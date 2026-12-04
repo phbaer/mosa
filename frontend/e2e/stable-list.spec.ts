@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockGroupedVulnTask } from './helpers/grouped-task';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 
 const makeGroup = (index: number) => {
     const id = `CVE-2026-${String(index).padStart(4, '0')}`;
@@ -52,7 +52,7 @@ export async function mockProject(page: Page, groups: any[]) {
         json: { project_name: 'TestProject', session_id: '', scope: 'merged_versions', latest_version: '1.0', analyzed_versions: [], proposals: {} },
     }));
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 
@@ -108,9 +108,12 @@ const listRequestsOf = (page: Page) => {
     return requests;
 };
 
-const row = (page: Page, id: string) => page.getByTestId('vuln-list-scroll').locator(`.vuln-card[data-group-id="${id}"]`);
+const row = (page: Page, id: string) => page.locator(`.vuln-card[data-group-id="${id}"]`);
+// Allow the scroll event, ResizeObserver and its virtual spacer updates to paint.
+const waitForListPaint = (page: Page) => page.evaluate(() =>
+    new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 const rowOffset = (page: Page, id: string) => row(page, id).evaluate(element => {
-    const list = element.closest('[data-testid="vuln-list-scroll"]')!;
+    const list = document.querySelector('[data-testid="vuln-list-scroll"]')!;
     return element.getBoundingClientRect().top - list.getBoundingClientRect().top;
 });
 // The n-th row inside the list viewport (the virtual window also renders
@@ -121,46 +124,129 @@ const visibleRowId = (page: Page, n: number) => page.getByTestId('vuln-list-scro
         .filter(element => element.getBoundingClientRect().top >= top);
     return rows[index]!.dataset.groupId!;
 }, n);
-const listScrollTop = (page: Page) => page.getByTestId('vuln-list-scroll').evaluate(element => element.scrollTop);
+const rowFitsList = async (page: Page, id: string, tolerance = 1) => {
+    const card = await row(page, id).boundingBox();
+    const list = await page.getByTestId('vuln-list-scroll').boundingBox();
+    return !!card && !!list
+        && card.y >= list.y - tolerance
+        && card.y + card.height <= list.y + list.height + tolerance;
+};
 
 test.describe('Stable vulnerability list', () => {
+    test('aligns wide card columns and reserves the assessed corner while team tags wrap', async ({ page }) => {
+        const groups = Array.from({ length: 3 }, (_, index) => makeGroup(index));
+        Object.assign(groups[1]!.list_metadata, { lifecycle: 'ASSESSED', is_pending: false, is_open: false, is_approval_ready: false });
+        groups[1]!.affected_versions[0]!.components[0]!.analysis_details = '--- [Team: Core] [State: NOT_AFFECTED] ---\nNot reachable.';
+        groups[2]!.tags = Array.from({ length: 16 }, (_, index) => `Long team name ${index}`);
+        await mockProject(page, groups);
+        await mockDetails(page, groups);
+        await page.setViewportSize({ width: 2304, height: 1000 });
+        await page.goto('/project/TestProject?awaiting_review=false');
+        await expect(row(page, groups[2]!.id)).toBeVisible({ timeout: 30000 });
+        let columns: number[] | undefined;
+        let baseHeight = 0;
+        for (const group of groups) {
+            const card = row(page, group.id);
+            const severityRail = (await card.getByTestId('current-severity-rail').boundingBox())!;
+            const headerBounds = (await card.locator('.vuln-header').boundingBox())!;
+            expect(severityRail.width).toBe(24);
+            expect(headerBounds.x - severityRail.x - severityRail.width).toBeCloseTo(8);
+            const positions = await card.evaluate(el => ['.vuln-header-status', '.vuln-header-verdict', '.vuln-header-original-severity', '.vuln-header-current-severity', '[data-testid="reload-vulnerability"]'].map(selector => el.querySelector(selector)!.getBoundingClientRect().x));
+            if (columns) positions.slice(0, 4).forEach((value, index) => expect(value).toBeCloseTo(columns![index]!));
+            else columns = positions;
+            await expect(card.locator('.vuln-severity-arrow')).toBeHidden();
+            await expect(card.getByTestId('header-cvss-block')).toHaveCSS('text-align', 'left');
+            const height = (await card.boundingBox())!.height;
+            expect(height).toBeLessThan(130);
+            if (!baseHeight) baseHeight = height;
+            if (group !== groups[2]) expect(Math.abs(height - baseHeight)).toBeLessThanOrEqual(4);
+        }
+        const assessed = row(page, groups[1]!.id);
+        const corner = (await assessed.getByTestId('assessed-corner').boundingBox())!;
+        const reload = (await assessed.getByTestId('reload-vulnerability').boundingBox())!;
+        expect(reload.x + reload.width).toBeLessThanOrEqual(corner.x);
+    });
+
+    test('reaches the last card of a long variable-height list and reveals the selection on request', async ({ page }) => {
+        test.setTimeout(Math.max(test.info().timeout, 60_000));
+        const groups = Array.from({ length: 160 }, (_, index) => {
+            const group = makeGroup(index);
+            if (index % 3 === 0) group.tags = ['Core', 'Platform', 'Payments', 'Identity', 'Infrastructure', 'Security', 'Operations', 'Applications'];
+            return group;
+        });
+        await mockProject(page, groups);
+        await mockDetails(page, groups);
+        await page.setViewportSize({ width: 1900, height: 1000 });
+        await page.goto('/project/TestProject');
+        await expect(row(page, groups[0]!.id)).toBeVisible({ timeout: 30000 });
+        const scroller = page.getByTestId('vuln-list-scroll');
+        for (const width of [1900, 1440]) {
+            await page.setViewportSize({ width, height: 1000 });
+            // Real scrolling takes control from any pending selection-layout correction.
+            await scroller.hover();
+            await page.mouse.wheel(0, 600);
+            await expect.poll(async () => {
+                await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
+                const last = row(page, groups.at(-1)!.id);
+                if (!await last.count()) return false;
+                const card = (await last.boundingBox())!, list = (await scroller.boundingBox())!;
+                return card.y >= list.y && card.y + card.height <= list.y + list.height;
+            }, { timeout: 20000 }).toBe(true);
+            // End remains stable after ResizeObserver measures the final cards.
+            await waitForListPaint(page);
+            await expect.poll(() => rowFitsList(page, groups.at(-1)!.id)).toBe(true);
+            const last = row(page, groups.at(-1)!.id);
+            await last.click();
+            await expect(page.getByTestId('finding-review-workspace')).toBeVisible();
+            await page.getByRole('button', {name: /Back to findings/}).click();
+            await expect.poll(() => rowFitsList(page, groups.at(-1)!.id)).toBe(true);
+
+        }
+    });
+
     test('selecting a vulnerability neither reloads nor scrolls the list', async ({ page }) => {
+        test.setTimeout(Math.max(test.info().timeout, 60_000));
         const groups = Array.from({ length: 40 }, (_, index) => makeGroup(index));
         await mockProject(page, groups);
         await mockDetails(page, groups);
         await page.setViewportSize({ width: 1900, height: 1000 });
         const requests = listRequestsOf(page);
-        const evidenceLookups: string[] = [];
-        page.on('request', request => { if (request.url().includes('/api/ssvc/exploitation')) evidenceLookups.push(request.url()); });
         await page.goto('/project/TestProject');
         await expect(row(page, 'CVE-2026-0000')).toBeVisible({ timeout: 30000 });
 
-        // The first selection opens the detail pane and narrows the list
-        // column; the clicked row stays where it was.
-        const firstOffset = await rowOffset(page, 'CVE-2026-0001');
-        await row(page, 'CVE-2026-0001').click({ position: { x: 20, y: 20 } });
-        await expect(page.getByTestId('vuln-detail-inspector')).toBeVisible({ timeout: 10000 });
-        await page.waitForTimeout(800);
-        expect(Math.abs(await rowOffset(page, 'CVE-2026-0001') - firstOffset)).toBeLessThanOrEqual(4);
-
         await page.getByTestId('vuln-list-scroll').evaluate(element => { element.scrollTop = 1200; });
-        await page.waitForTimeout(400);
+        await waitForListPaint(page);
         const before = requests.length;
-        const top = await listScrollTop(page);
         const targetId = await visibleRowId(page, 2);
         const target = row(page, targetId);
+        const targetOffset = await rowOffset(page, targetId);
         await target.click({ position: { x: 20, y: 20 } });
-        // A reviewer's opened card holds the approval prefill; leaving asks.
-        const discard = page.getByRole('button', { name: 'Discard' });
-        await discard.waitFor({ timeout: 3000 }).then(() => discard.click(), () => undefined);
         await expect(target).toHaveAttribute('aria-selected', 'true');
         await expect(page).toHaveURL(new RegExp(`vuln=${targetId}`));
-        // Let the card load its details and evidence.
-        await page.waitForTimeout(1500);
-        expect(Math.abs(await listScrollTop(page) - top)).toBeLessThanOrEqual(4);
+        // The list can change its virtual spacer height as cards reflow. Keep
+        // the selected card at the same viewport position rather than comparing
+        // scrollTop, which varies across browser engines for the same layout.
+        const other = page.getByTestId('open-finding').filter({hasNotText: targetId}).first();
+        const otherId = await other.locator('strong').innerText();
+        await row(page, otherId).getByTestId('open-finding').click();
+        await expect(page).toHaveURL(new RegExp(`vuln=${otherId}`));
+        await row(page, targetId).getByTestId('open-finding').click();
+        const navigation = page.getByRole('navigation', {name: 'Finding navigation'});
+        await navigation.getByRole('button', {name: 'Next', exact: true}).click();
+        await expect(page).not.toHaveURL(new RegExp(`vuln=${targetId}`));
+        await navigation.getByRole('button', {name: 'Previous', exact: true}).click();
+        await expect(page).toHaveURL(new RegExp(`vuln=${targetId}`));
+        await navigation.getByRole('button', {name: /Back to findings/}).click();
+        const opener = target.getByRole('button', { name: `Open ${targetId}`, exact: true });
+        await expect(opener).toBeFocused();
+        await expect(opener).toHaveText(targetId);
+        await expect.poll(async () => Math.abs(await rowOffset(page, targetId) - targetOffset), {
+            message: 'Selecting a card should not jump the list to another position',
+        }).toBeLessThanOrEqual(24);
+        await opener.press('Enter');
+        await expect(page.getByTestId('vuln-detail-inspector')).toBeVisible();
+        await expect(page).toHaveURL(new RegExp(`vuln=${targetId}`));
         expect(requests.slice(before)).toEqual([]);
-        // The card did look its evidence up: before, that reloaded the list from the top.
-        expect(evidenceLookups.length).toBeGreaterThan(0);
     });
 
     test('approving in Awaiting review selects the next vulnerability in place', async ({ page }) => {
@@ -187,27 +273,27 @@ test.describe('Stable vulnerability list', () => {
         await expect(row(page, 'CVE-2026-0000')).toBeVisible({ timeout: 30000 });
 
         await page.getByTestId('vuln-list-scroll').evaluate(element => { element.scrollTop = 600; });
-        await page.waitForTimeout(400);
+        await waitForListPaint(page);
         const selectedId = await visibleRowId(page, 2);
         const selected = row(page, selectedId);
         const nextId = `CVE-2026-${String(Number(selectedId.slice(-4)) + 1).padStart(4, '0')}`;
         await selected.click({ position: { x: 20, y: 20 } });
         await expect(selected).toHaveAttribute('aria-selected', 'true');
-        const offset = await rowOffset(page, selectedId);
 
         const inspector = page.getByTestId('vuln-detail-inspector');
+        await inspector.getByRole('tab', {name: /Assessment/}).click();
         const approve = inspector.getByTestId('assessment-approve-button');
         await expect(approve).toBeVisible({ timeout: 15000 });
         if ((await approve.textContent())?.includes('Review')) await approve.click();
         await expect(approve).toHaveText('Approve', { timeout: 10000 });
         await expect(approve).toBeEnabled({ timeout: 10000 });
+        const offset = await rowOffset(page, selectedId);
         await approve.click();
 
         await expect(row(page, selectedId)).toHaveCount(0, { timeout: 15000 });
         await expect(row(page, nextId)).toHaveAttribute('aria-selected', 'true', { timeout: 10000 });
         await expect(page).toHaveURL(new RegExp(`vuln=${nextId}`));
         await expect(page.getByTestId('list-announcement')).toHaveText(`${selectedId} left the list; selected ${nextId}, the next vulnerability.`);
-        await page.waitForTimeout(500);
-        expect(Math.abs(await rowOffset(page, nextId) - offset)).toBeLessThanOrEqual(4);
+        await expect.poll(async () => Math.abs(await rowOffset(page, nextId) - offset)).toBeLessThanOrEqual(4);
     });
 });

@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import dtvp.code_analysis_result_services as result_services
-from dtvp.code_analysis_assessment_services import record_application_eligible
-from dtvp.code_analysis_result_services import CodeAnalysisResultStore
+import mosa.code_analysis_result_services as result_services
+from mosa.code_analysis_assessment_services import record_application_eligible
+from mosa.code_analysis_result_services import CodeAnalysisResultStore
 
 
 def test_code_analysis_result_store_imports_legacy_json_and_writes_sqlite(tmp_path):

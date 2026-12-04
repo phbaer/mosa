@@ -1,4 +1,4 @@
-from dtvp.assessment_restore_services import (
+from mosa.assessment_restore_services import (
     build_missing_rescoring_vector_restore_candidate,
 )
 

@@ -34,14 +34,14 @@ const upload = async (event: Event) => {
             <h6 class="text-xs font-bold text-gray-200">Supporting files</h6>
             <button type="button" class="text-xs text-cyan-300" @click="download()">Download evidence package</button>
         </div>
-        <p class="text-[11px] text-gray-500">Includes a readable appendix; open appendix.html from the ZIP to print.</p>
+        <p class="text-xs text-gray-500">Includes a readable appendix; open appendix.html from the ZIP to print.</p>
         <p v-if="!evidence.attachments?.length" class="text-xs text-gray-500">No files attached.</p>
         <ul class="space-y-2">
             <li v-for="file in evidence.attachments || []" :key="file.attachment_id" class="text-xs text-gray-300">
                 <button type="button" class="text-cyan-300 underline" @click="download(file)">{{ file.filename }} · version {{ file.version }}</button>
                 <span> · {{ file.size }} bytes · {{ file.uploaded_by }} · {{ file.uploaded_at }}</span>
                 <p v-if="file.description">{{ file.description }}</p>
-                <p class="break-all font-mono text-[10px] text-gray-500">SHA-256 {{ file.sha256 }}</p>
+                <p class="break-all font-mono text-micro text-gray-500">SHA-256 {{ file.sha256 }}</p>
             </li>
         </ul>
         <div v-if="canUpload" class="space-y-1">
@@ -51,7 +51,7 @@ const upload = async (event: Event) => {
             <label class="block text-xs text-gray-400">Attach supporting file (10 MiB maximum)
                 <input type="file" :disabled="busy" class="block text-xs" @change="upload" />
             </label>
-            <p class="text-[11px] text-gray-500">Uploading the same filename adds a version. Earlier versions are preserved. Evidence allows 20 file versions and 50 MiB total.</p>
+            <p class="text-xs text-gray-500">Uploading the same filename adds a version. Earlier versions are preserved. Evidence allows 20 file versions and 50 MiB total.</p>
             <p v-if="busy" role="status" class="text-xs text-gray-400">Uploading…</p>
         </div>
         <p v-if="error" role="alert" class="text-xs text-red-300">{{ error }}</p>

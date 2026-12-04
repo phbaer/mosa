@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from dtvp import main
-from dtvp.saved_view_services import (
+from mosa import main
+from mosa.saved_view_services import (
     CODE_ALPHABET,
     CODE_LENGTH,
     SavedViewError,
@@ -253,3 +253,10 @@ def test_api_crud_permissions_codes_and_defaults(as_user):
     anna = as_user("anna")
     assert anna.delete(f"/api/views/{code}").status_code == 200
     assert anna.get("/api/views", params={"project": "TestApp"}).json()["defaults"]["effective"]["code"] == shared.json()["code"]
+
+
+def test_reopening_filters_are_saved_and_validated():
+    assert canonical_query('reopened=true&reopen_reason=assessment_changed') == (
+        'reopen_reason=assessment_changed&reopened=true')
+    with pytest.raises(SavedViewError):
+        canonical_query('reopen_reason=invented')

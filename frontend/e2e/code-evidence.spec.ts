@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import { mockGroupedVulnTask } from './helpers/grouped-task';
 import { routeMappingTeams } from './helpers/mapping-teams';
@@ -116,7 +117,7 @@ test.describe('Code evidence from agents', () => {
             body: '[]',
         }));
         await page.addInitScript(() => {
-            window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+            window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
         });
     });
 
@@ -145,21 +146,25 @@ test.describe('Code evidence from agents', () => {
         expect(requests.every(url => ![...url.searchParams.keys()].some(key => key.startsWith('component_name')))).toBe(true);
     });
 
-    test('uploads a supporting file and downloads it from the evidence reader', async ({ page }) => {
+    test('uploads a supporting file and downloads it from the evidence reader', async ({ page, browserName }) => {
         const evidence = { ...EVIDENCE, attachments: [] as any[] };
+        const content = Buffer.from('Staging observation');
         await page.route('**/api/projects/*/vulnerabilities/*/code-evidence*', route => route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify({ items:[evidence], withdrawn_count:0 }) }));
         await page.route('**/api/code-evidence/ev_e2e/attachments?*', async route => {
-            expect(route.request().method()).toBe('POST');
-            // WebKit does not expose Blob POST bytes through Playwright. The
-            // server integration tests validate bytes; other engines expose them here.
-            const bytes = route.request().postDataBuffer();
-            if (bytes) expect(bytes.toString()).toBe('Staging observation');
-            expect(route.request().headers()['content-type']).toContain('application/octet-stream');
-            const file = { attachment_id:'att_test', filename:'report.md', description:'Staging report', media_type:'text/markdown', size:19, sha256:'a'.repeat(64), version:1, uploaded_by:'testuser', uploaded_at:'2026-11-26T10:00:00Z' };
+            const request = route.request();
+            expect(request.method()).toBe('POST');
+            expect(Object.fromEntries(new URL(request.url()).searchParams)).toEqual({
+                filename: 'report.md', description: 'Staging report', media_type: 'text/markdown',
+            });
+            expect(request.headers()['content-type']).toContain('application/octet-stream');
+            const bytes = request.postDataBuffer();
+            // WebKit can omit Blob bodies from intercepted requests.
+            if (browserName !== 'webkit' || bytes !== null) expect(bytes).toEqual(content);
+            const file = { attachment_id:'att_test', filename:'report.md', description:'Staging report', media_type:'text/markdown', size:content.length, sha256:'a'.repeat(64), version:1, uploaded_by:'testuser', uploaded_at:'2026-11-26T10:00:00Z' };
             evidence.attachments = [file];
             await route.fulfill({ status:200, contentType:'application/json', body:JSON.stringify(file) });
         });
-        await page.route('**/api/code-evidence/ev_e2e/attachments/att_test', route => route.fulfill({ status:200, contentType:'application/octet-stream', body:'Staging observation' }));
+        await page.route('**/api/code-evidence/ev_e2e/attachments/att_test', route => route.fulfill({ status:200, contentType:'application/octet-stream', body:content }));
         await page.goto('/project/TestProject?lifecycle=OPEN');
         const listCard = page.locator('.vuln-card[data-group-id="CVE-2026-EVID"]');
         await expect(listCard).toBeVisible({ timeout:30000 });
@@ -169,14 +174,16 @@ test.describe('Code evidence from agents', () => {
         await card.locator('[data-testid="evidence-row"][data-id="ev_e2e"]').click();
         const files = card.getByTestId('evidence-attachments');
         await files.getByLabel('File description').fill('Staging report');
-        await files.locator('input[type=file]').setInputFiles({ name:'report.md', mimeType:'text/markdown', buffer:Buffer.from('Staging observation') });
+        await files.locator('input[type=file]').setInputFiles({ name:'report.md', mimeType:'text/markdown', buffer:content });
         const downloadButton = files.getByRole('button', { name:'report.md · version 1' });
         await expect(downloadButton).toBeVisible();
+        await expect(files.getByRole('listitem')).toContainText(`${content.length} bytes`);
         const downloadPromise = page.waitForEvent('download');
         await downloadButton.click();
         const downloaded = await downloadPromise;
         expect(downloaded.suggestedFilename()).toBe('report.md');
         expect(await downloaded.failure()).toBeNull();
+        expect(await readFile(await downloaded.path())).toEqual(content);
     });
 
     test('reads agent evidence, uses it in the draft, and marks it used after the save', async ({ page }) => {

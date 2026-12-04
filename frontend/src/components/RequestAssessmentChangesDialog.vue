@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, useId } from 'vue'
+import { ArrowDownRight } from '@lucide/vue'
+import MosaDialogHeader from './MosaDialogHeader.vue'
 
 const props = defineProps<{
     team: string
@@ -38,20 +40,20 @@ const close = () => {
     <dialog
         ref="dialog"
         :aria-labelledby="headingId"
-        class="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-lg border border-gray-700 bg-gray-800 text-gray-200 shadow-2xl backdrop:bg-black/80"
+        class="mosa-dialog-backdrop m-auto w-[calc(100%_-_2rem)] max-w-md rounded-lg border border-gray-700 bg-gray-800 text-gray-200 shadow-2xl"
         @cancel.prevent="close"
     >
         <form class="space-y-4 p-5" @submit.prevent="emit('request', rationale.trim())">
-            <div>
-                <h3 :id="headingId" class="text-lg font-bold">
-                    {{ withdraw ? `Withdraw request for ${team}` : `Request changes from ${team}` }}
-                </h3>
-                <p class="mt-1 text-sm text-gray-300">
-                    {{ withdraw
-                        ? 'This closes the request and records the withdrawal in assessment history.'
-                        : 'The saved verdict stays visible. Approval waits for this team to resubmit.' }}
-                </p>
-            </div>
+            <MosaDialogHeader
+                :title="withdraw ? `Withdraw request for ${team}` : `Request changes from ${team}`"
+                step="Downstream · Request a revision"
+                :subtitle="withdraw
+                    ? 'This closes the request and records the withdrawal in assessment history.'
+                    : 'The saved verdict stays visible. Approval waits for this team to resubmit.'"
+                :icon="ArrowDownRight"
+                tone="downstream"
+                :title-id="headingId"
+            />
             <div v-if="!withdraw">
                 <label :for="rationaleId" class="block text-sm font-semibold">Rationale</label>
                 <textarea

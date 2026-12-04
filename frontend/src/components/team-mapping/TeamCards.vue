@@ -3,6 +3,7 @@
 // each entry with what it matches and its flags. Edits change ``teams`` in
 // place (the editor owns the draft).
 import { computed, nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ChevronDown, ChevronRight, Trash2, X } from '@lucide/vue'
 import type { Team } from '../../lib/team-config'
 import type { TeamMapping } from '../../lib/team-mapping'
@@ -15,7 +16,6 @@ import {
     type Inventory,
     type MappingReport,
 } from '../../lib/team-mapping-insights'
-import { plural } from '../../lib/team-mapping-editing'
 import TeamChip from './TeamChip.vue'
 
 const props = defineProps<{
@@ -32,6 +32,7 @@ const emit = defineEmits<{
     remove: [team: Team]
     add: []
 }>()
+const { t } = useI18n()
 
 const query = ref('')
 const projectFilter = ref('')
@@ -48,12 +49,18 @@ const flagsOf = (team: Team, key: string) => props.insights.get(insightKey(team.
 const teamFlagCount = (team: Team) => team.components.reduce((sum, key) => sum + flagsOf(team, key).length, 0)
 
 const ownedFindings = (team: Team): string => {
-    if (!props.report) return 'findings not known yet'
+    if (!props.report) return t('teamMapping.findingsUnknown')
     const entries = props.report.entries
-    return plural(team.components.reduce((sum, key) => sum + (entries[key]?.findings || 0), 0)
-        + team.projects.reduce((sum, name) => sum + (entries[`project::${name}`]?.findings || 0), 0), 'finding')
+    const count = team.components.reduce((sum, key) => sum + (entries[key]?.findings || 0), 0)
+        + team.projects.reduce((sum, name) => sum + (entries[`project::${name}`]?.findings || 0), 0)
+    return t(count === 1 ? 'teamMapping.oneFinding' : 'teamMapping.manyFindings', { count })
 }
 const entryCount = (team: Team) => team.components.filter(key => key !== '*').length
+const entryCountLabel = (team: Team) => {
+    const count = entryCount(team)
+    return t(count === 1 ? 'teamMapping.oneEntry' : 'teamMapping.manyEntries', { count })
+}
+const projectCountLabel = (team: Team) => t(team.projects.length === 1 ? 'teamMapping.oneProject' : 'teamMapping.manyProjects', { count: team.projects.length })
 
 const matchesProject = (team: Team, project: string) => {
     const needle = project.toLowerCase()
@@ -128,14 +135,17 @@ const overriddenText = (overriddenBy: Map<string, number>) =>
     [...overriddenBy.entries()].map(([key, count]) => `${key} (${count})`).join(', ')
 
 const describe = (team: Team, key: string) => {
-    if (key === '*') return 'catch-all: every finding no entry or project owns'
+    if (key === '*') return t('teamMapping.catchallDescription')
     const preview = props.insights.get(insightKey(team.name, key))?.preview
     if (!preview) return ''
     const owned = props.report?.entries[key]?.findings
     return [
-        `${plural(preview.matched.length, 'component')} in ${plural(preview.projects.length, 'project')}`,
-        owned !== undefined ? `owns ${plural(owned, 'finding')}` : '',
-        preview.unownedBelow ? `${preview.unownedBelow} unowned below` : '',
+        t('teamMapping.componentProjectCount', {
+            components: t(preview.matched.length === 1 ? 'teamMapping.oneComponent' : 'teamMapping.manyComponents', { count: preview.matched.length }),
+            projects: t(preview.projects.length === 1 ? 'teamMapping.oneProject' : 'teamMapping.manyProjects', { count: preview.projects.length }),
+        }),
+        owned !== undefined ? t('teamMapping.ownedFindingCount', { count: owned }) : '',
+        preview.unownedBelow ? t('teamMapping.unownedBelowCount', { count: preview.unownedBelow }) : '',
     ].filter(Boolean).join(' · ')
 }
 
@@ -157,24 +167,24 @@ const FLAG_STYLE: Record<string, string> = {
 <template>
   <section data-testid="team-cards">
     <div class="mb-3 flex flex-wrap items-center gap-2">
-      <label for="team-cards-search" class="sr-only">Search teams, aliases, entries</label>
+      <label for="team-cards-search" class="sr-only">{{ t('teamMapping.searchTeams') }}</label>
       <input
         id="team-cards-search"
         v-model="query"
         data-testid="team-cards-search"
-        placeholder="Search teams, aliases, entries"
+        :placeholder="t('teamMapping.searchTeams')"
         class="min-w-[14rem] flex-1 rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-100"
       />
-      <select v-model="projectFilter" class="rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-100" aria-label="Filter by project">
-        <option value="">All projects</option>
+      <select v-model="projectFilter" class="rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-100" :aria-label="t('teamMapping.filterProject')">
+        <option value="">{{ t('teamMapping.allProjects') }}</option>
         <option v-for="name in projectNames" :key="name" :value="name">{{ name }}</option>
       </select>
-      <label class="flex items-center gap-1 text-xs text-gray-300">
+        <label class="flex items-center gap-1 text-xs text-gray-300">
         <input v-model="flaggedOnly" type="checkbox" class="accent-blue-500" data-testid="team-cards-flagged" />
-        Flagged entries only
+        {{ t('teamMapping.flaggedOnly') }}
       </label>
       <button type="button" class="rounded bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700" @click="emit('add')">
-        Add team
+        {{ t('teamMapping.addTeam') }}
       </button>
     </div>
 
@@ -187,57 +197,57 @@ const FLAG_STYLE: Record<string, string> = {
         class="rounded border border-gray-700 bg-gray-800"
       >
         <header class="flex items-center gap-2 px-3 py-2">
-          <button type="button" class="text-gray-400 hover:text-gray-200" :aria-expanded="open.has(cardId(team))" :aria-label="`Toggle ${team.name || 'new team'}`" @click="toggle(team)">
+          <button type="button" class="text-gray-400 hover:text-gray-200" :aria-expanded="open.has(cardId(team))" :aria-label="`${t('teamMapping.team')}: ${team.name || t('teamMapping.newTeam')}`" @click="toggle(team)">
             <ChevronDown v-if="open.has(cardId(team))" :size="14" />
             <ChevronRight v-else :size="14" />
           </button>
-          <TeamChip :team="team.name || 'new team'" :kind="team.components.includes('*') ? 'wildcard' : 'component'" />
-          <span v-if="team.components.includes('*')" class="text-[11px] text-gray-300">owns the catch-all</span>
-          <span v-if="team.aliases.length" class="truncate text-[11px] text-gray-400">formerly {{ team.aliases.join(', ') }}</span>
-          <span class="ml-auto text-[11px] text-gray-300">
-            {{ plural(team.projects.length, 'project') }} · {{ plural(entryCount(team), 'entry', 'entries') }} · {{ ownedFindings(team) }}
+          <TeamChip :team="team.name || t('teamMapping.newTeam')" :kind="team.components.includes('*') ? 'wildcard' : 'component'" />
+          <span v-if="team.components.includes('*')" class="text-xs text-gray-300">{{ t('teamMapping.ownsCatchall') }}</span>
+          <span v-if="team.aliases.length" class="truncate text-xs text-gray-400">{{ t('teamMapping.formerly', { names: team.aliases.join(', ') }) }}</span>
+          <span class="ml-auto text-xs text-gray-300">
+            {{ projectCountLabel(team) }} · {{ entryCountLabel(team) }} · {{ ownedFindings(team) }}
           </span>
-          <span v-if="teamFlagCount(team)" class="rounded bg-amber-900/60 px-1.5 text-[10px] font-semibold text-amber-200" :title="`${teamFlagCount(team)} flags`">
-            {{ teamFlagCount(team) }} flagged
+          <span v-if="teamFlagCount(team)" class="rounded bg-amber-900/60 px-1.5 text-micro font-semibold text-amber-200" :title="t('teamMapping.flagged', { count: teamFlagCount(team) })">
+            {{ t('teamMapping.flagged', { count: teamFlagCount(team) }) }}
           </span>
         </header>
 
         <div v-if="open.has(cardId(team))" class="space-y-3 border-t border-gray-700 px-3 py-2 text-xs">
           <div class="grid gap-2 md:grid-cols-2">
-            <label class="text-gray-300">Team
+            <label class="text-gray-300">{{ t('teamMapping.team') }}
               <input v-model="team.name" :data-testid="`team-name-${team.name}`" class="mt-0.5 w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-gray-100" />
             </label>
-            <label class="text-gray-300">Aliases (former names, comma separated)
+            <label class="text-gray-300">{{ t('teamMapping.aliases') }}
               <input :value="aliasesText(team)" class="mt-0.5 w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-gray-100" @change="setAliases(team, ($event.target as HTMLInputElement).value)" />
             </label>
           </div>
 
           <div>
-            <div class="mb-1 font-semibold text-gray-200">Projects <span class="font-normal text-gray-400">— own the project's findings no component entry owns</span></div>
+            <div class="mb-1 font-semibold text-gray-200">{{ t('teamMapping.projectsDescription') }}</div>
             <div class="flex flex-wrap gap-1">
               <span v-for="name in team.projects" :key="name" class="inline-flex items-center gap-1 rounded border border-gray-600 bg-gray-900 px-2 py-0.5">
                 {{ name }}
-                <span class="text-gray-400" :title="'Findings it owns'">{{ report?.entries[`project::${name}`]?.findings ?? '–' }}</span>
-                <button type="button" class="text-gray-400 hover:text-red-300" :aria-label="`Remove project ${name}`" @click="removeFrom(team.projects, name)"><X :size="12" /></button>
+                <span class="text-gray-400" :title="t('teamMapping.findingsItOwns')">{{ report?.entries[`project::${name}`]?.findings ?? '–' }}</span>
+                <button type="button" class="text-gray-400 hover:text-red-300" :aria-label="t('teamMapping.removeProject', { name })" @click="removeFrom(team.projects, name)"><X :size="12" /></button>
               </span>
             </div>
             <div class="mt-1 flex gap-1">
               <input
                 v-model="newProject[cardId(team)]"
                 :list="`${cardId(team)}-projects`"
-                placeholder="Dependency-Track project"
+                :placeholder="t('teamMapping.projectPlaceholder')"
                 class="flex-1 rounded border border-gray-700 bg-gray-900 px-2 py-1 text-gray-100"
                 @keydown.enter.prevent="addProject(team)"
               />
               <datalist :id="`${cardId(team)}-projects`">
                 <option v-for="name in projectCompletions(newProject[cardId(team)] || '', projectNames)" :key="name" :value="name" />
               </datalist>
-              <button type="button" class="rounded bg-gray-700 px-2 text-gray-100 hover:bg-gray-600" @click="addProject(team)">Add project</button>
+              <button type="button" class="rounded bg-gray-700 px-2 text-gray-100 hover:bg-gray-600" @click="addProject(team)">{{ t('teamMapping.addProject') }}</button>
             </div>
           </div>
 
           <div>
-            <div class="mb-1 font-semibold text-gray-200">Component entries</div>
+            <div class="mb-1 font-semibold text-gray-200">{{ t('teamMapping.componentEntries') }}</div>
             <ul class="space-y-1">
               <li
                 v-for="key in team.components"
@@ -246,16 +256,16 @@ const FLAG_STYLE: Record<string, string> = {
                 :class="['rounded border px-2 py-1', isSelected(team, key) ? 'border-amber-400 bg-amber-900/20' : 'border-gray-700']"
               >
                 <div class="flex items-center gap-2">
-                  <button type="button" class="truncate font-mono text-blue-300 hover:underline" :title="'Show its matches in the projects view'" @click="select(team, key)">{{ key }}</button>
+                  <button type="button" class="truncate font-mono text-blue-300 hover:underline" :title="t('teamMapping.showMatches')" @click="select(team, key)">{{ key }}</button>
                   <span
                     v-for="flag in flagsOf(team, key)"
                     :key="flag.kind + flag.message"
-                    :class="['rounded px-1 text-[10px] font-semibold', FLAG_STYLE[flag.kind]]"
+                    :class="['rounded px-1 text-micro font-semibold', FLAG_STYLE[flag.kind]]"
                     :title="flag.message"
                   >{{ flag.kind }}</span>
-                  <button type="button" class="ml-auto text-gray-400 hover:text-red-300" :aria-label="`Remove ${key}`" @click="removeFrom(team.components, key)"><X :size="12" /></button>
+                  <button type="button" class="ml-auto text-gray-400 hover:text-red-300" :aria-label="t('teamMapping.removeEntry', { entry: key })" @click="removeFrom(team.components, key)"><X :size="12" /></button>
                 </div>
-                <div class="text-[11px] text-gray-400">{{ describe(team, key) }}</div>
+                <div class="text-xs text-gray-400">{{ describe(team, key) }}</div>
               </li>
             </ul>
             <div class="mt-1 flex gap-1">
@@ -263,25 +273,25 @@ const FLAG_STYLE: Record<string, string> = {
                 v-model="newComponent[cardId(team)]"
                 :list="`${cardId(team)}-components`"
                 :data-testid="`team-add-component-${team.name}`"
-                placeholder="name, group:name, purl::pkg:…, project:<project>::name"
+                :placeholder="t('teamMapping.componentPlaceholder')"
                 class="flex-1 rounded border border-gray-700 bg-gray-900 px-2 py-1 font-mono text-gray-100"
                 @keydown.enter.prevent="addComponent(team)"
               />
               <datalist :id="`${cardId(team)}-components`">
                 <option v-for="item in componentCompletions(newComponent[cardId(team)] || '', inventory)" :key="item" :value="item" />
               </datalist>
-              <button type="button" class="rounded bg-gray-700 px-2 text-gray-100 hover:bg-gray-600" @click="addComponent(team)">Add component</button>
+              <button type="button" class="rounded bg-gray-700 px-2 text-gray-100 hover:bg-gray-600" @click="addComponent(team)">{{ t('teamMapping.addComponent') }}</button>
             </div>
-            <div v-if="draftPreview(team)" :data-testid="`team-draft-preview-${team.name}`" class="mt-1 text-[11px] text-gray-400">
+            <div v-if="draftPreview(team)" :data-testid="`team-draft-preview-${team.name}`" class="mt-1 text-xs text-gray-400">
               <template v-if="draftPreview(team)!.selector.error">
                 <span class="text-red-400">{{ draftPreview(team)!.selector.error }}</span>
               </template>
               <template v-else>
-                Matches {{ plural(draftPreview(team)!.matched.length, 'component') }} in {{ plural(draftPreview(team)!.projects.length, 'project') }}
+                {{ t('teamMapping.matchesPreview', { components: t(draftPreview(team)!.matched.length === 1 ? 'teamMapping.oneComponent' : 'teamMapping.manyComponents', { count: draftPreview(team)!.matched.length }), projects: t(draftPreview(team)!.projects.length === 1 ? 'teamMapping.oneProject' : 'teamMapping.manyProjects', { count: draftPreview(team)!.projects.length }) }) }}
                 <span v-if="draftPreview(team)!.projects.length">({{ draftPreview(team)!.projects.slice(0, 5).join(', ') }}<span v-if="draftPreview(team)!.projects.length > 5">, …</span>)</span>,
-                {{ plural(draftPreview(team)!.findingsBelow, 'finding') }} below, {{ draftPreview(team)!.unownedBelow }} unowned.
+                {{ t('teamMapping.findingsBelowUnowned', { findings: t(draftPreview(team)!.findingsBelow === 1 ? 'teamMapping.oneFinding' : 'teamMapping.manyFindings', { count: draftPreview(team)!.findingsBelow }), count: draftPreview(team)!.unownedBelow }) }}
                 <span v-if="draftPreview(team)!.overriddenBy.size" class="text-purple-300">
-                  More specific entries win {{ overriddenText(draftPreview(team)!.overriddenBy) }}.
+                  {{ t('teamMapping.moreSpecificWins', { entries: overriddenText(draftPreview(team)!.overriddenBy) }) }}
                 </span>
               </template>
             </div>
@@ -289,12 +299,12 @@ const FLAG_STYLE: Record<string, string> = {
 
           <div class="flex justify-end">
             <button type="button" class="inline-flex items-center gap-1 text-red-300 hover:text-red-200" @click="emit('remove', team)">
-              <Trash2 :size="12" /> Remove team
+              <Trash2 :size="12" /> {{ t('teamMapping.removeTeam') }}
             </button>
           </div>
         </div>
       </article>
     </div>
-    <p v-if="!visibleTeams.length" class="text-xs text-gray-300">{{ teams.length ? 'No team matches the filter.' : 'No teams yet. Add one, or assign unowned components to a new team.' }}</p>
+    <p v-if="!visibleTeams.length" class="text-xs text-gray-300">{{ t(teams.length ? 'teamMapping.noTeamMatches' : 'teamMapping.noTeamsYet') }}</p>
   </section>
 </template>

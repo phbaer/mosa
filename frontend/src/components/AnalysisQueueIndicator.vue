@@ -18,9 +18,9 @@ const sweepError = ref<string | null>(null)
 const triggerRef = ref<HTMLElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
 const panelStyle = ref<Record<string, string>>({})
+const panelExtendSide = ref<'left' | 'right' | ''>('')
 const PANEL_WIDTH = 384
 const PANEL_MARGIN = 8
-const PANEL_GAP = 8
 const PANEL_Z_INDEX = '12000'
 
 const updatePanelPosition = () => {
@@ -31,22 +31,24 @@ const updatePanelPosition = () => {
     const viewportWidth = window.innerWidth
     const viewportHeight = window.innerHeight
     const width = Math.min(PANEL_WIDTH, viewportWidth - PANEL_MARGIN * 2)
+    panelExtendSide.value = width > rect.width + 1 ? 'right' : ''
     const maxLeft = viewportWidth - width - PANEL_MARGIN
     const left = Math.min(Math.max(PANEL_MARGIN, rect.left), maxLeft)
-    const availableBelow = Math.max(120, viewportHeight - rect.bottom - PANEL_GAP - PANEL_MARGIN)
-    const availableAbove = Math.max(120, rect.top - PANEL_GAP - PANEL_MARGIN)
+    const availableBelow = Math.max(0, viewportHeight - rect.bottom - PANEL_MARGIN)
+    const availableAbove = Math.max(0, rect.top - PANEL_MARGIN)
     const placeAbove = availableBelow < 260 && availableAbove > availableBelow
-    const maxHeight = Math.min(384, placeAbove ? availableAbove : availableBelow)
+    const maxHeight = Math.max(80, Math.min(384, placeAbove ? availableAbove : availableBelow))
 
     panelStyle.value = {
         position: 'fixed',
         left: `${left}px`,
         width: `${width}px`,
+        '--mosa-dropdown-trigger-width': `${rect.width}px`,
         maxHeight: `${maxHeight}px`,
         zIndex: PANEL_Z_INDEX,
         ...(placeAbove
-            ? { bottom: `${Math.max(PANEL_MARGIN, viewportHeight - rect.top + PANEL_GAP)}px` }
-            : { top: `${Math.min(viewportHeight - maxHeight - PANEL_MARGIN, rect.bottom + PANEL_GAP)}px` }),
+            ? { bottom: `${viewportHeight - rect.top}px` }
+            : { top: `${rect.bottom}px` }),
     }
 }
 
@@ -214,7 +216,10 @@ watch(open, async (isOpen) => {
             ref="triggerRef"
             type="button"
             @click="toggle"
-            class="relative h-8 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-full border border-white/10 transition-all cursor-pointer"
+            aria-haspopup="dialog"
+            :aria-expanded="open"
+            :data-connected-dropdown-trigger="open ? (panelStyle.bottom ? 'above' : 'below') : undefined"
+            class="relative h-8 px-2.5 inline-flex items-center justify-center gap-1.5 rounded-full border border-gray-600/50 transition-all cursor-pointer"
             :class="analysisQueueStore.hasActivity.value
                 ? 'bg-cyan-600/20 text-cyan-300 hover:bg-cyan-600/30 border-cyan-500/40'
                 : 'bg-slate-950/20 text-slate-400 hover:bg-slate-950/30 hover:text-slate-200'"
@@ -222,10 +227,11 @@ watch(open, async (isOpen) => {
             data-testid="analysis-queue-trigger"
         >
             <Zap :size="14" />
-            <span class="text-[10px] font-semibold uppercase tracking-wider">Auto sweep</span>
+            <span class="text-micro font-semibold uppercase tracking-wider">Auto sweep</span>
+            <ChevronDown :size="12" class="shrink-0 text-gray-400 transition-transform" :class="open && 'rotate-180'" aria-hidden="true" />
             <span
                 v-if="analysisQueueStore.activeCount.value > 0"
-                class="absolute -top-1 -right-1 min-w-[16px] h-4 flex items-center justify-center rounded-full bg-cyan-500 text-[9px] font-bold text-white px-1"
+                class="absolute -top-1 -right-1 min-w-[16px] h-4 flex items-center justify-center rounded-full bg-cyan-500 text-micro font-bold text-white px-1"
             >
                 {{ analysisQueueStore.activeCount.value }}
             </span>
@@ -240,8 +246,10 @@ watch(open, async (isOpen) => {
             <div
                 ref="panelRef"
                 v-if="open"
-                class="rounded-lg border border-gray-700 bg-gray-900 shadow-2xl overflow-hidden flex flex-col"
+                class="mosa-dropdown-surface rounded-lg border border-gray-700 bg-gray-900 shadow-2xl overflow-hidden flex flex-col"
                 :style="panelStyle"
+                :data-connected-dropdown-panel="panelStyle.bottom ? 'above' : 'below'"
+                :data-connected-dropdown-extend="panelExtendSide || undefined"
                 data-testid="analysis-queue-panel"
             >
             <div class="flex items-center justify-between p-3 border-b border-gray-700/50">
@@ -258,15 +266,15 @@ watch(open, async (isOpen) => {
                 <div class="flex items-center justify-between gap-3">
                     <div class="min-w-0">
                         <div class="flex items-center gap-2">
-                            <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400">Automatic sweep</span>
+                            <span class="text-micro font-bold uppercase tracking-wider text-gray-400">Automatic sweep</span>
                             <span
-                                class="text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded border"
+                                class="text-micro font-semibold uppercase px-1.5 py-0.5 rounded border"
                                 :class="sweepStatusClass"
                             >
                                 {{ sweepStatusLabel }}
                             </span>
                         </div>
-                        <div class="mt-1 text-[10px] text-gray-500">
+                        <div class="mt-1 text-micro text-gray-500">
                             Next {{ formatRelativeTimestamp(sweepStatus?.next_run_at) }}
                             <span class="text-gray-700">·</span>
                             every {{ formatDuration(sweepStatus?.interval_seconds) }}
@@ -274,7 +282,7 @@ watch(open, async (isOpen) => {
                     </div>
                     <button
                         type="button"
-                        class="h-7 shrink-0 inline-flex items-center gap-1.5 rounded border px-2 text-[10px] font-semibold uppercase transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                        class="h-7 shrink-0 inline-flex items-center gap-1.5 rounded border px-2 text-micro font-semibold uppercase transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                         :class="canRunSweepNow
                             ? 'border-cyan-700/50 bg-cyan-600/15 text-cyan-300 hover:bg-cyan-600/25'
                             : 'border-gray-700 bg-gray-800 text-gray-500'"
@@ -285,14 +293,14 @@ watch(open, async (isOpen) => {
                         Run now
                     </button>
                 </div>
-                <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-gray-500">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-micro text-gray-500">
                     <span>Last {{ formatTimestamp(sweepStatus?.last_finished_at) }}</span>
                     <span v-if="sweepStatus?.last_queued_count !== null && sweepStatus?.last_queued_count !== undefined">
                         queued {{ sweepStatus?.last_queued_count }}
                     </span>
                     <span v-if="sweepStatus?.last_trigger">via {{ sweepStatus?.last_trigger }}</span>
                 </div>
-                <div v-if="sweepError" class="text-[10px] text-red-400">
+                <div v-if="sweepError" class="text-micro text-red-400">
                     {{ sweepError }}
                 </div>
             </div>
@@ -300,7 +308,7 @@ watch(open, async (isOpen) => {
             <div class="p-3 border-b border-gray-700/50 bg-gray-950/20">
                 <RouterLink
                     to="/code-analysis"
-                    class="flex h-8 items-center justify-center rounded border border-cyan-700/40 bg-cyan-600/10 text-[10px] font-bold uppercase tracking-wider text-cyan-200 transition-colors hover:bg-cyan-600/20"
+                    class="flex h-8 items-center justify-center rounded border border-cyan-700/40 bg-cyan-600/10 text-micro font-bold uppercase tracking-wider text-cyan-200 transition-colors hover:bg-cyan-600/20"
                     @click="close"
                 >
                     Open Code Analysis Dashboard
@@ -330,24 +338,24 @@ watch(open, async (isOpen) => {
                                 />
                                 <div class="min-w-0">
                                     <div class="text-xs font-mono text-gray-200 truncate">{{ item.vuln_id }}</div>
-                                    <div class="text-[10px] text-gray-500 truncate">{{ item.component_name }}</div>
+                                    <div class="text-micro text-gray-500 truncate">{{ item.component_name }}</div>
                                 </div>
                             </div>
                             <div class="flex items-center gap-2 shrink-0">
                                 <span
                                     v-if="item.source === 'automatic'"
-                                    class="text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded bg-cyan-900/30 text-cyan-300 border border-cyan-700/30"
+                                    class="text-micro font-semibold uppercase px-1.5 py-0.5 rounded bg-cyan-900/30 text-cyan-300 border border-cyan-700/30"
                                 >
                                     Auto
                                 </span>
                                 <span
                                     v-if="item.status === 'queued'"
-                                    class="text-[9px] font-bold text-yellow-400 bg-yellow-900/30 px-1.5 py-0.5 rounded"
+                                    class="text-micro font-bold text-yellow-400 bg-yellow-900/30 px-1.5 py-0.5 rounded"
                                 >
                                     #{{ item.position }}
                                 </span>
                                 <span
-                                    class="text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded"
+                                    class="text-micro font-semibold uppercase px-1.5 py-0.5 rounded"
                                     :class="{
                                         'text-yellow-300 bg-yellow-900/30': item.status === 'queued',
                                         'text-blue-300 bg-blue-900/30': item.status === 'running',
@@ -382,7 +390,7 @@ watch(open, async (isOpen) => {
                                 </button>
                             </div>
                         </div>
-                        <div v-if="item.error" class="mt-1 text-[10px] text-red-400 truncate">
+                        <div v-if="item.error" class="mt-1 text-micro text-red-400 truncate">
                             {{ item.error }}
                         </div>
                         <!-- Progress display for running items -->
@@ -395,20 +403,20 @@ watch(open, async (isOpen) => {
                                         :style="{ width: item.progress.percent + '%' }"
                                     ></div>
                                 </div>
-                                <span class="text-[9px] font-mono text-cyan-400 shrink-0">{{ item.progress.percent }}%</span>
+                                <span class="text-micro font-mono text-cyan-400 shrink-0">{{ item.progress.percent }}%</span>
                             </div>
                             <!-- Current activity -->
-                            <div v-if="item.progress.current_activity" class="flex items-center gap-1.5 text-[10px] text-gray-400">
+                            <div v-if="item.progress.current_activity" class="flex items-center gap-1.5 text-micro text-gray-400">
                                 <Activity :size="10" class="text-cyan-500 shrink-0" />
                                 <span class="truncate">{{ item.progress.current_activity }}</span>
                             </div>
                             <!-- Current step title -->
-                            <div v-else-if="item.progress.current_title" class="flex items-center gap-1.5 text-[10px] text-gray-400">
+                            <div v-else-if="item.progress.current_title" class="flex items-center gap-1.5 text-micro text-gray-400">
                                 <Activity :size="10" class="text-cyan-500 shrink-0" />
                                 <span class="truncate">{{ item.progress.current_title }}</span>
                             </div>
                             <!-- Step count -->
-                            <div class="text-[9px] text-gray-600">
+                            <div class="text-micro text-gray-600">
                                 Step {{ item.progress.completed_steps }}/{{ item.progress.total_steps }}
                                 <span v-if="item.progress.current_step" class="text-gray-500 ml-1">({{ item.progress.current_step }})</span>
                             </div>
@@ -417,7 +425,7 @@ watch(open, async (isOpen) => {
                                 <div
                                     v-for="agent in item.progress.active_agents"
                                     :key="agent.step"
-                                    class="flex items-center gap-1.5 text-[9px] text-gray-500"
+                                    class="flex items-center gap-1.5 text-micro text-gray-500"
                                 >
                                     <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="{
                                         'bg-blue-400 animate-pulse': agent.status === 'running',
@@ -434,10 +442,10 @@ watch(open, async (isOpen) => {
                                 <div class="flex-1 h-1.5 bg-gray-700 rounded-full overflow-hidden">
                                     <div class="h-full bg-cyan-500/50 rounded-full animate-pulse w-1/3"></div>
                                 </div>
-                                <span class="text-[9px] text-gray-500">Starting…</span>
+                                <span class="text-micro text-gray-500">Starting…</span>
                             </div>
                         </div>
-                        <div class="mt-1 text-[10px] text-gray-600">
+                        <div class="mt-1 text-micro text-gray-600">
                             by {{ item.submitted_by }}
                         </div>
                     </div>
@@ -449,7 +457,7 @@ watch(open, async (isOpen) => {
                     >
                         <div v-if="loadingResult" class="py-3 text-center">
                             <Loader2 :size="14" class="inline animate-spin text-cyan-400" />
-                            <span class="text-[10px] text-gray-500 ml-2">Loading result…</span>
+                            <span class="text-micro text-gray-500 ml-2">Loading result…</span>
                         </div>
                         <div v-else-if="expandedResult" class="pt-2 space-y-2">
                             <!-- Verdict -->
@@ -465,7 +473,7 @@ watch(open, async (isOpen) => {
                                 <span class="text-xs font-bold" :class="expandedResult.assessment.affected ? 'text-red-400' : 'text-green-400'">
                                     {{ expandedResult.assessment.verdict }}
                                 </span>
-                                <span class="text-[9px] px-1.5 py-0.5 rounded border ml-auto" :class="{
+                                <span class="text-micro px-1.5 py-0.5 rounded border ml-auto" :class="{
                                     'bg-green-700/30 text-green-300 border-green-600/40': expandedResult.assessment.confidence.toLowerCase() === 'high',
                                     'bg-yellow-700/30 text-yellow-300 border-yellow-600/40': expandedResult.assessment.confidence.toLowerCase() === 'medium',
                                     'bg-gray-700/30 text-gray-300 border-gray-600/40': expandedResult.assessment.confidence.toLowerCase() === 'low',
@@ -477,40 +485,40 @@ watch(open, async (isOpen) => {
                             <CodeAnalysisReport v-if="expandedResult.assessment.report_markdown?.trim()" :markdown="expandedResult.assessment.report_markdown" />
                             <div v-else-if="expandedResult.assessment.executive_summary" class="space-y-1.5">
                                 <div>
-                                    <div class="text-[9px] font-semibold uppercase text-gray-500">Vulnerability</div>
-                                    <div class="text-[10px] text-gray-300 leading-relaxed">{{ expandedResult.assessment.executive_summary.vulnerability }}</div>
+                                    <div class="text-micro font-semibold uppercase text-gray-500">Vulnerability</div>
+                                    <div class="text-micro text-gray-300 leading-relaxed">{{ expandedResult.assessment.executive_summary.vulnerability }}</div>
                                 </div>
                                 <div>
-                                    <div class="text-[9px] font-semibold uppercase text-gray-500">Assessment</div>
-                                    <div class="text-[10px] text-gray-300 leading-relaxed">{{ expandedResult.assessment.executive_summary.assessment }}</div>
+                                    <div class="text-micro font-semibold uppercase text-gray-500">Assessment</div>
+                                    <div class="text-micro text-gray-300 leading-relaxed">{{ expandedResult.assessment.executive_summary.assessment }}</div>
                                 </div>
                                 <div v-if="expandedResult.assessment.executive_summary.why?.length">
-                                    <div class="text-[9px] font-semibold uppercase text-gray-500">Decision rationale</div>
-                                    <ul class="pl-4 text-[10px] text-gray-400 leading-relaxed list-disc space-y-0.5">
+                                    <div class="text-micro font-semibold uppercase text-gray-500">Decision rationale</div>
+                                    <ul class="pl-4 text-micro text-gray-400 leading-relaxed list-disc space-y-0.5">
                                         <li v-for="reason in expandedResult.assessment.executive_summary.why" :key="reason">{{ reason }}</li>
                                     </ul>
                                 </div>
                                 <div v-else-if="expandedResult.assessment.reasoning">
-                                    <div class="text-[9px] font-semibold uppercase text-gray-500">Decision rationale</div>
-                                    <div class="text-[10px] text-gray-400 leading-relaxed">{{ expandedResult.assessment.reasoning }}</div>
+                                    <div class="text-micro font-semibold uppercase text-gray-500">Decision rationale</div>
+                                    <div class="text-micro text-gray-400 leading-relaxed">{{ expandedResult.assessment.reasoning }}</div>
                                 </div>
                             </div>
-                            <div v-else class="text-[10px] text-gray-300 leading-relaxed">{{ expandedResult.assessment.summary }}</div>
+                            <div v-else class="text-micro text-gray-300 leading-relaxed">{{ expandedResult.assessment.summary }}</div>
                             <div v-if="expandedResult.versions_checked?.length" class="space-y-1">
-                                <div class="text-[9px] font-semibold uppercase text-gray-500">Versions Checked</div>
-                                <ul class="text-[10px] text-gray-400 list-disc list-inside space-y-0.5">
+                                <div class="text-micro font-semibold uppercase text-gray-500">Versions Checked</div>
+                                <ul class="text-micro text-gray-400 list-disc list-inside space-y-0.5">
                                     <li v-for="version in expandedResult.versions_checked" :key="version">{{ version }}</li>
                                 </ul>
                             </div>
                             <!-- CVSS adjustment -->
-                            <div v-if="expandedResult.assessment.adjusted_cvss" class="flex items-center gap-2 text-[10px]">
+                            <div v-if="expandedResult.assessment.adjusted_cvss" class="flex items-center gap-2 text-micro">
                                 <span class="text-gray-500">CVSS</span>
                                 <span class="font-mono font-bold text-yellow-400">{{ expandedResult.assessment.adjusted_cvss.original_score }}</span>
                                 <span class="text-gray-600">→</span>
                                 <span class="font-mono font-bold text-purple-400">{{ expandedResult.assessment.adjusted_cvss.adjusted_score }}</span>
                             </div>
                         </div>
-                        <div v-else class="py-2 text-[10px] text-gray-500 text-center">
+                        <div v-else class="py-2 text-micro text-gray-500 text-center">
                             Result not available
                         </div>
                     </div>

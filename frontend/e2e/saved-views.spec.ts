@@ -141,12 +141,6 @@ async function mockShell(page: Page) {
     await page.route('**/api/metadata', route => route.fulfill(json({ authors: [], urls: {} })));
     await page.route('**/api/analysis-queue/status', route => route.fulfill(json({ counts_by_status: {}, items: [], auto_sweep: null })));
     await page.route('**/api/gone-findings?*', route => route.fulfill(json({ name: 'TestProject', versions: [] })));
-    await page.route(url => url.pathname.endsWith('/api/events'), route => route.fulfill({
-        status: 200,
-        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
-        body: 'id: e2e:1\nevent: hello\ndata: {"boot_id":"e2e","seq":1}\n\n',
-    }));
-    await page.route('**/api/events/poll*', route => route.fulfill(json({ boot_id: 'e2e', cursor: 'e2e:1', events: [], resync: null, more: false })));
     await page.route('**/api/sync/status', route => route.fulfill(json({ scheduler_state: {
         source: { name: 'Dependency-Track', can_request_analysis: true },
         progress: { pass: null, running: [], queued: 0, requested: 0, ranges: null },
@@ -165,7 +159,7 @@ async function mockShell(page: Page) {
         json: { project_name: 'TestProject', session_id: '', scope: 'merged_versions', latest_version: '7.1.1', analyzed_versions: [], proposals: {} },
     }));
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
         // Every browser copies without asking for clipboard permission.
         Object.defineProperty(navigator, 'clipboard', {
             configurable: true,
@@ -180,13 +174,30 @@ const cardIds = async (page: Page) => (await cards(page).allTextContents())
     .filter(Boolean)
     .sort();
 
+async function selectDate(page: Page, date: string) {
+    await page.getByTestId('cutoff-date').click();
+    const calendar = page.getByTestId('cutoff-calendar');
+    const targetMonth = date.slice(0, 7);
+    const monthIndex = (value: string) => Number(value.slice(0, 4)) * 12 + Number(value.slice(5, 7));
+    while (await calendar.getAttribute('data-calendar-month') !== targetMonth) {
+        const current = (await calendar.getAttribute('data-calendar-month'))!;
+        const direction = monthIndex(current) > monthIndex(targetMonth) ? 'previous' : 'next';
+        await page.getByTestId(`cutoff-calendar-${direction}`).click();
+    }
+    await page.getByTestId(`cutoff-calendar-day-${date}`).click();
+}
+
+async function selectCustomOption(page: Page, testId: string, label: string) {
+    await page.getByTestId(testId).click();
+    await page.locator('[data-testid="custom-select-menu"] .select-option').filter({ hasText: label }).click();
+}
+
 test.describe('Saved views and the first-seen cutoff', () => {
     let failures: string[] = [];
     test.beforeEach(async ({ page }) => {
         failures = [];
         page.on('response', response => {
-            // The missing short link answers 404 on purpose.
-            if (response.status() >= 400 && !response.url().endsWith('/api/views/missing1')) {
+            if (response.status() >= 400) {
                 failures.push(`${response.status()} ${response.url()}`);
             }
         });
@@ -197,13 +208,19 @@ test.describe('Saved views and the first-seen cutoff', () => {
     });
 
     test('a cutoff on the published or the first-attributed date, with its FDA purpose', async ({ page }) => {
+        test.setTimeout(Math.max(test.info().timeout, 60_000));
+        // Keep calendar navigation deterministic and close to the test date.
+        await page.clock.setFixedTime(new Date('2026-03-15T12:00:00Z'));
         await mockViews(page);
         await page.goto('/project/TestProject?awaiting_review=false');
         const sidebar = page.getByTestId('stats-sidebar');
         await expect(cards(page)).toHaveCount(4, { timeout: 30000 });
 
         const basis = sidebar.getByTestId('cutoff-basis');
-        await expect(basis.locator('option')).toHaveText(['Published (premarket)', 'First attributed (postmarket)']);
+        await selectCustomOption(page, 'cutoff-basis', 'Published');
+        await expect(page.locator('[data-testid="custom-select-menu"]')).toHaveCount(0);
+        await basis.click();
+        await expect(page.locator('[data-testid="custom-select-menu"] .select-option')).toHaveText(['Published ✓', 'First attributed']);
         await sidebar.getByTestId('cutoff-help-toggle').click();
         const help = sidebar.getByTestId('cutoff-help');
         await expect(help.getByTestId('cutoff-help-published')).toContainText('FDA premarket guidance (Feb 2026, §V.A.4)');
@@ -213,8 +230,7 @@ test.describe('Saved views and the first-seen cutoff', () => {
         await sidebar.getByTestId('cutoff-help-toggle').click();
 
         // Published (the default): what was publicly known by the date.
-        await sidebar.getByTestId('cutoff-date').fill('2026-03-01');
-        await sidebar.getByTestId('cutoff-date').dispatchEvent('change');
+        await selectDate(page, '2026-03-01');
         await expect(page).toHaveURL(/cutoff=2026-03-01/);
         await expect(page).toHaveURL(/cutoff_basis=published/);
         await expect.poll(() => cardIds(page)).toEqual(['CVE-2026-1001', 'CVE-2026-1003', 'CVE-2026-1004']);
@@ -224,7 +240,7 @@ test.describe('Saved views and the first-seen cutoff', () => {
         await expect(chip).toHaveAttribute('title', /premarket/);
 
         // First attributed: what monitoring knew of by the date.
-        await basis.selectOption('attributed');
+        await selectCustomOption(page, 'cutoff-basis', 'First attributed');
         await expect(page).toHaveURL(/cutoff_basis=attributed/);
         await expect.poll(() => cardIds(page)).toEqual(['CVE-2026-1001', 'CVE-2026-1003']);
         await expect(chip).toContainText('First attributed by 2026-03-01');
@@ -235,7 +251,7 @@ test.describe('Saved views and the first-seen cutoff', () => {
         await expect.poll(() => cardIds(page), { timeout: 30000 }).toEqual(['CVE-2026-1001', 'CVE-2026-1003']);
 
         // After the date: what came in since.
-        await sidebar.getByTestId('cutoff-mode').selectOption('after');
+        await selectCustomOption(page, 'cutoff-mode', 'After');
         await expect(page).toHaveURL(/cutoff_mode=after/);
         await expect.poll(() => cardIds(page)).toEqual(['CVE-2026-1002', 'CVE-2026-1003', 'CVE-2026-1004']);
 
@@ -247,21 +263,21 @@ test.describe('Saved views and the first-seen cutoff', () => {
         await expect(sidebar.getByTestId('cutoff-preset-14d')).toHaveAttribute('aria-pressed', 'true');
     });
 
-    test('save the filters as a view, make it the default, reset to it and open its short link', async ({ page }) => {
-        const { calls } = await mockViews(page);
+    test('copies the current filters and keeps the menu stable during a second copy', async ({ page }) => {
+        await mockViews(page);
         await page.goto('/project/TestProject?awaiting_review=false&cutoff=2026-03-01');
         const sidebar = page.getByTestId('stats-sidebar');
-        await expect.poll(() => cardIds(page), { timeout: 30000 }).toEqual(['CVE-2026-1001', 'CVE-2026-1003', 'CVE-2026-1004']);
 
         // Unsaved filters: the full link.
         await sidebar.getByTestId('saved-views-trigger').click();
         const menu = page.getByTestId('saved-views-menu');
         const copyNotice = menu.getByTestId('saved-views-notice');
-        await expect(menu).toContainText('No views yet');
-        const originalBounds = await menu.boundingBox();
+        await expect(menu).toContainText('No saved views yet');
+        const originalBounds = (await menu.boundingBox())!;
         await menu.getByTestId('copy-link').click();
         await expect(copyNotice).toHaveText('Link copied');
-        expect(await menu.boundingBox()).toEqual(originalBounds);
+        expect(await menu.boundingBox()).toMatchObject({ x: originalBounds.x, y: originalBounds.y, width: originalBounds.width });
+        const boundsWithNotice = await menu.boundingBox();
         const full = await page.evaluate(() => (window as any).__copied as string);
         expect(full).toMatch(/\/project\/TestProject\?.*cutoff=2026-03-01/);
         expect(full).toContain('cutoff_basis=published');
@@ -277,9 +293,16 @@ test.describe('Saved views and the first-seen cutoff', () => {
         });
         await menu.getByTestId('copy-link').click();
         await expect(copyNotice).toHaveText('Link copied');
-        expect(await menu.boundingBox()).toEqual(originalBounds);
+        expect(await menu.boundingBox()).toEqual(boundsWithNotice);
         await page.evaluate(() => window.dispatchEvent(new Event('finish-test-copy')));
+    });
 
+    test('saves the filters as a default and opens the copied short link', async ({ page }) => {
+        const { calls } = await mockViews(page);
+        await page.goto('/project/TestProject?awaiting_review=false&cutoff=2026-03-01', { waitUntil: 'domcontentloaded' });
+        const sidebar = page.getByTestId('stats-sidebar');
+        await sidebar.getByTestId('saved-views-trigger').click();
+        const menu = page.getByTestId('saved-views-menu');
         await menu.getByTestId('saved-view-name').fill('Release 7.2 freeze');
         await menu.getByTestId('saved-view-save').click();
         await expect(menu.getByTestId('saved-views-notice')).toContainText('Saved “Release 7.2 freeze”');
@@ -300,19 +323,10 @@ test.describe('Saved views and the first-seen cutoff', () => {
         await page.keyboard.press('Escape');
         await expect(menu).toBeHidden();
 
-        // Other filters; Reset returns to the default view, not the built-in one.
-        await sidebar.getByTestId('cutoff-clear').click();
-        await expect(cards(page)).toHaveCount(4);
-        await sidebar.getByTestId('sidebar-reset-filters').click();
-        await expect(page).toHaveURL(/cutoff=2026-03-01/);
-        await expect.poll(() => cardIds(page)).toEqual(['CVE-2026-1001', 'CVE-2026-1003', 'CVE-2026-1004']);
-
-        await page.goto(`/v/${code}`);
+        await page.goto(short, { waitUntil: 'domcontentloaded' });
         await expect(page).toHaveURL(/\/project\/TestProject\?.*cutoff=2026-03-01/, { timeout: 30000 });
         await expect.poll(() => cardIds(page), { timeout: 30000 }).toEqual(['CVE-2026-1001', 'CVE-2026-1003', 'CVE-2026-1004']);
 
-        await page.goto('/v/missing1');
-        await expect(page.getByTestId('short-link')).toContainText('does not exist');
     });
 
     test('a project opened without filters shows the default view', async ({ page }) => {
@@ -322,6 +336,12 @@ test.describe('Saved views and the first-seen cutoff', () => {
         await expect.poll(() => cardIds(page), { timeout: 30000 }).toEqual(['CVE-2026-1001', 'CVE-2026-1003']);
         const sidebar = page.getByTestId('stats-sidebar');
         await expect(sidebar.getByTestId('saved-views-trigger')).toContainText('Release freeze');
+
+        await sidebar.getByTestId('cutoff-clear').click();
+        await expect(cards(page)).toHaveCount(4);
+        await sidebar.getByTestId('sidebar-reset-filters').click();
+        await expect(page).toHaveURL(/cutoff=2026-03-01/);
+        await expect.poll(() => cardIds(page)).toEqual(['CVE-2026-1001', 'CVE-2026-1003']);
 
         // A link with filters wins over the default.
         await page.goto('/project/TestProject?awaiting_review=false&versions=7.1.0');

@@ -1,28 +1,24 @@
 <template>
   <teleport to="body">
-    <div v-if="show" class="fixed inset-0 bg-black/80 flex min-h-screen items-center justify-center px-4 py-6 overflow-y-auto" style="z-index: 10000">
-      <div class="bg-gray-800 w-full max-w-3xl max-h-[calc(100vh-3rem)] flex flex-col rounded-lg border border-red-500 shadow-2xl overflow-hidden">
-        <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-800">
-          <h3 class="font-bold text-lg text-red-400 flex items-center gap-2">
-            <slot name="icon">
-              <!-- fallback icon if needed -->
-            </slot>
-            {{ title }}
-          </h3>
-          <button @click="$emit('close')" class="text-gray-400 hover:text-white text-xl font-bold">✕</button>
-        </div>
+    <div v-if="show" class="fixed inset-0 mosa-modal-overlay flex min-h-screen items-center justify-center px-4 py-6 overflow-y-auto" style="z-index: 10000">
+      <div role="dialog" aria-modal="true" aria-labelledby="conflict-resolution-title" class="bg-gray-800 w-full max-w-3xl max-h-[calc(100vh-3rem)] flex flex-col rounded-lg border border-red-500 shadow-2xl overflow-hidden">
+        <MosaDialogHeader :title="title" step="Ripples · Reconcile changes" :icon="GitMerge" tone="ripples" title-id="conflict-resolution-title">
+          <template #actions>
+            <button @click="$emit('close')" aria-label="Close conflict resolution" class="rounded-lg p-2 text-gray-400 hover:bg-gray-700/60 hover:text-gray-100">✕</button>
+          </template>
+        </MosaDialogHeader>
 
         <div class="p-4 bg-red-900/20 border-b border-red-900/50 text-red-200 text-sm">
           {{ intro }}
         </div>
 
-        <div class="flex-1 overflow-y-auto p-4 bg-gray-800 space-y-4">
-          <div v-for="(conflict, index) in conflictData || []" :key="conflict.finding_uuid || index" class="bg-gray-900 border border-gray-700 rounded p-4">
+        <div class="flex-1 overflow-y-auto px-4 divide-y divide-gray-700/60">
+          <div v-for="(conflict, index) in conflictData || []" :key="conflict.finding_uuid || index" class="py-4">
             <div class="font-bold text-gray-300 mb-2 border-b border-gray-700 pb-1">
               {{ conflict.project_name }} {{ conflict.project_version }} - {{ conflict.component_name }}
             </div>
 
-            <div class="grid grid-cols-2 gap-4">
+            <div class="grid gap-4 sm:grid-cols-2">
               <div class="space-y-2">
                 <h4 class="text-xs font-bold uppercase text-gray-500">{{ serverHeading }}</h4>
                 <div class="text-sm">
@@ -33,7 +29,7 @@
                   <span class="text-gray-400">Suppressed:</span>
                   <span class="font-mono text-blue-300">{{ conflict.current.isSuppressed }}</span>
                 </div>
-                <div class="text-sm bg-gray-800 p-2 rounded border border-gray-700 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-xs">
+                <div class="max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs text-gray-300">
                   {{ conflict.current.analysisDetails || conflict.current.analysis_details || '(No details)' }}
                 </div>
               </div>
@@ -48,7 +44,7 @@
                   <span class="text-gray-400">Suppressed:</span>
                   <span class="font-mono text-green-300">{{ conflict.your_change.isSuppressed }}</span>
                 </div>
-                <div class="text-sm bg-gray-800 p-2 rounded border border-gray-700 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-xs">
+                <div class="max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs text-gray-300">
                   {{ conflict.your_change.analysisDetails || conflict.your_change.analysis_details || '(No details)' }}
                 </div>
               </div>
@@ -80,6 +76,8 @@
 </template>
 
 <script setup lang="ts">
+import { GitMerge } from '@lucide/vue'
+import MosaDialogHeader from './MosaDialogHeader.vue'
 
 withDefaults(defineProps<{
   show: boolean

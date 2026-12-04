@@ -19,7 +19,8 @@ vi.mock('../../lib/assessment-helpers', async (importOriginal) => {
 })
 
 // Mock Icons
-vi.mock('@lucide/vue', () => ({
+vi.mock('@lucide/vue', async (importOriginal) => ({
+    ...(await importOriginal()),
     CheckCircle: { template: '<span class="icon-check-circle" />' },
     ChevronDown: { template: '<span class="icon-down" />' },
     ChevronUp: { template: '<span class="icon-up" />' },
@@ -30,6 +31,7 @@ vi.mock('@lucide/vue', () => ({
     ExternalLink: { template: '<span class="icon-link" />' },
     ArrowRight: { template: '<span />' },
     RotateCcw: { template: '<span class="icon-rotate-ccw" />' },
+    PencilLine: { template: '<span />' },
     History: { template: '<span class="icon-history" />' },
     Package: { template: '<span class="icon-package" />' },
     Layers: { template: '<span class="icon-layers" />' },
@@ -54,7 +56,14 @@ vi.mock('@lucide/vue', () => ({
     MoreHorizontal: { template: '<span />' },
     ChevronRight: { template: '<span />' },
     EyeOff: { template: '<span />' },
-    X: { template: '<span />' }
+    X: { template: '<span />' },
+    ArrowDown: { template: '<span />' },
+    ArrowUp: { template: '<span />' },
+    Siren: { template: '<span />' },
+    Check: { template: '<span />' },
+    Clock3: { template: '<span />' },
+    CircleSlash2: { template: '<span />' },
+    CircleHelp: { template: '<span />' },
 }))
 
 describe('VulnGroupCard Assessment Markers', () => {

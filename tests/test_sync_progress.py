@@ -3,14 +3,14 @@
 import asyncio
 import logging
 
-from dtvp.source_sync import P0_REQUEST, Schedule, TokenBucket, _LOW_PRIORITY, plan_version
+from mosa.source_sync import P0_REQUEST, Schedule, TokenBucket, _LOW_PRIORITY, plan_version
 from tests.test_portfolio_pass import BulkSource, _imported
 from tests.test_source_sync import Source, _scheduler
 
 
 async def test_a_sync_records_where_its_time_went(tmp_path, caplog):
     scheduler, manager, hub, clock = _scheduler(tmp_path)
-    caplog.set_level(logging.INFO, logger="dtvp.source_sync")
+    caplog.set_level(logging.INFO, logger="mosa.source_sync")
     await scheduler.run_cycle(Source())
     await scheduler.drain()
 
@@ -290,7 +290,7 @@ async def test_cancel_pauses_until_a_request_or_resume(tmp_path):
 
 async def test_a_queued_version_says_why_it_is_queued(tmp_path, caplog):
     scheduler, manager, hub, clock = _scheduler(tmp_path, concurrency=1)
-    caplog.set_level(logging.INFO, logger="dtvp.source_sync")
+    caplog.set_level(logging.INFO, logger="mosa.source_sync")
     source = Source()
     await scheduler.run_cycle(source)  # plans both first imports, syncs one
     await scheduler.drain()

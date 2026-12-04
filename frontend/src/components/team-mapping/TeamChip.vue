@@ -15,7 +15,7 @@ const label = computed(() => props.team || 'no owner')
 <template>
   <span
     :class="[
-      'inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-semibold leading-none',
+      'inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-xs font-semibold leading-none',
       teamColour(team, kind),
       kind === 'inherited' ? 'bg-transparent' : '',
     ]"

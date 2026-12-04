@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 import { mockGroupedVulnTask } from './helpers/grouped-task';
 import { routeMappingTeams } from './helpers/mapping-teams';
 
@@ -75,12 +75,6 @@ async function mockShell(page: Page, saves: unknown[], shown: typeof group = gro
     await page.route('**/api/gone-findings?*', route => route.fulfill(json({ name: 'TestProject', versions: [] })));
     await page.route('**/api/project/*/earlier-assessments?*', route => route.fulfill(json({ earlier: [] })));
     await page.route('**/api/assessments/history**', route => route.fulfill(json([])));
-    await page.route(url => url.pathname.endsWith('/api/events'), route => route.fulfill({
-        status: 200,
-        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
-        body: 'id: e2e:1\nevent: hello\ndata: {"boot_id":"e2e","seq":1}\n\n',
-    }));
-    await page.route('**/api/events/poll*', route => route.fulfill(json({ boot_id: 'e2e', cursor: 'e2e:1', events: [], resync: null, more: false })));
     await page.route('**/api/sync/status', route => route.fulfill(json({ scheduler_state: {
         source: { name: 'Dependency-Track', can_request_analysis: true },
         progress: { pass: null, running: [], queued: 0, requested: 0, ranges: null },
@@ -114,7 +108,7 @@ async function mockShell(page: Page, saves: unknown[], shown: typeof group = gro
     });
 
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 
@@ -134,7 +128,7 @@ async function openGlobalAssessment(page: Page) {
     await row.click();
     const inspector = page.getByTestId('vuln-detail-inspector');
     await inspector.getByRole('tab', { name: /Assessment/ }).click();
-    await inspector.getByRole('button', { name: /^Global/ }).click();
+    await inspector.getByRole('button', { name: 'Global', exact: true }).click();
     return inspector;
 }
 
@@ -147,33 +141,29 @@ test.describe('Team overview on the Global assessment', () => {
         const inspector = await openGlobalAssessment(page);
 
         const overview = inspector.getByTestId('team-assessment-overview');
+        await expect(overview).not.toHaveAttribute('open', '');
         await expect(overview.getByTestId('team-overview-summary')).toHaveText(
-            '4 teams: 2 Not affected, 1 Exploitable (H-Core) · 1 missing (K-Core) · 2 differ from Global Exploitable',
+            '3 of 4 teams have recorded an assessment.',
         );
         const rows = overview.getByTestId('team-overview-row');
         // The Global form holds the findings' state, Exploitable: A-Core and
         // B-Core differ from it, H-Core from the other teams. Disagreeing
         // first, then missing; the alias BCore is B-Core.
-        await expect(rows).toHaveCount(4);
-        expect(await rows.evaluateAll(items => items.map(item => item.getAttribute('data-team')))).toEqual(['A-Core', 'B-Core', 'H-Core', 'K-Core']);
+        await expect(rows).toHaveCount(3);
+        expect(await rows.evaluateAll(items => items.map(item => item.getAttribute('data-team')))).toEqual(['A-Core', 'B-Core', 'H-Core']);
         for (const team of ['A-Core', 'B-Core', 'H-Core']) {
             await expect(overview.locator(`[data-team="${team}"]`)).toHaveAttribute('data-disagrees', 'true');
         }
-        await expect(overview.locator('[data-team="K-Core"]')).toHaveAttribute('data-disagrees', 'false');
+        await expect(overview.getByTestId('team-overview-missing')).toContainText('K-Core');
         await expect(overview.locator('[data-team="B-Core"] [data-testid="team-overview-state"]')).toHaveText('Not affected · Code not present');
-        await expect(overview.locator('[data-team="K-Core"] [data-testid="team-overview-status"]')).toHaveText('no assessment');
         await expect(overview.locator('[data-team="H-Core"] [data-testid="team-overview-status"]')).toHaveText('pending review');
         await expect(overview.locator('[data-team="A-Core"] [data-testid="team-overview-components"]')).toHaveAttribute('title', 'lib-a');
         await expect(overview.getByTestId('team-overview-former')).toHaveText('1 former team assessment');
         // No reviewer set the Global decision: it is derived, the worst team assessment.
-        const global = overview.getByTestId('team-overview-global');
-        await expect(global).toHaveAttribute('data-source', 'derived');
-        await expect(global).toContainText('Global: derived, worst of team assessments: Exploitable (H-Core)');
+        await expect(inspector.getByTestId('review-saved-decision')).toHaveCount(0);
         // The old one-line summary is gone.
         await expect(inspector.getByTestId('effective-team-assessment-summary')).toHaveCount(0);
 
-        // The rationale expands inline.
-        await overview.locator('[data-team="A-Core"] [data-testid="team-overview-expand"]').click();
         await expect(overview.locator('[data-team="A-Core"] [data-testid="team-overview-rationale-full"]')).toContainText('Only the build tool uses it.');
 
         // A Global draft survives Open → team tab → back to Global.
@@ -183,7 +173,7 @@ test.describe('Team overview on the Global assessment', () => {
         await expect(inspector.getByTestId('review-team-tab').filter({ hasText: 'H-Core' })).toHaveAttribute('aria-pressed', 'true');
         await expect(text).toHaveValue('The upload endpoint parses documents from users.');
         await expect(inspector.getByTestId('team-assessment-overview')).toHaveCount(0);
-        await inspector.getByRole('button', { name: /^Global/ }).click();
+        await inspector.getByRole('button', { name: 'Global', exact: true }).click();
         await expect(text).toHaveValue('Global draft: reachable only through uploads.');
 
         // Use as Global: state and justification, the text stays, nothing saved.
@@ -194,7 +184,7 @@ test.describe('Team overview on the Global assessment', () => {
         // Now only H-Core differs, from the teams and the Global decision.
         await expect(overview.locator('[data-team="A-Core"]')).toHaveAttribute('data-disagrees', 'false');
         await expect(overview.locator('[data-team="H-Core"]')).toHaveAttribute('data-disagrees', 'true');
-        await expect(overview.getByTestId('team-overview-summary')).toContainText('1 differs from Global Not affected');
+        await expect(inspector.locator('#analysis-state-select')).toContainText('Not Affected');
 
         expect(saves).toEqual([]);
         expect(errors).toEqual([]);
@@ -230,9 +220,8 @@ test.describe('Team overview on the Global assessment', () => {
         await approve.click();
         await expect(inspector.locator('#analysis-state-select')).toContainText('Exploitable');
         await expect(approve).toHaveAttribute('title', /the worst team assessment unless you changed it/);
-        const note = inspector.getByTestId('approval-prefilled-note');
-        await expect(note).toContainText('it is derived: the worst of the team assessments, Exploitable (H-Core)');
-        await expect(note).toContainText('Approve records it as the Global assessment unless you change it here');
+        await expect(inspector.getByTestId('review-saved-decision')).toHaveCount(0);
+        await expect(inspector.locator('#analysis-state-select')).toContainText('Exploitable');
         await approve.click();
 
         await expect.poll(() => saves.length).toBe(1);
@@ -256,19 +245,40 @@ test.describe('Team overview on the Global assessment', () => {
                 })),
             }],
         };
+        Object.assign(withGlobal, { reopening: [{ team: 'H-Core', reviewer: null, reviewed_at_ms: null,
+            reason: 'New team assessment: H-Core.', reason_code: 'assessment_changed', author: 'reviewer',
+            created_at: '2026-12-03T08:00:00Z', project_version: '1.0, 2.0', component_name: 'lib-h' }] });
         const errors = collectErrors(page);
         const saves: unknown[] = [];
         await mockShell(page, saves, withGlobal);
         await page.setViewportSize({ width: 1440, height: 1000 });
-        const inspector = await openGlobalAssessment(page);
-
-        const global = inspector.getByTestId('team-overview-global');
-        await expect(global).toHaveAttribute('data-source', 'manual');
-        await expect(global).toContainText('Global: set by reviewer: Not affected');
-        await expect(global.getByTestId('team-overview-global-differs'))
-            .toHaveText('· differs from the worst team assessment (Exploitable, H-Core)');
-        await global.getByTestId('team-overview-use-worst').click();
-        await expect(inspector.locator('#analysis-state-select')).toContainText('Exploitable');
+        await page.goto('/project/TestProject?awaiting_review=false');
+        await page.locator(`.vuln-card[data-group-id="${group.id}"]`).click();
+        const inspector = page.getByTestId('vuln-detail-inspector');
+        await inspector.getByRole('tab', { name: /Context/ }).click();
+        const tabs = inspector.getByRole('tab');
+        await expect(tabs.nth(1)).toContainText('Assessment');
+        await expect(tabs.nth(2)).toContainText('Code Evidence');
+        const notice = inspector.getByTestId('assessment-reopening');
+        await expect(notice.getByTestId('review-reopening-cause')).toContainText('A team assessment was added for H-Core.');
+        const context = inspector.getByTestId('finding-context');
+        await expect(context.getByTestId('saved-assessment-decisions')).toContainText('Only the build tool parses documents.');
+        await expect(context.getByTestId('saved-assessment-decisions')).toContainText('The upload endpoint parses documents from users.');
+        await notice.getByRole('button', { name: 'Review Global decision' }).click();
+        const editor = inspector.getByTestId('assessment-decision-section');
+        await expect(editor.locator('#analysis-state-select')).toContainText('Not Affected');
+        const attention = inspector.getByTestId('assessment-attention');
+        await expect(attention).toHaveCount(1);
+        const rows = attention.locator(':scope > ul > li');
+        await expect(rows.first()).toHaveAttribute('data-notice', 'review');
+        await expect(rows.first()).toHaveCSS('list-style-type', 'none');
+        expect((await rows.allInnerTexts()).every(text => text.trim())).toBe(true);
+        await expect(attention.getByTestId('review-team-context')).toContainText('H-Core · Exploitable');
+        await attention.getByTestId('use-effective-assessment-summary').click();
+        await expect(editor.locator('#analysis-state-select')).toContainText('Exploitable');
+        await expect(attention.getByTestId('review-saved-decision')).toContainText('Not affected → Exploitable');
+        await expect(attention.getByTestId('use-effective-assessment-summary')).toHaveCount(0);
+        await expect(editor.getByTestId('team-assessment-overview')).not.toHaveAttribute('open', '');
         expect(saves).toEqual([]);
         expect(errors).toEqual([]);
     });
@@ -278,16 +288,11 @@ test.describe('Team overview on the Global assessment', () => {
         await mockShell(page, []);
         await page.setViewportSize({ width: 1600, height: 1000 });
         const inspector = await openGlobalAssessment(page);
-        await inspector.getByTestId('workspace-toggle').click();
-        const workspace = page.getByRole('dialog', { name: `Assessment workspace for ${group.id}` });
-        await expect(workspace).toBeVisible();
-        const pane = workspace.getByTestId('workspace-assessment-pane');
-        await expect(pane.getByTestId('team-assessment-overview')).toBeVisible();
-        await expect(pane.getByTestId('team-overview-row')).toHaveCount(4);
-
-        // Former team assessments are shown with the evidence in the context pane.
+        const pane = inspector.getByTestId('workspace-assessment-pane');
+        await expect(pane.getByTestId('team-overview-row')).toHaveCount(3);
         await pane.getByTestId('team-overview-former').click();
-        await expect(workspace.getByTestId('workspace-context-pane').getByTestId('vulnerability-assessments')).toContainText('Old-Core');
+        await expect(inspector.getByTestId('vulnerability-assessments')).toBeVisible();
+        await expect(inspector.getByTestId('vulnerability-assessments')).toContainText('Old-Core');
         expect(errors).toEqual([]);
     });
 });

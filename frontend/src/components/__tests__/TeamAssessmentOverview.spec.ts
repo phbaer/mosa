@@ -5,7 +5,7 @@ import TeamAssessmentOverview from '../TeamAssessmentOverview.vue'
 import VulnGroupCard from '../VulnGroupCard.vue'
 import { buildTeamOverview, type TeamOverviewInput } from '../../lib/teamOverview'
 import { getGlobalDecision, type AssessmentBlock } from '../../lib/assessment-helpers'
-import ssvcModel from '../../../../dtvp/resources/ssvc/deployer-1.0.0.json'
+import ssvcModel from '../../../../mosa/resources/ssvc/deployer-1.0.0.json'
 
 vi.mock('../../lib/api', () => ({
     getSsvcModels: vi.fn(() => Promise.resolve([ssvcModel])),
@@ -35,48 +35,6 @@ const overviewOf = (teams: [string, string][], extraBlocks: AssessmentBlock[] = 
 })
 
 describe('TeamAssessmentOverview', () => {
-    it('points to a derived Global decision: the worst team assessment', () => {
-        const blocks = [block('H-Core', 'EXPLOITABLE'), block('Web', 'NOT_AFFECTED')]
-        const wrapper = mount(TeamAssessmentOverview, {
-            props: {
-                overview: overviewOf([['H-Core', 'EXPLOITABLE'], ['Web', 'NOT_AFFECTED']]),
-                globalDecision: getGlobalDecision(blocks),
-            },
-        })
-        const line = wrapper.get('[data-testid="team-overview-global"]')
-        expect(line.attributes('data-source')).toBe('derived')
-        expect(line.text()).toContain('Global: derived, worst of team assessments: Exploitable (H-Core)')
-        expect(wrapper.find('[data-testid="team-overview-use-worst"]').exists()).toBe(false)
-    })
-
-    it('says a reviewer set the Global decision, and offers the worst when it differs', async () => {
-        const blocks = [block('General', 'NOT_AFFECTED'), block('H-Core', 'EXPLOITABLE'), block('Web', 'NOT_AFFECTED')]
-        const wrapper = mount(TeamAssessmentOverview, {
-            props: {
-                overview: overviewOf([['H-Core', 'EXPLOITABLE'], ['Web', 'NOT_AFFECTED']]),
-                globalDecision: getGlobalDecision(blocks),
-            },
-        })
-        const line = wrapper.get('[data-testid="team-overview-global"]')
-        expect(line.attributes('data-source')).toBe('manual')
-        expect(line.text()).toContain('Global: set by reviewer: Not affected')
-        expect(line.get('[data-testid="team-overview-global-differs"]').text())
-            .toBe('· differs from the worst team assessment (Exploitable, H-Core)')
-        await wrapper.get('[data-testid="team-overview-use-worst"]').trigger('click')
-        expect(wrapper.emitted('use-worst')).toHaveLength(1)
-
-        const equal = mount(TeamAssessmentOverview, {
-            props: {
-                overview: overviewOf([['H-Core', 'EXPLOITABLE']]),
-                globalDecision: getGlobalDecision([block('General', 'EXPLOITABLE'), block('H-Core', 'EXPLOITABLE')]),
-            },
-        })
-        expect(equal.find('[data-testid="team-overview-global-differs"]').exists()).toBe(false)
-        expect(mount(TeamAssessmentOverview, {
-            props: { overview: overviewOf([['H-Core', 'NOT_SET']]), globalDecision: getGlobalDecision([]) },
-        }).find('[data-testid="team-overview-global"]').exists()).toBe(false)
-    })
-
     it('shows the reviewer and approval time separately from the assessor date', () => {
         const overview = buildTeamOverview({
             teams: [input('Core', 'NOT_AFFECTED')],
@@ -95,7 +53,7 @@ describe('TeamAssessmentOverview', () => {
             props: { overview: overviewOf([['A', 'NOT_AFFECTED'], ['B', 'EXPLOITABLE'], ['C', 'NOT_AFFECTED'], ['D', 'NOT_SET']]) },
         })
         expect(wrapper.get('[data-testid="team-overview-summary"]').text())
-            .toBe('4 teams: 2 Not affected, 1 Exploitable (B) · 1 missing (D)')
+            .toBe('3 of 4 teams have recorded an assessment.')
         const rows = wrapper.findAll('[data-testid="team-overview-row"]')
         expect(rows.map(row => row.attributes('data-team'))).toEqual(['B', 'D', 'A', 'C'])
         expect(rows[0]!.attributes('data-disagrees')).toBe('true')
@@ -146,15 +104,12 @@ describe('TeamAssessmentOverview', () => {
         const wrapper = mount(TeamAssessmentOverview, {
             props: {
                 overview: overviewOf([['A', 'NOT_AFFECTED']], [{ ...block('Old', 'EXPLOITABLE'), historical: true }]),
-                worstState: 'NOT_AFFECTED',
             },
         })
         expect(wrapper.findAll('[data-testid="team-overview-row"]')).toHaveLength(1)
         await wrapper.get('[data-testid="team-overview-former"]').trigger('click')
-        await wrapper.get('[data-testid="use-effective-assessment-summary"]').trigger('click')
         expect(wrapper.get('[data-testid="team-overview-former"]').text()).toBe('1 former team assessment')
         expect(wrapper.emitted('show-former')).toHaveLength(1)
-        expect(wrapper.emitted('use-worst')).toHaveLength(1)
     })
 })
 
@@ -194,9 +149,9 @@ describe('the team overview on the Global assessment of VulnGroupCard', () => {
         }],
     }
 
-    const mountCard = async (role = 'REVIEWER') => {
+    const mountCard = async (role = 'REVIEWER', inModal = false) => {
         const wrapper = mount(VulnGroupCard, {
-            props: { group: group as any },
+            props: { group: structuredClone(group) as any, inModal },
             global: {
                 provide: {
                     user: ref({ role, username: 'rita' }),
@@ -205,7 +160,7 @@ describe('the team overview on the Global assessment of VulnGroupCard', () => {
                 stubs: { teleport: true },
             },
         })
-        await wrapper.find('.cursor-pointer').trigger('click')
+        if (!inModal) await wrapper.find('.cursor-pointer').trigger('click')
         await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Assessment'))?.trigger('click')
         await flushPromises()
         ;(wrapper.vm as any).chooseTeamTab('')
@@ -219,7 +174,7 @@ describe('the team overview on the Global assessment of VulnGroupCard', () => {
         const wrapper = await mountCard()
         const overview = wrapper.get('[data-testid="team-assessment-overview"]')
         expect(overview.get('[data-testid="team-overview-summary"]').text())
-            .toBe('2 teams: 1 Exploitable (Runtime), 1 Not affected (Security) · 1 differs from Global Exploitable')
+            .toBe('2 of 2 teams have recorded an assessment.')
         expect(overview.findAll('[data-testid="team-overview-row"]').every(row => row.attributes('data-disagrees') === 'true')).toBe(true)
         expect(wrapper.find('[data-testid="effective-team-assessment-summary"]').exists()).toBe(false)
 
@@ -231,6 +186,36 @@ describe('the team overview on the Global assessment of VulnGroupCard', () => {
         const analyst = await mountCard('ANALYST')
         expect(analyst.find('[data-testid="team-assessment-overview"]').exists()).toBe(false)
         analyst.unmount()
+    })
+
+    it('loads reopening history with assessment details and refreshes it without discarding the draft', async () => {
+        const api = await import('../../lib/api')
+        let reason = 'Assessment changed: rationale.'
+        vi.mocked(api.getAssessmentDetails).mockImplementation(async (instances: any[]) => instances.map(instance => ({
+            ...instance,
+            analysis: { analysisState: 'EXPLOITABLE', analysisDetails: `${SECURITY}\n\n${RUNTIME}\n\n[Status: Pending Review]` },
+            reopening: [{ team: 'Runtime', reviewer: 'rita', reviewed_at_ms: null, reason,
+                reason_code: 'assessment_changed', author: 'carol', created_at: '2026-12-03T08:00:00Z' }],
+        })))
+        const wrapper = await mountCard('REVIEWER', true)
+        const banner = wrapper.get('[data-testid="assessment-reopening"]')
+        expect(banner.text()).toContain('Reopened after approval')
+        expect(banner.text()).toContain('The rationale for Runtime changed.')
+        expect(banner.text().match(/Previous approver: rita/g)).toHaveLength(1)
+        const vm = wrapper.vm as any
+        vm.details = 'Keep this unsaved Global rationale.'
+        reason = 'Assessment changed: CVSS vector.'
+        vm.historyRefreshKey += 1
+        await flushPromises()
+        expect(banner.text()).toContain('The CVSS vector for Runtime changed.')
+        expect(vm.details).toBe('Keep this unsaved Global rationale.')
+        reason = 'Assessment changed: decision.'
+        await wrapper.setProps({ group: { ...structuredClone(group), id: 'CVE-NEXT' } as any })
+        await flushPromises()
+        expect(wrapper.get('[data-testid="assessment-reopening"]').text()).toContain('The decision for Runtime changed.')
+
+        wrapper.unmount()
+        vi.mocked(api.getAssessmentDetails).mockResolvedValue([])
     })
 
     it('Use as Global fills state and justification but keeps the text, without saving', async () => {
@@ -268,5 +253,24 @@ describe('the team overview on the Global assessment of VulnGroupCard', () => {
         expect(vm.state).toBe('IN_TRIAGE')
         expect(vm.details).toBe('Global draft.')
         wrapper.unmount()
+    })
+})
+
+describe('plain-language review context', () => {
+    it('keeps coverage in collapsed details and identifies teams using Global', () => {
+        const blocks = [block('General', 'NOT_AFFECTED'), block('InventoryTeam', 'EXPLOITABLE')]
+        const overview = buildTeamOverview({
+            teams: [input('InventoryTeam', 'EXPLOITABLE'), input('PaymentTeam', 'NOT_SET'), input('TeamA', 'NOT_SET'), input('team-b', 'NOT_SET')],
+            blocks, globalState: 'NOT_AFFECTED',
+        })
+        const wrapper = mount(TeamAssessmentOverview, { props: {
+            overview, globalDecision: getGlobalDecision(blocks),
+        } })
+        expect(wrapper.get('[data-testid="team-overview-summary"]').text()).toBe('1 of 4 teams has recorded an assessment.')
+        expect(wrapper.get('[data-testid="team-overview-missing"]').text()).toContain('PaymentTeam, TeamA, team-b')
+        expect(wrapper.get('[data-testid="team-overview-missing"]').text()).toContain('Using the Global decision:')
+        expect(wrapper.attributes('open')).toBeUndefined()
+        expect(wrapper.find('[data-testid="team-overview-global"]').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="use-effective-assessment-summary"]').exists()).toBe(false)
     })
 })

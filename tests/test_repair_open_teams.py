@@ -1,12 +1,12 @@
 """A team that never assessed a vulnerability: Repair says so, and a team's
 assessment under an alias or another case counts for the team."""
 
-from dtvp.bulk_workflows.assessment_repair import (
+from mosa.bulk_workflows.assessment_repair import (
     build_assessment_repair_payloads,
     build_assessment_repair_preview,
 )
-from dtvp.bulk_workflows.base import BulkWorkflowContext
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.bulk_workflows.base import BulkWorkflowContext
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 
 # The shape of CVE-2026-111497 on the production instance (2026-11-23): every
 # finding has an empty Core block, a K-Core assessment, a General assessment

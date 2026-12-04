@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { defineConfig } from '@playwright/test'
-import baseConfig from './playwright.config'
+import baseConfig, { frontendServer } from './playwright.config'
 
 export default defineConfig({
     ...baseConfig,
@@ -8,4 +8,9 @@ export default defineConfig({
     testMatch: '**/*.manual.ts',
     timeout: 60_000,
     workers: 1,
+    webServer: {
+        ...frontendServer,
+        env: { MOSA_E2E_MOCK_API: '0' },
+        reuseExistingServer: !process.env.CI,
+    },
 })

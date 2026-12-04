@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
-from dtvp import main
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa import main
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 
 TEAM_BLOCK = "--- [Team: API] [State: NOT_AFFECTED] [Assessed By: alice] ---\nNo reachable path."
 
@@ -85,7 +85,7 @@ def _preview(client, task_id, filters):
 
 
 def test_the_group_scoped_preview_is_the_bulk_preview_of_that_group(client, task):
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         bulk = _preview(client, task, {})
         scoped = _preview(client, task, {"group_id": "CVE-2026-0002"})
         unknown = _preview(client, task, {"group_id": "CVE-2026-9999"})
@@ -104,7 +104,7 @@ def test_the_group_scoped_preview_is_the_bulk_preview_of_that_group(client, task
 
 
 def test_a_group_scoped_preview_applies_to_that_group_only(client, task):
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         scoped = _preview(client, task, {"group_id": "CVE-2026-0002"})
         refused = client.post(
             "/api/bulk-workflows/assessment-repair/apply",
@@ -144,7 +144,7 @@ def test_a_group_scoped_preview_applies_to_that_group_only(client, task):
 
 
 def test_the_group_scoped_repair_is_for_reviewers(client, task):
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         response = client.post(
             "/api/bulk-workflows/assessment-repair/preview",
             json={"task_id": task, "filters": {"group_id": "CVE-2026-0002"}},

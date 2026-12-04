@@ -3,6 +3,7 @@ import { useId } from 'vue'
 import { Info } from '@lucide/vue'
 
 defineProps<{
+    flat?: boolean
     title: string
     /** What the section is for: a tooltip on the info icon, and the
      * section's description for screen readers. */
@@ -15,11 +16,11 @@ const id = useId()
 
 <template>
     <section
-        class="overflow-hidden rounded-lg border border-gray-700/70 bg-gray-900/45 shadow-sm shadow-black/10"
+        :class="flat ? 'min-w-0' : 'overflow-hidden rounded-lg border border-gray-700/70 bg-gray-900/45 shadow-sm shadow-black/10'"
         :aria-labelledby="`${id}-title`"
         :aria-describedby="help ? `${id}-help` : undefined"
     >
-        <header class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+        <header class="flex flex-wrap items-center justify-between gap-3 py-2.5" :class="{ 'px-4': !flat }">
             <div class="flex min-w-0 items-center gap-1.5">
                 <h4 :id="`${id}-title`" class="text-sm font-bold text-gray-100">{{ title }}</h4>
                 <span
@@ -34,7 +35,7 @@ const id = useId()
             </div>
             <slot name="actions" />
         </header>
-        <div class="border-t border-gray-800/90 p-4" :class="bodyClass">
+        <div :class="[bodyClass, !flat && 'border-t border-gray-800/90 p-4']">
             <slot />
         </div>
     </section>

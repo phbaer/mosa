@@ -5,7 +5,7 @@
 Paths and commands refer to the repository root unless stated otherwise.
 
 - [Runtime Shape](#runtime-shape)
-- [Runtime Behavior](#runtime-behavior)
+- [Runtime Behaviour](#runtime-behaviour)
 - [Event Channel](#event-channel)
 - [Capacity Planning](#capacity-planning)
 
@@ -23,32 +23,32 @@ Important backend components:
 
 | Component | Role |
 | :--- | :--- |
-| `dtvp/boot.py` | Binds early, serves startup status, then loads the real ASGI app |
-| `dtvp/main.py` and `app_wiring.py` | App lifecycle, middleware, dependency construction, routers, and task stores |
-| `dtvp/general_api_routes.py` | Projects, grouped tasks, task windows, statistics, assessments, and dependency chains |
-| `dtvp/grouped_vuln_services.py` | Concurrent finding, vulnerability, and BOM collection before grouping |
-| `dtvp/task_group_query_services.py` | Backend filtering, sorting, facets, pagination, and task-window queries |
-| `dtvp/logic.py` | Grouping, ownership, assessment parsing, CVSS, statistics, and dependency analysis |
-| `dtvp/assessment_*` and `rescore_rule_services.py` | Assessment writes, conflict handling, metadata recovery, and CVSS rules |
-| `dtvp/assessment_use_cases.py` | Transport-independent assessment save rules shared by the REST route and the MCP tools |
-| `dtvp/auth.py` and `session_services.py` | OIDC login, session tokens (expiry, sliding renewal, per-user revocation) and the signing-key check |
-| `dtvp/access_token_*` and `mcp_server.py` | Personal access tokens, their audit log, per-user browser session versions, and the MCP endpoint for AI agents |
-| `dtvp/assessment_outbox_services.py` | Local assessments with their base value and history, the export queue, the merge with source values, and conflict resolution |
-| `dtvp/bulk_workflows/` | Registry-backed bulk-change plug-ins |
-| `dtvp/dt_client.py` and `dt_cache.py` | Dependency-Track access, in-memory document cache, overlays, and pending writes |
-| `dtvp/local_store.py` | SQLite database for imported source data and the one-time JSON cache import |
-| `dtvp/finding_lifecycle_services.py` | What happened to findings: the analysis gate of a read, gone findings with reasons, carry-over from the record (`finding_lifecycle` migrations, same database file as the assessments) |
-| `dtvp/backup/` | The instance dump `dtvp.dump/1`: online export from database snapshots, inspect and verify (`python -m dtvp.backup`); the published JSON Schemas are in `dtvp/resources/dump-schemas/1/` |
-| `dtvp/backup/` | The instance dump `dtvp.dump/1`: online export from database snapshots, inspect, verify, and the offline restore with staged files and a journaled swap (`python -m dtvp.backup`); the published JSON Schemas are in `dtvp/resources/dump-schemas/1/` |
-| `dtvp/instance_stores.py` | The registry of every file an instance persists (records, settings, caches, legacy inputs) and the instance lock |
-| `dtvp/ports.py` | The source and sink interfaces the cache manager is written against; Dependency-Track implements both |
-| `dtvp/project_archive_*` | Project archive export/import and scheduled snapshots |
-| `dtvp/bundle_io.py` | ZIP container helpers shared by the project archive and the instance dump: stable JSON and JSONL encodings, a deterministic streaming writer, a reader that checks names, member count and declared sizes before reading, and atomic output files |
-| `dtvp/settings_files.py` and `file_io_services.py` | The settings files with their validation rules; every write validates first and then replaces the file atomically (temporary file, fsync, rename) |
-| `dtvp/tmrescore_*` | Threat-model integration, inventory, cache, execution, and task state |
-| `dtvp/code_analysis_*` and `analysis_queue_*` | Analyzer integration, result store, queue, and automatic scans |
-| `dtvp/event_hub.py`, `event_routes.py`, `event_producers.py` | The app-wide live-update stream: sequence, replay buffer, `/api/events`, and the producers fed by cache-manager listeners |
-| `dtvp/shutdown_signals.py` | Runs a callback (closing the event hub) on SIGINT/SIGTERM before uvicorn waits for open connections |
+| `mosa/boot.py` | Binds early, serves startup status, then loads the real ASGI app |
+| `mosa/main.py` and `app_wiring.py` | App lifecycle, middleware, dependency construction, routers, and task stores |
+| `mosa/general_api_routes.py` | Projects, grouped tasks, task windows, statistics, assessments, and dependency chains |
+| `mosa/grouped_vuln_services.py` | Concurrent finding, vulnerability, and BOM collection before grouping |
+| `mosa/task_group_query_services.py` | Backend filtering, sorting, facets, pagination, and task-window queries |
+| `mosa/logic.py` | Grouping, ownership, assessment parsing, CVSS, statistics, and dependency analysis |
+| `mosa/assessment_*` and `rescore_rule_services.py` | Assessment writes, conflict handling, metadata recovery, and CVSS rules |
+| `mosa/assessment_use_cases.py` | Transport-independent assessment save rules shared by the REST route and the MCP tools |
+| `mosa/auth.py` and `session_services.py` | OIDC login, session tokens (expiry, sliding renewal, per-user revocation) and the signing-key check |
+| `mosa/access_token_*` and `mcp_server.py` | Personal access tokens, their audit log, per-user browser session versions, and the MCP endpoint for AI agents |
+| `mosa/assessment_outbox_services.py` | Local assessments with their base value and history, the export queue, the merge with source values, and conflict resolution |
+| `mosa/bulk_workflows/` | Registry-backed bulk-change plug-ins |
+| `mosa/dt_client.py` and `dt_cache.py` | Dependency-Track access, in-memory document cache, overlays, and pending writes |
+| `mosa/local_store.py` | SQLite database for imported source data and the one-time JSON cache import |
+| `mosa/finding_lifecycle_services.py` | What happened to findings: the analysis gate of a read, gone findings with reasons, carry-over from the record (`finding_lifecycle` migrations, same database file as the assessments) |
+| `mosa/backup/` | The instance dump `mosa.dump/1`: online export from database snapshots, inspect and verify (`python -m mosa.backup`); the published JSON Schemas are in `mosa/resources/dump-schemas/1/` |
+| `mosa/backup/` | The instance dump `mosa.dump/1`: online export from database snapshots, inspect, verify, and the offline restore with staged files and a journaled swap (`python -m mosa.backup`); the published JSON Schemas are in `mosa/resources/dump-schemas/1/` |
+| `mosa/instance_stores.py` | The registry of every file an instance persists (records, settings, caches, legacy inputs) and the instance lock |
+| `mosa/ports.py` | The source and sink interfaces the cache manager is written against; Dependency-Track implements both |
+| `mosa/project_archive_*` | Project archive export/import and scheduled snapshots |
+| `mosa/bundle_io.py` | ZIP container helpers shared by the project archive and the instance dump: stable JSON and JSONL encodings, a deterministic streaming writer, a reader that checks names, member count and declared sizes before reading, and atomic output files |
+| `mosa/settings_files.py` and `file_io_services.py` | The settings files with their validation rules; every write validates first and then replaces the file atomically (temporary file, fsync, rename) |
+| `mosa/tmrescore_*` | Threat-model integration, inventory, cache, execution, and task state |
+| `mosa/code_analysis_*` and `analysis_queue_*` | Analyser integration, result store, queue, and automatic scans |
+| `mosa/event_hub.py`, `event_routes.py`, `event_producers.py` | The app-wide live-update stream: sequence, replay buffer, `/api/events`, and the producers fed by cache-manager listeners |
+| `mosa/shutdown_signals.py` | Runs a callback (closing the event hub) on SIGINT/SIGTERM before uvicorn waits for open connections |
 
 Important frontend components:
 
@@ -60,7 +60,9 @@ Important frontend components:
 | `frontend/src/components/` | Vulnerability rows/details, filters, dialogs, queue UI, CVSS, and dependency paths |
 | `frontend/src/lib/` | Filter/task-window models, composables, caching, updates, and project state |
 
-## Runtime Behavior
+<a id="runtime-behavior"></a>
+
+## Runtime Behaviour
 
 - Grouped-vulnerability tasks use `response_mode=summary` for compact list
   rows. `/api/tasks/{task_id}/events` streams progress,
@@ -90,7 +92,7 @@ Important frontend components:
   Team filters start from a per-task inverted index instead of scanning every
   vulnerability, and a count-less cached result reuses its filtered order when
   the corresponding facet-count request arrives.
-  Lightweight code-assessment metadata is cached and invalidated when analyzer
+  Lightweight code-assessment metadata is cached and invalidated when analyser
   results change. Derived automatic-assessment facets and team-group context
   are reused until their metadata or configuration revision changes.
 - Grouped snapshot construction runs in a separate bounded worker pool from
@@ -109,7 +111,7 @@ Important frontend components:
 - Project smart search waits 400 ms for continued typing and aborts superseded
   result-window requests. Deactivated keep-alive project views stop their cache
   freshness timers. Cache-status filesystem counts are reused for up to five
-  seconds and invalidated when DTVP changes cached content.
+  seconds and invalidated when mosa changes cached content.
 - Queue submission and deduplication use in-memory FIFO and target indexes
   rather than rescanning and reindexing the complete queue. Detailed queue
   reads are newest-first and limited to 100 items by default (200 maximum);
@@ -121,21 +123,21 @@ Important frontend components:
   Follow-up pages and full-result drains omit facet counts they do not consume;
   a Team-filter request renders its card window without facet counts, then
   refreshes complete task-wide and filtered counts in the background.
-- Scheduled instance dumps (`dtvp/backup/schedule.py`) are off by default.
-  With `DTVP_BACKUP_INTERVAL_SECONDS` set, a background task exports in a
+- Scheduled instance dumps (`mosa/backup/schedule.py`) are off by default.
+  With `MOSA_BACKUP_INTERVAL_SECONDS` set, a background task exports in a
   worker thread after each interval, verifies and prunes, and reports the
   outcome in the `backup` block of `/api/performance-status`. It takes the
   export lock only, so the backend keeps serving requests.
 - The cache manager takes the instance locks (`flock` on
-  `<DTVP_DT_CACHE_PATH>/.dtvp-instance.lock` and on `.dtvp-instance.lock`
+  `<MOSA_DT_CACHE_PATH>/.mosa-instance.lock` and on `.mosa-instance.lock`
   in every other directory holding a record database, the proposals file or
   a cache; settings directories are not locked) before it opens or migrates
   a database, at import time, and holds them until it is closed. Opening
   stores on the same directories again in one process shares the locks;
   another process fails with `InstanceBusyError`, and an unfinished restore journal
   raises `RestoreInProgressError`. Both show on the startup failure page.
-- The local database (`DTVP_DATABASE_PATH`, by default
-  `<DTVP_DT_CACHE_PATH>/dtvp.sqlite3`) stores projects, findings,
+- The local database (`MOSA_DATABASE_PATH`, by default
+  `<MOSA_DT_CACHE_PATH>/mosa.sqlite3`) stores projects, findings,
   vulnerability details, BOMs, and the last known source assessment of each
   finding in typed SQLite tables; every source document is kept losslessly
   beside its lookup columns. Local assessments, the export queue, and access
@@ -143,7 +145,7 @@ Important frontend components:
   copied in once. Projects are remembered after Dependency-Track stops
   listing them, so stored findings and queued exports keep their product and
   version. Stored data remains readable while Dependency-Track is
-  unavailable. An existing JSON cache in `DTVP_DT_CACHE_PATH` is imported once
+  unavailable. An existing JSON cache in `MOSA_DT_CACHE_PATH` is imported once
   on first start, in one transaction; its files are left in place, are no
   longer read, and can be deleted after the database has been verified. Concurrent
   misses for the same resource share one Dependency-Track request, the
@@ -158,9 +160,9 @@ Important frontend components:
   affected version ranges of the project's vulnerabilities that have no
   recommendation and are missing or stale in the table
   `source_vulnerability_ranges` (rebuildable source data, shared by all
-  projects): at most `DTVP_FIXED_VERSIONS_READS_PER_CYCLE` per scheduler
+  projects): at most `MOSA_FIXED_VERSIONS_READS_PER_CYCLE` per scheduler
   pass, four at a time, one read per vulnerability across projects, and
-  again after `DTVP_FIXED_VERSIONS_REFRESH_DAYS` or when the record changed.
+  again after `MOSA_FIXED_VERSIONS_REFRESH_DAYS` or when the record changed.
   A failed read backs off, from one minute doubling to a day per failure in
   a row, and failed reads come after never-read and stale ones, so they
   cannot use up a cycle's reads.
@@ -222,9 +224,9 @@ Important frontend components:
   see [Import and export](import-export.md). Legacy
   `pending_updates.json` entries import once on first use. Interactive and bulk
   assessment requests return after the outbox transaction commits instead of
-  waiting for Dependency-Track. Per-finding local revisions reject stale DTVP
+  waiting for Dependency-Track. Per-finding local revisions reject stale mosa
   edits atomically; optional strict conflict mode additionally performs live
-  Dependency-Track reads before accepting a save. Grouped-task artifacts carry
+  Dependency-Track reads before accepting a save. Grouped-task artefacts carry
   reverse finding indexes, so accepted changes copy and re-summarize only
   affected groups; their list-query index is rebuilt lazily on the next read
   instead of delaying the save.
@@ -233,7 +235,7 @@ Important frontend components:
   requests share one task and result allocation. Their bulk-workflow
   operations, uploaded or generated archive tasks, and live tmrescore sessions
   remain private to the authenticated user who created them. Shared
-  Dependency-Track assessments, the workspace-wide analyzer queue and saved
+  Dependency-Track assessments, the workspace-wide analyser queue and saved
   analysis results, and cached project proposal snapshots remain collaborative
   application data.
 - Background sync (planned, [ADR 0004](adr/0004-background-sync-and-event-stream.md)):
@@ -252,15 +254,15 @@ Important frontend components:
 Every read of a project version from Dependency-Track is recorded in
 `sync_versions` (local store, migration `0005_source_sync.sql`;
 [ADR 0004](adr/0004-background-sync-and-event-stream.md#sync-state)), by
-`dtvp/source_sync_state.py`. The project list adds versions as
+`mosa/source_sync_state.py`. The project list adds versions as
 `never_synced` and marks inactive ones, and, from a complete list, missing
-ones, `gone`; it stores the source's change hints (`dtvpSourceMarks`, for
+ones, `gone`; it stores the source's change hints (`mosaSourceMarks`, for
 Dependency-Track its last BOM import and vulnerability analysis) in
 `source_bom_hint` and `source_analysis_hint`. Hints are optional
-(`ChangeHints` in `dtvp/ports.py`): a source without them gets regular,
+(`ChangeHints` in `mosa/ports.py`): a source without them gets regular,
 staggered re-reads instead ([Sync scheduler](#sync-scheduler)). A
 findings, vulnerability, or BOM read stores a sha256 digest over the raw
-response (before DTVP's overlay), the attempt and success times, and resets
+response (before mosa's overlay), the attempt and success times, and resets
 the failures; a failed read records its error class and counts failures.
 A version changes (`last_change_at`, `generation` + 1) only when a known
 digest differs; an unknown one (after the upgrade) is stored without
@@ -269,7 +271,7 @@ version (see below); the counts of the last read are kept. `lastRiskScore` is no
 part of the grouped snapshot's revision: every export changes it.
 
 An analysis that differs from the previous read is an `export_echo` when
-Dependency-Track now holds the value DTVP last exported for it (the record's
+Dependency-Track now holds the value mosa last exported for it (the record's
 base, set by `mark_synced` and `note_exported`), even while a newer local
 value waits for export; otherwise it is a change in Dependency-Track.
 
@@ -286,7 +288,7 @@ list's refresh time. The stored findings, the assessments, the revisions and
 the grouped snapshots built from them stay as they are. "The same" means the
 same findings in any order, ignoring the risk scores DT moves on its own
 (`lastRiskScore`, `lastInheritedRiskScore`; `same_findings` in
-`dtvp/dt_cache.py`). A real change in any other field is written and counts
+`mosa/dt_cache.py`). A real change in any other field is written and counts
 as a change. Before this, a reordered or re-scored read rewrote the findings
 and bumped `source_revisions`, which rebuilt the grouped snapshots and
 reordered their instances.
@@ -300,7 +302,7 @@ reordered their instances.
 - `last_change_at`: the newest change of any version.
 - `scheduler_state.queue`: `{total, items}`, the waiting versions in the order
   they run (at most 200 listed). Each item has `uuid`, `product`, `version`,
-  `priority` (after aging), `kinds`, `reason` (why it is queued: `request`,
+  `priority` (after ageing), `kinds`, `reason` (why it is queued: `request`,
   `first import, watched|backfill`, `findings missing from the store`,
   `change hint: bom|analysis`, `opened, last read older than the safety
   interval`, `unhinted findings|vulns|BOM interval`, `safety re-read`; the reason is also
@@ -308,7 +310,7 @@ reordered their instances.
   `requested`.
 - `scheduler_state.progress`: what runs now (see below), with `paused` and
   `active`.
-- `scheduler_state.activity`: whether DTVP is in use (`active`), the live
+- `scheduler_state.activity`: whether mosa is in use (`active`), the live
   interest `leases`, `last_request_seconds_ago`, `ttl_seconds` and
   `active_since`.
 - `scheduler_state.recent_syncs` and `last_portfolio_pass`: the timings.
@@ -324,11 +326,11 @@ Status: implemented 2026-11-21 (ADR 0004 step 5; checked against
 `tests/test_source_sync.py`, `tests/test_source_sync_state.py` and
 `tests/test_dt_cache.py`).
 
-`SourceSync` (`dtvp/source_sync.py`) is the background loop of the
-backend. It reads the source only while DTVP is in use (amended
+`SourceSync` (`mosa/source_sync.py`) is the background loop of the
+backend. It reads the source only while mosa is in use (amended
 2026-11-23): while an interest lease lives (an open tab, see
 [Product interest](#product-interest)) or an authenticated API or MCP request
-came within `DTVP_SYNC_WATCH_TTL_SECONDS`. **Idle without users**, it reads
+came within `MOSA_SYNC_WATCH_TTL_SECONDS`. **Idle without users**, it reads
 no project list, plans no reads, runs no portfolio pass, no version-range
 reads and no safety re-reads; the export of saved assessments (and its echo
 handling) and explicit requests still run, and the breaker is probed only for
@@ -340,7 +342,7 @@ Sync menu shows "Idle (no users)" or "Active". Each pass (at least once a
 second, and at once after a save) it:
 
 1. runs the automatic export, then, while in use, reads the project list
-   when `DTVP_DT_CACHE_REFRESH_SECONDS` have passed;
+   when `MOSA_DT_CACHE_REFRESH_SECONDS` have passed;
 2. plans every row of `sync_versions` when something changed (the list, a
    finished sync, the watched products, the breaker closing) or 15 seconds
    have passed:
@@ -350,7 +352,7 @@ second, and at once after a save) it:
    | P0 | a pending user request (`requested_at`); also while idle |
    | P1 | the first import of a version of a watched product; a watched (opened) version whose last read is older than the safety interval |
    | P2 | a changed change hint, for a source with hints (BOM: all kinds; analysis: findings and vulnerability records); stored findings missing. A watched product is not polled |
-   | P3 | the first import of any other active version (backfill); and, for a source without change hints (one that does not declare `ChangeHints`), every active version's findings after `DTVP_SYNC_UNHINTED_FINDINGS_SECONDS` (1 h), vulnerability records after 6 h, the BOM after 24 h or after changed findings, each interval staggered per version between 75 % and 100 % |
+   | P3 | the first import of any other active version (backfill); and, for a source without change hints (one that does not declare `ChangeHints`), every active version's findings after `MOSA_SYNC_UNHINTED_FINDINGS_SECONDS` (1 h), vulnerability records after 6 h, the BOM after 24 h or after changed findings, each interval staggered per version between 75 % and 100 % |
    | P4 | the safety re-read, 12 h in use after the last success |
 
    Gone and inactive versions are skipped; a failed one, requested or
@@ -358,7 +360,7 @@ second, and at once after a save) it:
    1 h). An item rises one priority level per 10 minutes of waiting. A
    queued version that is no longer due returns to its settled status. The
    queued statuses are written in one transaction per plan.
-3. starts syncs in the free slots of `DTVP_SYNC_CONCURRENCY` (2): the kinds
+3. starts syncs in the free slots of `MOSA_SYNC_CONCURRENCY` (2): the kinds
    of one version in order (findings, vulnerability records, BOM), then the
    version ranges of the recommendation within one budget per pass. A sync
    holds only its own slot: the next passes, the export and a save's wakeup
@@ -390,9 +392,9 @@ minute, at most 50 per user, apart from the browsers' 20). Sync work never renew
 `active_projects` counts the versions of watched products.
 
 Every HTTP request of the scheduler and the export to Dependency-Track takes
-a token from one bucket (`DTVP_DT_REQUESTS_PER_SECOND` 4, burst 8): the
+a token from one bucket (`MOSA_DT_REQUESTS_PER_SECOND` 4, burst 8): the
 client runs the budget as a request hook, so each page of a paginated list
-and each per-finding read pays (`BudgetedTransport` in `dtvp/ports.py`; a
+and each per-finding read pays (`BudgetedTransport` in `mosa/ports.py`; a
 source without the hook pays per call). Each call reports to a circuit
 breaker, once: five transport, 5xx, or 429 failures in a row open it as
 `down`, a 401 or 403 at once as `misconfigured`; while it is open no call is
@@ -403,7 +405,7 @@ user's read with other credentials succeeding says nothing about the
 scheduler's key.
 
 Per project, export writes share a gate and a findings read holds it alone
-(a waiting read goes before new writes), so DTVP's own export, including
+(a waiting read goes before new writes), so mosa's own export, including
 the record of an export a newer save overtook, cannot land between a read
 and its classification and count as a change in Dependency-Track. A batch
 skips the keys of a project being read; they go with the next batch. Gates
@@ -429,7 +431,7 @@ changed, findings added and removed, up to 20 new vulnerability ids),
 `backlog` (versions queued or syncing; published when it turns empty or
 not, or moves by ten), and `assessments.changed` with origin `dt` (the
 source changed an assessment) or `export_echo` (the source now holds
-DTVP's export; open views are not refreshed for it).
+mosa's export; open views are not refreshed for it).
 
 ### Manual requests
 
@@ -439,7 +441,9 @@ against `tests/test_sync_requests.py`).
 Reviewers can trigger work on the source by hand, from the project view's
 **Sync** menu (shown to reviewers only) or the API. Each request takes one
 project version (`project_uuid`) or every active version of a product
-(`product`); other roles get 403.
+(`product`); other roles get 403. When export is disabled, reviewers can
+still request a fresh read. Requests to export assessments or trigger source
+analysis return HTTP 409. See [export modes](import-export.md#export).
 
 - `POST /api/sync/requests` reads the versions again before anything else
   (P0) and wakes the loop, so the read of findings, vulnerability records
@@ -459,7 +463,7 @@ project version (`project_uuid`) or every active version of a product
   Dependency-Track: `POST /api/v1/finding/project/{uuid}/analyze`, followed
   with `GET /api/v1/event/token/{token}`; checked against Dependency-Track
   4.14.x `FindingResource` and `EventResource`: the analysis needs only the
-  `VIEW_VULNERABILITY` permission on DTVP's API key, the token check any
+  `VIEW_VULNERABILITY` permission on mosa's API key, the token check any
   authenticated key). Each version gets a
   `version.sync_state` event with status `analysing`; when the source
   reports the analysis finished (polled every 10 s within the budget, at
@@ -478,7 +482,7 @@ project version (`project_uuid`) or every active version of a product
   Without a scope it also drops the waiting versions and **pauses** the
   sync: no list read, no planning of due versions, no pass and no range
   reads until `POST /api/sync/resume` (reviewers), or the safety-re-read
-  interval (`DTVP_SYNC_SAFETY_SECONDS`, 12 h) has passed; a reviewer's
+  interval (`MOSA_SYNC_SAFETY_SECONDS`, 12 h) has passed; a reviewer's
   request still runs. Otherwise the next tick would plan the same due
   versions again and start them at once. The response counts what was
   stopped (`pass`, `running`, `waiting`, `requests`); `progress.paused`
@@ -508,14 +512,14 @@ These lines show where a slow sync spends its time.
 runs and no pass runs, at most every minute, and at low priority in the
 budget: a range read takes a token only while no other request waits. They
 used to run inside every version sync, each with a fresh allowance of
-`DTVP_FIXED_VERSIONS_READS_PER_CYCLE` reads.
+`MOSA_FIXED_VERSIONS_READS_PER_CYCLE` reads.
 
 **Analysis details.** A version's findings read is one request: the
 source lists each assessment's state and suppression (Dependency-Track:
 `GET /api/v1/finding/project/{uuid}`, which has no details). Where those
-equal the value DTVP last read from the source or last exported for the
+equal the value mosa last read from the source or last exported for the
 finding, the details come from that record. Only the other assessed
-findings are read one by one (`get_analysis`): those DTVP has no record of
+findings are read one by one (`get_analysis`): those mosa has no record of
 (adoption, so a first import still reads every assessed finding) and those
 whose state or suppression changed in the source. The 12-hour safety re-read
 reads every assessment, so an edit of the details alone in the source shows
@@ -546,7 +550,7 @@ leaves the versions to their own reads. See ADR 0004, "Portfolio pass".
 Versions read again without a request: a version whose sync state says
 read but which has no stored findings (more than five minutes after that
 read, as documents are written in the background) is read again, once. A
-restore with `python -m dtvp.backup` brings back the stored documents but
+restore with `python -m mosa.backup` brings back the stored documents but
 not the sync state (it is not dumped), so after a restore every active
 version counts as never read and is read once.
 
@@ -562,8 +566,8 @@ and every 60 seconds; the leader forgets a tab silent for 2 minutes or that
 says goodbye on `pagehide`. The leader sends the union to
 `PUT /api/events/interest` `{client_id, products}` when it changes and every
 60 seconds while it is not empty. `client_id` is random per leader term; the
-server (`dtvp/product_interest.py`) keeps one lease per user and `client_id`
-for `DTVP_SYNC_WATCH_TTL_SECONDS` (default 900) after its last renewal, at
+server (`mosa/product_interest.py`) keeps one lease per user and `client_id`
+for `MOSA_SYNC_WATCH_TTL_SECONDS` (default 900) after its last renewal, at
 most 20 per user; an empty list, or a leader tab that closes, ends it. The
 leases are held in the process. The [sync scheduler](#sync-scheduler) reads
 them; the self-renewal of recently opened versions is retired.
@@ -591,7 +595,7 @@ and times, never data; clients fetch the data from the usual endpoints.
 | `resync` | `{seq, reason}`: `restart`, `gap`, or `invalid_cursor` | When the cursor sent cannot be served; refetch everything |
 | `auth` | `{status}` | The heartbeat check failed; the stream ends |
 | `projects.changed` | `{added, removed, changed, truncated, count}` with `{uuid, name, version}` entries (`changed` adds `fields`), or `{initial: true, count}` for the first list | After a stored project-list change. Risk score and metrics alone are no change |
-| `assessments.changed` | `{product, project_uuids, keys_count, origin: "local"}` | After an import merge or a discarded export changed DTVP's records, once the open views were updated. `dt` and `export_echo` are reserved for the scheduler |
+| `assessments.changed` | `{product, project_uuids, keys_count, origin: "local"}` | After an import merge or a discarded export changed mosa's records, once the open views were updated. `dt` and `export_echo` are reserved for the scheduler |
 | `export.state` | `{pending, failed, oldest_pending_at}` | Reviewers only, when the export queue numbers change (checked at most every 2 s, and every 60 s) |
 | `cache.refreshed` | `{last_refreshed_at}` | When the cache's refresh time moved, for example after the background refresh of active versions saved new data (checked at most every 2 s, and every 60 s) |
 | `source.state` | `{dt: unknown\|ok\|down\|misconfigured, since, last_success_at, error_class}` | When a project-list read from Dependency-Track changes the state; 401/403 is `misconfigured` |
@@ -618,11 +622,11 @@ and times, never data; clients fetch the data from the usual endpoints.
   `Last-Event-ID` header (the query wins) and receives every event after it.
   A cursor from another process start (`restart`), one older than the buffer
   (`gap`), or a malformed one (`invalid_cursor`) gets one `resync`.
-- **Limits.** The last `DTVP_EVENT_BUFFER_SIZE` (2,000) events are kept for
+- **Limits.** The last `MOSA_EVENT_BUFFER_SIZE` (2,000) events are kept for
   replay. Each connection is a cursor into that buffer, so a slow client only
-  falls behind. Above `DTVP_EVENT_MAX_CONNECTIONS` (200) open streams the
+  falls behind. Above `MOSA_EVENT_MAX_CONNECTIONS` (200) open streams the
   server answers `503` with `Retry-After: 30`. One user may hold at most
-  `DTVP_EVENT_MAX_CONNECTIONS_PER_USER` (20) streams; more get `429` with
+  `MOSA_EVENT_MAX_CONNECTIONS_PER_USER` (20) streams; more get `429` with
   `Retry-After: 30`, so one principal cannot take every slot.
 - **Polling.** `GET /api/events/poll?since=` returns the same events as JSON
   `{boot_id, cursor, events, resync, more}`, at most 500 per call, for clients
@@ -634,15 +638,15 @@ and times, never data; clients fetch the data from the usual endpoints.
 - **Shutdown.** Uvicorn runs the application's shutdown only after open
   connections have finished, and a stream never finishes on its own before it
   rotates. The application therefore chains its own handler in front of
-  uvicorn's SIGINT and SIGTERM handlers (`dtvp/shutdown_signals.py`): the
+  uvicorn's SIGINT and SIGTERM handlers (`mosa/shutdown_signals.py`): the
   signal closes the hub, every open stream ends at once, and uvicorn's
   graceful shutdown proceeds. The lifespan teardown closes the hub again as a
   backstop.
 - **Browser client** (`frontend/src/lib/eventStream.ts`). One stream per
-  browser and DTVP instance: the tabs elect a leader with the Web Locks API
-  (lock `dtvp:events:leader:<API base>`) and share its events, cursor, and
-  status over the BroadcastChannel `dtvp:events:<API base>`. Both names carry
-  the API base (for example `/dtvp/api`), so two instances under different
+  browser and mosa instance: the tabs elect a leader with the Web Locks API
+  (lock `mosa:events:leader:<API base>`) and share its events, cursor, and
+  status over the BroadcastChannel `mosa:events:<API base>`. Both names carry
+  the API base (for example `/mosa/api`), so two instances under different
   context paths on one origin keep separate leaders, events, and sign-outs.
   When the leader's tab closes, another tab takes the lock and resumes from
   the last cursor it saw. Without these APIs each tab holds its own stream.
@@ -717,7 +721,7 @@ For conservative per-instance planning:
 - mostly browsing or dashboard use: 100-300 sessions, assuming few retained
   large tasks;
 - code-analysis jobs: one runs concurrently by default through
-  `DTVP_ANALYSIS_QUEUE_CAPACITY`; additional jobs wait in the shared queue.
+  `MOSA_ANALYSIS_QUEUE_CAPACITY`; additional jobs wait in the shared queue.
 
 Before increasing those ranges, use production-shaped load tests. The next
 scaling steps are validating the free-threaded image with real project mixes,
@@ -737,7 +741,7 @@ uv run python scripts/benchmark_group_queries.py \
 The benchmark generates deterministic groups, primes only the reusable sort
 order, and then measures new search/filter contexts separately from identical
 cached requests. It reports build time, retained Python allocations,
-throughput, and p50/p95 latency in the `dtvp.group-query-benchmark/v1` schema;
+throughput, and p50/p95 latency in the `mosa.group-query-benchmark/v1` schema;
 add `--json` for machine-readable output and `--no-counts` to model follow-up
 pages. Compare the normal project runtime with a clean `3.14t` interpreter on
 the same host (the benchmark itself has no third-party dependencies):
@@ -749,7 +753,7 @@ uv run --no-project --python 3.14t python scripts/benchmark_group_queries.py
 
 ### Assessment Record
 
-DTVP keeps a record of every assessed finding, held in memory and in the
+mosa keeps a record of every assessed finding, held in memory and in the
 database ([ADR 0003](adr/0003-dtvp-is-the-record-for-assessments.md)). The
 numbers below are from 2026-11-18 on a 20-CPU development host with CPython
 3.15 and synthetic assessments (three to four team blocks each):
@@ -823,7 +827,7 @@ uv run python scripts/benchmark_backup.py --assessments 10000 50000
 Export, verify and restore grow linearly with the number of records. The
 synthetic texts repeat a great deal, so they compress far better than real
 ones; plan the dump size of a real instance from a real export (`python -m
-dtvp.backup inspect` shows it). The swap, the only step during which the
+mosa.backup inspect` shows it). The swap, the only step during which the
 instance is not consistent on disk, takes milliseconds whatever the size.
 The restore writes its staged databases without fsync per statement
 (`synchronous=OFF`) and syncs each file once when it is complete; a crash

@@ -6,8 +6,8 @@ import logging
 
 import pytest
 
-from dtvp import main
-from dtvp.general_api_routes import (
+from mosa import main
+from mosa.general_api_routes import (
     _apply_bulk_workflow_payloads,
     _assessment_payload_from_analysis,
     _refresh_grouped_vuln_task_snapshots,
@@ -266,6 +266,7 @@ async def test_a_save_during_a_build_does_not_leave_that_build_current(service):
         name="TestApp", cve=None, response_mode="summary", user="alice",
     )
     assert started["reused"] is False
+    await _finalized(started["task_id"])
 
 
 async def test_a_bulk_apply_keeps_the_snapshot(service, mock_dt_client):
@@ -384,6 +385,7 @@ async def test_a_built_but_unfinalized_snapshot_that_missed_a_save_is_not_served
     await _save_and_patch(_payload("EXPLOITABLE", "Saved during the build."))
     while_running = _reuse()
     # Only the flagged task is under test, not the build just started.
+    await _finalized(while_running["task_id"])
     main.tasks.pop(while_running["task_id"])
     task.update(status="completed", _task_key_finalized=False)
     while_unfinalized = _reuse()
@@ -391,6 +393,7 @@ async def test_a_built_but_unfinalized_snapshot_that_missed_a_save_is_not_served
     assert while_running["reused"] is False
     assert while_unfinalized["reused"] is False
     assert task["id"] not in {while_running["task_id"], while_unfinalized["task_id"]}
+    await _finalized(while_unfinalized["task_id"])
 
 
 async def test_a_build_that_did_not_know_its_versions_is_marked_by_a_save(
@@ -406,7 +409,9 @@ async def test_a_build_that_did_not_know_its_versions_is_marked_by_a_save(
     release.set()
     await _finalized(started["task_id"])
 
-    assert _reuse("bob")["reused"] is False
+    replacement = _reuse("bob")
+    assert replacement["reused"] is False
+    await _finalized(replacement["task_id"])
 
 
 async def test_a_build_that_learned_its_versions_late_is_not_reused_after_saves(
@@ -429,7 +434,9 @@ async def test_a_build_that_learned_its_versions_late_is_not_reused_after_saves(
     task = await _finalized(started["task_id"])
 
     assert task["_assessment_patch_missed"] is True
-    assert _reuse("bob")["reused"] is False
+    replacement = _reuse("bob")
+    assert replacement["reused"] is False
+    await _finalized(replacement["task_id"])
 
 
 async def test_requests_during_an_export_batch_reuse_the_snapshot(

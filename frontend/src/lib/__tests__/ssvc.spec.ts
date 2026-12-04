@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import model from '../../../../dtvp/resources/ssvc/deployer-1.0.0.json'
+import model from '../../../../mosa/resources/ssvc/deployer-1.0.0.json'
 import { evaluateSsvc, readSsvcRecord, summarizeSsvc, ssvcReviewSummary, ssvcReviewText, stripSsvcDocumentation } from '../ssvc'
 import { parseAssessmentBlocks } from '../assessment-helpers'
 import { mergeTeamAssessment, sanitizeAssessmentDetails } from '../assessment-helpers'

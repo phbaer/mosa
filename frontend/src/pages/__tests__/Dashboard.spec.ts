@@ -46,7 +46,7 @@ describe('Dashboard.vue', () => {
         await flushPromises()
 
         // Check headers
-        const headers = wrapper.findAll('h3').map(h => h.text())
+        const headers = wrapper.findAll('section > h2').map(h => h.text())
         expect(headers).toContain('APPLICATION')
         expect(headers).toContain('LIBRARY')
 
@@ -121,7 +121,7 @@ describe('Dashboard.vue', () => {
     it('applies default project filter from runtime config', async () => {
         // Emulate runtime config injection
         const originalEnv = (window as any).__env__
-        ;(window as any).__env__ = { ...originalEnv, DTVP_DEFAULT_PROJECT_FILTER: 'App' }
+        ;(window as any).__env__ = { ...originalEnv, MOSA_DEFAULT_PROJECT_FILTER: 'App' }
 
         vi.mocked(getProjects).mockResolvedValue(mockProjects as any)
         const wrapper = mount(Dashboard, {

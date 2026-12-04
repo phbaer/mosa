@@ -1,34 +1,39 @@
 #!/bin/sh
 set -e
 
-# Default DTVP_CONTEXT_PATH to / if not set
-DTVP_CONTEXT_PATH=${DTVP_CONTEXT_PATH:-/}
+# Default MOSA_CONTEXT_PATH to / if not set
+MOSA_CONTEXT_PATH=${MOSA_CONTEXT_PATH:-/}
 
-# Ensure DTVP_CONTEXT_PATH starts with / and remove trailing slash if present (unless it is just /)
-if [ "$DTVP_CONTEXT_PATH" != "/" ]; then
-    DTVP_CONTEXT_PATH="/$(echo "$DTVP_CONTEXT_PATH" | sed 's|^/||' | sed 's|/$||')"
+# Ensure MOSA_CONTEXT_PATH starts with / and remove trailing slash if present (unless it is just /)
+if [ "$MOSA_CONTEXT_PATH" != "/" ]; then
+    MOSA_CONTEXT_PATH="/$(echo "$MOSA_CONTEXT_PATH" | sed 's|^/||' | sed 's|/$||')"
+fi
+MOSA_CONTEXT_BASE="${MOSA_CONTEXT_PATH%/}/"
+if [ "$MOSA_CONTEXT_PATH" = "/" ]; then
+    MOSA_CONTEXT_BASE="/"
 fi
 
-echo "Starting frontend with DTVP_CONTEXT_PATH=${DTVP_CONTEXT_PATH}"
+echo "Starting frontend with MOSA_CONTEXT_PATH=${MOSA_CONTEXT_PATH}"
 
-# Default DTVP_FRONTEND_URL to http://localhost:8000 if not set
-DTVP_FRONTEND_URL=${DTVP_FRONTEND_URL:-http://localhost:8000}
-echo "Using DTVP_FRONTEND_URL=${DTVP_FRONTEND_URL}"
+# Default MOSA_FRONTEND_URL to http://localhost:8000 if not set
+MOSA_FRONTEND_URL=${MOSA_FRONTEND_URL:-http://localhost:8000}
+echo "Using MOSA_FRONTEND_URL=${MOSA_FRONTEND_URL}"
 
 # Default attribution-age filter presets if not set
-DTVP_CUTOFF_PRESET_DAYS=${DTVP_CUTOFF_PRESET_DAYS:-7d,14d,28d}
-echo "Using DTVP_CUTOFF_PRESET_DAYS=${DTVP_CUTOFF_PRESET_DAYS}"
+MOSA_CUTOFF_PRESET_DAYS=${MOSA_CUTOFF_PRESET_DAYS:-7d,14d,28d}
+echo "Using MOSA_CUTOFF_PRESET_DAYS=${MOSA_CUTOFF_PRESET_DAYS}"
 
 # Replace placeholders in index.html
 # We use a temp file to avoid issues with sed in-place on some busybox versions
-sed -e "s|\${DTVP_CONTEXT_PATH}|${DTVP_CONTEXT_PATH}|g" \
-    -e "s|\${DTVP_FRONTEND_URL}|${DTVP_FRONTEND_URL}|g" \
-    -e "s|\${DTVP_DEFAULT_PROJECT_FILTER}|${DTVP_DEFAULT_PROJECT_FILTER}|g" \
-    -e "s|\${DTVP_CUTOFF_PRESET_DAYS}|${DTVP_CUTOFF_PRESET_DAYS}|g" \
+sed -e "s|\${MOSA_CONTEXT_PATH}|${MOSA_CONTEXT_PATH}|g" \
+    -e "s|<base href=\"/\" />|<base href=\"${MOSA_CONTEXT_BASE}\" />|g" \
+    -e "s|\${MOSA_FRONTEND_URL}|${MOSA_FRONTEND_URL}|g" \
+    -e "s|\${MOSA_DEFAULT_PROJECT_FILTER}|${MOSA_DEFAULT_PROJECT_FILTER}|g" \
+    -e "s|\${MOSA_CUTOFF_PRESET_DAYS}|${MOSA_CUTOFF_PRESET_DAYS}|g" \
     /usr/share/nginx/html/index.html > /usr/share/nginx/html/index.html.tmp && mv /usr/share/nginx/html/index.html.tmp /usr/share/nginx/html/index.html
 
 # Generate nginx.conf
-if [ "$DTVP_CONTEXT_PATH" = "/" ]; then
+if [ "$MOSA_CONTEXT_PATH" = "/" ]; then
     cat <<EOF > /etc/nginx/conf.d/default.conf
 server {
     listen 80;
@@ -51,13 +56,13 @@ server {
     index index.html;
 
     # Primary location for the context path
-    location ${DTVP_CONTEXT_PATH}/ {
+    location ${MOSA_CONTEXT_PATH}/ {
         alias /usr/share/nginx/html/;
         try_files \$uri \$uri/ /index.html;
     }
 
     # Redirect root to context path
-    location = / { return 301 ${DTVP_CONTEXT_PATH}/; }
+    location = / { return 301 ${MOSA_CONTEXT_PATH}/; }
 }
 EOF
 fi

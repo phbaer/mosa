@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { mount } from '@vue/test-utils'
 import { computed, defineComponent, nextTick, reactive, ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -576,6 +577,21 @@ describe('useProjectVulnFilters with saved views (ADR 0015)', () => {
         expect(query).toContain('lifecycle=INCOMPLETE&lifecycle=OPEN')
         expect(query).not.toContain('vuln=')
         expect(query.indexOf('cutoff=')).toBeLessThan(query.indexOf('versions='))
+        wrapper.unmount()
+    })
+})
+
+describe('reopening filters', () => {
+    it('roundtrips reopening reasons in links and saved views, then resets them', () => {
+        const { wrapper, filters } = mountHarness({ role: 'REVIEWER', query: { reopened: 'true', reopen_reason: 'assessment_changed' } })
+        expect(filters.reopenedOnly.value).toBe(true)
+        expect(filters.reopenReasonFilter.value).toBe('assessment_changed')
+        expect(filters.savedViewQuery()).toContain('reopen_reason=assessment_changed')
+        expect(filters.savedViewQuery()).toContain('reopened=true')
+        filters.resetFilters()
+        expect(filters.reopenedOnly.value).toBe(false)
+        expect(filters.reopenReasonFilter.value).toBe('')
+        expect(filters.savedViewQuery()).not.toContain('reopen')
         wrapper.unmount()
     })
 })

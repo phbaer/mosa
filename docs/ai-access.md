@@ -24,7 +24,7 @@ assessments, and add code evidence. The feature is off by default.
 
 ## Enable It
 
-Set `DTVP_ACCESS_TOKENS_ENABLED=true` and restart the backend. While it is
+Set `MOSA_ACCESS_TOKENS_ENABLED=true` and restart the backend. While it is
 off, tokens are rejected, none can be created, and the MCP endpoint answers
 404. The local development stack (`ecosystem.config.js`) enables it.
 
@@ -33,11 +33,11 @@ Lines to add to `.env` (and to `.env.dist` as the documented template):
 ```dotenv
 # Personal access tokens and the MCP endpoint for AI agents and scripts.
 # Off by default. See docs/ai-access.md.
-DTVP_ACCESS_TOKENS_ENABLED=false
+MOSA_ACCESS_TOKENS_ENABLED=false
 # Token digests, the token audit log and browser session versions are kept
-# in the local database (DTVP_DATABASE_PATH). Set this only to keep them in a
+# in the local database (MOSA_DATABASE_PATH). Set this only to keep them in a
 # separate file, and back that file up with the database.
-# DTVP_ACCESS_TOKENS_PATH=
+# MOSA_ACCESS_TOKENS_PATH=
 ```
 
 Compose passes `.env` to the backend, so no change to `compose.yml` is
@@ -54,18 +54,18 @@ Settings tabs remain reviewer-only.
 2. Choose how long it stays valid (1 to 365 days, 90 by default).
 3. Tick **Allow writing: team assessment drafts and code evidence** only if
    the client should write (the `write` scope).
-4. Copy the token. It is shown once; DTVP stores only a SHA-256 digest.
+4. Copy the token. It is shown once; mosa stores only a SHA-256 digest.
 
 Revoke a token in the same list. Revocation takes effect on the next request.
 Each user can hold 20 active tokens.
 
 ## Connect An MCP Client
 
-The endpoint is `<DTVP base URL>/mcp` (the Settings tab shows the exact URL),
+The endpoint is `<mosa base URL>/mcp` (the Settings tab shows the exact URL),
 using MCP Streamable HTTP. Send the token on every request:
 
 ```text
-Authorization: Bearer dtvp_pat_...
+Authorization: Bearer mosa_pat_...
 ```
 
 The endpoint is stateless and returns JSON responses: it keeps no server-side
@@ -77,8 +77,8 @@ the path and the header.
 Example for Claude Code:
 
 ```bash
-claude mcp add --transport http dtvp https://dtvp.example.com/dtvp/mcp \
-  --header "Authorization: Bearer $DTVP_TOKEN"
+claude mcp add --transport http mosa https://mosa.example.com/mosa/mcp \
+  --header "Authorization: Bearer $MOSA_TOKEN"
 ```
 
 ## MCP Tools
@@ -86,17 +86,17 @@ claude mcp add --transport http dtvp https://dtvp.example.com/dtvp/mcp \
 | Tool | Scope | Purpose |
 | :--- | :--- | :--- |
 | `list_projects` | read | Projects and their versions |
-| `search_vulnerabilities` | read | Filter one project's vulnerabilities by text, lifecycle (`OPEN`, `INCOMPLETE`, `INCONSISTENT`, `READY_FOR_APPROVAL`, `ASSESSED`; the filter value `NEEDS_APPROVAL` is deprecated and means awaiting review; rows report Ready for approval as `NEEDS_APPROVAL`, see the [lifecycle decision table](assessment-model.md#lifecycle-decision-table)), team, severity, or analysis state, and with `awaiting_review` to those [awaiting review](review-workflows.md#awaiting-review) (each row's `pending_review`), and with `cutoff` (`YYYY-MM-DD` or `<N>d`), `cutoff_mode` (`before`, `after`) and `cutoff_basis` (`published`, the default, or `attributed`) to what was [published or first attributed](review-workflows.md#cutoff) by or after a date; with a cutoff the result names the `cutoff_basis` and counts in `date_unknown` the rows listed only because a finding has no date on it; at most 100 rows per call. `new_findings` counts the [findings added after the assessment](review-workflows.md#new-findings) |
+| `search_vulnerabilities` | read | Filter one project's vulnerabilities by text, lifecycle (`OPEN`, `INCOMPLETE`, `INCONSISTENT`, `READY_FOR_APPROVAL`, `ASSESSED`; the filter value `NEEDS_APPROVAL` is deprecated and means awaiting review; rows report Ready for approval as `NEEDS_APPROVAL`, see the [lifecycle decision table](assessment-model.md#lifecycle-decision-table)), team, severity, or analysis state, and with `awaiting_review` to those [awaiting review](review-workflows.md#awaiting-review) (each row's `pending_review`), and with either `cutoff` (`YYYY-MM-DD` or `<N>d`) plus `cutoff_mode` (`before`, `after`) or an inclusive `cutoff_start`/`cutoff_end` range with `cutoff_mode=between`, and `cutoff_basis` (`published`, the default, or `attributed`) to what was [published or first attributed](review-workflows.md#cutoff) on the selected date(s); with a cutoff the result names the `cutoff_basis` and counts in `date_unknown` the rows listed only because a finding has no date on it; at most 100 rows per call. `new_findings` counts the [findings added after the assessment](review-workflows.md#new-findings) |
 | `get_vulnerability` | read | Description, scores, every finding with its revision and responsible teams (and `new_finding` when it was added after the assessment), dependency paths, exploitation evidence, and the current team assessments with the finding's [response](assessment-model.md#response). Agents cannot set the response; their saves keep it |
 | `get_sync_status` | read | Local changes waiting for export, how many exports keep failing, and the time of the last import |
 | `preview_assessment` | read | The assessment `save_assessment` would store, without saving, plus the revisions to pass on |
 | `save_assessment` | write | Record one team's assessment for every finding of a vulnerability |
 | `add_code_evidence` | write | Record what the agent found in the code (Markdown) for a vulnerability, some of its components, or some of its findings. Changes no assessment; see [Code Evidence](#code-evidence) |
 | `add_code_evidence_attachment` | write | Upload an immutable supporting file version to evidence authored by the token owner; see [Supporting files](#supporting-files) |
-| `list_code_evidence` | read | The code evidence of a vulnerability, newest first: entries agents added (`kind: "agent"`) and code-analyzer runs (`kind: "analyzer"`, report cut to 8,000 characters with `report_truncated`); at most 50 items per call. Like the evidence list in the UI it leaves out benchmark-derived records |
+| `list_code_evidence` | read | The code evidence of a vulnerability, newest first: entries agents added (`kind: "agent"`) and code-analyser runs (`kind: "analyzer"`, report cut to 8,000 characters with `report_truncated`); at most 50 items per call. Like the evidence list in the UI it leaves out benchmark-derived records |
 
 `get_vulnerability` also returns `code_evidence: {"agent": n, "analyzer": m}`,
-the number of active agent entries and analyzer runs (without benchmark-derived
+the number of active agent entries and analyser runs (without benchmark-derived
 records) for the vulnerability.
 
 Each assessment variant can include `changes_requested` with the
@@ -104,7 +104,7 @@ Each assessment variant can include `changes_requested` with the
 reviewer requests or withdraws changes in the browser. An ordinary MCP
 draft preserves any outstanding request.
 
-The resource `dtvp://assessment-rules` returns the valid states and
+The resource `mosa://assessment-rules` returns the valid states and
 `analysis_justifications` (including `NOT_SET`), the team
 mapping, and the CVSS rescoring rules in force. Team groups are reviewer-only
 in the REST API and are not included.
@@ -149,7 +149,7 @@ justification and attachments. A merged PR is not a deployment: verify
 
 ## Code Evidence
 
-`add_code_evidence` stores evidence beside the code-analyzer results (see
+`add_code_evidence` stores evidence beside the code-analyser results (see
 [Analysis integrations](analysis-integrations.md#agent-code-evidence)). It is
 **never an assessment**: adding it changes no assessment, revision, export
 queue entry, or SSVC record. A person opens it on the **Code Evidence** tab
@@ -164,7 +164,7 @@ Arguments: `project`, `vulnerability_id` (ID or alias), `title`,
 `suggested_state`, `suggested_justification`, `confidence`, and
 `idempotency_key`.
 
-**Scope.** The findings are resolved against DTVP's own view of the
+**Scope.** The findings are resolved against mosa's own view of the
 vulnerability, never taken from the caller:
 
 - `finding_uuids`: exactly those findings (scope `findings`);
@@ -254,11 +254,11 @@ A token acts as its owner. Code evidence follows the rules in
   `get_vulnerability` or `preview_assessment`, in `expected_revisions` keyed
   by `finding_uuid`. All findings are written in one transaction: if any
   changed since, nothing is saved and the client must read again.
-- `finding_uuid` is DTVP's key for a finding, not a Dependency-Track UUID:
+- `finding_uuid` is mosa's key for a finding, not a Dependency-Track UUID:
   Dependency-Track's findings have none. It is Dependency-Track's composite
   `matrix`, `<project uuid>:<component uuid>:<vulnerability uuid>`, and is
   never sent to Dependency-Track.
-- The existing blocks a save builds on come from DTVP's stored state for each
+- The existing blocks a save builds on come from mosa's stored state for each
   finding, never from the caller or from the live task snapshot.
 - The assessment text must be plain prose. Text containing `---` or the start
   of a reserved tag such as `[Team:` or `[Reviewed By` (closed or not) is
@@ -273,9 +273,9 @@ author attribution. Historical assessments do not contribute to it.
 A token cannot create, list, or revoke tokens, and is never forwarded to
 Dependency-Track.
 
-Revisions count every value saved in DTVP, so a save based on a value that
+Revisions count every value saved in mosa, so a save based on a value that
 has since been replaced is rejected. Dependency-Track never changes an
-assessment in DTVP; `sync_status` only tells whether Dependency-Track holds
+assessment in mosa; `sync_status` only tells whether Dependency-Track holds
 the value yet. See [Import and export](import-export.md).
 
 ## REST API With A Token

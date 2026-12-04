@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from dtvp.query_execution_services import (
+from mosa.query_execution_services import (
     BoundedQueryExecutor,
     BoundedWorkExecutor,
     QueryCapacityError,

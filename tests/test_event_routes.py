@@ -6,10 +6,10 @@ import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
-from dtvp.access_token_services import access_token_store
-from dtvp.auth import get_current_user
-from dtvp.event_hub import EventHub
-from dtvp.event_routes import EventRouteDeps, create_event_router
+from mosa.access_token_services import access_token_store
+from mosa.auth import get_current_user
+from mosa.event_hub import EventHub
+from mosa.event_routes import EventRouteDeps, create_event_router
 
 
 class FakeAuth:
@@ -91,7 +91,7 @@ def later(seconds, action):
 
 
 def test_stream_starts_with_hello_and_has_stream_headers():
-    env = Env()
+    env = Env(max_stream_seconds=0)
     env.hub.publish("before", {})
     response, frames = env.stream()
 
@@ -126,7 +126,7 @@ def test_live_events_arrive_and_heartbeats_are_sent():
 
 
 def test_resume_replays_exactly_the_events_after_the_cursor():
-    env = Env()
+    env = Env(max_stream_seconds=0)
     for index in range(5):
         env.hub.publish("e", {"i": index})
     _response, frames = env.stream(params={"since": "boot1:2"})
@@ -141,7 +141,7 @@ def test_resume_replays_exactly_the_events_after_the_cursor():
 
 
 def test_last_event_id_header_resumes_and_the_query_wins():
-    env = Env()
+    env = Env(max_stream_seconds=0)
     for index in range(4):
         env.hub.publish("e", {"i": index})
 
@@ -168,7 +168,7 @@ def test_last_event_id_header_resumes_and_the_query_wins():
     ],
 )
 def test_unservable_cursor_sends_one_resync(since, reason):
-    env = Env(hub=EventHub(boot_id="boot1", buffer_size=2))
+    env = Env(hub=EventHub(boot_id="boot1", buffer_size=2), max_stream_seconds=0)
     for index in range(5):
         env.hub.publish("e", {"i": index})
     _response, frames = env.stream(params={"since": since})
@@ -251,7 +251,7 @@ def test_unauthenticated_connect_is_rejected():
 
 
 def test_connection_cap_answers_503_and_a_finished_stream_frees_its_slot():
-    env = Env(hub=EventHub(boot_id="boot1", max_connections=2))
+    env = Env(hub=EventHub(boot_id="boot1", max_connections=2), max_stream_seconds=0)
     assert env.hub.try_acquire_connection()
     response, _frames = env.stream()
     assert response.status_code == 200
@@ -326,12 +326,12 @@ def test_poll_requires_authentication():
 
 
 def test_real_current_user_accepts_a_read_scoped_access_token(monkeypatch):
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
     _record, plain = access_token_store.create(
         username="alice", name="agent", scopes=["read"]
     )
     env = Env(authenticate=get_current_user, max_stream_seconds=0.1)
-    with patch("dtvp.auth.auth_settings.DEV_DISABLE_AUTH", False):
+    with patch("mosa.auth.auth_settings.DEV_DISABLE_AUTH", False):
         response = env.client.get(
             "/api/events", headers={"Authorization": f"Bearer {plain}"}
         )
@@ -339,7 +339,7 @@ def test_real_current_user_accepts_a_read_scoped_access_token(monkeypatch):
         assert events(parse_sse(response.text))[0]["event"] == "hello"
 
         rejected = env.client.get(
-            "/api/events", headers={"Authorization": "Bearer dtvp_pat_unknown"}
+            "/api/events", headers={"Authorization": "Bearer mosa_pat_unknown"}
         )
         assert rejected.status_code == 401
         assert env.client.get("/api/events").status_code == 401
@@ -348,7 +348,7 @@ def test_real_current_user_accepts_a_read_scoped_access_token(monkeypatch):
 def test_application_wires_the_hub_and_the_project_list_producer(client):
     import asyncio
 
-    from dtvp import dt_cache, main
+    from mosa import dt_cache, main
 
     main.app.dependency_overrides[main.get_current_user] = lambda: "rita"
     start = client.get("/api/events/poll").json()
@@ -413,7 +413,8 @@ def test_without_a_session_hook_a_cookie_session_streams_until_rotation():
 
 
 def test_per_user_cap_answers_429_and_leaves_room_for_others():
-    env = Env(hub=EventHub(boot_id="boot1", max_connections=10, max_connections_per_user=1))
+    env = Env(hub=EventHub(boot_id="boot1", max_connections=10, max_connections_per_user=1),
+              max_stream_seconds=0)
     assert env.hub.try_acquire_connection("rita")
 
     response = env.client.get("/api/events", headers={"X-User": "rita"})
@@ -428,11 +429,17 @@ def test_per_user_cap_answers_429_and_leaves_room_for_others():
 
 
 def test_stream_lifetime_is_shortened_by_the_jitter():
-    import time as _time
-
     env = Env(heartbeat_seconds=5, max_stream_seconds=1.0, random=lambda: 1.0)
-    started = _time.monotonic()
-    env.stream()
-    elapsed = _time.monotonic() - started
-    # Up to 10 % shorter: 0.9 s with random() == 1.
-    assert 0.85 <= elapsed < 0.98
+    now = 0.0
+
+    async def advance(_cursor, *, timeout_seconds):
+        nonlocal now
+        assert timeout_seconds > 0
+        now += timeout_seconds
+
+    with patch("mosa.event_routes.time") as clock, patch.object(env.hub, "wait", side_effect=advance) as wait:
+        clock.monotonic.side_effect = lambda: now
+        response, _frames = env.stream()
+
+    assert response.status_code == 200
+    wait.assert_awaited_once_with(0, timeout_seconds=pytest.approx(0.9))

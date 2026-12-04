@@ -139,7 +139,7 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
             <table class="w-full border-collapse text-left text-xs">
                 <caption class="sr-only">Components by project versions with the assessment state of each finding</caption>
                 <thead>
-                    <tr class="bg-gray-900/70 text-[10px] uppercase tracking-wider text-gray-500">
+                    <tr class="bg-gray-900/70 text-micro uppercase tracking-wider text-gray-500">
                         <th scope="col" class="px-3 py-2 font-bold">
                             Component
                             <span class="ml-1 font-normal normal-case tracking-normal text-gray-600" data-testid="finding-matrix-summary">
@@ -157,7 +157,7 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
                             <span
                                 v-if="versionScopes[version]"
                                 data-testid="matrix-version-scope"
-                                class="mt-0.5 block font-sans text-[9px] font-semibold"
+                                class="mt-0.5 block font-sans text-micro font-semibold"
                                 :class="versionScopes[version]!.ambiguous ? 'text-red-300' : 'text-sky-300'"
                                 :title="versionScopes[version]!.ambiguous
                                     ? `Findings of this version carry different overrides: ${versionScopes[version]!.label}`
@@ -172,7 +172,7 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
                             <th scope="row" class="px-3 py-1.5 font-normal">
                                 <button
                                     type="button"
-                                    class="flex items-center gap-1.5 whitespace-nowrap text-left font-mono text-gray-200 hover:text-white"
+                                    class="flex items-center gap-1.5 whitespace-nowrap text-left font-mono text-gray-200 hover:text-gray-100"
                                     :aria-expanded="expandedRows.has(row.key) ? 'true' : 'false'"
                                     :title="expandedRows.has(row.key) ? 'Hide the dependency chains' : 'Show how this component enters the product'"
                                     data-testid="finding-matrix-row-toggle"
@@ -189,7 +189,7 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
                                         :key="entry.team"
                                         data-testid="finding-matrix-team"
                                         :data-catch-all="entry.catchAll ? 'true' : undefined"
-                                        class="whitespace-nowrap rounded border px-1 py-px text-[9px] font-semibold"
+                                        class="whitespace-nowrap rounded border px-1 py-px text-micro font-semibold"
                                         :class="entry.catchAll
                                             ? 'border-amber-700/50 bg-amber-950/30 text-amber-200'
                                             : 'border-blue-800/40 bg-blue-950/20 text-blue-300'"
@@ -208,10 +208,10 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
                                     v-if="cellOf(row, version)"
                                     data-testid="finding-matrix-cell"
                                     :data-differs="cellOf(row, version)!.differs ? 'true' : 'false'"
-                                    class="inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+                                    class="inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-micro font-semibold"
                                     :class="[
                                         stateClass(cellOf(row, version)!.state),
-                                        cellOf(row, version)!.differs ? 'ring-2 ring-indigo-400' : '',
+                                        cellOf(row, version)!.differs ? 'border-2' : '',
                                     ]"
                                     :title="cellTitle(row.name, version, cellOf(row, version)!)"
                                 >
@@ -219,7 +219,7 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
                                     <span v-if="!row.version && cellOf(row, version)!.componentVersions.length" class="font-mono font-normal opacity-70">
                                         {{ cellOf(row, version)!.componentVersions.join(', ') }}
                                     </span>
-                                    <span v-if="hasDifferences" class="rounded bg-black/30 px-1 font-mono">{{ cellOf(row, version)!.variantLabels.join('') }}</span>
+                                    <span v-if="hasDifferences" class="rounded bg-gray-950/30 px-1 font-mono">{{ cellOf(row, version)!.variantLabels.join('') }}</span>
                                     <span v-if="cellOf(row, version)!.isNew" class="rounded bg-emerald-500/20 px-1 text-emerald-200">new</span>
                                     <span v-if="cellOf(row, version)!.suppressed" class="rounded bg-gray-500/30 px-1 text-gray-200">suppressed</span>
                                 </span>
@@ -244,11 +244,11 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
         <div
             v-if="hasDifferences && showDifferences"
             data-testid="finding-differences"
-            class="rounded border border-indigo-500/30 bg-gray-950/40"
+            class="rounded border border-gray-700/70 bg-gray-950/40"
         >
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-800 px-3 py-2">
                 <h5 class="text-xs font-bold uppercase tracking-wider text-indigo-200">What differs</h5>
-                <label class="flex items-center gap-1.5 text-[11px] text-gray-400">
+                <label class="flex items-center gap-1.5 text-xs text-gray-400">
                     <input v-model="showAllFields" type="checkbox" class="h-3.5 w-3.5 rounded" data-testid="finding-differences-all-fields" />
                     Show equal fields too
                 </label>
@@ -257,7 +257,7 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
                 <table class="w-full border-collapse text-left text-xs">
                     <thead>
                         <tr class="align-top">
-                            <th scope="col" class="w-48 px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-gray-500">Field</th>
+                            <th scope="col" class="w-48 px-3 py-2 text-micro font-bold uppercase tracking-wider text-gray-500">Field</th>
                             <th
                                 v-for="variant in matrix.variants"
                                 :key="variant.label"
@@ -274,14 +274,14 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
                                         v-if="canApply"
                                         type="button"
                                         data-testid="finding-variant-apply"
-                                        class="inline-flex h-7 items-center rounded border border-gray-600 bg-gray-800 px-2 text-[11px] font-bold text-gray-300 transition-colors hover:bg-gray-700 hover:text-white"
+                                        class="inline-flex h-7 items-center rounded border border-gray-600 bg-gray-800 px-2 text-xs font-bold text-gray-300 transition-colors hover:bg-gray-700 hover:text-gray-100"
                                         title="Put this version into the Global assessment form. It applies to every finding once you save."
                                         @click="emit('apply-variant', variant.details, variant.state)"
                                     >
                                         Use for all findings
                                     </button>
                                 </div>
-                                <div class="mt-1 text-[11px] text-gray-500">{{ variantWhere(variant) }}</div>
+                                <div class="mt-1 text-xs text-gray-500">{{ variantWhere(variant) }}</div>
                             </th>
                         </tr>
                     </thead>
@@ -300,7 +300,7 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
                                 v-for="(value, index) in row.values"
                                 :key="index"
                                 class="whitespace-pre-wrap break-words px-3 py-2"
-                                :class="row.differs ? 'bg-indigo-950/30 text-gray-100' : 'text-gray-400'"
+                                :class="row.differs ? 'bg-[var(--mosa-highlight-bg)] text-gray-100' : 'text-gray-400'"
                             >
                                 <template v-if="value">{{ value }}</template>
                                 <span v-else class="text-gray-600">(none)</span>

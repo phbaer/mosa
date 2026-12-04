@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { AlertTriangle, CheckCircle, Copy, Download, ExternalLink, History, Layers, Loader2, Upload, X } from '@lucide/vue'
+import { AlertTriangle, ArrowDownRight, CheckCircle, Copy, Download, ExternalLink, History, Layers, Loader2, Upload, X } from '@lucide/vue'
+import MosaDialogHeader from './MosaDialogHeader.vue'
 import {
     applyBulkWorkflow,
     buildBulkWorkflowDocument,
@@ -84,7 +85,7 @@ const documentLoading = ref(false)
 const operationMessage = ref('')
 const operationProgress = ref(0)
 const ticketCopyState = ref<Record<string, 'copied' | 'error'>>({})
-const jiraCreateUrl = getRuntimeConfig('DTVP_JIRA_CREATE_URL', '').trim()
+const jiraCreateUrl = getRuntimeConfig('MOSA_JIRA_CREATE_URL', '').trim()
 const previewCache = new Map<string, BulkWorkflowPreviewResponse>()
 let previewRequestId = 0
 // The uploaded file of a workflow that reads one (requires_source).
@@ -742,38 +743,37 @@ watch(() => props.show, show => {
 </script>
 
 <template>
-    <div v-if="show" class="fixed inset-0 z-[10000] flex items-center justify-center bg-[#0a0a12]/80 p-4 backdrop-blur-md">
-        <div class="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#12121e] shadow-2xl">
-            <header class="flex items-center justify-between border-b border-white/5 bg-blue-500/10 px-8 py-6">
-                <div class="flex items-center gap-4">
-                    <div class="flex h-12 w-12 items-center justify-center rounded-xl border border-blue-400/30 bg-blue-500/20">
-                        <Layers :size="25" class="text-blue-200" />
-                    </div>
-                    <div>
-                        <h2 v-if="groupId" class="text-2xl font-extrabold text-white" data-testid="bulk-workflow-group-title">Repair {{ groupId }}</h2>
-                        <h2 v-else class="text-2xl font-extrabold text-white">Bulk Changes</h2>
-                        <p v-if="groupId" class="text-xs text-slate-400">The Repair Assessments workflow, for this vulnerability only.</p>
-                        <p v-else class="text-xs text-slate-400">Choose one workflow and where it looks for candidates.</p>
-                    </div>
-                </div>
-                <button type="button" class="rounded-full p-2 text-slate-500 hover:bg-white/5 hover:text-white" :disabled="processing" @click="close">
+    <div v-if="show" class="fixed inset-0 z-[10000] flex items-center justify-center mosa-modal-overlay p-4 backdrop-blur-md">
+        <div role="dialog" aria-modal="true" aria-labelledby="bulk-workflow-title" class="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-gray-600/50 bg-gray-900 shadow-2xl">
+            <MosaDialogHeader
+                :title="groupId ? `Repair ${groupId}` : 'Bulk Changes'"
+                :step="groupId ? 'Downstream · Repair this finding' : 'Downstream · Choose what happens next'"
+                :subtitle="groupId ? 'The Repair Assessments workflow, for this vulnerability only.' : 'Choose one workflow and where it looks for candidates.'"
+                :title-test-id="groupId ? 'bulk-workflow-group-title' : undefined"
+                :icon="ArrowDownRight"
+                tone="downstream"
+                title-id="bulk-workflow-title"
+            >
+                <template #actions>
+                    <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-700/60 hover:text-gray-100" aria-label="Close bulk changes" :disabled="processing" @click="close">
                     <X :size="20" />
-                </button>
-            </header>
+                    </button>
+                </template>
+            </MosaDialogHeader>
 
             <div
                 v-if="!groupId"
-                class="flex flex-wrap items-center gap-3 border-b border-white/5 bg-black/20 px-8 py-3 text-xs"
+                class="flex flex-wrap items-center gap-3 border-b border-gray-600/30 bg-gray-950/20 px-8 py-3 text-xs"
                 data-testid="bulk-workflow-scope"
             >
-                <span class="text-[10px] font-black uppercase tracking-widest text-slate-500">Scope</span>
-                <div class="inline-flex overflow-hidden rounded-lg border border-white/10" role="radiogroup" aria-label="Scope">
+                <span class="text-micro font-black uppercase tracking-widest text-slate-500">Scope</span>
+                <div class="inline-flex overflow-hidden rounded-lg border border-gray-600/50" role="radiogroup" aria-label="Scope">
                     <button
                         type="button"
                         role="radio"
                         :aria-checked="scope === 'project' ? 'true' : 'false'"
                         class="px-3 py-1.5 font-bold transition-colors"
-                        :class="scope === 'project' ? 'bg-blue-500/25 text-white' : 'text-slate-400 hover:bg-white/5'"
+                        :class="scope === 'project' ? 'bg-blue-500/25 text-white' : 'text-slate-400 hover:bg-gray-700/30'"
                         :disabled="processing"
                         data-testid="bulk-workflow-scope-project"
                         @click="changeScope('project')"
@@ -784,8 +784,8 @@ watch(() => props.show, show => {
                         type="button"
                         role="radio"
                         :aria-checked="scope === 'list' ? 'true' : 'false'"
-                        class="border-l border-white/10 px-3 py-1.5 font-bold transition-colors"
-                        :class="scope === 'list' ? 'bg-blue-500/25 text-white' : 'text-slate-400 hover:bg-white/5'"
+                        class="border-l border-gray-600/50 px-3 py-1.5 font-bold transition-colors"
+                        :class="scope === 'list' ? 'bg-blue-500/25 text-white' : 'text-slate-400 hover:bg-gray-700/30'"
                         :disabled="processing"
                         data-testid="bulk-workflow-scope-list"
                         @click="changeScope('list')"
@@ -800,8 +800,8 @@ watch(() => props.show, show => {
             </div>
 
             <div class="grid min-h-0 flex-1 overflow-hidden" :class="groupId ? 'grid-cols-1' : 'grid-cols-[280px_minmax(0,1fr)]'">
-                <aside v-if="!groupId" class="overflow-y-auto border-r border-white/5 bg-black/20 p-4">
-                    <div class="mb-3 px-2 text-[10px] font-black uppercase tracking-widest text-slate-600">
+                <aside v-if="!groupId" class="overflow-y-auto border-r border-gray-600/30 bg-gray-950/20 p-4">
+                    <div class="mb-3 px-2 text-micro font-black uppercase tracking-widest text-slate-600">
                         Workflows
                     </div>
                     <button
@@ -809,16 +809,16 @@ watch(() => props.show, show => {
                         :key="workflow.id"
                         type="button"
                         class="mb-2 w-full rounded-xl border p-3 text-left transition-colors"
-                        :class="selectedWorkflowId === workflow.id ? 'border-blue-400/40 bg-blue-500/10' : 'border-white/5 bg-white/[0.02] hover:bg-white/[0.05]'"
+                        :class="selectedWorkflowId === workflow.id ? 'border-blue-400/40 bg-blue-500/10' : 'border-gray-600/30 bg-gray-700/20 hover:bg-gray-700/30'"
                         :disabled="processing || !!workflow.unavailable_reason"
                         :data-testid="`bulk-workflow-${workflow.id}`"
                         @click="loadPreview(workflow.id)"
                     >
                         <div class="flex items-center justify-between gap-3">
                             <span class="text-xs font-bold text-white">{{ workflow.label }}</span>
-                            <span class="rounded-full bg-black/30 px-2 py-0.5 font-mono text-[10px] text-blue-200">{{ workflow.candidate_count ?? '…' }}</span>
+                            <span class="rounded-full bg-gray-950/30 px-2 py-0.5 font-mono text-micro text-blue-200">{{ workflow.candidate_count ?? '…' }}</span>
                         </div>
-                        <p class="mt-1 text-[10px] leading-relaxed text-slate-500">{{ workflow.unavailable_reason || workflow.description }}</p>
+                        <p class="mt-1 text-micro leading-relaxed text-slate-500">{{ workflow.unavailable_reason || workflow.description }}</p>
                     </button>
                 </aside>
 
@@ -828,12 +828,12 @@ watch(() => props.show, show => {
                 >
                     <section
                         v-if="selectedWorkflow?.requires_source && !appliedResult"
-                        class="shrink-0 space-y-2 rounded-xl border border-white/5 bg-black/20 p-3"
+                        class="shrink-0 space-y-2 rounded-xl border border-gray-600/30 bg-gray-950/20 p-3"
                         data-testid="bulk-workflow-source"
                     >
                         <div class="flex flex-wrap items-center gap-3">
                             <label
-                                class="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-blue-400/20 bg-blue-500/5 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-blue-200"
+                                class="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-blue-400/20 bg-blue-500/5 px-3 py-2 text-micro font-black uppercase tracking-wider text-blue-200"
                                 :class="{ 'pointer-events-none opacity-50': processing || sourceUploading }"
                             >
                                 <Loader2 v-if="sourceUploading" :size="12" class="animate-spin" />
@@ -850,7 +850,7 @@ watch(() => props.show, show => {
                             </label>
                             <button
                                 type="button"
-                                class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-blue-400/20 bg-blue-500/5 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-blue-200 disabled:opacity-50"
+                                class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-blue-400/20 bg-blue-500/5 px-3 py-2 text-micro font-black uppercase tracking-wider text-blue-200 disabled:opacity-50"
                                 data-testid="bulk-workflow-source-history"
                                 :disabled="processing || sourceUploading"
                                 title="Read the texts each finding in view held over time from Dependency-Track's audit trail"
@@ -860,12 +860,12 @@ watch(() => props.show, show => {
                                 <History v-else :size="12" />
                                 Read Dependency-Track history
                             </button>
-                            <p v-if="!sourceUpload" class="min-w-0 flex-1 text-[11px] text-slate-400">
-                                A CycloneDX VDR that Dependency-Track exported for this project (DTVP's own export does not work), or Dependency-Track's history of each finding in view. Either stays in server memory only.
+                            <p v-if="!sourceUpload" class="min-w-0 flex-1 text-xs text-slate-400">
+                                A CycloneDX VDR that Dependency-Track exported for this project (mosa's own export does not work), or Dependency-Track's history of each finding in view. Either stays in server memory only.
                             </p>
                             <p
                                 v-else
-                                class="min-w-0 flex-1 text-[11px] leading-relaxed text-slate-300"
+                                class="min-w-0 flex-1 text-xs leading-relaxed text-slate-300"
                                 data-testid="bulk-workflow-source-summary"
                             >
                                 <span class="font-bold text-white">{{ sourceFileName }}</span>
@@ -879,7 +879,7 @@ watch(() => props.show, show => {
                         <p
                             v-for="warning in sourceUpload?.summary.warnings || []"
                             :key="warning"
-                            class="rounded-lg border border-amber-400/20 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100"
+                            class="rounded-lg border border-amber-400/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
                             data-testid="bulk-workflow-source-warning"
                         >{{ warning }}</p>
                     </section>
@@ -934,27 +934,27 @@ watch(() => props.show, show => {
                                 <h3 class="text-lg font-bold text-white">{{ selectedWorkflow.label }}</h3>
                                 <p class="mt-1 text-xs text-slate-400">{{ selectedWorkflow.description }}</p>
                             </div>
-                            <button type="button" class="rounded-lg border border-blue-400/20 bg-blue-500/5 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-blue-200" @click="toggleAll">
+                            <button type="button" class="rounded-lg border border-blue-400/20 bg-blue-500/5 px-3 py-2 text-micro font-black uppercase tracking-wider text-blue-200" @click="toggleAll">
                                 {{ allSelected ? 'Deselect all' : 'Select all' }}
                             </button>
                         </div>
 
                         <div
                             v-if="selectionGroups.length"
-                            class="flex flex-wrap items-center gap-2 rounded-xl border border-white/5 bg-black/20 p-3"
+                            class="flex flex-wrap items-center gap-2 rounded-xl border border-gray-600/30 bg-gray-950/20 p-3"
                             data-testid="bulk-workflow-selection-groups"
                         >
-                            <span class="text-[10px] font-black uppercase tracking-wider text-slate-500">Select</span>
+                            <span class="text-micro font-black uppercase tracking-wider text-slate-500">Select</span>
                             <button
                                 v-for="group in selectionGroups"
                                 :key="group.id"
                                 type="button"
-                                class="rounded-lg border px-2.5 py-1.5 text-[10px] font-bold transition-colors"
+                                class="rounded-lg border px-2.5 py-1.5 text-micro font-bold transition-colors"
                                 :class="group.selected === group.ids.length
                                     ? 'border-blue-300/50 bg-blue-500/20 text-blue-100'
                                     : group.id === 'review-first'
                                         ? 'border-amber-400/25 bg-amber-500/5 text-amber-100 hover:bg-amber-500/10'
-                                        : 'border-white/10 text-slate-300 hover:bg-white/5'"
+                                        : 'border-gray-600/50 text-slate-300 hover:bg-gray-700/30'"
                                 :aria-pressed="group.selected === group.ids.length"
                                 :title="group.id === NEW_FINDINGS_GROUP
                                     ? (group.selected === group.ids.length ? 'Leave the new findings of every vulnerability unassessed' : 'Synchronize the new findings of every vulnerability as well')
@@ -964,19 +964,19 @@ watch(() => props.show, show => {
                             >
                                 {{ group.label }} · {{ group.selected }}/{{ group.ids.length }}
                             </button>
-                            <span class="text-[10px] text-slate-500">Vulnerabilities that need review first start unselected.</span>
+                            <span class="text-micro text-slate-500">Vulnerabilities that need review first start unselected.</span>
                         </div>
 
                         <p
                             v-for="note in preview.notes || []"
                             :key="note"
                             data-testid="bulk-workflow-note"
-                            class="rounded-xl border border-amber-400/20 bg-amber-500/10 p-3 text-[11px] text-amber-100"
+                            class="rounded-xl border border-amber-400/20 bg-amber-500/10 p-3 text-xs text-amber-100"
                         >{{ note }}</p>
 
                         <details
                             v-if="selectedWorkflowId === RESTORE_WORKFLOW_ID"
-                            class="shrink-0 rounded-xl border border-white/5 bg-black/20 p-3 text-[11px] text-slate-300"
+                            class="shrink-0 rounded-xl border border-gray-600/30 bg-gray-950/20 p-3 text-xs text-slate-300"
                             data-testid="bulk-workflow-unmatched"
                         >
                             <summary class="cursor-pointer font-bold text-slate-200">
@@ -988,7 +988,7 @@ watch(() => props.show, show => {
                                 </span>
                             </summary>
                             <p class="mt-2 text-slate-500">{{ preview.summary.unmatched_note }}</p>
-                            <ul v-if="unmatchedSamples.length" class="mt-2 max-h-40 space-y-0.5 overflow-y-auto font-mono text-[10px]">
+                            <ul v-if="unmatchedSamples.length" class="mt-2 max-h-40 space-y-0.5 overflow-y-auto font-mono text-micro">
                                 <li v-for="(sample, index) in unmatchedSamples" :key="index">
                                     {{ sample.id }} · {{ sample.component_name || 'unknown component' }} {{ sample.component_version || '' }} · {{ sample.reason }}
                                 </li>
@@ -996,17 +996,17 @@ watch(() => props.show, show => {
                         </details>
 
                         <div v-if="selectedWorkflowId === 'automatic-assessments'" class="space-y-3" data-testid="automatic-assessment-actions">
-                            <div class="space-y-2 rounded-xl border border-white/5 bg-black/20 p-3">
+                            <div class="space-y-2 rounded-xl border border-gray-600/30 bg-gray-950/20 p-3">
                                 <div class="flex flex-wrap items-center gap-2" data-testid="automatic-assessment-outcome-filters">
-                                    <span class="w-24 shrink-0 text-[10px] font-black uppercase tracking-wider text-slate-500">Outcome</span>
+                                    <span class="w-24 shrink-0 text-micro font-black uppercase tracking-wider text-slate-500">Outcome</span>
                                     <button
                                         v-for="option in automaticOutcomeOptions"
                                         :key="option.value"
                                         type="button"
-                                        class="rounded-lg border px-3 py-1.5 text-[10px] font-bold transition-colors"
+                                        class="rounded-lg border px-3 py-1.5 text-micro font-bold transition-colors"
                                         :class="automaticOutcomeFilterSelected(option.value)
                                             ? 'border-blue-300/50 bg-blue-500/20 text-blue-100'
-                                            : 'border-white/10 text-slate-400 hover:bg-white/5 hover:text-slate-200'"
+                                            : 'border-gray-600/50 text-slate-400 hover:bg-gray-700/30 hover:text-slate-200'"
                                         :aria-pressed="automaticOutcomeFilterSelected(option.value)"
                                         :data-testid="`automatic-outcome-filter-${option.value.toLowerCase()}`"
                                         @click="toggleAutomaticOutcomeFilter(option.value)"
@@ -1015,15 +1015,15 @@ watch(() => props.show, show => {
                                     </button>
                                 </div>
                                 <div class="flex flex-wrap items-center gap-2" data-testid="automatic-assessment-rescore-filters">
-                                    <span class="w-24 shrink-0 text-[10px] font-black uppercase tracking-wider text-slate-500">Proposed rescore</span>
+                                    <span class="w-24 shrink-0 text-micro font-black uppercase tracking-wider text-slate-500">Proposed rescore</span>
                                     <button
                                         v-for="option in automaticRescoreOptions"
                                         :key="option.value"
                                         type="button"
-                                        class="rounded-lg border px-3 py-1.5 text-[10px] font-bold transition-colors"
+                                        class="rounded-lg border px-3 py-1.5 text-micro font-bold transition-colors"
                                         :class="automaticRescoreFilterSelected(option.value)
                                             ? 'border-blue-300/50 bg-blue-500/20 text-blue-100'
-                                            : 'border-white/10 text-slate-400 hover:bg-white/5 hover:text-slate-200'"
+                                            : 'border-gray-600/50 text-slate-400 hover:bg-gray-700/30 hover:text-slate-200'"
                                         :aria-pressed="automaticRescoreFilterSelected(option.value)"
                                         :data-testid="`automatic-rescore-filter-${option.value.toLowerCase()}`"
                                         @click="toggleAutomaticRescoreFilter(option.value)"
@@ -1031,14 +1031,14 @@ watch(() => props.show, show => {
                                         {{ option.label }}
                                     </button>
                                 </div>
-                                <div class="flex items-center justify-between gap-3 pt-1 text-[10px] text-slate-500">
+                                <div class="flex items-center justify-between gap-3 pt-1 text-micro text-slate-500">
                                     <span data-testid="automatic-assessment-filter-count">
                                         Showing {{ visiblePreviewItems.length }} of {{ preview.items.length }} candidate{{ preview.items.length === 1 ? '' : 's' }}
                                     </span>
                                     <span>Filters also set the selection for apply.</span>
                                 </div>
                             </div>
-                            <div class="flex items-start gap-2 rounded-lg border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-[10px] leading-relaxed text-blue-100" data-testid="automatic-assessment-rescore-notice">
+                            <div class="flex items-start gap-2 rounded-lg border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-micro leading-relaxed text-blue-100" data-testid="automatic-assessment-rescore-notice">
                                 <AlertTriangle :size="14" class="mt-0.5 shrink-0" />
                                 Applying an automatic assessment writes one assessment per owning team plus a global assessment that takes the worst result's state and its CVSS rescore. The shown rescore is written to every eligible finding; items without a proposed rescore leave CVSS unchanged.
                             </div>
@@ -1050,7 +1050,7 @@ watch(() => props.show, show => {
                             <p class="mt-1 text-xs text-slate-500">The active filters and this workflow have no candidates in common.</p>
                             <p
                                 v-if="selectedWorkflowId === 'automatic-assessments'"
-                                class="mt-3 max-w-xl rounded-lg border border-white/5 bg-black/20 px-3 py-2 font-mono text-[10px] leading-relaxed text-slate-400"
+                                class="mt-3 max-w-xl rounded-lg border border-gray-600/30 bg-gray-950/20 px-3 py-2 font-mono text-micro leading-relaxed text-slate-400"
                                 data-testid="automatic-assessment-diagnostics"
                             >
                                 {{ preview.summary.stored_analysis_results || 0 }} saved result(s) scanned ·
@@ -1069,7 +1069,7 @@ watch(() => props.show, show => {
                             <p class="mt-1 text-xs text-slate-500">Choose another outcome or proposed rescore severity.</p>
                             <button
                                 type="button"
-                                class="mt-4 rounded-lg border border-blue-400/20 bg-blue-500/5 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-blue-200"
+                                class="mt-4 rounded-lg border border-blue-400/20 bg-blue-500/5 px-3 py-2 text-micro font-black uppercase tracking-wider text-blue-200"
                                 data-testid="automatic-assessment-clear-filters"
                                 @click="clearAutomaticAssessmentFilters"
                             >
@@ -1078,7 +1078,7 @@ watch(() => props.show, show => {
                         </div>
                         <div
                             v-else
-                            class="min-h-0 flex-1 overflow-y-auto rounded-xl border border-white/5 bg-black/20"
+                            class="min-h-0 flex-1 overflow-y-auto rounded-xl border border-gray-600/30 bg-gray-950/20"
                             :class="{ 'min-h-48': selectedWorkflowId === RESTORE_WORKFLOW_ID }"
                         >
                             <div
@@ -1086,9 +1086,9 @@ watch(() => props.show, show => {
                                 :key="item.group_id"
                                 role="button"
                                 tabindex="0"
-                                class="grid w-full grid-cols-[48px_minmax(0,1fr)_220px] items-center gap-4 border-b border-white/5 px-5 py-4 text-left last:border-0"
+                                class="grid w-full grid-cols-[48px_minmax(0,1fr)_220px] items-center gap-4 border-b border-gray-600/30 px-5 py-4 text-left last:border-0"
                                 :class="[
-                                    itemSelectable(item) ? 'hover:bg-white/[0.04]' : 'cursor-default opacity-60',
+                                    itemSelectable(item) ? 'hover:bg-gray-700/30' : 'cursor-default opacity-60',
                                     selectedIds.has(item.group_id) ? 'bg-blue-500/10' : '',
                                     changedGroupIds.has(item.group_id) ? 'ring-1 ring-inset ring-amber-400/60 bg-amber-500/10' : '',
                                 ]"
@@ -1098,24 +1098,24 @@ watch(() => props.show, show => {
                                 @keydown.space.prevent="toggleItem(item)"
                                 @keydown.enter.prevent="toggleItem(item)"
                             >
-                                <span class="flex h-5 w-5 items-center justify-center rounded border-2" :class="selectedIds.has(item.group_id) ? 'border-blue-300 bg-blue-500' : 'border-white/10'">
+                                <span class="flex h-5 w-5 items-center justify-center rounded border-2" :class="selectedIds.has(item.group_id) ? 'border-blue-300 bg-blue-500' : 'border-gray-600/50'">
                                     <CheckCircle v-if="selectedIds.has(item.group_id)" :size="12" />
                                 </span>
                                 <span class="min-w-0">
                                     <span class="block truncate text-sm font-bold text-white">{{ item.group_id }}</span>
                                     <span
                                         v-if="item.title && item.title !== item.group_id"
-                                        class="block truncate text-[11px] italic text-slate-500"
+                                        class="block truncate text-xs italic text-slate-500"
                                     >{{ item.title }}</span>
-                                    <span class="mt-1 block text-[10px] text-slate-400">{{ itemDetail(item) }}</span>
+                                    <span class="mt-1 block text-micro text-slate-400">{{ itemDetail(item) }}</span>
                                     <span
                                         v-if="newFindingCount(item) && !offersNewFindings(item)"
-                                        class="mt-1 block text-[10px] text-sky-200"
+                                        class="mt-1 block text-micro text-sky-200"
                                         :data-testid="`new-findings-${item.group_id}`"
                                     >{{ newFindingsWhere(item) }}, not assessed by this workflow</span>
                                     <label
                                         v-if="offersNewFindings(item)"
-                                        class="mt-1 flex w-fit cursor-pointer items-center gap-2 text-[10px] text-sky-200"
+                                        class="mt-1 flex w-fit cursor-pointer items-center gap-2 text-micro text-sky-200"
                                         :data-testid="`new-findings-${item.group_id}`"
                                         @click.stop
                                         @keydown.stop
@@ -1138,13 +1138,13 @@ watch(() => props.show, show => {
                                         <span
                                             v-for="repair in itemRepairs(item)"
                                             :key="repair.id"
-                                            class="rounded border border-emerald-400/25 bg-emerald-500/10 px-2 py-1 text-[10px] font-semibold leading-snug text-emerald-100"
+                                            class="rounded border border-emerald-400/25 bg-emerald-500/10 px-2 py-1 text-micro font-semibold leading-snug text-emerald-100"
                                             :data-testid="`repair-label-${repair.id}-${item.group_id}`"
                                         >{{ repair.label }}</span>
                                         <span
                                             v-for="note in itemReviewNotes(item)"
                                             :key="note"
-                                            class="rounded border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-[10px] font-semibold leading-snug text-amber-100"
+                                            class="rounded border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-micro font-semibold leading-snug text-amber-100"
                                         >{{ note }}</span>
                                     </span>
                                     <span
@@ -1155,26 +1155,26 @@ watch(() => props.show, show => {
                                         <span
                                             v-for="note in itemReviewNotes(item)"
                                             :key="note"
-                                            class="rounded border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-[10px] font-semibold leading-snug text-amber-100"
+                                            class="rounded border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-micro font-semibold leading-snug text-amber-100"
                                         >{{ note }}</span>
                                         <span
                                             v-for="(note, index) in restoreNotes(item)"
                                             :key="`note-${index}`"
-                                            class="rounded border border-white/10 px-2 py-1 text-[10px] leading-snug text-slate-300"
+                                            class="rounded border border-gray-600/50 px-2 py-1 text-micro leading-snug text-slate-300"
                                         >{{ restoreNoteText(note) }}</span>
                                     </span>
                                     <details
                                         v-if="selectedWorkflowId === RESTORE_WORKFLOW_ID && restoreBlocks(item).length"
-                                        class="mt-2 block rounded-lg border border-white/5 bg-black/20 p-2"
+                                        class="mt-2 block rounded-lg border border-gray-600/30 bg-gray-950/20 p-2"
                                         :data-testid="`restore-blocks-${item.group_id}`"
                                         @click.stop
                                         @keydown.stop
                                     >
-                                        <summary class="cursor-pointer text-[10px] font-bold text-blue-200">Team assessments to restore</summary>
+                                        <summary class="cursor-pointer text-micro font-bold text-blue-200">Team assessments to restore</summary>
                                         <span
                                             v-for="(block, index) in restoreBlocks(item)"
                                             :key="index"
-                                            class="mt-2 block border-t border-white/5 pt-2 text-[10px] leading-relaxed text-slate-300"
+                                            class="mt-2 block border-t border-gray-600/30 pt-2 text-micro leading-relaxed text-slate-300"
                                         >
                                             <span class="block font-bold text-white">
                                                 {{ block.team }} · {{ block.state }} · {{ block.date || 'undated' }} · {{ block.assessed_by || 'unknown assessor' }}<template v-if="block.ticket"> · {{ block.ticket }}</template>
@@ -1187,26 +1187,26 @@ watch(() => props.show, show => {
                                     </details>
                                     <span
                                         v-if="selectedWorkflowId === 'assessment-repair' && rescoreRuleFindings(item).length"
-                                        class="mt-3 block space-y-2 rounded-lg border border-white/5 bg-black/20 p-3"
+                                        class="mt-3 block space-y-2 rounded-lg border border-gray-600/30 bg-gray-950/20 p-3"
                                         :data-testid="`rescore-rule-change-${item.group_id}`"
                                     >
                                         <span class="grid grid-cols-[64px_minmax(0,1fr)] gap-3">
-                                            <span class="text-[9px] font-black uppercase tracking-wider text-slate-500">Original</span>
+                                            <span class="text-micro font-black uppercase tracking-wider text-slate-500">Original</span>
                                             <span class="min-w-0">
-                                                <span class="block font-mono text-[10px] font-bold text-slate-300">Score {{ formatCvssScore(firstRescoreRuleFinding(item)?.current_score) }}</span>
-                                                <span class="mt-0.5 block break-all font-mono text-[10px] leading-relaxed text-slate-500">{{ firstRescoreRuleFinding(item)?.current_vector || 'No stored vector' }}</span>
+                                                <span class="block font-mono text-micro font-bold text-slate-300">Score {{ formatCvssScore(firstRescoreRuleFinding(item)?.current_score) }}</span>
+                                                <span class="mt-0.5 block break-all font-mono text-micro leading-relaxed text-slate-500">{{ firstRescoreRuleFinding(item)?.current_vector || 'No stored vector' }}</span>
                                             </span>
                                         </span>
                                         <span class="grid grid-cols-[64px_minmax(0,1fr)] gap-3">
-                                            <span class="text-[9px] font-black uppercase tracking-wider text-blue-300">Fixed</span>
+                                            <span class="text-micro font-black uppercase tracking-wider text-blue-300">Fixed</span>
                                             <span class="min-w-0">
-                                                <span class="block font-mono text-[10px] font-bold text-blue-100">Score {{ formatCvssScore(firstRescoreRuleFinding(item)?.proposed_score) }}</span>
-                                                <span class="mt-0.5 block break-all font-mono text-[10px] leading-relaxed text-blue-200/80">{{ firstRescoreRuleFinding(item)?.proposed_vector || 'Manual review required' }}</span>
+                                                <span class="block font-mono text-micro font-bold text-blue-100">Score {{ formatCvssScore(firstRescoreRuleFinding(item)?.proposed_score) }}</span>
+                                                <span class="mt-0.5 block break-all font-mono text-micro leading-relaxed text-blue-200/80">{{ firstRescoreRuleFinding(item)?.proposed_vector || 'Manual review required' }}</span>
                                             </span>
                                         </span>
                                         <span
                                             v-if="rescoreRuleReasons(item).length"
-                                            class="block border-t border-white/5 pt-2 text-[10px] leading-relaxed text-amber-200"
+                                            class="block border-t border-gray-600/30 pt-2 text-micro leading-relaxed text-amber-200"
                                             :data-testid="`rescore-rule-reasons-${item.group_id}`"
                                         >
                                             {{ rescoreRuleReasons(item).join(' · ') }}
@@ -1218,37 +1218,37 @@ watch(() => props.show, show => {
                                         :data-testid="`automatic-assessment-rescore-${item.group_id}`"
                                     >
                                         <span class="grid grid-cols-[72px_minmax(0,1fr)] gap-3">
-                                            <span class="text-[9px] font-black uppercase tracking-wider text-slate-500">Current</span>
+                                            <span class="text-micro font-black uppercase tracking-wider text-slate-500">Current</span>
                                             <span class="min-w-0">
-                                                <span class="block font-mono text-[10px] font-bold text-slate-300">Score {{ formatCvssScore(item.rescore.current_score ?? item.rescore.original_score) }}</span>
-                                                <span class="mt-0.5 block break-all font-mono text-[10px] leading-relaxed text-slate-500">{{ item.rescore.current_vector || item.rescore.original_vector || 'No stored vector' }}</span>
+                                                <span class="block font-mono text-micro font-bold text-slate-300">Score {{ formatCvssScore(item.rescore.current_score ?? item.rescore.original_score) }}</span>
+                                                <span class="mt-0.5 block break-all font-mono text-micro leading-relaxed text-slate-500">{{ item.rescore.current_vector || item.rescore.original_vector || 'No stored vector' }}</span>
                                             </span>
                                         </span>
                                         <span class="grid grid-cols-[72px_minmax(0,1fr)] gap-3">
-                                            <span class="text-[9px] font-black uppercase tracking-wider text-blue-300">Will apply</span>
+                                            <span class="text-micro font-black uppercase tracking-wider text-blue-300">Will apply</span>
                                             <span class="min-w-0">
-                                                <span class="block font-mono text-[10px] font-bold text-blue-100">
+                                                <span class="block font-mono text-micro font-bold text-blue-100">
                                                     Score {{ formatCvssScore(item.rescore.proposed_score) }}
                                                     <span v-if="item.rescore.proposed_severity" class="ml-1 text-green-300">· {{ item.rescore.proposed_severity }}</span>
                                                 </span>
-                                                <span class="mt-0.5 block break-all font-mono text-[10px] leading-relaxed text-blue-200/80">{{ item.rescore.proposed_vector || 'Score-only rescore' }}</span>
+                                                <span class="mt-0.5 block break-all font-mono text-micro leading-relaxed text-blue-200/80">{{ item.rescore.proposed_vector || 'Score-only rescore' }}</span>
                                             </span>
                                         </span>
                                     </span>
                                     <span
                                         v-else-if="selectedWorkflowId === 'automatic-assessments'"
-                                        class="mt-2 block text-[10px] text-slate-500"
+                                        class="mt-2 block text-micro text-slate-500"
                                     >
                                         CVSS rescore: no change proposed
                                     </span>
                                 </span>
                                 <span class="flex flex-col items-end gap-2 text-right">
-                                    <span class="inline-block rounded border border-blue-400/20 bg-blue-500/5 px-2 py-1 text-[10px] font-bold uppercase text-blue-200">{{ itemStatus(item) }}</span>
+                                    <span class="inline-block rounded border border-blue-400/20 bg-blue-500/5 px-2 py-1 text-micro font-bold uppercase text-blue-200">{{ itemStatus(item) }}</span>
                                     <span v-if="selectedWorkflowId === 'automatic-assessments' && item.ticket_text" class="flex items-center justify-end gap-1.5">
-                                        <button type="button" class="inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-[9px] font-bold text-slate-300 hover:bg-white/5" :data-testid="`copy-ticket-${item.group_id}`" @click.stop="copyTicket(item)">
+                                        <button type="button" class="inline-flex items-center gap-1 rounded border border-gray-600/50 px-2 py-1 text-micro font-bold text-slate-300 hover:bg-gray-700/30" :data-testid="`copy-ticket-${item.group_id}`" @click.stop="copyTicket(item)">
                                             <Copy :size="11" /> {{ ticketCopyState[item.group_id] === 'copied' ? 'Copied' : 'Copy ticket' }}
                                         </button>
-                                        <button v-if="jiraCreateUrl" type="button" class="inline-flex items-center gap-1 rounded border border-blue-400/20 px-2 py-1 text-[9px] font-bold text-blue-200 hover:bg-blue-500/10" :data-testid="`jira-ticket-${item.group_id}`" @click.stop="createJiraTicket(item)">
+                                        <button v-if="jiraCreateUrl" type="button" class="inline-flex items-center gap-1 rounded border border-blue-400/20 px-2 py-1 text-micro font-bold text-blue-200 hover:bg-blue-500/10" :data-testid="`jira-ticket-${item.group_id}`" @click.stop="createJiraTicket(item)">
                                             <ExternalLink :size="11" /> Jira
                                         </button>
                                     </span>
@@ -1259,14 +1259,14 @@ watch(() => props.show, show => {
                         <div
                             v-if="processing || documentLoading"
                             data-testid="bulk-workflow-operation-status"
-                            class="flex items-center gap-3 rounded-xl border border-blue-400/20 bg-blue-500/10 p-3 text-[11px] text-blue-100"
+                            class="flex items-center gap-3 rounded-xl border border-blue-400/20 bg-blue-500/10 p-3 text-xs text-blue-100"
                         >
                             <Loader2 :size="16" class="shrink-0 animate-spin" />
                             <span class="flex-1">{{ operationMessage || 'Starting bulk workflow operation...' }}</span>
-                            <span class="font-mono text-[10px] text-blue-200">{{ operationProgress }}%</span>
+                            <span class="font-mono text-micro text-blue-200">{{ operationProgress }}%</span>
                         </div>
 
-                        <div class="flex items-center gap-3 rounded-xl border border-amber-400/20 bg-amber-500/10 p-3 text-[11px] text-amber-100">
+                        <div class="flex items-center gap-3 rounded-xl border border-amber-400/20 bg-amber-500/10 p-3 text-xs text-amber-100">
                             <AlertTriangle :size="18" class="shrink-0" />
                             <span v-if="selectedWorkflowId === 'automatic-assessments'">
                                 This applies the shown states, assessment details, and CVSS rescores for {{ selectedIds.size }} vulnerability group{{ selectedIds.size === 1 ? '' : 's' }} to approximately {{ selectedFindingCount }} findings. The preview is revalidated before writing.
@@ -1279,8 +1279,8 @@ watch(() => props.show, show => {
                 </main>
             </div>
 
-            <footer class="flex items-center justify-end gap-3 border-t border-white/5 bg-black/40 px-8 py-5">
-                <button type="button" class="px-6 py-2 text-xs font-bold text-slate-500 hover:text-white" :disabled="processing" @click="close">
+            <footer class="flex items-center justify-end gap-3 border-t border-gray-600/30 bg-gray-950/30 px-8 py-5">
+                <button type="button" class="px-6 py-2 text-xs font-bold text-slate-500 hover:text-gray-100" :disabled="processing" @click="close">
                     {{ appliedResult ? 'Close' : 'Cancel' }}
                 </button>
                 <button

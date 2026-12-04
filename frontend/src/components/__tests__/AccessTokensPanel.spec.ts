@@ -5,7 +5,7 @@ import * as api from '../../lib/api'
 
 vi.mock('../../lib/api', () => ({
     createAccessToken: vi.fn(),
-    getMcpEndpointUrl: vi.fn(() => 'https://dtvp.example/mcp'),
+    getMcpEndpointUrl: vi.fn(() => 'https://mosa.example/mcp'),
     listAccessTokenAudit: vi.fn(),
     listAccessTokens: vi.fn(),
     revokeAccessToken: vi.fn(),
@@ -46,7 +46,7 @@ describe('AccessTokensPanel', () => {
         vi.mocked(api.listAccessTokens).mockResolvedValue(listing([], false))
         const wrapper = await mountPanel()
 
-        expect(wrapper.find('[data-testid="access-tokens-disabled"]').text()).toContain('DTVP_ACCESS_TOKENS_ENABLED')
+        expect(wrapper.find('[data-testid="access-tokens-disabled"]').text()).toContain('MOSA_ACCESS_TOKENS_ENABLED')
         expect(wrapper.find('[data-testid="token-create"]').exists()).toBe(false)
         expect(api.listAccessTokenAudit).not.toHaveBeenCalled()
     })
@@ -54,14 +54,14 @@ describe('AccessTokensPanel', () => {
     it('shows the endpoint and empty states', async () => {
         const wrapper = await mountPanel()
 
-        expect(wrapper.find('[data-testid="mcp-url"]').text()).toBe('https://dtvp.example/mcp')
+        expect(wrapper.find('[data-testid="mcp-url"]').text()).toBe('https://mosa.example/mcp')
         expect(wrapper.find('[data-testid="tokens-empty"]').exists()).toBe(true)
         expect(wrapper.find('[data-testid="audit-empty"]').exists()).toBe(true)
         expect(wrapper.find('[data-testid="token-create"]').attributes('disabled')).toBeDefined()
     })
 
     it('creates a read-only token by default and shows its value once', async () => {
-        vi.mocked(api.createAccessToken).mockResolvedValue({ ...activeToken, scopes: ['read'], token: 'dtvp_pat_secret' })
+        vi.mocked(api.createAccessToken).mockResolvedValue({ ...activeToken, scopes: ['read'], token: 'mosa_pat_secret' })
         const wrapper = await mountPanel()
 
         await wrapper.find('[data-testid="token-name"]').setValue('  triage agent ')
@@ -73,14 +73,14 @@ describe('AccessTokensPanel', () => {
             scopes: ['read'],
             expires_in_days: 90,
         })
-        expect(wrapper.find('[data-testid="created-token"]').text()).toContain('dtvp_pat_secret')
+        expect(wrapper.find('[data-testid="created-token"]').text()).toContain('mosa_pat_secret')
         expect(wrapper.find('[data-testid="created-token"]').text()).toContain('cannot be shown again')
         expect((wrapper.find('[data-testid="token-name"]').element as HTMLInputElement).value).toBe('')
         expect(api.listAccessTokens).toHaveBeenCalledTimes(2)
     })
 
     it('requests the write scope only when asked', async () => {
-        vi.mocked(api.createAccessToken).mockResolvedValue({ ...activeToken, token: 'dtvp_pat_secret' })
+        vi.mocked(api.createAccessToken).mockResolvedValue({ ...activeToken, token: 'mosa_pat_secret' })
         const wrapper = await mountPanel()
 
         await wrapper.find('[data-testid="token-name"]').setValue('agent')

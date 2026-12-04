@@ -5,9 +5,9 @@ watch TTL."""
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dtvp.event_hub import EventHub
-from dtvp.event_routes import EventRouteDeps, create_event_router
-from dtvp.product_interest import MAX_LEASES_PER_USER, ProductInterest, watch_ttl_seconds
+from mosa.event_hub import EventHub
+from mosa.event_routes import EventRouteDeps, create_event_router
+from mosa.product_interest import MAX_LEASES_PER_USER, ProductInterest, watch_ttl_seconds
 from tests.test_event_routes import FakeAuth
 
 
@@ -59,9 +59,9 @@ def test_a_user_holds_a_bounded_number_of_leases():
 
 
 def test_the_ttl_comes_from_the_environment(monkeypatch):
-    monkeypatch.setenv("DTVP_SYNC_WATCH_TTL_SECONDS", "120")
+    monkeypatch.setenv("MOSA_SYNC_WATCH_TTL_SECONDS", "120")
     assert watch_ttl_seconds() == 120
-    monkeypatch.setenv("DTVP_SYNC_WATCH_TTL_SECONDS", "nonsense")
+    monkeypatch.setenv("MOSA_SYNC_WATCH_TTL_SECONDS", "nonsense")
     assert watch_ttl_seconds() == 900
 
 

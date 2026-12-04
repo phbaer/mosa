@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 import { mockGroupedVulnTask } from './helpers/grouped-task';
 import { routeMappingTeams } from './helpers/mapping-teams';
 
@@ -24,7 +24,7 @@ const finding = (index: number, overrides: Record<string, unknown> = {}) => ({
     vulnerability_uuid: 'v-1',
     analysis_state: 'IN_TRIAGE',
     analysis_details: PENDING_TEXT,
-    dtvp_revision: 0,
+    mosa_revision: 0,
     tags: ['Core', 'K-Core'],
     ...overrides,
 });
@@ -66,7 +66,7 @@ const findingsOf = (group: typeof pendingGlobal) => new Map(
     group.affected_versions.flatMap(version => version.components.map(entry => [entry.finding_uuid, entry] as const)),
 );
 
-async function mockShell(page: Page, group: typeof pendingGlobal) {
+async function mockShell(page: Page, group: typeof pendingGlobal, otherGroups: typeof pendingGlobal[] = []) {
     const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
     await page.route('**/auth/me', route => route.fulfill(json({ username: 'rita', role: 'REVIEWER' })));
@@ -95,13 +95,6 @@ async function mockShell(page: Page, group: typeof pendingGlobal) {
     await page.route('**/api/project/*/earlier-assessments?*', route => {
         route.fulfill(json({ earlier: [] }));
     });
-    // The live-update stream: one hello, then the stream ends and is reopened later.
-    await page.route(url => url.pathname.endsWith('/api/events'), route => route.fulfill({
-        status: 200,
-        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
-        body: 'id: e2e:1\nevent: hello\ndata: {"boot_id":"e2e","seq":1}\n\n',
-    }));
-    await page.route('**/api/events/poll*', route => route.fulfill(json({ boot_id: 'e2e', cursor: 'e2e:1', events: [], resync: null, more: false })));
     // The leader tab reports the products the tabs show (ADR 0004 step 4a).
     // The Sync menu reads what the background sync does now.
     await page.route('**/api/sync/status', route => route.fulfill(json({ scheduler_state: {
@@ -112,7 +105,7 @@ async function mockShell(page: Page, group: typeof pendingGlobal) {
     await page.route('**/api/projects/*/vulnerabilities/*/code-evidence**', route => route.fulfill(json({ items: [], withdrawn_count: 0 })));
 
     await page.route('**/api/tasks/group-vulns*', route => route.fulfill(json({ task_id: 'task-ws' })));
-    await mockGroupedVulnTask(page, { taskId: 'task-ws', groups: [group] });
+    await mockGroupedVulnTask(page, { taskId: 'task-ws', groups: [group, ...otherGroups] });
     // The inspector loads the full group; registered last, so it wins.
     await page.route('**/api/tasks/task-ws/groups/*', route => route.fulfill(json(group)));
 
@@ -125,20 +118,21 @@ async function mockShell(page: Page, group: typeof pendingGlobal) {
                 project_uuid: instance.project_uuid,
                 component_uuid: instance.component_uuid,
                 vulnerability_uuid: instance.vulnerability_uuid,
+                reopening: (group as typeof group & { reopening?: unknown[] }).reopening || [],
                 analysis: {
                     state: finding?.analysis_state || 'NOT_SET',
                     analysisState: finding?.analysis_state || 'NOT_SET',
                     isSuppressed: false,
                     analysisDetails: finding?.analysis_details || '',
                     analysisComments: [],
-                    dtvpRevision: finding?.dtvp_revision ?? 0,
+                    mosaRevision: finding?.mosa_revision ?? 0,
                 },
             };
         })));
     });
 
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 
@@ -155,20 +149,16 @@ const collectConsoleErrors = (page: Page) => {
     return errors;
 };
 
-async function openAssessment(page: Page, group: typeof pendingGlobal) {
-    await page.goto('/project/TestProject?awaiting_review=false');
-    const row = page.locator(`.vuln-card[data-group-id="${group.id}"]`);
-    await expect(row).toBeVisible({ timeout: 20000 });
-    await row.click();
+async function openAssessment(page: Page, group: typeof pendingGlobal, tab = 'Assessment') {
+    await page.goto(`/project/TestProject?awaiting_review=false&vuln=${encodeURIComponent(group.id)}`, { waitUntil: 'domcontentloaded' });
     const inspector = page.getByTestId('vuln-detail-inspector');
-    await expect(inspector.getByRole('tab', { name: /Assessment/ })).toBeVisible({ timeout: 10000 });
-    await inspector.getByRole('tab', { name: /Assessment/ }).click();
+    await inspector.getByRole('tab', { name: tab }).click();
     return inspector;
 }
 
 test.describe('Lifecycle: a pending Global decision and approval', () => {
     for (const pending of [true, false]) {
-        test(`shows Review needed with missing teams when pending=${pending}`, async ({ page }) => {
+        test(`shows Review needed as a flag when pending=${pending}`, async ({ page }) => {
             const text = `--- [Team: K-Core] [State: NOT_AFFECTED] [Assessed By: alice] [Justification: CODE_NOT_REACHABLE] ---\nNot reachable.${pending ? '\n\n[Status: Pending Review]' : ''}`;
             const group = groupOf('INCOMPLETE', [finding(1, { analysis_state: 'NOT_AFFECTED', analysis_details: text })]);
             Object.assign(group.list_metadata, { is_pending: pending, is_approval_ready: false,
@@ -176,12 +166,15 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
             await mockShell(page, group);
             await page.goto('/project/TestProject?awaiting_review=false');
             const row = page.locator(`.vuln-card[data-group-id="${group.id}"]`);
+            await expect(row).toBeVisible({ timeout: 20000 });
             await expect(row.getByTestId('workflow-state-badge')).toHaveText('Review needed');
-            await expect(row.getByTestId('missing-team-assessments')).toHaveText('Missing team assessments: Core');
+            await expect(row.getByRole('img', { name: 'Core: Missing assessment' })).toBeVisible();
+            await expect(row.getByTestId('missing-team-assessments')).toHaveCount(0);
             await row.click();
             const inspector = page.getByTestId('vuln-detail-inspector');
-            await expect(inspector.getByTestId('header-review-chip')).toHaveText('Review needed');
-            await expect(inspector.getByTestId('missing-team-assessments')).toHaveText('Missing team assessments: Core');
+            await expect(inspector.getByTestId('workflow-state-badge')).toHaveText('Review needed');
+            await expect(inspector.getByRole('img', { name: 'Core: Missing assessment' })).toBeVisible();
+            await expect(inspector.getByTestId('missing-team-assessments')).toHaveCount(0);
         });
     }
 
@@ -203,8 +196,8 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
             Object.assign(group, { rescored_cvss: null, rescored_vector: null });
             const results = [...findingsOf(group)].map(([uuid, entry]) => {
                 entry.analysis_details = savedText;
-                entry.dtvp_revision++;
-                return { status: 'success', uuid, new_state: 'NOT_AFFECTED', new_details: savedText, revision: entry.dtvp_revision };
+                entry.mosa_revision++;
+                return { status: 'success', uuid, new_state: 'NOT_AFFECTED', new_details: savedText, revision: entry.mosa_revision };
             });
             await route.fulfill({ json: results });
         });
@@ -234,13 +227,17 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         await page.setViewportSize({ width: 1280, height: 900 });
         const inspector = await openAssessment(page, pendingGlobal);
 
+        const banner = inspector.getByTestId('assessment-reopening');
+        await expect(banner).toContainText('Awaiting approval');
+        await expect(banner).toContainText('No reopening reason is recorded for this submission.');
+        await expect(banner).not.toContainText('Reopened after approval');
         const badge = inspector.getByTestId('lifecycle-badge').first();
         await expect(badge).toContainText('Ready for approval');
         await expect(badge).toHaveAttribute('title', /Approve the Global assessment to complete it/);
 
         const reasons = inspector.getByTestId('assessment-approval-reasons');
         await expect(reasons).toBeVisible();
-        await expect(reasons).toContainText('What completes it');
+        await expect(reasons).toContainText('What approval covers');
         await expect(reasons).toContainText('No assessment of their own for Core. Approve the Global assessment to complete it.');
         await expect(inspector.getByTestId('assessment-sync-reasons')).toHaveCount(0);
         // Ready for approval: the reviewer can approve.
@@ -265,13 +262,16 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         await expect(inspector.getByTestId('assessment-approve-button')).toHaveCount(0);
         const why = inspector.getByTestId('approval-unavailable-reason');
         await expect(why).toBeVisible();
-        await expect(why).toContainText('Approval is possible once it is ready for approval.');
+        const attention = inspector.getByTestId('assessment-attention');
+        await expect(attention).toHaveCount(1);
+        await expect(attention.locator(':scope > ul > li').first()).toHaveAttribute('data-notice', 'differences');
+        await expect(attention.getByTestId('assessment-reopening')).toBeVisible();
         await expect(why).toContainText('1 of 2 finding instances have no analysis state');
         expect(errors).toEqual([]);
     });
 
     test('returns a team assessment for changes and waits for resubmission', async ({ page }) => {
-        const group = groupOf('NEEDS_APPROVAL', [finding(1, { dtvp_revision: 2 }), finding(2, { dtvp_revision: 3 })]);
+        const group = groupOf('NEEDS_APPROVAL', [finding(1, { mosa_revision: 2 }), finding(2, { mosa_revision: 3 })]);
         const rationale = 'Add evidence for the revised version range – café.';
         const marker = Buffer.from(JSON.stringify({
             team: 'K-Core', rationale, reviewer: 'rita', requested_at_ms: 1794822866568,
@@ -280,8 +280,8 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         const resubmissions: unknown[] = [];
         const updateFindings = (details: string) => [...findingsOf(group)].map(([uuid, entry]) => {
             entry.analysis_details = details;
-            entry.dtvp_revision = Number(entry.dtvp_revision) + 1;
-            return { status: 'success', uuid, new_details: details, new_state: entry.analysis_state, revision: entry.dtvp_revision };
+            entry.mosa_revision = Number(entry.mosa_revision) + 1;
+            return { status: 'success', uuid, new_details: details, new_state: entry.analysis_state, revision: entry.mosa_revision };
         });
         await mockShell(page, group);
         await page.route('**/api/assessments/request-changes', async route => {
@@ -304,8 +304,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         const openRequest = inspector.getByRole('button', { name: 'Request changes', exact: true });
         await expect(openRequest).toBeVisible();
 
-        await inspector.getByTestId('workspace-toggle').click();
-        const workspace = page.getByRole('dialog', { name: `Assessment workspace for ${group.id}` });
+        const workspace = page.getByTestId('finding-review-workspace');
         const pane = workspace.getByTestId('workspace-assessment-pane');
         await pane.getByTestId('review-team-tab').filter({ hasText: 'K-Core' }).click();
         const workspaceRequest = pane.getByRole('button', { name: 'Request changes', exact: true });
@@ -322,7 +321,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         await workspaceRequest.click();
         await dialog.getByLabel('Rationale').fill(rationale);
         await dialog.getByRole('button', { name: 'Request changes' }).click();
-        await expect(pane.getByTestId('assessment-changes-requested')).toContainText(rationale);
+        await expect(workspace.getByTestId('assessment-attention').getByTestId('assessment-changes-requested')).toContainText(rationale);
         expect(requests).toEqual([{
             task_id: 'task-ws', group_id: group.id, team: 'K-Core', rationale, revisions: { 'f-1': 2, 'f-2': 3 },
         }]);
@@ -337,7 +336,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         await expect.poll(() => resubmissions).toEqual([expect.objectContaining({
             team: 'K-Core', resubmit_changes: true, review_task_id: 'task-ws', review_group_id: group.id,
         })]);
-        await expect(pane.getByTestId('assessment-changes-requested')).toHaveCount(0);
+        await expect(workspace.getByTestId('assessment-attention').getByTestId('assessment-changes-requested')).toHaveCount(0);
     });
 
     test('withdraws an orphaned request from Global without editing the assessment', async ({ page }) => {
@@ -346,7 +345,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
             team: 'Former Team', rationale, reviewer: 'rita', requested_at_ms: 1794822866568,
         })).toString('base64url');
         const group = groupOf('INCOMPLETE', [finding(1, {
-            dtvp_revision: 4, analysis_details: `[Team Changes Requested: ${marker}]\n\n${PENDING_TEXT}`,
+            mosa_revision: 4, analysis_details: `[Team Changes Requested: ${marker}]\n\n${PENDING_TEXT}`,
         })]);
         Object.assign(group.list_metadata, { changes_requested_teams: ['Former Team'] });
         const withdrawals: unknown[] = [];
@@ -355,7 +354,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
             withdrawals.push(route.request().postDataJSON());
             const entry = findingsOf(group).get('f-1')!;
             entry.analysis_details = PENDING_TEXT;
-            entry.dtvp_revision = 5;
+            entry.mosa_revision = 5;
             Object.assign(group.list_metadata, {
                 lifecycle: 'NEEDS_APPROVAL', is_approval_ready: true, changes_requested_teams: [],
             });
@@ -377,4 +376,96 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         }]);
         await expect(inspector.getByTestId('assessment-approve-button')).toBeVisible();
     });
+});
+
+
+test('assessment history names previous approvers and withdrawal causes', async ({ page }) => {
+    await mockShell(page, pendingGlobal);
+    const approval = { team: 'General', reviewer: 'rita', reviewed_at_ms: 1794900000000 };
+    await page.route('**/api/assessments/history**', route => route.fulfill({
+        status: 200, contentType: 'application/json', body: JSON.stringify([
+            { revision: 3, analysisState: 'IN_TRIAGE', analysisDetails: PENDING_TEXT,
+                isSuppressed: false, origin: 'individual-assessment', author: 'alice',
+                created_at: '2026-11-18T10:00:00Z', approvals: [],
+                withdrawn_approvals: [{ ...approval, reason: 'Assessment changed: rationale.' }] },
+            { revision: 2, analysisState: 'IN_TRIAGE', analysisDetails: GENERAL,
+                isSuppressed: false, origin: 'assessment-approval', author: 'rita',
+                created_at: '2026-11-17T10:00:00Z', approvals: [approval], withdrawn_approvals: [] },
+        ]),
+    }));
+    const inspector = await openAssessment(page, pendingGlobal, 'History');
+    const withdrawn = inspector.getByTestId('history-withdrawn-approval');
+    await expect(withdrawn).toContainText('Global · Approval by rita withdrawn');
+    await expect(withdrawn).toContainText('Assessment changed: rationale.');
+    await expect(inspector.getByTestId('history-approval')).toContainText('Approved by rita');
+    await expect(inspector.getByTestId('assessment-history-entry')).toHaveCount(2);
+});
+
+
+test('shows the current reopening cause above the assessment form', async ({ page }) => {
+    const group = structuredClone(pendingGlobal);
+    Object.assign(group, { reopening: [{
+        team: 'General', reviewer: 'rita', reviewed_at_ms: 1794900000000,
+        reason: 'Assessment changed: rationale.', reason_code: 'assessment_changed',
+        author: 'alice', created_at: '2026-11-18T10:00:00Z', project_version: '1.0', component_name: 'node-lib',
+    }] });
+    await mockShell(page, group);
+    const inspector = await openAssessment(page, group);
+    const banner = inspector.getByTestId('assessment-reopening');
+    await expect(banner).toContainText('Reopened after approval');
+    await expect(banner).toContainText('The Global rationale changed.');
+    await expect(banner).toContainText('Previous approver: rita');
+    await expect(banner).toContainText('Changed by alice');
+    await banner.scrollIntoViewIfNeeded();
+    await expect(banner).toBeVisible();
+});
+
+test('filters reopened assessments by reason and preserves the selection in the URL', async ({ page }) => {
+    const group = structuredClone(pendingGlobal);
+    Object.assign(group.list_metadata, { reopened: true, reopen_reasons: ['assessment_changed'] });
+    const newSubmission = { ...pendingGlobal, id: 'CVE-2026-111498' };
+    const otherReason = { ...pendingGlobal, id: 'CVE-2026-111499', list_metadata: {
+        ...pendingGlobal.list_metadata, reopened: true, reopen_reasons: ['changes_requested'],
+    } };
+    await mockShell(page, group, [newSubmission, otherReason]);
+    await page.goto('/project/TestProject?awaiting_review=false', { waitUntil: 'domcontentloaded' });
+    const rows = page.locator('.vuln-card');
+    await expect(rows).toHaveCount(3, { timeout: 20000 });
+    await page.getByText('More filters', { exact: true }).click();
+    await page.getByTestId('filter-reopened').click();
+    await expect(page).toHaveURL(/reopened=true/);
+    await expect(rows).toHaveCount(2);
+    await page.getByTestId('filter-reopen-reason').click();
+    await page.getByTestId('custom-select-menu').getByRole('button', { name: 'Assessment changed', exact: true }).click();
+    await expect(page).toHaveURL(/reopen_reason=assessment_changed/);
+    await expect(rows).toHaveCount(1);
+    await page.reload();
+    await page.getByText('More filters', { exact: true }).click();
+    await expect(page.getByTestId('filter-reopened')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('filter-reopen-reason')).toContainText('Assessment changed');
+    await expect(rows).toHaveCount(1, { timeout: 20000 });
+    await expect(rows).toHaveAttribute('data-group-id', group.id);
+});
+
+
+test('loads reopening history from refreshed assessment details without group metadata', async ({ page }) => {
+    await mockShell(page, pendingGlobal);
+    await page.route('**/api/assessments/details', async route => {
+        const body = route.request().postDataJSON();
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body.instances.map((instance: any) => ({
+            ...instance,
+            analysis: { analysisState: 'IN_TRIAGE', analysisDetails: PENDING_TEXT, isSuppressed: false },
+            reopening: [{ team: 'General', reviewer: 'rita', reviewed_at_ms: 1794900000000,
+                reason: 'Assessment changed: rationale.', reason_code: 'assessment_changed', author: 'alice', created_at: '2026-12-03T08:00:00Z' }],
+        }))) });
+    });
+    const inspector = await openAssessment(page, pendingGlobal);
+    const banner = inspector.getByTestId('assessment-reopening');
+    await expect(banner).toContainText('Reopened after approval');
+    await expect(banner).toContainText('The Global rationale changed.');
+    await expect(banner.getByTestId('review-reopening-cause').locator('li')).toHaveCount(1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await banner.scrollIntoViewIfNeeded();
+    await expect(banner).toBeVisible();
+    expect(await banner.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 });

@@ -5,17 +5,17 @@ from datetime import date, datetime, timezone
 import pytest
 from pydantic import ValidationError
 
-from dtvp import main
-from dtvp.first_seen import (
+from mosa import main
+from mosa.first_seen import (
     annotate_first_seen,
     cutoff_end_ms,
     normalize_cutoff,
     resolve_cutoff,
 )
-from dtvp.general_api_routes import BulkWorkflowFilters, _filter_bulk_workflow_groups
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
-from dtvp.logic import group_vulnerabilities
-from dtvp.task_group_query_services import build_task_group_query_index, query_task_groups
+from mosa.general_api_routes import BulkWorkflowFilters, _filter_bulk_workflow_groups
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.logic import group_vulnerabilities
+from mosa.task_group_query_services import build_task_group_query_index, query_task_groups
 
 JAN = "2026-01-10T08:00:00Z"
 JUN = "2026-06-01T08:00:00Z"
@@ -111,15 +111,22 @@ def test_each_basis_has_its_dates():
     [old], [recreated] = (v["components"] for v in group["affected_versions"])
     assert old["first_seen_ms"] == recreated["first_seen_ms"] == _ms(JAN)
     assert old["published_ms"] == recreated["published_ms"] == DEC_2025
-    assert dates["published"]["by_version"] == {"7.1.0": [DEC_2025, DEC_2025], "7.1.1": [DEC_2025, DEC_2025]}
+    assert dates["published"]["by_version"] == {
+        "7.1.0": [DEC_2025, DEC_2025, [DEC_2025]],
+        "7.1.1": [DEC_2025, DEC_2025, [DEC_2025]],
+    }
     # The re-created version keeps the date of the earlier one.
-    assert dates["attributed"]["by_version"]["7.1.1"] == [_ms(JAN), _ms(JAN)]
+    assert dates["attributed"]["by_version"]["7.1.1"] == [
+        _ms(JAN), _ms(JAN), [_ms(JAN)],
+    ]
     assert set(dates) == {"published", "attributed"}
 
 def test_a_finding_without_a_date_is_unknown_per_basis():
     unpublished = annotate_first_seen(_groups()[4])["cutoff_dates"]
     assert unpublished["published"] == {"by_version": {}, "unknown": ["7.1.0"]}
-    assert unpublished["attributed"]["by_version"] == {"7.1.0": [_ms(JAN), _ms(JAN)]}
+    assert unpublished["attributed"]["by_version"] == {
+        "7.1.0": [_ms(JAN), _ms(JAN), [_ms(JAN)]],
+    }
     undated = annotate_first_seen(_groups()[5])["cutoff_dates"]
     assert all(entry["unknown"] == ["7.1.1"] for entry in undated.values())
 
@@ -152,7 +159,7 @@ def test_the_published_date_of_a_finding_comes_from_dependency_track():
     assert len(groups) == 1
     [summary] = summarize_grouped_vulnerabilities(groups, {})
     published = summary["list_metadata"]["cutoff_dates"]["published"]
-    assert published["by_version"] == {"1.0": [_ms(FEB), _ms(FEB)]}
+    assert published["by_version"] == {"1.0": [_ms(FEB), _ms(FEB), [_ms(FEB)]]}
 
 # -- the filter ---------------------------------------------------------------
 

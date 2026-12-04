@@ -50,47 +50,47 @@ const emit = defineEmits<{
                 />
                 <div class="min-w-0">
                     <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                        <span class="text-[9px] font-black uppercase tracking-[0.16em] text-gray-500">Run outcome</span>
+                        <span class="text-micro font-black uppercase tracking-[0.16em] text-gray-500">Run outcome</span>
                         <span class="text-sm font-bold" :class="verdictClass">{{ result.assessment.verdict }}</span>
                     </div>
                     <CodeAnalysisReport v-if="result.assessment.report_markdown?.trim()" :markdown="result.assessment.report_markdown" />
                     <div v-else-if="result.assessment.executive_summary" class="mt-2 max-w-4xl space-y-1.5">
                         <div>
-                            <div class="text-[9px] font-bold uppercase tracking-wider text-gray-500">Vulnerability</div>
+                            <div class="text-micro font-bold uppercase tracking-wider text-gray-500">Vulnerability</div>
                             <p class="mt-0.5 text-xs leading-relaxed text-gray-300">{{ result.assessment.executive_summary.vulnerability }}</p>
                         </div>
                         <div>
-                            <div class="text-[9px] font-bold uppercase tracking-wider text-gray-500">Assessment</div>
+                            <div class="text-micro font-bold uppercase tracking-wider text-gray-500">Assessment</div>
                             <p class="mt-0.5 text-xs leading-relaxed text-gray-300">{{ result.assessment.executive_summary.assessment }}</p>
                         </div>
                         <div v-if="result.assessment.executive_summary.why?.length">
-                            <div class="text-[9px] font-bold uppercase tracking-wider text-gray-500">Decision rationale</div>
+                            <div class="text-micro font-bold uppercase tracking-wider text-gray-500">Decision rationale</div>
                             <ul class="mt-0.5 space-y-1 pl-4 text-xs leading-relaxed text-gray-400 list-disc">
                                 <li v-for="reason in result.assessment.executive_summary.why" :key="reason">{{ reason }}</li>
                             </ul>
                         </div>
                         <div v-else-if="result.assessment.reasoning">
-                            <div class="text-[9px] font-bold uppercase tracking-wider text-gray-500">Decision rationale</div>
+                            <div class="text-micro font-bold uppercase tracking-wider text-gray-500">Decision rationale</div>
                             <p class="mt-0.5 text-xs leading-relaxed text-gray-400">{{ result.assessment.reasoning }}</p>
                         </div>
                     </div>
                     <p v-else class="mt-1 max-w-4xl text-xs leading-relaxed text-gray-300">{{ result.assessment.summary }}</p>
                     <div v-if="!result.assessment.report_markdown?.trim() && result.assessment.reasoning && !result.assessment.executive_summary" class="mt-2 max-w-5xl">
-                        <div class="text-[9px] font-bold uppercase tracking-wider text-gray-500">Rationale</div>
+                        <div class="text-micro font-bold uppercase tracking-wider text-gray-500">Rationale</div>
                         <p class="mt-0.5 text-xs leading-relaxed text-gray-400">{{ result.assessment.reasoning }}</p>
                     </div>
-                    <div v-if="runQuestion" class="mt-2 text-[11px] leading-relaxed text-blue-200">
+                    <div v-if="runQuestion" class="mt-2 text-xs leading-relaxed text-blue-200">
                         <span class="font-semibold text-blue-400">Follow-up run:</span> {{ runQuestion }}
                     </div>
                     <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span class="text-[9px] font-semibold" :class="confidenceClass">
+                        <span class="text-micro font-semibold" :class="confidenceClass">
                             {{ result.assessment.confidence }} confidence
                         </span>
-                        <span class="text-[10px] text-gray-400">{{ result.assessment.exposure }}</span>
+                        <span class="text-micro text-gray-400">{{ result.assessment.exposure }}</span>
                         <span
                             v-for="badge in evidenceBadges"
                             :key="badge.label"
-                            class="text-[9px] font-semibold uppercase tracking-wide"
+                            class="text-micro font-semibold uppercase tracking-wide"
                             :class="badge.className"
                             :title="badge.detail"
                         >
@@ -102,7 +102,7 @@ const emit = defineEmits<{
             <div class="flex shrink-0 items-center gap-1.5">
                 <button
                     type="button"
-                    class="inline-flex items-center gap-1 rounded bg-cyan-700/80 px-2.5 py-1.5 text-[10px] font-bold text-white transition-colors hover:bg-cyan-600"
+                    class="inline-flex items-center gap-1 rounded bg-cyan-700/80 px-2.5 py-1.5 text-micro font-bold text-white transition-colors hover:bg-cyan-600"
                     :disabled="!isCodeAnalysisApplicable(result)"
                     @click="isCodeAnalysisApplicable(result) && emit('apply')"
                 >
@@ -128,24 +128,24 @@ const emit = defineEmits<{
             data-testid="analysis-follow-up-controls"
         >
             <label class="min-w-0">
-                <span class="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-gray-500">Ask a follow-up</span>
+                <span class="mb-1 block text-micro font-semibold uppercase tracking-wide text-gray-500">Ask a follow-up</span>
                 <input
                     id="code-analysis-follow-up"
                     :value="followUpQuestion"
                     :disabled="followUpBusy"
                     placeholder="e.g. Is the platform package affected?"
-                    class="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1.5 text-[11px] focus:border-cyan-500 disabled:opacity-50"
+                    class="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1.5 text-xs focus:border-cyan-500 disabled:opacity-50"
                     @input="emit('update:followUpQuestion', ($event.target as HTMLInputElement).value)"
                     @keyup.enter="emit('follow-up')"
                 />
             </label>
             <label class="min-w-0">
-                <span class="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-gray-500">Target</span>
+                <span class="mb-1 block text-micro font-semibold uppercase tracking-wide text-gray-500">Target</span>
                 <input
                     id="code-analysis-follow-up-target"
                     :value="followUpTarget"
                     :disabled="followUpBusy"
-                    class="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1.5 font-mono text-[11px] focus:border-cyan-500 disabled:opacity-50"
+                    class="w-full rounded border border-gray-700 bg-gray-950 px-2 py-1.5 font-mono text-xs focus:border-cyan-500 disabled:opacity-50"
                     @input="emit('update:followUpTarget', ($event.target as HTMLInputElement).value)"
                     @keyup.enter="emit('follow-up')"
                 />
@@ -153,7 +153,7 @@ const emit = defineEmits<{
             <button
                 type="button"
                 :disabled="followUpBusy || !followUpQuestion?.trim()"
-                class="inline-flex items-center justify-center gap-1.5 rounded bg-blue-700 px-2.5 py-1.5 text-[10px] font-bold text-white transition-colors hover:bg-blue-600 disabled:opacity-50"
+                class="inline-flex items-center justify-center gap-1.5 rounded bg-blue-700 px-2.5 py-1.5 text-micro font-bold text-white transition-colors hover:bg-blue-600 disabled:opacity-50"
                 @click="emit('follow-up')"
             >
                 <Loader2 v-if="followUpBusy" :size="11" class="animate-spin" />

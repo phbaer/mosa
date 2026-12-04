@@ -1,26 +1,26 @@
 import pytest
 
-from dtvp import python_runtime_services
+from mosa import python_runtime_services
 
 
 @pytest.mark.parametrize("value", ["true", "TRUE", "1", "yes", "on"])
 def test_free_threading_requirement_accepts_true_values(value):
     assert python_runtime_services.free_threading_is_required(
-        {"DTVP_REQUIRE_FREE_THREADED": value}
+        {"MOSA_REQUIRE_FREE_THREADED": value}
     )
 
 
 @pytest.mark.parametrize("value", ["false", "FALSE", "0", "no", "off"])
 def test_free_threading_requirement_accepts_false_values(value):
     assert not python_runtime_services.free_threading_is_required(
-        {"DTVP_REQUIRE_FREE_THREADED": value}
+        {"MOSA_REQUIRE_FREE_THREADED": value}
     )
 
 
 def test_free_threading_requirement_rejects_ambiguous_values():
-    with pytest.raises(RuntimeError, match="DTVP_REQUIRE_FREE_THREADED"):
+    with pytest.raises(RuntimeError, match="MOSA_REQUIRE_FREE_THREADED"):
         python_runtime_services.free_threading_is_required(
-            {"DTVP_REQUIRE_FREE_THREADED": "sometimes"}
+            {"MOSA_REQUIRE_FREE_THREADED": "sometimes"}
         )
 
 
@@ -37,7 +37,7 @@ def test_runtime_status_reports_active_free_threading(monkeypatch):
     )
 
     status = python_runtime_services.get_python_runtime_status(
-        {"DTVP_REQUIRE_FREE_THREADED": "true"}
+        {"MOSA_REQUIRE_FREE_THREADED": "true"}
     )
 
     assert status["free_threaded_build"] is True
@@ -55,7 +55,7 @@ def test_required_free_threading_rejects_standard_build(monkeypatch):
 
     with pytest.raises(RuntimeError, match="built with the GIL"):
         python_runtime_services.validate_python_runtime(
-            {"DTVP_REQUIRE_FREE_THREADED": "true"}
+            {"MOSA_REQUIRE_FREE_THREADED": "true"}
         )
 
 
@@ -73,7 +73,7 @@ def test_required_free_threading_rejects_runtime_gil(monkeypatch):
 
     with pytest.raises(RuntimeError, match="GIL is enabled"):
         python_runtime_services.validate_python_runtime(
-            {"DTVP_REQUIRE_FREE_THREADED": "true"}
+            {"MOSA_REQUIRE_FREE_THREADED": "true"}
         )
 
 

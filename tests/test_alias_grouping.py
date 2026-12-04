@@ -1,5 +1,5 @@
 import unittest
-from dtvp.logic import group_vulnerabilities
+from mosa.logic import group_vulnerabilities
 
 
 class TestAliasGrouping(unittest.TestCase):

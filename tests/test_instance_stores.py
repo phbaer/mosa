@@ -1,4 +1,4 @@
-"""The registry of everything DTVP persists."""
+"""The registry of everything mosa persists."""
 
 import os
 import subprocess
@@ -6,22 +6,22 @@ import sys
 
 import pytest
 
-from dtvp.instance_stores import resolve_instance_stores
+from mosa.instance_stores import resolve_instance_stores
 
 PATH_VARIABLES = (
-    "DTVP_DT_CACHE_PATH",
-    "DTVP_DATABASE_PATH",
-    "DTVP_ASSESSMENT_OUTBOX_PATH",
-    "DTVP_ACCESS_TOKENS_PATH",
-    "DTVP_CODE_ANALYSIS_RESULTS_PATH",
-    "DTVP_TMRESCORE_CACHE_PATH",
-    "DTVP_GROUPED_VULN_SUMMARY_INDEX_PATH",
-    "DTVP_SSVC_CACHE_PATH",
+    "MOSA_DT_CACHE_PATH",
+    "MOSA_DATABASE_PATH",
+    "MOSA_ASSESSMENT_OUTBOX_PATH",
+    "MOSA_ACCESS_TOKENS_PATH",
+    "MOSA_CODE_ANALYSIS_RESULTS_PATH",
+    "MOSA_TMRESCORE_CACHE_PATH",
+    "MOSA_GROUPED_VULN_SUMMARY_INDEX_PATH",
+    "MOSA_SSVC_CACHE_PATH",
     "TEAM_MAPPING_PATH",
     "TEAM_GROUPS_PATH",
     "USER_ROLES_PATH",
     "RESCORE_RULES_PATH",
-    "DTVP_AUTO_ANALYSIS_GUIDANCE_PATH",
+    "MOSA_AUTO_ANALYSIS_GUIDANCE_PATH",
 )
 
 
@@ -44,7 +44,7 @@ def test_defaults_resolve_against_the_working_directory(clean_env):
     assert [(s.name, s.path, s.namespaces) for s in stores.sqlite_records] == [
         (
             "main",
-            os.path.join(dt_cache, "dtvp.sqlite3"),
+            os.path.join(dt_cache, "mosa.sqlite3"),
             ("local_store", "assessment_outbox", "finding_lifecycle", "access_tokens", "saved_views"),
         ),
         (
@@ -83,29 +83,29 @@ def test_defaults_resolve_against_the_working_directory(clean_env):
             work, "data", "code_analysis_results.json"
         ),
     }
-    assert stores.lock_path == os.path.join(dt_cache, ".dtvp-instance.lock")
-    assert stores.export_lock_path == os.path.join(dt_cache, ".dtvp-export.lock")
-    assert stores.registry_path == os.path.join(dt_cache, ".dtvp-instance.json")
-    assert stores.journal_glob == os.path.join(dt_cache, ".dtvp-restore-*.json")
+    assert stores.lock_path == os.path.join(dt_cache, ".mosa-instance.lock")
+    assert stores.export_lock_path == os.path.join(dt_cache, ".mosa-export.lock")
+    assert stores.registry_path == os.path.join(dt_cache, ".mosa-instance.json")
+    assert stores.journal_glob == os.path.join(dt_cache, ".mosa-restore-*.json")
 
 
 def test_every_override_is_resolved(clean_env, monkeypatch, tmp_path):
     base = os.path.realpath(tmp_path)
     overrides = {
-        "DTVP_DT_CACHE_PATH": "cache",
-        "DTVP_DATABASE_PATH": f"{base}/db/main.sqlite3",
-        "DTVP_ASSESSMENT_OUTBOX_PATH": f"{base}/db/outbox.sqlite3",
-        "DTVP_ACCESS_TOKENS_PATH": f"{base}/db/tokens.sqlite3",
+        "MOSA_DT_CACHE_PATH": "cache",
+        "MOSA_DATABASE_PATH": f"{base}/db/main.sqlite3",
+        "MOSA_ASSESSMENT_OUTBOX_PATH": f"{base}/db/outbox.sqlite3",
+        "MOSA_ACCESS_TOKENS_PATH": f"{base}/db/tokens.sqlite3",
         # A configured .json path names the former JSON file.
-        "DTVP_CODE_ANALYSIS_RESULTS_PATH": f"{base}/ca/results.json",
-        "DTVP_TMRESCORE_CACHE_PATH": f"{base}/tm.json",
-        "DTVP_GROUPED_VULN_SUMMARY_INDEX_PATH": f"{base}/idx.sqlite",
-        "DTVP_SSVC_CACHE_PATH": f"{base}/ssvc.sqlite3",
+        "MOSA_CODE_ANALYSIS_RESULTS_PATH": f"{base}/ca/results.json",
+        "MOSA_TMRESCORE_CACHE_PATH": f"{base}/tm.json",
+        "MOSA_GROUPED_VULN_SUMMARY_INDEX_PATH": f"{base}/idx.sqlite",
+        "MOSA_SSVC_CACHE_PATH": f"{base}/ssvc.sqlite3",
         "TEAM_MAPPING_PATH": f"{base}/cfg/tm.json",
         "TEAM_GROUPS_PATH": f"{base}/cfg/tg.json",
         "USER_ROLES_PATH": f"{base}/cfg/ur.json",
         "RESCORE_RULES_PATH": f"{base}/cfg/rr.json",
-        "DTVP_AUTO_ANALYSIS_GUIDANCE_PATH": f"{base}/cfg/ag.json",
+        "MOSA_AUTO_ANALYSIS_GUIDANCE_PATH": f"{base}/cfg/ag.json",
     }
     for variable, value in overrides.items():
         monkeypatch.setenv(variable, value)
@@ -134,7 +134,7 @@ def test_every_override_is_resolved(clean_env, monkeypatch, tmp_path):
 
 
 def test_only_the_outbox_split_keeps_tokens_in_the_main_file(clean_env, monkeypatch, tmp_path):
-    monkeypatch.setenv("DTVP_ASSESSMENT_OUTBOX_PATH", str(tmp_path / "outbox.sqlite"))
+    monkeypatch.setenv("MOSA_ASSESSMENT_OUTBOX_PATH", str(tmp_path / "outbox.sqlite"))
     stores = resolve_instance_stores()
     assert [(s.name, s.namespaces) for s in stores.sqlite_records] == [
         ("main", ("local_store", "access_tokens", "saved_views")),
@@ -147,8 +147,8 @@ def test_symlinked_paths_are_merged(clean_env, monkeypatch, tmp_path):
     real = tmp_path / "real"
     real.mkdir()
     (tmp_path / "link").symlink_to(real)
-    monkeypatch.setenv("DTVP_DT_CACHE_PATH", str(real))
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_PATH", str(tmp_path / "link" / "dtvp.sqlite3"))
+    monkeypatch.setenv("MOSA_DT_CACHE_PATH", str(real))
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_PATH", str(tmp_path / "link" / "mosa.sqlite3"))
     stores = resolve_instance_stores()
     assert stores.sqlite_records[0].namespaces == (
         "local_store",
@@ -161,7 +161,7 @@ def test_symlinked_paths_are_merged(clean_env, monkeypatch, tmp_path):
 
 def test_registry_module_does_not_open_the_databases():
     code = (
-        "import sys, dtvp.instance_stores; "
-        "assert not {'dtvp.main', 'dtvp.dt_cache'} & set(sys.modules)"
+        "import sys, mosa.instance_stores; "
+        "assert not {'mosa.main', 'mosa.dt_cache'} & set(sys.modules)"
     )
     subprocess.run([sys.executable, "-c", code], check=True, cwd=os.getcwd())

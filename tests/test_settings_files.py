@@ -6,8 +6,8 @@ import stat
 
 import pytest
 
-from dtvp import file_io_services, tmrescore_cache_services
-from dtvp.settings_files import (
+from mosa import file_io_services, tmrescore_cache_services
+from mosa.settings_files import (
     SETTINGS_FILE_NAMES,
     SETTINGS_FILES,
     SettingsValidationError,
@@ -38,7 +38,7 @@ def settings_paths(tmp_path, monkeypatch):
         "user_roles": ("USER_ROLES_PATH", directory / "user_roles.json"),
         "rescore_rules": ("RESCORE_RULES_PATH", directory / "rescore_rules.json"),
         "auto_analysis_guidance": (
-            "DTVP_AUTO_ANALYSIS_GUIDANCE_PATH",
+            "MOSA_AUTO_ANALYSIS_GUIDANCE_PATH",
             directory / "auto_analysis_guidance.json",
         ),
     }
@@ -158,7 +158,7 @@ def test_write_json_format_is_unchanged(tmp_path):
 
 def test_tmrescore_cache_is_written_atomically(tmp_path, monkeypatch):
     target = tmp_path / "proposals" / "tmrescore_proposals.json"
-    monkeypatch.setenv("DTVP_TMRESCORE_CACHE_PATH", str(target))
+    monkeypatch.setenv("MOSA_TMRESCORE_CACHE_PATH", str(target))
     cache = {"b": {"x": 1}, "a": {"y": [1, 2]}}
     tmrescore_cache_services.save_tmrescore_project_cache(cache)
     assert target.read_bytes() == json.dumps(cache, indent=2, sort_keys=True).encode()

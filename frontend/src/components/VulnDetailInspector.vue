@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { GroupedVuln } from '../types'
 import type { AutomaticAssessmentStatus } from '../lib/vulnListIndex'
+import SourceWriteNotice from './SourceWriteNotice.vue'
 import VulnGroupCard from './VulnGroupCard.vue'
 
 // The root is a Teleport, so attributes from the host (class="h-full")
@@ -13,12 +14,17 @@ const props = defineProps<{
     hasAutomaticAssessment?: boolean
     automaticAssessmentStatus?: AutomaticAssessmentStatus | null
     activeTeamFilter?: string
+    /** The host keeps the vulnerability list visible beside this inspector. */
+    listVisible?: boolean
     /** The viewport is wide enough for the assessment workspace. */
     workspaceAvailable?: boolean
+    /** Keep the card header and tabs fixed while only their panel scrolls. */
+    scrollTabsOnly?: boolean
 }>()
 
 const emit = defineEmits<{
     (e: 'close'): void
+    (e: 'reveal-in-list'): void
     (e: 'update', group?: GroupedVuln): void
     (e: 'update:assessment', data: any): void
 }>()
@@ -168,7 +174,9 @@ defineExpose({
             ref="asideRef"
             :class="workspaceActive
                 ? 'fixed inset-0 z-[65] flex flex-col bg-gray-950 p-2 outline-none'
-                : 'relative flex h-full min-h-0 flex-col overflow-hidden'"
+                : props.scrollTabsOnly
+                    ? 'relative flex min-h-0 flex-auto flex-col'
+                    : 'relative flex min-h-0 flex-col overflow-y-auto'"
             data-testid="vuln-detail-inspector"
             :data-workspace="workspaceActive ? 'open' : 'closed'"
             :role="workspaceActive ? 'dialog' : undefined"
@@ -176,19 +184,21 @@ defineExpose({
             :aria-label="workspaceActive ? `Assessment workspace for ${group.id}` : undefined"
             :tabindex="workspaceActive ? -1 : undefined"
         >
-            <div
-                class="flex min-h-0 grow flex-col overflow-hidden"
-            >
+            <SourceWriteNotice v-if="workspaceActive" />
+            <div :class="workspaceActive || props.scrollTabsOnly ? 'flex min-h-0 flex-auto flex-col' : 'flex min-h-0 flex-col'">
                 <VulnGroupCard
                     ref="cardRef"
                     :group="group"
                     :inModal="true"
+                    :listVisible="listVisible"
                     :hasAutomaticAssessment="hasAutomaticAssessment"
                     :automaticAssessmentStatus="automaticAssessmentStatus"
                     :activeTeamFilter="activeTeamFilter"
                     :workspace="workspaceActive"
                     :workspaceAvailable="workspaceAvailable"
+                    :scrollTabsOnly="scrollTabsOnly"
                     @close="emit('close')"
+                    @reveal-in-list="emit('reveal-in-list')"
                     @update="(updatedGroup) => emit('update', updatedGroup)"
                     @update:assessment="(data) => emit('update:assessment', data)"
                     @toggle-workspace="toggleWorkspace"

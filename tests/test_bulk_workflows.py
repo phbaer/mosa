@@ -2,42 +2,42 @@ import json
 from pathlib import Path
 
 import pytest
-from dtvp.ssvc_services import SsvcInput, new_record, read_record, write_record
+from mosa.ssvc_services import SsvcInput, new_record, read_record, write_record
 
-from dtvp.bulk_workflows.base import (
+from mosa.bulk_workflows.base import (
     BulkWorkflowContext,
     BulkWorkflowPlugin,
     BulkWorkflowRegistry,
     build_preview_token,
 )
-from dtvp.bulk_workflows.incomplete_sync import (
+from mosa.bulk_workflows.incomplete_sync import (
     build_incomplete_sync_payloads,
     build_incomplete_sync_preview,
 )
-from dtvp.bulk_workflows.automatic_assessments import (
+from mosa.bulk_workflows.automatic_assessments import (
     build_automatic_assessment_document,
     build_automatic_assessment_payloads,
     build_automatic_assessment_preview,
 )
-from dtvp.assessment_model import parse_assessment, render_assessment
-from dtvp.bulk_workflows.assessment_repair import (
+from mosa.assessment_model import parse_assessment, render_assessment
+from mosa.bulk_workflows.assessment_repair import (
     _apply_payloads,
     build_assessment_repair_payloads,
     build_assessment_repair_preview,
     create_assessment_repair_workflow,
 )
-from dtvp.rescore_rule_services import build_rescore_rule_sync_preview
-from dtvp.code_analysis_assessment_services import assessment_status_for_group
-from dtvp.assessment_snapshot_services import build_assessment_group_index
-from dtvp.general_api_routes import (
+from mosa.rescore_rule_services import build_rescore_rule_sync_preview
+from mosa.code_analysis_assessment_services import assessment_status_for_group
+from mosa.assessment_snapshot_services import build_assessment_group_index
+from mosa.general_api_routes import (
     BulkWorkflowFilters,
     _filter_bulk_workflow_groups,
     _filter_bulk_workflow_task_groups,
     _record_code_analysis_applications,
     _refresh_grouped_vuln_task_snapshots,
 )
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
-from dtvp.task_group_query_services import (
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.task_group_query_services import (
     build_task_group_query_index,
     get_or_build_task_group_query_index,
 )
@@ -1760,7 +1760,7 @@ def test_historical_blocks_do_not_count_as_current_team_coverage():
 
 
 def test_historical_marker_survives_ordinary_backend_assessment_edit():
-    from dtvp.logic import process_assessment_details
+    from mosa.logic import process_assessment_details
 
     existing = (
         "--- [Team: TeamA] [State: EXPLOITABLE] [Assessed By: alice] "
@@ -2676,7 +2676,7 @@ _RESPONSE_GENERAL = (
 def test_bulk_assessments_keep_each_findings_response(workflow):
     """Both workflows rebuild the text from blocks; the response stands
     beside them and stays with the finding that has it."""
-    from dtvp.assessment_model import analysis_response
+    from mosa.assessment_model import analysis_response
 
     group = _automatic_group()
     group["list_metadata"] = {"lifecycle": "INCOMPLETE"}
@@ -2713,7 +2713,7 @@ def test_bulk_assessments_keep_each_findings_response(workflow):
 
 
 def test_repair_keeps_each_findings_response_when_it_synchronizes():
-    from dtvp.assessment_model import analysis_response
+    from mosa.assessment_model import analysis_response
 
     assessed = ("NOT_AFFECTED", f"[Response: WILL_NOT_FIX]\n\n{_CURRENT}")
     group = _repair_group([assessed, ("NOT_SET", "")], tags=["TeamB"])
@@ -2730,7 +2730,7 @@ def test_repair_keeps_each_findings_response_when_it_synchronizes():
 
 
 def test_repair_keeps_the_response_when_it_keeps_a_former_team():
-    from dtvp.assessment_model import analysis_response
+    from mosa.assessment_model import analysis_response
 
     both = ("NOT_AFFECTED", f"[Response: UPDATE]\n\n{_FORMER}\n\n{_CURRENT}")
     group = _repair_group([both, both], tags=["TeamB"])
@@ -2744,9 +2744,9 @@ def test_repair_keeps_the_response_when_it_keeps_a_former_team():
 
 
 def test_rescoring_writers_keep_the_response():
-    from dtvp.assessment_model import analysis_response
-    from dtvp.assessment_restore_services import restore_rescoring_tags_in_details
-    from dtvp.rescore_rule_services import replace_rescoring_tags
+    from mosa.assessment_model import analysis_response
+    from mosa.assessment_restore_services import restore_rescoring_tags_in_details
+    from mosa.rescore_rule_services import replace_rescoring_tags
 
     vector = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"
     for text in (
@@ -2764,7 +2764,7 @@ def test_rescoring_writers_keep_the_response():
 
 
 def test_restoring_a_ticket_keeps_the_response():
-    from dtvp.assessment_model import analysis_response
+    from mosa.assessment_model import analysis_response
 
     noted = f"[Response: UPDATE]\n\n{_NOTED}"
     group = _repair_group([("NOT_AFFECTED", noted)], tags=["TeamB"])

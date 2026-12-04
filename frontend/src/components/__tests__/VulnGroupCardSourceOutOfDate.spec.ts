@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import VulnGroupCard from '../VulnGroupCard.vue'
-import ssvcModel from '../../../../dtvp/resources/ssvc/deployer-1.0.0.json'
+import ssvcModel from '../../../../mosa/resources/ssvc/deployer-1.0.0.json'
 
 vi.mock('../../lib/api', () => ({
     getSsvcModels: vi.fn(() => Promise.resolve([ssvcModel])),
@@ -66,7 +66,7 @@ const analysis = (overrides: Record<string, unknown>) => ({
     analysisState: 'NOT_AFFECTED',
     analysisDetails: 'Mine',
     isSuppressed: false,
-    dtvpRevision: 1,
+    mosaRevision: 1,
     ...overrides,
 })
 
@@ -80,13 +80,13 @@ const mountExpanded = async () => {
     return wrapper
 }
 
-describe('Dependency-Track holding a different value than DTVP', () => {
+describe('Dependency-Track holding a different value than mosa', () => {
     beforeEach(() => {
         vi.clearAllMocks()
     })
 
     it('says that Dependency-Track is out of date while the export waits, without asking for a choice', async () => {
-        vi.mocked(getAssessmentDetails).mockResolvedValue(detail(analysis({ dtvpSyncStatus: 'pending', dtvpRemote: theirs })))
+        vi.mocked(getAssessmentDetails).mockResolvedValue(detail(analysis({ mosaSyncStatus: 'pending', mosaRemote: theirs })))
         const wrapper = await mountExpanded()
 
         const status = wrapper.get('[data-testid="assessment-persistence-status"]')
@@ -98,7 +98,7 @@ describe('Dependency-Track holding a different value than DTVP', () => {
 
     it('keeps the error of a failing export next to the note', async () => {
         vi.mocked(getAssessmentDetails).mockResolvedValue(detail(analysis({
-            dtvpSyncStatus: 'error', dtvpSyncError: 'Dependency-Track did not keep the exported assessment', dtvpRemote: theirs,
+            mosaSyncStatus: 'error', mosaSyncError: 'Dependency-Track did not keep the exported assessment', mosaRemote: theirs,
         })))
         const wrapper = await mountExpanded()
 
@@ -108,12 +108,12 @@ describe('Dependency-Track holding a different value than DTVP', () => {
     })
 
     it('shows the plain syncing note when Dependency-Track is not known to differ, and nothing once synchronized', async () => {
-        vi.mocked(getAssessmentDetails).mockResolvedValue(detail(analysis({ dtvpSyncStatus: 'pending' })))
+        vi.mocked(getAssessmentDetails).mockResolvedValue(detail(analysis({ mosaSyncStatus: 'pending' })))
         let wrapper = await mountExpanded()
         expect(wrapper.get('[data-testid="assessment-persistence-status"]').text()).toBe('Saved locally — syncing to Dependency-Track')
         wrapper.unmount()
 
-        vi.mocked(getAssessmentDetails).mockResolvedValue(detail(analysis({ dtvpSyncStatus: 'synced' })))
+        vi.mocked(getAssessmentDetails).mockResolvedValue(detail(analysis({ mosaSyncStatus: 'synced' })))
         wrapper = await mountExpanded()
         expect(wrapper.find('[data-testid="assessment-persistence-status"]').exists()).toBe(false)
     })

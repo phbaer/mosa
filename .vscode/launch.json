@@ -1,20 +1,61 @@
 {
+    "compounds": [
+        {
+            "name": "mosa: Play locally",
+            "configurations": [
+                "mosa: Mock Dependency-Track",
+                "mosa: Backend",
+                "mosa: Frontend"
+            ],
+            "stopAll": true
+        }
+    ],
     "configurations": [
         {
-            "name": "Python Debugger: FastAPI",
+            "name": "mosa: Backend",
             "type": "debugpy",
-            "python": ".venv/bin/python",
+            "python": "${workspaceFolder}/.venv/bin/python",
             "request": "launch",
             "module": "uvicorn",
             "args": [
-                "dtvp.main:app",
-                "--reload"
+                "mosa.boot:app",
+                "--reload",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8000"
             ],
             "jinja": true,
             "env": {
-                "DTVP_SESSION_SECRET_KEY": "dtvp-dev-only-local-mock-stack-session-key",
-                "DTVP_SESSION_ALLOW_DEV_KEY": "true"
+                "MOSA_DT_API_URL": "http://127.0.0.1:8081",
+                "MOSA_DT_API_KEY": "mock_key",
+                "MOSA_OIDC_AUTHORITY": "http://127.0.0.1:8081",
+                "MOSA_OIDC_CLIENT_ID": "mock_id",
+                "MOSA_OIDC_CLIENT_SECRET": "mock_secret",
+                "MOSA_OIDC_REDIRECT_URI": "http://localhost:5173/auth/callback",
+                "MOSA_FRONTEND_URL": "http://localhost:5173",
+                "MOSA_ACCESS_TOKENS_ENABLED": "true",
+                "MOSA_SESSION_SECRET_KEY": "mosa-dev-only-local-mock-stack-session-key",
+                "MOSA_SESSION_ALLOW_DEV_KEY": "true",
+                "PYTHONUNBUFFERED": "1"
             }
+        },
+        {
+            "name": "mosa: Mock Dependency-Track",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "uv run python -m uvicorn mock_dt:app --host 127.0.0.1 --port 8081",
+            "cwd": "${workspaceFolder}/test_setup",
+            "env": {
+                "PYTHONUNBUFFERED": "1"
+            }
+        },
+        {
+            "name": "mosa: Frontend",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run dev -- --host localhost",
+            "cwd": "${workspaceFolder}/frontend"
         }
     ]
 }

@@ -152,7 +152,7 @@ export const seenAnalysis = (
             analysisState: instance.analysis_state || (instance as any).analysisState || 'NOT_SET',
             analysisDetails: details,
             isSuppressed: Boolean(instance.is_suppressed),
-            ...(instance.dtvp_revision !== undefined ? { dtvpRevision: instance.dtvp_revision } : {}),
+            ...(instance.mosa_revision !== undefined ? { mosaRevision: instance.mosa_revision } : {}),
         }
     }
     return seen
@@ -458,9 +458,9 @@ export const buildSavedOriginalAnalysis = ({
     analysisState: string
     analysisDetails: string
     isSuppressed: boolean
-    dtvpRevision?: number
-    dtvpSyncStatus?: string
-    dtvpUpdateId?: string
+    mosaRevision?: number
+    mosaSyncStatus?: string
+    mosaUpdateId?: string
 }> => {
     const resultsByFinding = new Map(
         results
@@ -471,9 +471,9 @@ export const buildSavedOriginalAnalysis = ({
         analysisState: string
         analysisDetails: string
         isSuppressed: boolean
-        dtvpRevision?: number
-        dtvpSyncStatus?: string
-        dtvpUpdateId?: string
+        mosaRevision?: number
+        mosaSyncStatus?: string
+        mosaUpdateId?: string
     }> = {}
 
     for (const instance of allInstances) {
@@ -484,11 +484,11 @@ export const buildSavedOriginalAnalysis = ({
             analysisState: result?.new_state || finalState,
             analysisDetails: result?.new_details || finalText,
             isSuppressed: suppressed,
-            ...(result?.revision !== undefined ? { dtvpRevision: result.revision } : {}),
+            ...(result?.revision !== undefined ? { mosaRevision: result.revision } : {}),
             ...((result?.sync_status || result?.queued) ? {
-                dtvpSyncStatus: result.sync_status || 'pending',
+                mosaSyncStatus: result.sync_status || 'pending',
             } : {}),
-            ...(result?.update_id ? { dtvpUpdateId: result.update_id } : {}),
+            ...(result?.update_id ? { mosaUpdateId: result.update_id } : {}),
         }
     }
 

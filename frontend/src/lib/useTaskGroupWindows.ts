@@ -53,6 +53,7 @@ export function useTaskGroupWindows({
     const windowLoading = ref(false)
     const appendLoading = ref(false)
     const windowError = ref('')
+    const requestedQueryKey = ref<string | null>(null)
     let requestId = 0
     let generation = 0
     let activeRequestController: AbortController | null = null
@@ -112,6 +113,7 @@ export function useTaskGroupWindows({
         total.value = null
         filtered.value = null
         counts.value = null
+        requestedQueryKey.value = null
         nextCursor.value = null
         partial.value = false
         partialVersionsCompleted.value = null
@@ -181,6 +183,7 @@ export function useTaskGroupWindows({
                 : deferCountsOnReset
         )
         if (shouldReset) {
+            requestedQueryKey.value = JSON.stringify(querySnapshot)
             if (!keepPosition) windowLoading.value = true
             windowError.value = ''
             if (shouldDeferCounts) counts.value = null
@@ -281,6 +284,7 @@ export function useTaskGroupWindows({
         windowLoading,
         appendLoading,
         windowError,
+        requestedQueryKey,
         hasMoreGroups,
         reset,
         setTaskId,

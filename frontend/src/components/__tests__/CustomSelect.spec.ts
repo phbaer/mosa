@@ -47,6 +47,21 @@ describe('CustomSelect', () => {
         wrapper.unmount()
     })
 
+    it('hides the filter for five options and supports keyboard selection', async () => {
+        const options = ['One', 'Two', 'Three', 'Four', 'Five'].map(label => ({ label, value: label }))
+        const wrapper = mount(CustomSelect, {
+            attachTo: document.body, props: { modelValue: 'One', options, searchable: true },
+        })
+        const trigger = wrapper.get('button')
+        await trigger.trigger('keydown', { key: 'ArrowDown' })
+        expect(document.querySelector('[data-testid="custom-select-menu"] input')).toBeNull()
+        await trigger.trigger('keydown', { key: 'ArrowDown' })
+        await trigger.trigger('keydown', { key: 'Enter' })
+        expect(wrapper.emitted('update:modelValue')).toEqual([['Two']])
+        expect(trigger.attributes('aria-expanded')).toBe('false')
+        wrapper.unmount()
+    })
+
     it('searches the complete option list without truncating it', async () => {
         const options = Array.from({ length: 12 }, (_, index) => ({
             value: `team-${index + 1}`,
@@ -57,7 +72,6 @@ describe('CustomSelect', () => {
             props: {
                 modelValue: '',
                 options,
-                searchable: true,
                 searchPlaceholder: 'Search teams...',
             },
             global: {

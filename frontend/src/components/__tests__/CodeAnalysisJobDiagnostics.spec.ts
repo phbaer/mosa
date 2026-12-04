@@ -17,7 +17,7 @@ describe('analyzer diagnostics', () => {
         vi.mocked(codeAnalysisDownloadDiagnostics).mockRejectedValue({ response: { status: 404 } })
         const wrapper = mount(CodeAnalysisJobDiagnostics, { props: { jobId: 'job1', errorDetails: { code: 'llm_timeout' } } })
         await wrapper.findAll('button')[1]!.trigger('click'); await flushPromises()
-        expect(wrapper.text()).toContain('another analyzer instance')
+        expect(wrapper.text()).toContain('another analyser instance')
         expect(wrapper.text()).toContain('llm_timeout')
     })
     it('downloads the authenticated response as an attachment', async () => {

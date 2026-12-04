@@ -3,12 +3,12 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dtvp.project_archive_routes import (
+from mosa.project_archive_routes import (
     ProjectArchiveRouteDeps,
     _task_for_user,
     create_project_archive_router,
 )
-from dtvp.project_archive_services import ProjectArchiveServiceDeps
+from mosa.project_archive_services import ProjectArchiveServiceDeps
 
 
 class FakeLogger:

@@ -35,7 +35,7 @@ const item = (overrides: Record<string, unknown> = {}) => ({
     ...overrides,
 })
 
-const queue = (pending: any[], mode: 'auto' | 'manual' = 'manual') => ({
+const queue = (pending: any[], mode: api.ExportQueue['mode'] = 'manual') => ({
     mode,
     pending,
 })
@@ -55,9 +55,19 @@ describe('ExportQueuePanel', () => {
         vi.mocked(api.getExportQueue).mockResolvedValue(queue([], 'auto'))
         const wrapper = await mountPanel()
 
-        expect(wrapper.get('[data-testid="export-empty"]').text()).toContain('Nothing is waiting')
+        expect(wrapper.get('[data-testid="export-empty"]').text()).toContain('No assessments are queued for export.')
         expect(wrapper.get('[data-testid="export-mode"]').text()).toContain('exported automatically')
         expect(wrapper.get('[data-testid="export-all"]').attributes('disabled')).toBeDefined()
+    })
+
+    it('shows the last failed export and disables retries while the source is read-only', async () => {
+        vi.mocked(api.getExportQueue).mockResolvedValue(queue([item({ status: 'error', attempts: 2 })], 'disabled'))
+        const wrapper = await mountPanel()
+
+        expect(wrapper.get('[data-testid="export-all"]').attributes('disabled')).toBeDefined()
+        const row = wrapper.get('[data-testid="export-row"]')
+        expect(row.text()).toContain('Last export failed')
+        expect(row.get('[data-testid="export-one"]').attributes('disabled')).toBeDefined()
     })
 
     it('lists each change with what it replaces', async () => {

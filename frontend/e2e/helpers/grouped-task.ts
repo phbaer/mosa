@@ -35,7 +35,7 @@ const matchesLifecycle = (group: GroupedTaskItem, filters: string[]) => {
     );
 };
 
-// The cutoff (ADR 0015), as dtvp/first_seen.py decides it from
+// The cutoff (ADR 0015), as mosa/first_seen.py decides it from
 // list_metadata.cutoff_dates[basis].
 const cutoffEnd = (cutoff: string) => {
     const relative = /^(\d+)d$/.exec(cutoff);
@@ -147,12 +147,16 @@ export async function mockGroupedVulnTask(
         const teamAssessment = url.searchParams.get('team_assessment') || 'ANY';
         const selectedTeams = [...url.searchParams.getAll('teams'), ...(team ? [team] : [])].map(name => name.toLowerCase());
         const awaitingReview = url.searchParams.get('awaiting_review') === 'true';
+        const reopened = url.searchParams.get('reopened') === 'true';
+        const reopenReason = url.searchParams.get('reopen_reason');
         const textTerms = (url.searchParams.get('q') || '').toLowerCase().split(/\s+/).filter(Boolean);
         const cutoff = url.searchParams.get('cutoff') || '';
         const cutoffMode = url.searchParams.get('cutoff_mode') || 'before';
         const cutoffBasis = url.searchParams.get('cutoff_basis') || 'published';
         const versions = url.searchParams.getAll('versions').flatMap(value => value.split(',')).filter(Boolean);
         const filteredGroups = groups.filter(group => {
+            if (reopened && !group.list_metadata?.reopened) return false;
+            if (reopenReason && !group.list_metadata?.reopen_reasons?.includes(reopenReason)) return false;
             if (versions.length && !(group.affected_versions || []).some((v: any) => versions.includes(v.project_version))) return false;
             if (cutoffStatus(group, cutoff, cutoffMode, versions, cutoffBasis) === null) return false;
             const tags = (group.tags || []).map((tag: string) => tag.toLowerCase());

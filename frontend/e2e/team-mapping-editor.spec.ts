@@ -10,7 +10,7 @@ const openEditor = async (page: Page, saved: unknown[]) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto('/settings');
     await expect(page.getByTestId('team-mapping-editor')).toBeVisible();
-    await expect(page.getByTestId('team-mapping-report-status')).toContainText('Report of');
+    await expect(page.getByTestId('team-mapping-report-status')).toContainText('Report from');
 };
 
 test('pick an unowned component in the tree, pick the team, add it and save', async ({ page }) => {
@@ -46,7 +46,7 @@ test('pick an unowned component in the tree, pick the team, add it and save', as
     await expect(combobox).toHaveValue('Core');
 
     // The effect is previewed without asking.
-    await expect(assign.getByTestId('assign-preview-result')).toContainText('18 findings of 1188 change owner');
+    await expect(assign.getByTestId('assign-preview-result')).toContainText('18 of 1188 findings change owner');
     await expect(assign.getByTestId('assign-preview-result')).toContainText('Unknown → Core (18)');
 
     await assign.getByRole('button', { name: 'Add to Core' }).click();
@@ -64,7 +64,7 @@ test('pick an unowned component in the tree, pick the team, add it and save', as
     await expect(bar.getByTestId('team-mapping-review')).toContainText('Unknown → Core: 18');
 
     await bar.getByTestId('team-mapping-save').click();
-    await expect(page.getByTestId('team-mapping-message')).toContainText('Team mapping saved');
+    await expect(page.getByTestId('team-mapping-message')).toContainText('Saved. The report is being rebuilt.');
     expect(saved).toEqual([{
         Core: { aliases: ['DE-Core'], components: ['vp-stats-app', 'gone-lib', 'project:ViewPoint_Product::core'] },
         Phoenix: { components: ['VPStatsApp'] },
@@ -84,14 +84,14 @@ test('checks block saving, offer fixes, and discard restores the saved mapping',
     const combobox = page.getByRole('combobox', { name: 'Team' });
     await combobox.fill('Events');
     await page.getByTestId('team-option-new').click();
-    await expect(page.getByTestId('assign-panel')).toContainText('A new team Events is created.');
+    await expect(page.getByTestId('assign-panel')).toContainText('A new team Events will be created.');
     await page.getByRole('button', { name: 'Add to Events' }).click();
     await expect(page.getByTestId('assign-feedback')).toContainText('Created team Events and added project eventserver');
     await expect(unowned.getByTestId('unowned-row-eventserver')).toContainText('Given to Events in your unsaved changes');
 
     // Give libtiff to Phoenix too: listed under two teams is an error.
     await page.getByRole('tab', { name: /Teams/ }).click();
-    await page.getByRole('button', { name: 'Toggle Phoenix' }).click();
+    await page.getByRole('button', { name: 'Team: Phoenix' }).click();
     const phoenix = page.getByTestId('team-card-Phoenix');
     await phoenix.getByTestId('team-add-component-Phoenix').fill('libtiff');
     await expect(page.getByTestId('team-draft-preview-Phoenix')).toContainText('Matches 1 component in 1 project');
@@ -176,10 +176,10 @@ test('keyboard only: tabs, the tree, the team combobox and leaving with changes'
 
     // Leaving the tab with unsaved changes asks first.
     page.once('dialog', dialog => dialog.dismiss());
-    await page.getByRole('button', { name: 'User Roles' }).click();
+    await page.getByRole('tab', { name: 'User Roles' }).click();
     await expect(page.getByTestId('team-mapping-editor')).toBeVisible();
     page.once('dialog', dialog => dialog.accept());
-    await page.getByRole('button', { name: 'User Roles' }).click();
+    await page.getByRole('tab', { name: 'User Roles' }).click();
     await expect(page.getByTestId('team-mapping-editor')).toHaveCount(0);
     expect(saved).toEqual([]);
 });

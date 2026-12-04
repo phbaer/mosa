@@ -81,10 +81,11 @@ const mountApp = () => {
         global: {
             stubs: {
                 AnalysisQueueIndicator: true,
-                WhatsNewDialog: {
-                    props: ['mode', 'shown', 'releases', 'currentVersion', 'previousVersion'],
+                teleport: true,
+                AboutDialog: {
+                    props: ['whatsNewMode', 'whatsNewShown', 'backendRuntime', 'initialTab'],
                     emits: ['close'],
-                    template: '<div data-testid="whats-new-stub" :data-mode="mode" :data-shown="shown.map(r => r.version).join(\',\')"><button data-testid="whats-new-stub-close" @click="$emit(\'close\')">close</button></div>',
+                    template: '<div data-testid="whats-new-stub" :data-mode="whatsNewMode" :data-tab="initialTab" :data-shown="whatsNewShown.map(r => r.version).join(\',\')"><span v-if="backendRuntime" data-testid="backend-runtime-label">{{ backendRuntime }}</span><button data-testid="whats-new-stub-close" @click="$emit(\'close\')">close</button></div>',
                 },
                 RouterLink: {
                     props: ['to'],
@@ -100,6 +101,14 @@ const mountApp = () => {
     return wrapper
 }
 
+const openAccountMenu = (wrapper: VueWrapper) => wrapper.get('[data-testid="app-menu-toggle"]').trigger('click')
+
+const openAbout = async (wrapper: VueWrapper) => {
+    await openAccountMenu(wrapper)
+    await wrapper.get('[data-testid="menu-about"]').trigger('click')
+    await flushPromises()
+}
+
 const flushBootstrapDom = async (wrapper: VueWrapper) => {
     await flushPromises()
     await wrapper.vm.$nextTick()
@@ -111,9 +120,9 @@ describe('App bootstrap state', () => {
         ;(mocks.route as any).path = '/project/App'
         ;(mocks.route as any).params = { name: 'App' }
         const wrapper = mountApp()
-        await flushPromises()
+        await flushBootstrapDom(wrapper)
+        expect(wrapper.find('[data-testid="router-view"]').exists()).toBe(true)
         expect(mocks.setInterest).toHaveBeenLastCalledWith(['App'])
-        wrapper.unmount()
         delete (mocks.route as any).params
     })
 
@@ -125,6 +134,7 @@ describe('App bootstrap state', () => {
         mocks.route.meta = {}
         mocks.router.replace.mockResolvedValue(undefined)
         mocks.router.push.mockResolvedValue(undefined)
+        mocks.getVersion.mockResolvedValue({ version: '1.2.3', build: 'abc123' })
         mocks.getChangelog.mockResolvedValue({ content: '', releases: [] })
         mocks.getUserInfo.mockResolvedValue({ username: 'reviewer', role: 'REVIEWER' })
         projectHeaderState.currentProjectName.value = null
@@ -150,7 +160,7 @@ describe('App bootstrap state', () => {
         const wrapper = mountApp()
         await wrapper.vm.$nextTick()
 
-        expect(wrapper.get('[data-testid="app-bootstrap-state"]').text()).toContain('DTVP is starting')
+        expect(wrapper.get('[data-testid="app-bootstrap-state"]').text()).toContain('mosa is starting')
         expect(wrapper.find('[data-testid="router-view"]').exists()).toBe(false)
     })
 
@@ -162,7 +172,7 @@ describe('App bootstrap state', () => {
         const wrapper = mountApp()
         await flushBootstrapDom(wrapper)
 
-        expect(wrapper.get('[data-testid="app-bootstrap-state"]').text()).toContain('DTVP is still starting')
+        expect(wrapper.get('[data-testid="app-bootstrap-state"]').text()).toContain('mosa is still starting')
         expect(wrapper.get('[data-testid="app-bootstrap-error"]').text()).toContain('HTTP 503')
 
         await wrapper.get('button').trigger('click')
@@ -172,6 +182,8 @@ describe('App bootstrap state', () => {
         expect(getUserInfo).toHaveBeenCalled()
         expect(wrapper.find('[data-testid="app-bootstrap-state"]').exists()).toBe(false)
         expect(wrapper.find('[data-testid="router-view"]').exists()).toBe(true)
+        expect(wrapper.get('[data-testid="brand"]').text().trim()).toBe('mosa')
+        expect(wrapper.get('[data-testid="brand"] [role="img"]').attributes('aria-label')).toBe('mosa')
     })
 
     it('moves an expired live session to sign-in and remembers the route', async () => {
@@ -189,7 +201,7 @@ describe('App bootstrap state', () => {
             path: '/login',
             query: { expired: '1' },
         })
-        expect(sessionStorage.getItem('dtvp:auth-return-path')).toBe(
+        expect(sessionStorage.getItem('mosa:auth-return-path')).toBe(
             '/project/Example?vuln=CVE-1',
         )
     })
@@ -201,7 +213,8 @@ describe('App bootstrap state', () => {
         await flushBootstrapDom(wrapper)
         expect(mocks.streamStart).toHaveBeenCalledTimes(1)
 
-        await wrapper.get('button.cursor-pointer.border-gray-600').trigger('click')
+        await openAccountMenu(wrapper)
+        await wrapper.get('[data-testid="menu-logout"]').trigger('click')
         expect(mocks.streamStop).toHaveBeenCalledWith('logout')
         expect(mocks.logout).toHaveBeenCalledTimes(1)
         expect(mocks.streamStop.mock.invocationCallOrder[0]).toBeLessThan(
@@ -232,7 +245,7 @@ describe('App bootstrap state', () => {
         await flushBootstrapDom(wrapper)
 
         const button = wrapper.findAll('button')
-            .find(candidate => candidate.text().includes('Vuln List'))
+            .find(candidate => candidate.text().includes('Findings'))
         expect(button).toBeTruthy()
 
         await button?.trigger('click')
@@ -257,6 +270,7 @@ describe('App bootstrap state', () => {
         const wrapper = mountApp()
         await flushBootstrapDom(wrapper)
 
+        await openAbout(wrapper)
         expect(wrapper.get('[data-testid="backend-runtime-label"]').text())
             .toContain('CPython 3.14.4 · Free-threaded · GIL off')
     })
@@ -279,6 +293,7 @@ describe('App bootstrap state', () => {
         const wrapper = mountApp()
         await flushBootstrapDom(wrapper)
 
+        await openAbout(wrapper)
         expect(wrapper.find('[data-testid="backend-runtime-label"]').exists()).toBe(false)
     })
 
@@ -293,12 +308,10 @@ describe('App bootstrap state', () => {
         const wrapper = mountApp()
         await flushBootstrapDom(wrapper)
 
-        const button = wrapper.findAll('button')
-            .find(candidate => candidate.text().includes('Vuln List'))
-        expect(button).toBeTruthy()
-
-        await button?.trigger('click')
-
+        await openAccountMenu(wrapper)
+        const button = wrapper.get('[data-testid="menu-project-statistics"]')
+        expect(button.text()).toContain('Findings')
+        await button.trigger('click')
         expect(projectHeaderState.viewMode.value).toBe('analysis')
     })
 
@@ -315,10 +328,8 @@ describe('App bootstrap state', () => {
         const wrapper = mountApp()
         await flushBootstrapDom(wrapper)
 
-        const button = wrapper.findAll('button')
-            .find(candidate => candidate.text().includes('Bulk Changes'))
-        expect(button).toBeTruthy()
-        await button?.trigger('click')
+        await openAccountMenu(wrapper)
+        await wrapper.get('[data-testid="menu-bulk-changes"]').trigger('click')
         expect(handler).toHaveBeenCalledOnce()
     })
 })
@@ -357,12 +368,12 @@ describe("What's new", () => {
         await flushBootstrapDom(wrapper)
 
         expect(wrapper.find('[data-testid="whats-new-stub"]').exists()).toBe(false)
-        expect(JSON.parse(localStorage.getItem('dtvp_whats_new:alice')!)).toEqual({ version: '2.0.0', final: '2.0.0' })
+        expect(JSON.parse(localStorage.getItem('mosa_whats_new:alice')!)).toEqual({ version: '2.0.0', final: '2.0.0' })
         expect(mocks.getChangelog).not.toHaveBeenCalled()
     })
 
     it('shows a major upgrade prominently with every release since the last visit', async () => {
-        localStorage.setItem('dtvp_last_seen_version', '1.0.26')
+        localStorage.setItem('mosa_last_seen_version', '1.0.26')
         mocks.getVersion.mockResolvedValue({ version: '2.1.0', build: 'abc' })
         const wrapper = mountApp()
         await flushBootstrapDom(wrapper)
@@ -373,11 +384,11 @@ describe("What's new", () => {
 
         await wrapper.get('[data-testid="whats-new-stub-close"]').trigger('click')
         expect(wrapper.find('[data-testid="whats-new-stub"]').exists()).toBe(false)
-        expect(JSON.parse(localStorage.getItem('dtvp_whats_new:alice')!)).toEqual({ version: '2.1.0', final: '2.1.0' })
+        expect(JSON.parse(localStorage.getItem('mosa_whats_new:alice')!)).toEqual({ version: '2.1.0', final: '2.1.0' })
     })
 
     it('shows a minor upgrade compactly', async () => {
-        localStorage.setItem('dtvp_whats_new:alice', JSON.stringify({ version: '2.0.0', final: '2.0.0' }))
+        localStorage.setItem('mosa_whats_new:alice', JSON.stringify({ version: '2.0.0', final: '2.0.0' }))
         mocks.getVersion.mockResolvedValue({ version: '2.1.0', build: 'abc' })
         const wrapper = mountApp()
         await flushBootstrapDom(wrapper)
@@ -385,23 +396,19 @@ describe("What's new", () => {
         expect(wrapper.get('[data-testid="whats-new-stub"]').attributes('data-mode')).toBe('compact')
     })
 
-    it('opens again from the header and the footer', async () => {
-        localStorage.setItem('dtvp_whats_new:alice', JSON.stringify({ version: '2.1.0', final: '2.1.0' }))
+    it('opens About from the account menu', async () => {
+        localStorage.setItem('mosa_whats_new:alice', JSON.stringify({ version: '2.1.0', final: '2.1.0' }))
         mocks.getVersion.mockResolvedValue({ version: '2.1.0', build: 'abc' })
         const wrapper = mountApp()
         await flushBootstrapDom(wrapper)
         expect(wrapper.find('[data-testid="whats-new-stub"]').exists()).toBe(false)
 
-        await wrapper.get('[data-testid="footer-whats-new"]').trigger('click')
-        await flushPromises()
-        expect(wrapper.get('[data-testid="whats-new-stub"]').attributes('data-mode')).toBe('browse')
-        await wrapper.get('[data-testid="whats-new-stub-close"]').trigger('click')
-
-        await wrapper.get('[data-testid="header-whats-new"]').trigger('click')
-        await flushPromises()
-        expect(wrapper.get('[data-testid="whats-new-stub"]').attributes('data-mode')).toBe('browse')
+        await openAbout(wrapper)
+        const dialog = wrapper.get('[data-testid="whats-new-stub"]')
+        expect(dialog.attributes('data-mode')).toBe('browse')
+        expect(dialog.attributes('data-tab')).toBe('about')
         // Opening it by hand does not change what was seen.
-        expect(JSON.parse(localStorage.getItem('dtvp_whats_new:alice')!)).toEqual({ version: '2.1.0', final: '2.1.0' })
+        expect(JSON.parse(localStorage.getItem('mosa_whats_new:alice')!)).toEqual({ version: '2.1.0', final: '2.1.0' })
         expect(mocks.getChangelog).toHaveBeenCalledTimes(1)
     })
 })

@@ -3,8 +3,9 @@
 // findings concerned), each with a jump to what it is about and, where the
 // action is unambiguous, a fix that edits the draft.
 import { ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ChevronDown, ChevronRight, CircleAlert, TriangleAlert } from '@lucide/vue'
-import { plural, type CheckFix, type CheckGroup, type CheckTarget } from '../../lib/team-mapping-editing'
+import type { CheckFix, CheckGroup, CheckTarget } from '../../lib/team-mapping-editing'
 
 defineProps<{ groups: CheckGroup[] }>()
 const emit = defineEmits<{
@@ -12,6 +13,7 @@ const emit = defineEmits<{
     fix: [fix: CheckFix]
     'assign-project': [project: string]
 }>()
+const { t } = useI18n()
 
 const collapsed = ref(new Set<string>())
 const toggle = (kind: string) => {
@@ -21,13 +23,13 @@ const toggle = (kind: string) => {
     collapsed.value = next
 }
 const jumpLabel = (target: CheckTarget) =>
-    target.entry ? `Show ${target.entry}` : target.team ? `Show ${target.team}` : `Show ${target.project}`
+    target.entry ? t('teamMapping.showEntry', { entry: target.entry }) : target.team ? t('teamMapping.showTeam', { team: target.team }) : t('teamMapping.showProject', { project: target.project })
 </script>
 
 <template>
-  <section data-testid="validation-panel" aria-label="Checks" class="space-y-3">
+  <section data-testid="validation-panel" :aria-label="t('teamMapping.checks')" class="space-y-3">
     <p v-if="!groups.length" class="rounded border border-gray-700 bg-gray-900/40 p-4 text-xs text-gray-200">
-      No problems found: no conflicts, stale or duplicate entries, and every finding has an owner.
+      {{ t('teamMapping.noneProblems') }}
     </p>
     <div
       v-for="group in groups"
@@ -50,7 +52,7 @@ const jumpLabel = (target: CheckTarget) =>
           <span :class="['rounded px-1.5 font-semibold', group.level === 'error' ? 'bg-red-900/70 text-red-100' : 'bg-gray-700 text-gray-100']">
             {{ group.items.length }}
           </span>
-          <span v-if="group.level === 'error'" class="text-red-200">blocks saving</span>
+          <span v-if="group.level === 'error'" class="text-red-200">{{ t('teamMapping.blocksSavingLabel') }}</span>
           <span class="ml-2 hidden truncate font-normal text-gray-300 lg:inline">{{ group.help }}</span>
         </button>
       </h4>
@@ -62,7 +64,7 @@ const jumpLabel = (target: CheckTarget) =>
           class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded px-1 py-1 hover:bg-gray-800/60"
         >
           <span class="min-w-0 flex-1 text-gray-100">{{ item.message }}</span>
-          <span v-if="item.impact && group.kind !== 'coverage'" class="text-gray-400">{{ plural(item.impact, 'finding') }}</span>
+          <span v-if="item.impact && group.kind !== 'coverage'" class="text-gray-400">{{ t(item.impact === 1 ? 'teamMapping.oneFinding' : 'teamMapping.manyFindings', { count: item.impact }) }}</span>
           <span class="flex flex-wrap items-center gap-1">
             <button
               v-for="fix in item.fixes"
@@ -76,7 +78,7 @@ const jumpLabel = (target: CheckTarget) =>
               type="button"
               class="rounded border border-gray-600 bg-gray-800 px-2 py-0.5 text-gray-100 hover:border-blue-400 hover:bg-gray-700"
               @click="emit('assign-project', item.assignProject)"
-            >Assign project…</button>
+            >{{ t('teamMapping.assignProject') }}</button>
             <button
               v-if="item.target"
               type="button"

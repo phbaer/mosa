@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from dtvp.bundle_io import ZipBundleWriter
+from mosa.bundle_io import ZipBundleWriter
 
 FIXTURE_V1 = Path(__file__).resolve().parent / "fixtures" / "dump-v1"
 
@@ -53,8 +53,8 @@ def build_dump(
     bytes of a record file instead of its records; it is counted by lines."""
     import hashlib
 
-    from dtvp.backup import schemas
-    from dtvp.bundle_io import jsonl_line
+    from mosa.backup import schemas
+    from mosa.bundle_io import jsonl_line
 
     manifest = fixture_manifest()
     members: dict[str, bytes] = {}

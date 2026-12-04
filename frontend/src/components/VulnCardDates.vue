@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CalendarDays, PackageSearch } from '@lucide/vue'
+import { CalendarDays, Box } from '@lucide/vue'
 
 const props = defineProps<{
   publishedOnMs: number | null
@@ -11,7 +11,7 @@ const props = defineProps<{
 const findingDates = computed(() => {
   const entries = [
     { kind: 'publication', label: 'Published', timestamp: props.publishedOnMs },
-    { kind: 'attribution', label: 'First attributed', timestamp: props.attributedOnMs },
+    { kind: 'attribution', label: 'Discovered', timestamp: props.attributedOnMs },
   ]
   const now = new Date()
   return entries.flatMap(({ kind, label, timestamp }) => {
@@ -36,16 +36,15 @@ const findingDates = computed(() => {
       v-for="entry in findingDates"
       :key="entry.kind"
       :datetime="entry.date"
+      :aria-label="`${entry.label} ${entry.age}`"
       :title="`${entry.label} ${entry.date}`"
       class="inline-flex items-center gap-1 whitespace-nowrap"
       :class="{ 'col-start-2': !compact && entry.kind === 'attribution' }"
     >
-      <CalendarDays v-if="entry.kind === 'publication'" :size="12" class="text-gray-400" aria-hidden="true" />
-      <PackageSearch v-else :size="12" class="text-gray-400" aria-hidden="true" />
-      <span>
-        <span class="sr-only">{{ entry.label + ' ' }}</span>{{ compact ? entry.age : entry.date }}
-        <span v-if="compact && entry.age !== entry.date" class="sr-only"> ({{ entry.date }})</span>
-      </span>
+      <CalendarDays v-if="entry.kind === 'publication'" :size="14" class="text-gray-400" aria-hidden="true" />
+      <Box v-else :size="14" class="text-gray-400" aria-hidden="true" />
+      <span class="text-gray-400">{{ entry.label }}</span>
+      <span>{{ entry.age }}</span>
     </time>
   </span>
 </template>

@@ -59,10 +59,14 @@ export interface VulnListViewFilters {
     cvssVersionMismatchOnly: boolean
     notRescoredOnly?: boolean
     newFindingsOnly?: boolean
+    reopenReasonFilter?: string
+    reopenedOnly?: boolean
     awaitingReviewOnly?: boolean
     cutoff: string
-    cutoffMode: 'before' | 'after'
+    cutoffMode: 'before' | 'after' | 'between'
     cutoffBasis?: 'published' | 'attributed'
+    cutoffStart?: string
+    cutoffEnd?: string
     lifecycleFilters: string[]
     analysisFilters: string[]
     sortBy: string
@@ -165,6 +169,7 @@ export const deriveVulnListResultCounts = (
         dependency_relationship: createRelationshipCounts(),
         cvss_version_mismatch: 0,
         not_rescored: 0,
+        reopened: 0,
         new_findings: 0,
         awaiting_review: 0,
         ids: {},
@@ -204,6 +209,7 @@ export const deriveVulnListResultCounts = (
         incrementUniqueResultCounts(counts.evidence!, evidenceSources(item.group))
         if (item.cvssVersionMismatch) counts.cvss_version_mismatch++
         if (item.notRescored) counts.not_rescored = (counts.not_rescored || 0) + 1
+        if (item.reopened) counts.reopened = (counts.reopened || 0) + 1
         if (item.hasNewFindings) counts.new_findings = (counts.new_findings || 0) + 1
         if (item.isPending) counts.awaiting_review = (counts.awaiting_review || 0) + 1
 
@@ -563,10 +569,14 @@ export const deriveVulnListFilterModel = (
         cvssVersionMismatchOnly: filters.cvssVersionMismatchOnly,
         notRescoredOnly: filters.notRescoredOnly,
         newFindingsOnly: filters.newFindingsOnly,
+        reopenReasonFilter: filters.reopenReasonFilter,
+        reopenedOnly: filters.reopenedOnly,
         awaitingReviewOnly: filters.awaitingReviewOnly,
         cutoff: filters.cutoff,
         cutoffMode: filters.cutoffMode,
         cutoffBasis: filters.cutoffBasis,
+        cutoffStart: filters.cutoffStart,
+        cutoffEnd: filters.cutoffEnd,
     })
 
     const parsedSearch = typeof filters.smartSearch === 'string'
@@ -680,6 +690,7 @@ export const deriveVulnListFacetCounts = (
         ['cvss_version_mismatch', { cvssVersionMismatchOnly: false }],
         ['not_rescored', { notRescoredOnly: false }],
         ['new_findings', { newFindingsOnly: false }],
+        ['reopened', { reopenedOnly: false, reopenReasonFilter: '' }],
         ['awaiting_review', { awaitingReviewOnly: false }],
     ]
     const parsed = typeof filters.smartSearch === 'string' ? parseVulnSearchQuery(filters.smartSearch) : filters.smartSearch
@@ -689,6 +700,7 @@ export const deriveVulnListFacetCounts = (
         cvss_version_mismatch: { cvssMismatchOnly: false },
         not_rescored: { notRescoredOnly: false },
         new_findings: { newFindingsOnly: false },
+        reopened: { reopenedOnly: false, reopenReasonFilter: '' },
         awaiting_review: { awaitingReviewOnly: false },
     }
     for (const [field, overrides] of facets) {

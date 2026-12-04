@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 import { mockGroupedVulnTask } from './helpers/grouped-task';
 import { routeMappingTeams } from './helpers/mapping-teams';
 
@@ -94,12 +94,6 @@ async function mockShell(page: Page, state: State) {
     await page.route('**/api/projects/*/vulnerabilities/*/code-evidence**', route => route.fulfill(json({ items: [], withdrawn_count: 0 })));
     await page.route('**/api/gone-findings?*', route => route.fulfill(json({ name: 'TestProject', versions: [] })));
     await page.route('**/api/assessments/history**', route => route.fulfill(json([])));
-    await page.route(url => url.pathname.endsWith('/api/events'), route => route.fulfill({
-        status: 200,
-        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
-        body: 'id: e2e:1\nevent: hello\ndata: {"boot_id":"e2e","seq":1}\n\n',
-    }));
-    await page.route('**/api/events/poll*', route => route.fulfill(json({ boot_id: 'e2e', cursor: 'e2e:1', events: [], resync: null, more: false })));
     await page.route('**/api/sync/status', route => route.fulfill(json({ scheduler_state: {
         source: { name: 'Dependency-Track', can_request_analysis: true },
         progress: { pass: null, running: [], queued: 0, requested: 0, ranges: null },
@@ -164,7 +158,7 @@ async function mockShell(page: Page, state: State) {
     })));
 
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 
@@ -187,8 +181,9 @@ test.describe('Bulk Changes scope', () => {
 
         // The reviewer's default list: Awaiting review.
         await page.goto('/project/TestProject');
-        await expect(page.getByRole('button', { name: 'Bulk Changes' })).toBeVisible({ timeout: 20000 });
-        await page.getByRole('button', { name: 'Bulk Changes' }).click();
+        await expect(page.getByText('No vulnerabilities found matching criteria.')).toBeVisible({ timeout: 20000 });
+        await page.getByTestId('app-menu-toggle').click();
+        await page.getByTestId('menu-bulk-changes').click();
         const modal = page.locator('.fixed.inset-0').filter({ hasText: 'Bulk Changes' }).first();
         await expect(modal.getByTestId('bulk-workflow-scope-project')).toHaveAttribute('aria-checked', 'true');
         await expect(modal.getByTestId('bulk-workflow-scope-description')).toHaveText('All versions, no list filters.');
@@ -207,8 +202,10 @@ test.describe('Bulk Changes scope', () => {
         await modal.getByTestId('bulk-workflow-apply').click();
         await expect(modal.getByTestId('bulk-workflow-completion')).toBeVisible();
         const previews = state.started.filter(entry => !entry.apply).map(entry => entry.filters);
-        expect(previews[0]).toEqual({});
-        expect(previews[1].awaiting_review).toBe(true);
+        // Scope previews can complete in a different order across browser
+        // engines; verify both scopes were requested without relying on order.
+        expect(previews.some(filters => Object.keys(filters).length === 0)).toBe(true);
+        expect(previews.some(filters => filters.awaiting_review === true)).toBe(true);
         expect(state.started.filter(entry => entry.apply).map(entry => [entry.filters, entry.group_ids]))
             .toEqual([[{}, [group.id]]]);
         await modal.getByRole('button').first().click();

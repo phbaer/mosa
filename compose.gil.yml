@@ -1,6 +1,6 @@
 services:
-  dtvp:
+  mosa:
     build:
       dockerfile: Dockerfile
     environment:
-      DTVP_REQUIRE_FREE_THREADED: "false"
+      MOSA_REQUIRE_FREE_THREADED: "false"

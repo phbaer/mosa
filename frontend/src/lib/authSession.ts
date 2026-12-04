@@ -1,6 +1,6 @@
-export const AUTH_EXPIRED_EVENT = 'dtvp:auth-expired'
+export const AUTH_EXPIRED_EVENT = 'mosa:auth-expired'
 
-const AUTH_RETURN_PATH_KEY = 'dtvp:auth-return-path'
+const AUTH_RETURN_PATH_KEY = 'mosa:auth-return-path'
 let expirationNotified = false
 
 const safeReturnPath = (path: string): string | null => {

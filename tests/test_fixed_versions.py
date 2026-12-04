@@ -2,7 +2,7 @@
 
 import pytest
 
-from dtvp.fixed_versions import (
+from mosa.fixed_versions import (
     Fix,
     compare_versions,
     derive_recommendation,

@@ -1,8 +1,8 @@
 """The advisory facts a group carries for the assessment summary: CWEs and
 the source's recommendation, from the findings Dependency-Track serves."""
 
-from dtvp.grouped_vuln_services import summarize_grouped_vulnerabilities
-from dtvp.logic import group_vulnerabilities, vulnerability_cwes
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.logic import group_vulnerabilities, vulnerability_cwes
 
 
 def _version(*vulnerabilities):

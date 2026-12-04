@@ -1,16 +1,30 @@
 /// <reference types="node" />
 import { defineConfig, devices } from '@playwright/test';
 
-// Another project may already use the default port; set DTVP_E2E_PORT then.
-const port = Number(process.env.DTVP_E2E_PORT || 5173);
+// Another project may already use the default port; set MOSA_E2E_PORT then.
+const port = Number(process.env.MOSA_E2E_PORT || 5173);
 const baseURL = `http://localhost:${port}`;
+
+// CI serves a production build to keep the server's memory use bounded.
+export const frontendServer = {
+    command: process.env.CI
+        ? `npm run build && npm run preview -- --port ${port} --strictPort`
+        : `npm run dev -- --port ${port} --strictPort`,
+    url: baseURL,
+    timeout: 180000,
+};
+
+const configuredWorkers = Number(process.env.PLAYWRIGHT_WORKERS);
+const workers = Number.isInteger(configuredWorkers) && configuredWorkers > 0
+    ? configuredWorkers
+    : process.env.CI ? 2 : 3;
 
 export default defineConfig({
     testDir: './e2e',
     fullyParallel: true,
     forbidOnly: !!process.env.CI,
     retries: process.env.CI ? 2 : 0,
-    workers: process.env.CI ? 1 : 3,
+    workers,
     reporter: 'html',
     use: {
         baseURL,
@@ -29,16 +43,13 @@ export default defineConfig({
         {
             name: 'webkit',
             use: { ...devices['Desktop Safari'] },
+            // Full review journeys need a dedicated worker on the single-CPU runner.
+            workers: process.env.CI ? 1 : undefined,
+            timeout: process.env.CI ? 90_000 : undefined,
         },
     ],
-    // CI serves a production build: the dev server's memory grows with every
-    // module it transforms and was OOM-killed on the runner mid-suite.
     webServer: {
-        command: process.env.CI
-            ? `npm run build && npm run preview -- --port ${port} --strictPort`
-            : `npm run dev -- --port ${port} --strictPort`,
-        url: baseURL,
-        reuseExistingServer: !process.env.CI,
-        timeout: 180000,
+        ...frontendServer,
+        env: { MOSA_E2E_MOCK_API: '1' },
     },
 });

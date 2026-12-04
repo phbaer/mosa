@@ -2,13 +2,13 @@ import json
 from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
-from dtvp import main
-from dtvp.code_analysis_diagnostics import safe_snapshot, save_failure_snapshot, load_failure_snapshot
+from mosa import main
+from mosa.code_analysis_diagnostics import safe_snapshot, save_failure_snapshot, load_failure_snapshot
 
 @pytest.fixture(autouse=True)
 def setup(monkeypatch, tmp_path):
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_RESULTS_PATH", str(tmp_path / "results.sqlite"))
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_URL", "http://analyzer")
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_PATH", str(tmp_path / "results.sqlite"))
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_URL", "http://analyzer")
     main.app.dependency_overrides[main.get_current_user] = lambda: "testuser"
     yield
     main.app.dependency_overrides.pop(main.get_current_user, None)
@@ -21,7 +21,7 @@ def test_allowlist_rejects_content_and_malformed_values():
     assert result["error_details"]["diagnostics"]["stage"] == "aggregate_verdict"
 
 def test_failure_snapshot_persists_and_prunes(monkeypatch):
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_RESULTS_MAX_RECORDS", "1")
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS", "1")
     save_failure_snapshot("first", {"status": "failed"})
     save_failure_snapshot("second", {"status": "failed", "error_details": {"code": "llm_unavailable"}})
     assert load_failure_snapshot("first") is None
@@ -32,16 +32,16 @@ def missing():
 
 def test_download_remote_and_saved_fallback(client):
     payload = {"job": {"status": "failed", "error_details": {"code": "llm_timeout"}}, "request": "secret"}
-    with patch("dtvp.main.CodeAnalysisClient.get_job_diagnostics", AsyncMock(return_value=payload)):
+    with patch("mosa.main.CodeAnalysisClient.get_job_diagnostics", AsyncMock(return_value=payload)):
         response = client.get("/api/code-analysis/jobs/job1/diagnostics")
     assert response.status_code == 200
     assert "attachment" in response.headers["content-disposition"]
     assert "secret" not in response.text
     save_failure_snapshot("job1", {"status": "failed", "error_details": {"code": "llm_unavailable"}})
-    with patch("dtvp.main.CodeAnalysisClient.get_job_diagnostics", AsyncMock(side_effect=missing())):
+    with patch("mosa.main.CodeAnalysisClient.get_job_diagnostics", AsyncMock(side_effect=missing())):
         response = client.get("/api/code-analysis/jobs/job1/diagnostics")
         absent = client.get("/api/code-analysis/jobs/absent/diagnostics")
-    assert response.json()["source"] == "dtvp_saved"
+    assert response.json()["source"] == "mosa_saved"
     assert absent.status_code == 404
     assert "another instance" in absent.json()["detail"]
 
@@ -52,7 +52,7 @@ def test_download_requires_auth(client):
 
 
 def test_report_download_is_authenticated_and_preserves_markdown(client):
-    with patch("dtvp.main.CodeAnalysisClient.get_job_report", AsyncMock(return_value="# Assessment\nEvidence.")):
+    with patch("mosa.main.CodeAnalysisClient.get_job_report", AsyncMock(return_value="# Assessment\nEvidence.")):
         response = client.get("/api/code-analysis/jobs/job1/report")
     assert response.status_code == 200
     assert response.text == "# Assessment\nEvidence."
@@ -66,7 +66,7 @@ def test_report_download_is_authenticated_and_preserves_markdown(client):
 @pytest.mark.parametrize("status,expected", [(404, 404), (409, 409), (500, 502)])
 def test_report_download_failure_is_safe(client, status, expected):
     error = httpx.HTTPStatusError("PRIVATE provider body", request=httpx.Request("GET", "http://analyzer"), response=httpx.Response(status))
-    with patch("dtvp.main.CodeAnalysisClient.get_job_report", AsyncMock(side_effect=error)):
+    with patch("mosa.main.CodeAnalysisClient.get_job_report", AsyncMock(side_effect=error)):
         response = client.get("/api/code-analysis/jobs/job1/report")
     assert response.status_code == expected
     assert "PRIVATE" not in response.text

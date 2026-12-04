@@ -1,5 +1,5 @@
-upstream dtvp_backend {
-    server dtvp:8000;
+upstream mosa_backend {
+    server mosa:8000;
     keepalive 64;
 }
 
@@ -26,16 +26,16 @@ server {
     gzip_vary on;
     gzip_types application/json application/javascript text/css text/plain image/svg+xml;
 
-    # Proxy DTVP backend and SPA under the configured context path.
-    location = ${DTVP_CONTEXT_PATH} {
-        return 301 ${DTVP_CONTEXT_PATH}/;
+    # Proxy mosa backend and SPA under the configured context path.
+    location = ${MOSA_CONTEXT_PATH} {
+        return 301 ${MOSA_CONTEXT_PATH}/;
     }
 
     # Event streams must reach clients immediately and stay unbuffered: the
     # app-wide live-update stream and the task and archive progress streams.
     # /api/events/poll is plain JSON and uses the normal location.
-    location ~ ^${DTVP_CONTEXT_PATH}/api/(events|tasks/[^/]+/events|project-archives/tasks/[^/]+/events)$ {
-        proxy_pass http://dtvp_backend;
+    location ~ ^${MOSA_CONTEXT_PATH}/api/(events|tasks/[^/]+/events|project-archives/tasks/[^/]+/events)$ {
+        proxy_pass http://mosa_backend;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
@@ -49,8 +49,8 @@ server {
         add_header X-Accel-Buffering no always;
     }
 
-    location ${DTVP_CONTEXT_PATH}/ {
-        proxy_pass http://dtvp_backend;
+    location ${MOSA_CONTEXT_PATH}/ {
+        proxy_pass http://mosa_backend;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;

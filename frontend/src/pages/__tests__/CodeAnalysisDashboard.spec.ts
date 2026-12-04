@@ -33,7 +33,7 @@ const dashboardStatus = {
         capacity: 1,
         running_count: 1,
         available_slots: 0,
-        dtvp_worker_busy: true,
+        mosa_worker_busy: true,
         waiting_for_slot: true,
         counts_by_status: { running: 1, queued: 1, completed: 1 },
         counts_by_source: { automatic: 1, manual: 2 },
@@ -54,7 +54,7 @@ const dashboardStatus = {
                 llm_backend: 'openwebui',
                 llm_provider: 'OpenWebUI',
                 logs: [
-                    'DTVP started scan',
+                    'mosa started scan',
                     'running code_scanner: Scanning source',
                     'warning Analyzer waiting for repository checkout',
                     'error Repository unavailable',
@@ -286,16 +286,16 @@ describe('CodeAnalysisDashboard.vue', () => {
         expect(wrapper.text()).toContain('owned-service')
         expect(wrapper.text()).toContain('Code Scan')
         expect(wrapper.text()).toContain('job-1')
-        expect(wrapper.text()).toContain('Analyzer Configuration')
+        expect(wrapper.text()).toContain('Analyser Configuration')
         expect(wrapper.text()).toContain('/etc/agentyzer/repos.yaml')
         expect(wrapper.text()).toContain('/srv/agentyzer/repos')
-        expect(wrapper.text()).toContain('Analyzer Backend')
+        expect(wrapper.text()).toContain('Analyser Backend')
         expect(wrapper.text()).toContain('Result Cache')
         expect(wrapper.text()).toContain('12 saved runs')
         expect(wrapper.text()).toContain('redacted')
         expect(wrapper.text()).toContain('http://openwebui.local')
         expect(wrapper.text()).toContain('sqlite')
-        expect(wrapper.text()).toContain('1 analyzer slots free')
+        expect(wrapper.text()).toContain('1 analyser slots free')
         expect(wrapper.text()).toContain('Slots free')
         expect(wrapper.text()).toContain('ExampleApp')
         expect(wrapper.get('[data-testid="queue-open-vuln-queue-running"]').attributes('href')).toBe('/project/ExampleApp?vuln=CVE-2026-0001')
@@ -338,7 +338,7 @@ describe('CodeAnalysisDashboard.vue', () => {
         expect(panel.exists()).toBe(true)
         expect(panel.element.closest('td')?.getAttribute('colspan')).toBe('7')
         expect(panel.text()).toContain('Scan Log')
-        expect(panel.text()).toContain('DTVP started scan')
+        expect(panel.text()).toContain('mosa started scan')
         expect(panel.text()).toContain('Repository unavailable')
         expect(panel.find('[data-log-level="running"]').exists()).toBe(true)
         expect(panel.find('[data-log-level="warning"]').exists()).toBe(true)

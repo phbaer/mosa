@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 import { mockGroupedVulnTask } from './helpers/grouped-task';
 import { routeMappingTeams } from './helpers/mapping-teams';
 
@@ -79,12 +79,6 @@ async function mockShell(page: Page, state: State) {
     await page.route('**/api/projects/*/vulnerabilities/*/code-evidence**', route => route.fulfill(json({ items: [], withdrawn_count: 0 })));
     await page.route('**/api/gone-findings?*', route => route.fulfill(json({ name: 'TestProject', versions: [] })));
     await page.route('**/api/assessments/history**', route => route.fulfill(json([])));
-    await page.route(url => url.pathname.endsWith('/api/events'), route => route.fulfill({
-        status: 200,
-        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
-        body: 'id: e2e:1\nevent: hello\ndata: {"boot_id":"e2e","seq":1}\n\n',
-    }));
-    await page.route('**/api/events/poll*', route => route.fulfill(json({ boot_id: 'e2e', cursor: 'e2e:1', events: [], resync: null, more: false })));
     await page.route('**/api/sync/status', route => route.fulfill(json({ scheduler_state: {
         source: { name: 'Dependency-Track', can_request_analysis: true },
         progress: { pass: null, running: [], queued: 0, requested: 0, ranges: null },
@@ -108,7 +102,7 @@ async function mockShell(page: Page, state: State) {
                 isSuppressed: false,
                 analysisDetails: state.details[instance.finding_uuid],
                 analysisComments: [],
-                dtvpRevision: state.revisions[instance.finding_uuid],
+                mosaRevision: state.revisions[instance.finding_uuid],
             },
         }))));
     });
@@ -144,7 +138,7 @@ async function mockShell(page: Page, state: State) {
     });
 
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 
@@ -189,7 +183,6 @@ test.describe('Assessment cleanup', () => {
         await expect(dialog.getByTestId('cleanup-preview-row')).toHaveCount(1);
         await expect(dialog.getByTestId('cleanup-preview-row')).toContainText('7.1.1 · brotli 1.1.0');
         await expect(dialog.getByTestId('cleanup-preview-row')).toContainText('Global · SSVC');
-        await page.screenshot({ path: test.info().outputPath('cleanup.png') });
 
         await dialog.getByTestId('cleanup-confirm').click();
         await expect(dialog).toHaveCount(0);

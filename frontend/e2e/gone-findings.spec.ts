@@ -107,7 +107,7 @@ test.describe('Gone findings', () => {
             await route.fulfill(json({ changed: body.findings.length }));
         });
         await page.addInitScript(() => {
-            window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+            window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
         });
     });
 

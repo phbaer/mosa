@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { EVIDENCE_UPDATED_EVENT, evidenceSources, groupCves, type EvidenceUpdate } from '../lib/evidence'
-import { captureListAnchor, estimatedScrollTop, resolveListAnchor, type ListAnchor } from '../lib/listSelectionAnchor'
-import { ref, watch, computed, inject, provide, onMounted, onUnmounted, onActivated, nextTick } from 'vue'
+import { captureListAnchor, resolveListAnchor, type ListAnchor } from '../lib/listSelectionAnchor'
+import { ref, watch, computed, inject, provide, onMounted, onUnmounted, onActivated, nextTick, type ComponentPublicInstance } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
     getGroupedVulns,
@@ -51,6 +51,7 @@ import {
     optionLabel,
     type ActiveFilterChipKey,
 } from '../lib/projectVulnFilterChips'
+import { activeFilterPreset, FILTER_PRESETS } from '../lib/projectVulnFilterPresets'
 import { createVulnListItemCache } from '../lib/vulnListItemCache'
 import {
     deriveVulnListBaseIndex,
@@ -74,9 +75,10 @@ import VulnRowCompact from '../components/VulnRowCompact.vue'
 import VulnDetailInspector from '../components/VulnDetailInspector.vue'
 import BulkWorkflowModal from '../components/BulkWorkflowModal.vue'
 import ProjectStatistics from '../components/ProjectStatistics.vue'
+import ProjectSidebarFrame from '../components/ProjectSidebarFrame.vue'
 import StatsSidebar from '../components/StatsSidebar.vue'
 import SavedViewsMenu from '../components/SavedViewsMenu.vue'
-import { Archive, BarChart3, Download, Loader2, Plus, Search, SlidersHorizontal, X } from '@lucide/vue'
+import { Archive, BarChart3, ChevronDown, Download, Loader2, Plus, Search, SlidersHorizontal, Waves, X } from '@lucide/vue'
 import CycloneDxExportMenu from '../components/CycloneDxExportMenu.vue'
 import SourceSyncMenu from '../components/SourceSyncMenu.vue'
 import GoneFindingsPanel from '../components/GoneFindingsPanel.vue'
@@ -86,6 +88,36 @@ const TASK_LIST_WINDOW_LIMIT = 250
 
 const route = useRoute()
 const router = useRouter()
+const searchTokenTrigger = ref<HTMLButtonElement | null>(null)
+const searchTokenMenuStyle = ref<Record<string, string>>({})
+const searchTokenMenuExtends = ref(false)
+const toggleSearchTokenMenu = () => {
+    showSearchTokenMenu.value = !showSearchTokenMenu.value
+    if (showSearchTokenMenu.value) {
+        const width = searchTokenTrigger.value?.getBoundingClientRect().width || 0
+        searchTokenMenuExtends.value = 208 > width
+        searchTokenMenuStyle.value = { '--mosa-dropdown-trigger-width': `${width}px` }
+    }
+}
+const projectToolbarElement = ref<HTMLElement | null>(null)
+const projectToolbarHeight = ref(52)
+const projectToolbarOffset = computed(() => projectToolbarHeight.value + 12)
+const projectToolbarResizeObserver = typeof ResizeObserver === 'undefined'
+    ? null
+    : new ResizeObserver(entries => {
+        if (entries.length && projectToolbarElement.value) {
+            projectToolbarHeight.value = Math.ceil(projectToolbarElement.value.getBoundingClientRect().height)
+        }
+    })
+const setProjectToolbarElement = (element: Element | ComponentPublicInstance | null) => {
+    if (projectToolbarElement.value) projectToolbarResizeObserver?.unobserve(projectToolbarElement.value)
+    const toolbar = element instanceof HTMLElement ? element : null
+    projectToolbarElement.value = toolbar
+    if (toolbar) {
+        projectToolbarHeight.value = Math.ceil(toolbar.getBoundingClientRect().height)
+        projectToolbarResizeObserver?.observe(toolbar)
+    }
+}
 
 const routeProjectName = () => {
     const value = route.params.name
@@ -114,20 +146,50 @@ const {
 })
 const detailInspectorRef = ref<{ confirmApplyDraftBeforeLeave?: () => Promise<boolean> } | null>(null)
 
-const confirmSelectedDraftBeforeLeave = async () =>
-    detailInspectorRef.value?.confirmApplyDraftBeforeLeave?.() ?? true
+let confirmingDeparture = false
+const confirmSelectedDraftBeforeLeave = async () => {
+    if (confirmingDeparture) return false
+    confirmingDeparture = true
+    try {
+        return await (detailInspectorRef.value?.confirmApplyDraftBeforeLeave?.() ?? true)
+    } finally {
+        confirmingDeparture = false
+    }
+}
 
+const openedFromList = ref<string | null>(null)
+let openingRowOffset: number | null = null
 const selectGroupWithDraftGuard = async (group: GroupedVuln) => {
     if (selectedGroupId.value && selectedGroupId.value !== group.id) {
         const canLeave = await confirmSelectedDraftBeforeLeave()
         if (!canLeave) return
+    }
+    if (!selectedGroupId.value) {
+        openedFromList.value = group.id
+        openingRowOffset = rowOffset(group.id)
     }
     selectGroup(group)
 }
 
 const closeSelectedGroupWithDraftGuard = async () => {
     if (!await confirmSelectedDraftBeforeLeave()) return
+    const id = showReviewBacklog.value ? selectedGroupId.value : openedFromList.value || selectedGroupId.value
+    const offset = id && id !== openedFromList.value ? rowOffset(id) : openingRowOffset
+    const restoreRow = showReviewBacklog.value
+    openedFromList.value = null
     closeSelectedGroup()
+    await nextTick()
+    const opener = () => id ? listRow(id)?.querySelector<HTMLElement>('[data-testid="open-finding"]') : null
+    if (restoreRow && id && sortedGroupLookup.value.groupById.has(id)) {
+        // Restore the opener now, then refine its position as wrapped rows are measured.
+        const desiredOffset = Math.max(projectToolbarOffset.value + 8, offset ?? 0)
+        await placeRowAt(id, desiredOffset)
+        opener()?.focus({ preventScroll: true })
+        const placed = await placeRowAfterLayout(id, desiredOffset, null)
+        if (!placed || document.activeElement !== document.body) return
+    }
+    const target = opener() ?? projectToolbarElement.value?.querySelector<HTMLElement>('button')
+    target?.focus({ preventScroll: true })
 }
 const user = inject<any>('user', { role: 'ANALYST' })
 const currentUserRole = computed(() => (user?.value ?? user)?.role || 'ANALYST')
@@ -243,7 +305,7 @@ const consumeThreatModelRefreshSignal = () => {
         return false
     }
 
-    const key = `dtvp:tmrescore-refresh:${name}`
+    const key = `mosa:tmrescore-refresh:${name}`
     const hasSignal = !!sessionStorage.getItem(key)
     if (hasSignal) {
         sessionStorage.removeItem(key)
@@ -492,6 +554,7 @@ watch(() => viewMode.value, (newMode) => {
 })
 
 onUnmounted(() => {
+    projectToolbarResizeObserver?.disconnect()
     globalThis.removeEventListener(EVIDENCE_UPDATED_EVENT, refreshEvidenceFilters)
     listItemCache.clear()
     projectHeaderState.bulkWorkflowHandler.value = null
@@ -530,10 +593,14 @@ const {
     cvssVersionMismatchOnly,
     notRescoredOnly,
     newFindingsOnly,
+    reopenReasonFilter,
+    reopenedOnly,
     awaitingReviewOnly,
     cutoff,
     cutoffMode,
     cutoffBasis,
+    cutoffStart,
+    cutoffEnd,
     lifecycleFilters,
     teamAssessmentFilter,
     inconsistencyReasonFilters,
@@ -552,7 +619,6 @@ const {
     selectedAutomaticAssessmentOutcomeFilters,
     selectedAutomaticAssessmentRescoreFilters,
     copiedUrl,
-    copyFilterUrl,
     filterUrl,
     resetFilters,
     savedViewQuery,
@@ -589,7 +655,7 @@ const filtersSettled = () => filtersReady.value
             resolve()
         })
     })
-provide('filterCutoff', computed(() => ({ cutoff: cutoff.value, mode: cutoffMode.value, basis: cutoffBasis.value })))
+provide('filterCutoff', computed(() => ({ cutoff: cutoff.value, mode: cutoffMode.value, basis: cutoffBasis.value, startDate: cutoffStart.value, endDate: cutoffEnd.value })))
 
 const meaningfulTMRescoreProposalIds = computed(() =>
     buildMeaningfulTMRescoreProposalIds(tmrescoreProposals.value)
@@ -612,6 +678,14 @@ const listStaticStats = computed(() => listBaseIndex.value.staticStats)
 const listGroupLookup = computed(() => listBaseIndex.value.groupLookup)
 
 const showFilterDrawer = ref(false)
+const drawerTab = ref<'scope-search' | 'statistics'>('scope-search')
+const openStatisticsDrawer = () => {
+    drawerTab.value = 'statistics'
+    showFilterDrawer.value = true
+}
+watch(showFilterDrawer, open => {
+    if (!open) drawerTab.value = 'scope-search'
+})
 
 const LIFECYCLE_OPTIONS = [
     { value: 'OPEN', label: 'Open', color: 'bg-red-500', description: 'No assessment has been recorded yet' },
@@ -663,10 +737,14 @@ const taskGroupListQuery = computed<TaskVulnGroupListQuery>(() => buildTaskVulnG
     cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
     notRescoredOnly: notRescoredOnly.value,
     newFindingsOnly: newFindingsOnly.value,
+    reopenReasonFilter: reopenReasonFilter.value,
+    reopenedOnly: reopenedOnly.value,
     awaitingReviewOnly: awaitingReviewOnly.value,
     cutoff: cutoff.value,
     cutoffMode: cutoffMode.value,
     cutoffBasis: cutoffBasis.value,
+    cutoffStart: cutoffStart.value,
+    cutoffEnd: cutoffEnd.value,
     tmrescoreFilters: selectedTMRescoreProposalFilters.value,
     allTMRescoreFilterValues: allTMRescoreFilterValues.value,
     meaningfulTMRescoreProposalIds: meaningfulTMRescoreProposalIds.value,
@@ -680,6 +758,22 @@ const taskGroupListQuery = computed<TaskVulnGroupListQuery>(() => buildTaskVulnG
     sortBy: sortBy.value,
     sortOrder: sortOrder.value,
 }))
+
+const pendingCutoffPositionPreservation = ref(false)
+const handleSidebarFilterUpdate = (nextFilters: typeof filterState.value) => {
+    const previousFilters = filterState.value
+    const withoutCutoff = ({ cutoff: _cutoff, cutoffMode: _mode, cutoffBasis: _basis, cutoffStart: _start, cutoffEnd: _end, ...rest }: typeof filterState.value) => rest
+    const changedOnlyCutoff = JSON.stringify(withoutCutoff(previousFilters)) === JSON.stringify(withoutCutoff(nextFilters))
+        && (previousFilters.cutoff !== nextFilters.cutoff
+            || previousFilters.cutoffMode !== nextFilters.cutoffMode
+            || previousFilters.cutoffBasis !== nextFilters.cutoffBasis
+            || previousFilters.cutoffStart !== nextFilters.cutoffStart
+            || previousFilters.cutoffEnd !== nextFilters.cutoffEnd)
+    const previousQueryKey = taskGroupListQueryKey.value
+    handleFilterUpdate(nextFilters)
+    pendingCutoffPositionPreservation.value = changedOnlyCutoff
+        && previousQueryKey !== taskGroupListQueryKey.value
+}
 
 const taskGroupListQueryKey = computed(() => JSON.stringify(taskGroupListQuery.value))
 
@@ -696,6 +790,7 @@ const {
     windowLoading: taskListWindowLoading,
     appendLoading: taskListAppendLoading,
     windowError: taskListWindowError,
+    requestedQueryKey: requestedTaskGroupListQueryKey,
     hasMoreGroups: hasMoreTaskListGroups,
     reset: resetTaskGroupWindowState,
     setTaskId: setCurrentVulnTaskId,
@@ -793,10 +888,14 @@ const listFilterOptions = computed(() => ({
     cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
     notRescoredOnly: notRescoredOnly.value,
     newFindingsOnly: newFindingsOnly.value,
+    reopenReasonFilter: reopenReasonFilter.value,
+    reopenedOnly: reopenedOnly.value,
     awaitingReviewOnly: awaitingReviewOnly.value,
-    cutoff: cutoff.value,
-    cutoffMode: cutoffMode.value,
+    cutoff: cutoffMode.value === 'between' ? '' : cutoff.value,
+    cutoffMode: cutoffMode.value === 'between' && !(cutoffStart.value && cutoffEnd.value) ? 'before' : cutoffMode.value,
     cutoffBasis: cutoffBasis.value,
+    cutoffStart: cutoffMode.value === 'between' && cutoffStart.value && cutoffEnd.value ? cutoffStart.value : '',
+    cutoffEnd: cutoffMode.value === 'between' && cutoffStart.value && cutoffEnd.value ? cutoffEnd.value : '',
     lifecycleFilters: lifecycleFilters.value,
     analysisFilters: analysisFilters.value,
 }))
@@ -970,13 +1069,11 @@ const resultCountsUpdating = computed(() =>
     !!currentVulnTaskId.value && taskListWindowLoading.value
 )
 
-const selectedListGroup = computed(() => {
-    if (!selectedGroupId.value) return null
-    return sortedGroupLookup.value.groupById.get(selectedGroupId.value) || null
-})
-
 const findListGroup = (groupId: string) =>
     listGroupLookup.value.groupById.get(groupId) || null
+
+// Changing the backlog filter keeps the open editor and its draft intact.
+const selectedListGroup = computed(() => selectedGroupId.value ? findListGroup(selectedGroupId.value) : null)
 
 const {
     fullGroupCache,
@@ -1197,16 +1294,30 @@ const exportCurrentProjectArchive = async () => {
     }
 }
 
-const {
-    isDesktopInspector,
-    isWorkspaceViewport,
-    isDesktopDetailOpen,
-    isFilterRailVisible,
-} = useProjectViewLayout({
-    viewMode,
-    selectedGroup,
-    selectedGroupLoading,
-})
+const detailOpen = computed(() => viewMode.value === 'analysis' && !!selectedGroupId.value && !!(selectedGroup.value || selectedGroupLoading.value))
+const { showReviewBacklog, showStatisticsRail, isFilterRailVisible } = useProjectViewLayout(viewMode, detailOpen)
+const selectedIndex = computed(() => sortedItems.value.findIndex(item => item.id === selectedGroupId.value))
+const backButton = ref<HTMLButtonElement | null>(null)
+const navigateFinding = async (direction: -1 | 1) => {
+    const id = selectedGroupId.value
+    if (selectedIndex.value < 0) return
+    if (direction === 1 && selectedIndex.value + 1 === sortedItems.value.length && hasMoreTaskListGroups.value) {
+        await loadTaskGroupWindow({ reset: false })
+    }
+    if (selectedGroupId.value !== id) return
+    const target = sortedItems.value[selectedIndex.value + direction]
+    if (target) {
+        await selectGroupWithDraftGuard(target.group)
+        if (showReviewBacklog.value && selectedGroupId.value === target.id) {
+            await nextTick()
+            const offset = rowOffset(target.id)
+            const listHeight = listScrollContainer.value?.clientHeight ?? 0
+            if (offset == null || offset < 0 || offset + (listRow(target.id)?.offsetHeight ?? 0) > listHeight) {
+                await placeRowAt(target.id, listHeight / 3)
+            }
+        }
+    }
+}
 
 const isAnalysisViewActive = computed(() => viewMode.value === 'analysis' && !error.value)
 const isAnalysisWorkspaceActive = isAnalysisViewActive
@@ -1218,14 +1329,21 @@ const {
     scrollContainer: listScrollContainer,
     resetVisibleItems,
     scrollToTop: scrollListTo,
-    estimatedItemHeight: listItemHeight,
+    setItemElement: setListItemElement,
+    getItemOffset: listItemOffset,
 } = useVisibleGroupWindow({
     items: sortedItems,
+    getItemKey: item => item.id,
+    itemGap: 8,
     isActive: isAnalysisViewActive,
     batchSize: 40,
     estimatedItemHeight: 88,
     overscan: 8,
 })
+
+const measureListRow = (item: (typeof sortedItems.value)[number], element: any) => {
+    setListItemElement(item, element?.$el || null)
+}
 
 const setListScrollContainer = (element: any) => {
     listScrollContainer.value = element as HTMLElement | null
@@ -1271,7 +1389,7 @@ const placeRowAt = async (id: string, offset: number) => {
     const index = sortedItems.value.findIndex(item => item.id === id)
     if (index < 0 || !listScrollContainer.value) return
     if (rowOffset(id) == null) {
-        scrollListTo(estimatedScrollTop(index, offset, listItemHeight.value))
+        scrollListTo(Math.max(0, listItemOffset(index) - offset))
         await nextTick()
     }
     const current = rowOffset(id)
@@ -1280,15 +1398,48 @@ const placeRowAt = async (id: string, offset: number) => {
     }
 }
 
-// Selecting a row never reloads or scrolls the list. Opening the detail
-// pane can narrow the list column; the clicked row stays where it was.
-const selectListRow = async (group: GroupedVuln) => {
-    const offset = rowOffset(group.id)
-    await selectGroupWithDraftGuard(group)
-    if (offset == null || selectedGroupId.value !== group.id) return
+const waitForListLayout = async () => {
     await nextTick()
-    await placeRowAt(group.id, offset)
+    if (typeof requestAnimationFrame === 'function') {
+        // ResizeObserver measures wrapped cards between these frames; its
+        // spacer updates must land before correcting the list position.
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    }
+    await nextTick()
 }
+
+let listPlacementVersion = 0
+const placeRowAfterLayout = async (id: string, offset: number, expectedSelection: string | null = id) => {
+    const version = ++listPlacementVersion
+    let interrupted = false
+    const interrupt = () => { interrupted = true }
+    const interactions = ['pointerdown', 'wheel', 'touchstart', 'keydown'] as const
+    for (const event of interactions) document.addEventListener(event, interrupt, { capture: true, passive: true })
+    const container = listScrollContainer.value
+    try {
+        // The first pass can reveal an unmeasured virtual row. Bound the
+        // follow-up corrections while its actual height enters the window.
+        for (let pass = 0; pass < 3; pass++) {
+            await waitForListLayout()
+            if (interrupted || version !== listPlacementVersion || selectedGroupId.value !== expectedSelection
+                || listScrollContainer.value !== container) return false
+            await placeRowAt(id, offset)
+        }
+        return true
+    } finally {
+        for (const event of interactions) document.removeEventListener(event, interrupt, true)
+    }
+}
+
+watch(detailOpen, async (open) => {
+    if (open) {
+        await nextTick()
+        backButton.value?.focus({ preventScroll: true })
+        if (showReviewBacklog.value && selectedGroupId.value) {
+            await placeRowAfterLayout(selectedGroupId.value, Math.max(0, (openingRowOffset ?? projectToolbarOffset.value) - projectToolbarOffset.value))
+        }
+    }
+}, { immediate: true })
 
 const restoreSelectionAnchor = async (anchor: ListAnchor | null) => {
     if (!anchor) return
@@ -1306,8 +1457,14 @@ const restoreSelectionAnchor = async (anchor: ListAnchor | null) => {
         }
     }
     if (resolution.id && anchor.offset != null) {
-        await nextTick()
-        await placeRowAt(resolution.id, anchor.offset)
+        if (anchor.selected) {
+            if (selectedGroupId.value === resolution.id) {
+                await placeRowAfterLayout(resolution.id, anchor.offset)
+            }
+        } else {
+            await nextTick()
+            await placeRowAt(resolution.id, anchor.offset)
+        }
     }
 }
 
@@ -1335,10 +1492,18 @@ watch(() => viewMode.value, () => {
 // position; a new query starts at the top: the task window resets it when
 // the first window of a new query arrives, the local list here.
 watch(() => JSON.stringify([listFilterOptions.value, sortBy.value, sortOrder.value]), () => {
-    if (!currentVulnTaskId.value) resetVisibleItems()
+    if (!currentVulnTaskId.value) {
+        if (pendingCutoffPositionPreservation.value) {
+            pendingCutoffPositionPreservation.value = false
+            return
+        }
+        resetVisibleItems()
+    }
 })
 
-watch(sortedItems, () => {
+watch([sortedItems, loading], () => {
+    // A cold link can name a finding before grouping returns the first list.
+    if (!currentVulnTaskId.value && (loading.value || error.value)) return
     if (selectedGroupId.value && !selectedListGroup.value && !currentVulnTaskId.value) {
         closeSelectedGroup()
     } else if (selectedGroupId.value && !selectedGroup.value) {
@@ -1346,9 +1511,12 @@ watch(sortedItems, () => {
     }
 })
 
-watch(taskGroupListQueryKey, () => {
-    if (!currentVulnTaskId.value || loading.value) return
-    void loadTaskGroupWindow({ reset: true })
+watch([taskGroupListQueryKey, loading], ([queryKey, isLoading]) => {
+    // A filter can change while the initial window is still loading.
+    if (!currentVulnTaskId.value || isLoading || error.value || queryKey === requestedTaskGroupListQueryKey.value) return
+    const keepPosition = pendingCutoffPositionPreservation.value
+    pendingCutoffPositionPreservation.value = false
+    void loadTaskGroupWindow({ reset: true, keepPosition })
 })
 
 watch([visibleEndIndex, loadedGroupCount, hasMoreTaskListGroups], () => {
@@ -1392,10 +1560,14 @@ const activeFilterChips = computed(() => buildActiveFilterChips({
     cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
     notRescoredOnly: notRescoredOnly.value,
     newFindingsOnly: newFindingsOnly.value,
+    reopenReasonFilter: reopenReasonFilter.value,
+    reopenedOnly: reopenedOnly.value,
     awaitingReviewOnly: awaitingReviewOnly.value,
     cutoff: cutoff.value,
     cutoffMode: cutoffMode.value,
     cutoffBasis: cutoffBasis.value,
+    cutoffStart: cutoffStart.value,
+    cutoffEnd: cutoffEnd.value,
 }))
 
 const removeActiveFilterChip = (key: ActiveFilterChipKey) => {
@@ -1452,6 +1624,10 @@ const removeActiveFilterChip = (key: ActiveFilterChipKey) => {
         case 'notRescored':
             notRescoredOnly.value = false
             break
+        case 'reopened':
+            reopenReasonFilter.value = ''
+            reopenedOnly.value = false
+            break
         case 'newFindings':
             newFindingsOnly.value = false
             break
@@ -1463,6 +1639,8 @@ const removeActiveFilterChip = (key: ActiveFilterChipKey) => {
             cutoff.value = ''
             cutoffMode.value = 'before'
             cutoffBasis.value = 'published'
+            cutoffStart.value = ''
+            cutoffEnd.value = ''
             break
     }
 }
@@ -1481,8 +1659,12 @@ const customFilterArgs = computed(() => ({
     cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
     notRescoredOnly: notRescoredOnly.value,
     newFindingsOnly: newFindingsOnly.value,
+    reopenReasonFilter: reopenReasonFilter.value,
+    reopenedOnly: reopenedOnly.value,
     awaitingReviewOnly: awaitingReviewOnly.value,
     cutoff: cutoff.value,
+    cutoffStart: cutoffStart.value,
+    cutoffEnd: cutoffEnd.value,
     sortBy: sortBy.value,
     sortOrder: sortOrder.value,
     lifecycleFilters: lifecycleFilters.value,
@@ -1504,6 +1686,24 @@ const customFilterArgs = computed(() => ({
     automaticAssessmentRescoreFilters: selectedAutomaticAssessmentRescoreFilters.value,
     defaultAutomaticAssessmentRescoreFilters: allAutomaticAssessmentRescoreFilterValues.value,
 }))
+const activeFactoryViewName = computed(() => {
+    const preset = activeFilterPreset(filterState.value, {
+        inconsistencyReasons: INCONSISTENCY_REASON_OPTIONS.map(option => option.value),
+    })
+    if (!preset) return ''
+    const scopeWithoutPresetStatus = {
+        ...customFilterArgs.value,
+        newFindingsOnly: false,
+        reopenReasonFilter: '',
+        reopenedOnly: false,
+        awaitingReviewOnly: defaultAwaitingReviewOnly.value,
+        lifecycleFilters: defaultLifecycleFilters.value,
+        teamAssessmentFilter: customFilterArgs.value.defaultTeamAssessmentFilter,
+        inconsistencyReasonFilters: [],
+    }
+    if (hasCustomProjectVulnFilterState(scopeWithoutPresetStatus)) return ''
+    return FILTER_PRESETS.find(option => option.key === preset)?.label || ''
+})
 const hasCustomFilterState = computed(() => hasCustomProjectVulnFilterState(customFilterArgs.value))
 // Bulk Changes: whether the list filters are the user's own (the sort does
 // not count), and what they are, for its scope.
@@ -1619,9 +1819,11 @@ watch(currentUserRole, (role) => {
 <template>
   <div
       :class="[
-          'overflow-x-visible min-h-0',
+          'project-view relative overflow-x-visible min-h-0',
+          showReviewBacklog && 'with-review-backlog',
+          showStatisticsRail && 'with-statistics-rail',
           isAnalysisWorkspaceActive
-              ? 'flex h-full flex-col overflow-visible'
+              ? 'h-full overflow-visible'
               : ''
       ]"
   >
@@ -1630,14 +1832,18 @@ watch(currentUserRole, (role) => {
          z-30; full-screen dialogs stay above at z-[60] and up. -->
     <div
         v-if="viewMode === 'analysis' && !error"
+        :inert="detailOpen || undefined"
+        :class="{ invisible: detailOpen }"
+        :ref="setProjectToolbarElement"
         data-testid="project-toolbar"
-        class="relative z-40 mb-3 shrink-0 rounded-2xl border border-white/10 bg-gray-900/85 p-2 shadow-xl shadow-black/20 backdrop-blur-2xl"
+        class="mosa-project-toolbar absolute inset-x-0 top-0 z-40 rounded-2xl p-2 mosa-surface-shadow"
         @keydown.esc="showSearchTokenMenu = false"
     >
-        <div class="flex flex-col gap-2">
-            <div v-for="selection in pendingTeamSelections.filter(item => !item.resolved)" :key="selection.chip.raw" class="mb-2 rounded-xl border border-white/10 p-3 text-sm" role="status">
+        <div class="mosa-project-toolbar-surface absolute inset-0 z-0 rounded-2xl" aria-hidden="true"></div>
+        <div class="relative z-10 flex flex-col gap-2">
+            <div v-for="selection in pendingTeamSelections.filter(item => !item.resolved)" :key="selection.chip.raw" class="mb-2 rounded-xl border border-gray-600/50 p-3 text-sm" role="status">
                 <p>{{ selection.matches.length ? `Choose a team for ${selection.chip.raw}:` : `No team matches ${selection.chip.value}.` }}</p>
-                <button v-for="team in selection.matches" :key="team" type="button" class="m-1 rounded border border-white/20 px-2 py-1 focus-visible:outline focus-visible:outline-blue-400" @click="selectTeamToken(selection.chip.raw, team)">{{ team }}</button>
+                <button v-for="team in selection.matches" :key="team" type="button" class="m-1 rounded border border-gray-600/60 px-2 py-1 focus-visible:outline focus-visible:outline-blue-400" @click="selectTeamToken(selection.chip.raw, team)">{{ team }}</button>
                 <button type="button" class="m-1 underline" @click="selectTeamToken(selection.chip.raw)">Remove team search</button>
             </div>
             <div class="flex items-center gap-2">
@@ -1645,7 +1851,7 @@ watch(currentUserRole, (role) => {
                     v-if="!isFilterRailVisible"
                     type="button"
                     title="Open filters"
-                    class="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-white/10 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-white"
+                    class="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-gray-600/50 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-gray-100"
                     @click="showFilterDrawer = true"
                 >
                     <SlidersHorizontal :size="15" />
@@ -1657,7 +1863,8 @@ watch(currentUserRole, (role) => {
                         :ref="setSearchInput"
                         v-model="smartSearchInput"
                         type="search"
-                        class="h-10 w-full rounded-xl border border-white/10 bg-slate-950/45 pl-9 pr-9 text-sm font-medium text-gray-100 outline-none transition-colors placeholder:text-gray-600 focus:border-blue-500/50 focus:bg-slate-950/65"
+                        class="h-10 w-full rounded-xl border border-gray-600/50 bg-slate-950/45 pl-9 pr-9 text-sm font-medium text-gray-100 outline-none transition-colors placeholder:text-gray-600 focus:border-blue-500/50 focus:bg-slate-950/65"
+                        :data-connected-dropdown-trigger="showSearchCompletions ? 'below' : undefined"
                         placeholder="Search CVE, component, team, assignee, version..."
                         @focus="handleSearchFocus"
                         @blur="handleSearchBlur"
@@ -1669,7 +1876,7 @@ watch(currentUserRole, (role) => {
                     <button
                         v-if="smartSearchInput"
                         type="button"
-                        class="absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
+                        class="absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-700/60 hover:text-gray-100"
                         title="Clear search"
                         @click="clearSmartSearch"
                     >
@@ -1678,7 +1885,8 @@ watch(currentUserRole, (role) => {
                     </button>
                     <div
                         v-if="showSearchCompletions"
-                        class="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-50 max-h-64 overflow-y-auto rounded-xl border border-white/10 bg-gray-950/95 p-1 shadow-2xl backdrop-blur-xl"
+                        data-connected-dropdown-panel="below"
+                        class="mosa-dropdown-surface absolute left-0 right-0 top-full z-50 max-h-64 overflow-y-auto rounded-xl border border-gray-600/50 bg-gray-950/95 p-1 shadow-2xl"
                     >
                         <button
                             v-for="(completion, index) in currentSearchCompletions"
@@ -1688,13 +1896,13 @@ watch(currentUserRole, (role) => {
                                 'flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors',
                                 activeCompletionIndex === index
                                     ? 'bg-blue-500/15 text-white'
-                                    : 'text-gray-300 hover:bg-white/10 hover:text-white'
+                                    : 'text-gray-300 hover:bg-gray-700/60 hover:text-gray-100'
                             ]"
                             @mouseenter="activeCompletionIndex = index"
                             @mousedown.prevent="selectSearchCompletion(completion)"
                         >
                             <span class="min-w-0 truncate text-sm font-semibold">{{ completion.label }}</span>
-                            <span class="shrink-0 rounded bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+                            <span class="shrink-0 rounded bg-gray-700/30 px-1.5 py-0.5 text-micro font-semibold uppercase tracking-wide text-gray-500">
                                 {{ completion.detail }}
                             </span>
                         </button>
@@ -1702,27 +1910,35 @@ watch(currentUserRole, (role) => {
                 </div>
                 <div class="relative shrink-0">
                     <button
+                        ref="searchTokenTrigger"
                         type="button"
                         title="Insert search filter"
-                        class="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-white"
-                        @click="showSearchTokenMenu = !showSearchTokenMenu"
+                        aria-haspopup="menu"
+                        :aria-expanded="showSearchTokenMenu"
+                        :data-connected-dropdown-trigger="showSearchTokenMenu ? 'below' : undefined"
+                        class="inline-flex h-10 items-center gap-2 rounded-xl border border-gray-600/50 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-gray-100"
+                        @click="toggleSearchTokenMenu"
                     >
                         <Plus :size="14" />
                         <span class="hidden sm:inline">Filter</span>
+                        <ChevronDown :size="12" class="shrink-0 text-gray-400 transition-transform" :class="showSearchTokenMenu && 'rotate-180'" aria-hidden="true" />
                     </button>
                     <div
                         v-if="showSearchTokenMenu"
-                        class="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-52 overflow-hidden rounded-xl border border-white/10 bg-gray-950/95 p-1 shadow-2xl backdrop-blur-xl"
+                        data-connected-dropdown-panel="below"
+                        :data-connected-dropdown-extend="searchTokenMenuExtends ? 'left' : undefined"
+                        :style="searchTokenMenuStyle"
+                        class="mosa-dropdown-surface absolute right-0 top-full z-50 w-52 overflow-hidden rounded-xl border border-gray-600/50 bg-gray-950/95 p-1 shadow-2xl"
                     >
                         <button
                             v-for="shortcut in SEARCH_TOKEN_SHORTCUTS"
                             :key="shortcut.value"
                             type="button"
-                            class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
+                            class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-gray-300 transition-colors hover:bg-gray-700/60 hover:text-gray-100"
                             @click="appendSearchToken(shortcut.value)"
                         >
                             <span>{{ shortcut.label }}</span>
-                            <span class="text-[10px] text-gray-500">{{ shortcut.value }}</span>
+                            <span class="text-micro text-gray-500">{{ shortcut.value }}</span>
                         </button>
                     </div>
                 </div>
@@ -1740,30 +1956,17 @@ watch(currentUserRole, (role) => {
                     type="button"
                     title="Export project archive"
                     :disabled="archiveExporting"
-                    class="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-white/10 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-white disabled:cursor-wait disabled:opacity-60"
+                    class="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-gray-600/50 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-gray-100 disabled:cursor-wait disabled:opacity-60"
                     @click="exportCurrentProjectArchive"
                 >
                     <Loader2 v-if="archiveExporting" :size="14" class="animate-spin" />
                     <Archive v-else :size="14" />
                     <span class="hidden sm:inline">{{ archiveExporting ? 'Exporting' : 'Archive' }}</span>
                 </button>
-                <div
-                    class="hidden shrink-0 text-right text-[11px] leading-tight text-gray-400 md:block"
-                    role="status"
-                    aria-live="polite"
-                >
-                    <div v-if="resultCountsUpdating" class="font-semibold text-blue-200">Updating results…</div>
-                    <div v-else>
-                        <span class="font-semibold text-white">{{ filteredGroupCount }}</span>
-                        <span v-if="filteredGroupCount !== totalGroupCount"> of {{ totalGroupCount }}</span>
-                        {{ filteredGroupCount === 1 && totalGroupCount === 1 ? 'vulnerability' : 'vulnerabilities' }}
-                        <span v-if="taskListPartial"> · provisional</span>
-                    </div>
-                </div>
                 <button
                     v-if="hasCustomFilterState"
                     type="button"
-                    class="hidden h-10 shrink-0 rounded-xl border border-white/10 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-gray-400 transition-colors hover:bg-white/10 hover:text-white sm:inline-flex sm:items-center"
+                    class="hidden h-10 shrink-0 rounded-xl border border-gray-600/50 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-gray-400 transition-colors hover:bg-gray-700/60 hover:text-gray-100 sm:inline-flex sm:items-center"
                     @click="resetFilters"
                 >
                     Reset
@@ -1788,7 +1991,7 @@ watch(currentUserRole, (role) => {
                         {{ loadingProgressPercent }}%
                     </span>
                 </div>
-                <div class="mt-3 h-2 overflow-hidden rounded bg-black/30">
+                <div class="mt-3 h-2 overflow-hidden rounded bg-gray-950/30">
                     <div
                         v-if="loadingProgressPercent <= 1"
                         class="h-full w-1/3 animate-pulse rounded-full bg-blue-300/70"
@@ -1818,23 +2021,24 @@ watch(currentUserRole, (role) => {
                         Download
                     </a>
                 </div>
-                <div v-if="archiveExportTask && !archiveExportError && archiveExportTask.status !== 'completed'" class="mt-3 h-2 overflow-hidden rounded bg-black/30">
+                <div v-if="archiveExportTask && !archiveExportError && archiveExportTask.status !== 'completed'" class="mt-3 h-2 overflow-hidden rounded bg-gray-950/30">
                     <div class="h-full bg-blue-400 transition-all" :style="{ width: `${archiveExportProgress}%` }"></div>
                 </div>
             </div>
-            <div class="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pr-1">
-                <span class="rounded-full border border-blue-400/20 bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-200">
+            <div class="flex min-w-0 items-end gap-2">
+              <div class="flex min-w-0 max-h-24 flex-1 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                <span class="inline-flex items-center gap-1.5 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-1 text-micro font-medium uppercase tracking-tight text-blue-200">
                     {{ optionLabel(sortBy, SORT_OPTIONS) }} · {{ sortOrder.toUpperCase() }}
                 </span>
                 <span
                     v-for="(chip, index) in smartSearchChips"
                     :key="`${chip.raw}-${index}`"
-                    class="inline-flex max-w-full items-center gap-1 rounded-full border border-cyan-400/20 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-cyan-100"
+                    class="inline-flex max-w-full items-center gap-1.5 rounded-full border border-cyan-400/20 bg-cyan-500/10 px-3 py-1 text-micro font-medium uppercase tracking-tight text-cyan-100"
                 >
                     <span class="truncate">{{ chip.label }}</span>
                     <button
                         type="button"
-                        class="shrink-0 rounded-full text-cyan-200/70 transition-colors hover:bg-cyan-300/15 hover:text-white"
+                        class="mosa-filter-chip inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-cyan-200/70 transition-colors hover:bg-cyan-300/15 hover:text-gray-100"
                         title="Remove search token"
                         @click="removeSmartSearchChip(index)"
                     >
@@ -1847,12 +2051,12 @@ watch(currentUserRole, (role) => {
                     :key="chip.key"
                     :title="chip.title"
                     :data-testid="`filter-chip-${chip.key}`"
-                    class="inline-flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-gray-300"
+                    class="inline-flex max-w-full items-center gap-1.5 rounded-full border border-gray-600/50 bg-gray-700/30 px-3 py-1 text-micro font-medium uppercase tracking-tight text-gray-300"
                 >
                     <span class="truncate">{{ chip.label }}</span>
                     <button
                         type="button"
-                        class="shrink-0 rounded-full text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
+                        class="mosa-filter-chip inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-gray-400 transition-colors hover:bg-gray-700/60 hover:text-gray-100"
                         title="Remove filter"
                         @click="removeActiveFilterChip(chip.key)"
                     >
@@ -1863,59 +2067,68 @@ watch(currentUserRole, (role) => {
                 <button
                     v-if="hasCustomFilterState"
                     type="button"
-                    class="rounded-full border border-white/10 bg-slate-950/30 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400 transition-colors hover:bg-white/10 hover:text-white sm:hidden"
+                    class="mosa-filter-chip rounded-full border border-gray-600/50 bg-slate-950/30 px-3 py-1 text-micro font-medium uppercase tracking-tight text-gray-400 transition-colors hover:bg-gray-700/60 hover:text-gray-100 sm:hidden"
                     @click="resetFilters"
                 >
                     Reset
                 </button>
+              </div>
+              <div
+                  class="hidden shrink-0 self-end pb-1 text-right text-xs leading-tight text-gray-400 md:block"
+                  role="status"
+                  aria-live="polite"
+              >
+                  <div v-if="resultCountsUpdating" class="font-semibold text-blue-200">Updating results…</div>
+                  <div v-else>
+                      <Waves :size="13" class="mr-1 inline-block align-[-2px] text-[color:var(--mosa-action)]" aria-hidden="true" />
+                      <span class="font-semibold text-white">{{ filteredGroupCount }}</span>
+                      <span v-if="filteredGroupCount !== totalGroupCount"> of {{ totalGroupCount }}</span>
+                      {{ filteredGroupCount === 1 && totalGroupCount === 1 ? 'finding' : 'findings' }}
+                      <span v-if="taskListPartial"> · provisional</span>
+                  </div>
+              </div>
             </div>
         </div>
     </div>
 
     <div
+        :inert="(detailOpen && !showReviewBacklog) || undefined"
         :class="[
-            'grid min-w-full w-full gap-y-4',
+            'project-findings grid w-full gap-y-4',
             isAnalysisWorkspaceActive
-                ? 'min-h-0 flex-1 overflow-hidden pt-0 pb-0'
+                ? 'h-full min-h-0 overflow-visible pt-0 pb-0'
                 : 'pt-2.5 lg:pt-0 pb-8',
-            viewMode === 'analysis'
-                ? (isDesktopDetailOpen
-                    ? (isFilterRailVisible
-                        ? 'lg:grid-cols-[20rem_30rem_minmax(48rem,1fr)] lg:items-start lg:gap-x-4'
-                        : 'lg:grid-cols-[30rem_minmax(48rem,1fr)] lg:items-start lg:gap-x-3')
-                    : (isFilterRailVisible
-                        ? 'lg:grid-cols-[20rem_minmax(0,1fr)] lg:items-start lg:gap-x-4'
-                        : 'lg:grid-cols-[minmax(0,1fr)] lg:items-start'))
-                : 'lg:grid-cols-[minmax(0,1fr)]'
+            viewMode === 'analysis' && isFilterRailVisible
+                ? 'lg:grid-cols-[var(--project-sidebar-width)_minmax(0,1fr)] lg:items-start lg:gap-x-4'
+                : 'lg:grid-cols-[minmax(0,1fr)]',
+            detailOpen && !showReviewBacklog && 'invisible',
         ]"
     >
-        <div
-            v-if="viewMode === 'analysis' && isFilterRailVisible"
-            class="block h-full min-h-0 w-[20rem] overflow-y-auto"
-        >
-            <StatsSidebar
-                v-bind="filterSidebarProps"
-                @update:filters="handleFilterUpdate"
-                @copy-filter-url="copyFilterUrl"
-                @reset-filters="resetFilters"
-            >
-                <template #header-actions>
-                    <SavedViewsMenu
-                        :project="($route.params.name as string)"
-                        :current-query="currentViewQuery"
-                        :current-url="filterUrl"
-                        @apply="applyFilterQuery"
-                        @defaults-changed="loadDefaultView"
-                    />
-                </template>
-            </StatsSidebar>
-        </div>
+        <ProjectSidebarFrame v-if="viewMode === 'analysis' && isFilterRailVisible" label="Finding filters"
+            :top-offset="projectToolbarOffset" class="relative">
+                <StatsSidebar
+                    v-bind="filterSidebarProps"
+                    :panel="showStatisticsRail ? 'filters' : undefined"
+                    @update:filters="handleSidebarFilterUpdate"
+                    @reset-filters="resetFilters"
+                >
+                    <template #quick-views-actions>
+                        <SavedViewsMenu
+                            :project="($route.params.name as string)"
+                            :current-query="currentViewQuery"
+                            :current-url="filterUrl"
+                            :factory-view-name="activeFactoryViewName"
+                            @apply="applyFilterQuery"
+                            @defaults-changed="loadDefaultView"
+                        />
+                    </template>
+                </StatsSidebar>
+        </ProjectSidebarFrame>
 
         <div
             :class="[
                 'min-w-0 max-w-full w-full pl-0 lg:pl-0',
-                isAnalysisWorkspaceActive ? 'h-full min-h-0 overflow-hidden' : '',
-                isDesktopDetailOpen ? 'lg:w-[30rem] lg:min-w-[30rem] lg:max-w-[30rem] lg:pr-0' : ''
+                isAnalysisWorkspaceActive ? 'h-full min-h-0 overflow-visible' : '',
             ]"
         >
             <div class="hidden"></div>
@@ -1932,11 +2145,11 @@ watch(currentUserRole, (role) => {
                 v-else
                 :class="viewMode === 'analysis'
                     ? 'h-full min-h-0'
-                    : 'shadow-xl bg-white/2 border border-white/5 rounded-2xl backdrop-blur-sm overflow-hidden'"
+                    : 'mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl backdrop-blur-sm overflow-hidden'"
             >
                 <div :class="viewMode === 'analysis' ? 'flex h-full min-h-0 flex-col' : 'p-3 space-y-3'">
                     <div
-                        v-if="showTaskListStatus"
+                        v-if="showTaskListStatus && viewMode !== 'analysis'"
                         class="mb-2 rounded-xl border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs text-blue-100"
                     >
                         <div class="flex items-center justify-between gap-3">
@@ -1965,13 +2178,35 @@ watch(currentUserRole, (role) => {
                             ></div>
                         </div>
                     </div>
+                    <div v-if="showReviewBacklog" class="flex shrink-0 items-center justify-between pb-2 pr-2" data-testid="review-backlog-heading">
+                        <h2 class="font-bold">Review backlog <span class="ml-1 text-sm font-normal text-gray-400">{{ filteredGroupCount }}</span></h2>
+                        <button type="button" class="text-sm text-cyan-300 underline" @click="showFilterDrawer = true">Filters</button>
+                    </div>
                     <div class="sr-only" role="status" aria-live="polite" data-testid="list-announcement">{{ listAnnouncement }}</div>
                     <div
                         v-if="viewMode === 'analysis'"
                         :ref="setListScrollContainer"
                         data-testid="vuln-list-scroll"
-                        class="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+                        class="min-h-0 w-[calc(100%_+_1.5rem)] flex-1 overflow-y-auto pb-8 pr-6 [overflow-anchor:none]"
+                        :style="{ paddingTop: showReviewBacklog ? 0 : `${projectToolbarOffset}px` }"
                     >
+                        <div
+                            v-if="showTaskListStatus"
+                            class="mb-2 rounded-xl border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs text-blue-100"
+                        >
+                            <div class="flex items-center justify-between gap-3">
+                                <div class="inline-flex min-w-0 items-center gap-2">
+                                    <Loader2 v-if="taskListWindowLoading" :size="14" class="shrink-0 animate-spin" />
+                                    <span class="truncate">{{ taskListStatusMessage }}</span>
+                                </div>
+                                <span v-if="taskListPartialProgress !== null" class="shrink-0 font-semibold tabular-nums text-blue-50">
+                                    {{ taskListPartialProgress }}%
+                                </span>
+                            </div>
+                            <div v-if="taskListPartialProgress !== null" class="mt-2 h-1.5 overflow-hidden rounded-full bg-blue-950/70">
+                                <div class="h-full rounded-full bg-blue-300 transition-all duration-300" :style="{ width: `${taskListPartialProgress}%` }"></div>
+                            </div>
+                        </div>
                         <template v-if="filteredGroupCount > 0">
                             <div
                                 aria-hidden="true"
@@ -1982,12 +2217,14 @@ watch(currentUserRole, (role) => {
                                 <VulnRowCompact
                                     v-for="item in visibleListItems"
                                     :key="item.id"
+                                    :ref="element => measureListRow(item, element)"
                                     :item="item"
+                                    :backlog="showReviewBacklog"
                                     :selected="selectedGroupId === item.id"
                                     :reloading="reloadingGroupIds.has(item.id)"
                                     :reload-error="groupReloadErrors[item.id]"
                                     :data-group-id="item.id"
-                                    @select="selectListRow"
+                                    @select="selectGroupWithDraftGuard"
                                     @reload="handleReloadGroup"
                                     @update="handleTeamMappingUpdated"
                                     @update:assessment="(data) => handleLocalAssessmentUpdate(item.group, data)"
@@ -2007,7 +2244,7 @@ watch(currentUserRole, (role) => {
                             >
                                 <button
                                     type="button"
-                                    class="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-slate-950/40 px-4 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/70 hover:text-white disabled:cursor-wait disabled:opacity-60"
+                                    class="inline-flex h-10 items-center gap-2 rounded-xl border border-gray-600/50 bg-slate-950/40 px-4 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/70 hover:text-gray-100 disabled:cursor-wait disabled:opacity-60"
                                     :disabled="taskListAppendLoading"
                                     @click="loadTaskGroupWindow({ reset: false })"
                                 >
@@ -2030,13 +2267,13 @@ watch(currentUserRole, (role) => {
                                 {{ preparingListDetailMessage }}
                             </div>
                             <div class="w-full max-w-xl">
-                                <div class="mb-1 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                                <div class="mb-1 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-gray-500">
                                     <span>Progress</span>
                                     <span v-if="preparingListProgressLabel" class="text-blue-100">
                                         {{ preparingListProgressLabel }}
                                     </span>
                                 </div>
-                                <div class="h-2 overflow-hidden rounded bg-black/30">
+                                <div class="h-2 overflow-hidden rounded bg-gray-950/30">
                                     <div
                                         v-if="preparingListProgressWidth === null"
                                         class="h-full w-1/3 animate-pulse rounded-full bg-blue-300/70"
@@ -2082,37 +2319,23 @@ watch(currentUserRole, (role) => {
             </div>
         </div>
 
-        <div
-            v-if="isDesktopDetailOpen"
-            class="hidden h-full min-h-0 min-w-[48rem] overflow-hidden lg:block"
-        >
-            <div
-                v-if="selectedGroupLoading && !selectedGroup"
-                class="flex h-full items-center justify-center rounded-2xl border border-white/5 bg-gray-900/40 text-xs font-semibold uppercase tracking-wide text-gray-500"
-            >
-                Loading vulnerability details...
-            </div>
-            <VulnDetailInspector
-                v-else-if="selectedGroup"
-                ref="detailInspectorRef"
-                :group="selectedGroup"
-                :hasAutomaticAssessment="selectedGroupHasAutomaticAssessment"
-                :automaticAssessmentStatus="selectedGroupAutomaticAssessmentStatus"
-                :activeTeamFilter="tagFilter"
-                :workspaceAvailable="isWorkspaceViewport"
-                class="h-full"
-                @close="closeSelectedGroupWithDraftGuard"
-                @update="handleTeamMappingUpdated"
-                @update:assessment="(data) => selectedGroup && handleLocalAssessmentUpdate(selectedGroup, data)"
-            />
-        </div>
+        <ProjectSidebarFrame v-if="showStatisticsRail && !error" label="Filtered statistics" :top-offset="detailOpen ? 0 : projectToolbarOffset"
+            class="statistics-rail">
+            <StatsSidebar v-bind="filterSidebarProps" panel="statistics" />
+        </ProjectSidebarFrame>
     </div>
 
-    <Teleport to="body">
-        <div
-            v-if="(selectedGroup || selectedGroupLoading) && viewMode === 'analysis' && !isDesktopInspector"
-            class="fixed inset-0 z-[60] bg-gray-950/95 p-2"
-        >
+        <div v-if="detailOpen" data-testid="finding-review-workspace"
+            class="review-detail absolute inset-0 z-30 flex min-h-0 flex-col pb-2">
+            <nav aria-label="Finding navigation" class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm text-gray-300">
+                <button ref="backButton" type="button" class="font-semibold text-cyan-300" @click="closeSelectedGroupWithDraftGuard">← Back to findings</button>
+                <button v-if="!showStatisticsRail" type="button" class="text-cyan-300" @click="openStatisticsDrawer">Statistics</button>
+                <span v-if="selectedIndex >= 0" class="ml-auto text-xs">{{ selectedIndex + 1 }} of {{ filteredGroupCount }}</span>
+                <span v-else class="ml-auto text-xs">{{ hasMoreTaskListGroups ? 'Outside loaded results' : 'Outside current results' }}</span>
+                <button type="button" :disabled="selectedIndex <= 0" class="disabled:opacity-40" @click="navigateFinding(-1)">Previous</button>
+                <button type="button" class="disabled:opacity-40" :disabled="selectedIndex < 0 || taskListAppendLoading || (selectedIndex >= sortedItems.length - 1 && !hasMoreTaskListGroups)" @click="navigateFinding(1)">Next</button>
+            </nav>
+            <p v-if="taskListWindowError" role="alert" class="text-sm text-red-300">{{ taskListWindowError }}</p>
             <div
                 v-if="selectedGroupLoading && !selectedGroup"
                 class="flex h-full items-center justify-center text-xs font-semibold uppercase tracking-wide text-gray-500"
@@ -2126,13 +2349,16 @@ watch(currentUserRole, (role) => {
                 :hasAutomaticAssessment="selectedGroupHasAutomaticAssessment"
                 :automaticAssessmentStatus="selectedGroupAutomaticAssessmentStatus"
                 :activeTeamFilter="tagFilter"
-                :workspaceAvailable="isWorkspaceViewport"
+                :key="selectedGroup.id"
+                :scroll-tabs-only="true"
+                class="h-full min-h-0 w-full"
                 @close="closeSelectedGroupWithDraftGuard"
                 @update="handleTeamMappingUpdated"
                 @update:assessment="(data) => selectedGroup && handleLocalAssessmentUpdate(selectedGroup, data)"
             />
         </div>
-    </Teleport>
+
+
 
     <Teleport to="body">
         <div
@@ -2147,12 +2373,12 @@ watch(currentUserRole, (role) => {
             >
                 <span class="sr-only">Close filters</span>
             </button>
-            <aside class="absolute inset-y-0 left-0 w-[min(26rem,calc(100vw-1rem))] overflow-y-auto border-r border-white/10 bg-gray-950 p-2 shadow-2xl">
+            <aside class="absolute inset-y-0 left-0 w-[min(26rem,calc(100vw-1rem))] overflow-y-auto border-r border-gray-600/50 bg-gray-950 p-2 shadow-2xl">
                 <div class="mb-2 flex items-center justify-between gap-3 px-1">
                     <div class="text-xs font-semibold uppercase tracking-widest text-gray-400">Filters</div>
                     <button
                         type="button"
-                        class="inline-flex h-8 w-8 items-center justify-center rounded border border-white/10 bg-white/5 text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
+                        class="inline-flex h-8 w-8 items-center justify-center rounded border border-gray-600/50 bg-gray-700/30 text-gray-300 transition-colors hover:bg-gray-700/60 hover:text-gray-100"
                         title="Close filters"
                         @click="showFilterDrawer = false"
                     >
@@ -2162,15 +2388,17 @@ watch(currentUserRole, (role) => {
                 </div>
                 <StatsSidebar
                     v-bind="filterSidebarProps"
-                    @update:filters="handleFilterUpdate"
-                    @copy-filter-url="copyFilterUrl"
+                    :initial-tab="drawerTab"
+                    :panel="showStatisticsRail ? 'filters' : undefined"
+                    @update:filters="handleSidebarFilterUpdate"
                     @reset-filters="resetFilters"
                 >
-                    <template #header-actions>
+                    <template #quick-views-actions>
                         <SavedViewsMenu
                             :project="($route.params.name as string)"
                             :current-query="currentViewQuery"
                             :current-url="filterUrl"
+                            :factory-view-name="activeFactoryViewName"
                             @apply="applyFilterQuery"
                             @defaults-changed="loadDefaultView"
                         />
@@ -2191,3 +2419,23 @@ watch(currentUserRole, (role) => {
     />
   </div>
 </template>
+
+<style scoped>
+.project-view { --project-sidebar-width: clamp(16rem, 18vw, 20rem); }
+/* The two sidebars share one grid row and the same top inset. */
+.with-statistics-rail .project-findings {
+    grid-template-columns: var(--project-sidebar-width) minmax(0, 1fr) var(--project-sidebar-width);
+    grid-template-rows: minmax(0, 1fr);
+    column-gap: 1.25rem;
+}
+.statistics-rail { grid-column: -2; grid-row: 1; }
+.with-statistics-rail .review-detail { right: calc(var(--project-sidebar-width) + 1.25rem); }
+.with-review-backlog { --backlog-width: clamp(15rem, 17vw, 20rem); }
+.with-review-backlog .project-findings { grid-template-columns: var(--backlog-width) minmax(0, 1fr); }
+.with-review-backlog.with-statistics-rail .project-findings { grid-template-columns: var(--backlog-width) minmax(0, 1fr) var(--project-sidebar-width); }
+.with-review-backlog .review-detail { left: calc(var(--backlog-width) + 1.25rem); }
+.with-review-backlog [data-testid="vuln-list-scroll"] { width: 100%; padding-right: .4rem; }
+@media (max-width: 640px) {
+    .review-detail { inset-inline: -1rem; }
+}
+</style>

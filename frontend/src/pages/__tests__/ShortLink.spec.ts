@@ -41,6 +41,6 @@ describe('ShortLink', () => {
         vi.mocked(getSavedView).mockRejectedValue({ response: { status: 404 } })
         const missing = mount(ShortLink, { global: { stubs } })
         await flushPromises()
-        expect(missing.text()).toContain('does not exist')
+        expect(missing.get('[role="alert"]').text()).toContain('does not exist')
     })
 })

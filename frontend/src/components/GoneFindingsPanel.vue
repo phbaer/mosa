@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Check, ChevronDown, ChevronRight, CircleSlash, Loader2, Undo2, X } from '@lucide/vue'
+import { Check, ChevronDown, ChevronRight, CircleSlash, Loader2, Undo2, Waves, X } from '@lucide/vue'
+import MosaDialogHeader from './MosaDialogHeader.vue'
 import { acknowledgeGoneFindings, applyGoneFindingToAlias, confirmGoneFindingSameIssue, getGoneFindings } from '../lib/api'
 import {
     REASONS,
@@ -341,10 +342,10 @@ watch(() => props.projectName, () => {
 
 onMounted(() => {
     void load()
-    document.addEventListener('keydown', closeOnEscape)
+    document.addEventListener('keydown', closeOnEscape, true)
 })
 onBeforeUnmount(() => {
-    document.removeEventListener('keydown', closeOnEscape)
+    document.removeEventListener('keydown', closeOnEscape, true)
 })
 </script>
 
@@ -357,7 +358,7 @@ onBeforeUnmount(() => {
             aria-haspopup="dialog"
             :aria-expanded="open"
             :disabled="loading || !available"
-            class="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-white disabled:cursor-default disabled:opacity-50 disabled:hover:bg-slate-950/35"
+            class="inline-flex h-10 items-center gap-2 rounded-xl border border-gray-600/50 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-gray-100 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-slate-950/35"
             @click="toggle"
         >
             <Loader2 v-if="loading" :size="14" class="animate-spin" />
@@ -365,14 +366,15 @@ onBeforeUnmount(() => {
             <span class="hidden sm:inline">Gone findings</span>
             <span
                 data-testid="gone-findings-count"
-                class="rounded-full px-1.5 py-0.5 font-mono text-[10px]"
-                :class="attention > 0 || error ? 'bg-amber-500/25 text-amber-100' : 'bg-white/10'"
+                class="rounded-full px-1.5 py-0.5 font-mono text-micro"
+                :class="attention > 0 || error ? 'bg-amber-500/25 text-amber-100' : 'bg-gray-700/50'"
             >{{ error ? '!' : attention }}</span>
+            <ChevronDown :size="12" class="shrink-0 text-gray-400 transition-transform" :class="open && 'rotate-180'" aria-hidden="true" />
         </button>
         <Teleport to="body">
             <div
                 v-if="open"
-                class="fixed inset-0 z-[10000] flex items-start justify-center bg-[#0a0a12]/70 p-4 pt-16 backdrop-blur-sm"
+                class="fixed inset-0 z-[10000] flex items-start justify-center mosa-modal-overlay p-4 pt-16 backdrop-blur-sm"
                 data-testid="gone-findings-backdrop"
                 @mousedown.self="open = false"
             >
@@ -381,45 +383,44 @@ onBeforeUnmount(() => {
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="gone-findings-title"
-                    class="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-white/10 bg-slate-950 text-left shadow-2xl"
+                    class="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-gray-600/50 bg-slate-950 text-left shadow-2xl"
                 >
-                    <header class="border-b border-white/10 p-4">
-                        <div class="flex items-start justify-between gap-3">
-                            <div>
-                                <h2 id="gone-findings-title" class="text-sm font-semibold text-white">Gone findings</h2>
-                                <p class="mt-1 text-[11px] leading-snug text-gray-400">
-                                    Findings Dependency-Track no longer reports. Shown first: those whose
-                                    assessment did not carry over to anything, and those that were
-                                    exploitable, in triage or ticketed, whatever the reason they went.
-                                    Acknowledge them once looked at; that hides them for everyone. All
-                                    counts and the trend are in the project statistics.
-                                </p>
-                            </div>
-                            <button
+                    <header>
+                        <MosaDialogHeader
+                            title="Gone findings"
+                            step="River · Findings over time"
+                            subtitle="Findings Dependency-Track no longer reports. Shown first: those whose assessment did not carry over to anything, and those that were exploitable, in triage or ticketed, whatever the reason they went. Acknowledge them once looked at; that hides them for everyone. All counts and the trend are in the project statistics."
+                            :icon="Waves"
+                            tone="river"
+                            title-id="gone-findings-title"
+                        >
+                            <template #actions>
+                                <button
                                 type="button"
-                                class="rounded-lg p-1 text-gray-400 hover:bg-white/10 hover:text-white"
+                                class="rounded-lg p-2 text-gray-400 hover:bg-gray-700/60 hover:text-gray-100"
                                 aria-label="Close"
                                 data-testid="gone-findings-close"
                                 @click="open = false"
-                            >
-                                <X :size="16" />
-                            </button>
-                        </div>
-                        <div class="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
-                            <div class="inline-flex overflow-hidden rounded-lg border border-white/10" role="group" aria-label="View">
+                                >
+                                    <X :size="16" />
+                                </button>
+                            </template>
+                        </MosaDialogHeader>
+                        <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                            <div class="inline-flex overflow-hidden rounded-lg border border-gray-600/50" role="group" aria-label="View">
                                 <button
                                     type="button"
                                     data-testid="gone-findings-view-attention"
                                     class="px-2 py-1"
-                                    :class="view === 'attention' ? 'bg-amber-500/25 text-amber-100' : 'text-gray-300 hover:bg-white/5'"
+                                    :class="view === 'attention' ? 'bg-amber-500/25 text-amber-100' : 'text-gray-300 hover:bg-gray-700/30'"
                                     :aria-pressed="view === 'attention'"
                                     @click="view = 'attention'"
                                 >Needs attention ({{ attention }})</button>
                                 <button
                                     type="button"
                                     data-testid="gone-findings-view-all"
-                                    class="border-l border-white/10 px-2 py-1"
-                                    :class="view === 'all' ? 'bg-white/15 text-white' : 'text-gray-300 hover:bg-white/5'"
+                                    class="border-l border-gray-600/50 px-2 py-1"
+                                    :class="view === 'all' ? 'bg-gray-700/50 text-white' : 'text-gray-300 hover:bg-gray-700/30'"
                                     :aria-pressed="view === 'all'"
                                     @click="view = 'all'"
                                 >All ({{ total }})</button>
@@ -432,7 +433,7 @@ onBeforeUnmount(() => {
                                 v-if="versions.length > 1"
                                 v-model="versionFilter"
                                 data-testid="gone-findings-version-filter"
-                                class="rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-gray-200"
+                                class="rounded-lg border border-gray-600/50 bg-slate-900 px-2 py-1 text-gray-200"
                                 aria-label="Version"
                             >
                                 <option value="">All versions</option>
@@ -445,7 +446,7 @@ onBeforeUnmount(() => {
                                 type="search"
                                 data-testid="gone-findings-search"
                                 placeholder="Search vulnerability or component"
-                                class="min-w-[12rem] flex-1 rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-gray-200 placeholder:text-gray-500"
+                                class="min-w-[12rem] flex-1 rounded-lg border border-gray-600/50 bg-slate-900 px-2 py-1 text-gray-200 placeholder:text-gray-500"
                             />
                         </div>
                         <div
@@ -453,7 +454,7 @@ onBeforeUnmount(() => {
                             :key="notice.version.project_uuid"
                             data-testid="gone-findings-mass"
                             role="status"
-                            class="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-100"
+                            class="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-100"
                         >
                             {{ massLine(notice) }}. A change in matching, such as other CPEs in a new BOM:
                             check that the findings that went were not real issues.
@@ -464,10 +465,10 @@ onBeforeUnmount(() => {
                                 :key="reason"
                                 type="button"
                                 data-testid="gone-findings-reason-chip"
-                                class="rounded-full border px-2 py-0.5 text-[11px]"
+                                class="rounded-full border px-2 py-0.5 text-xs"
                                 :class="reasonFilter.has(reason)
                                     ? 'border-amber-300/60 bg-amber-500/20 text-amber-100'
-                                    : 'border-white/10 text-gray-300 hover:bg-white/5'"
+                                    : 'border-gray-600/50 text-gray-300 hover:bg-gray-700/30'"
                                 :aria-pressed="reasonFilter.has(reason)"
                                 @click="toggleReason(reason)"
                             >{{ REASONS[reason] || reason }} · {{ count }}</button>
@@ -494,19 +495,19 @@ onBeforeUnmount(() => {
                             >
                                 <div class="flex items-baseline gap-2">
                                     <div class="font-mono text-xs text-gray-200">{{ item.version.version || '(no version)' }}</div>
-                                    <span class="text-[11px] text-gray-500">{{ item.findings.length }} shown</span>
+                                    <span class="text-xs text-gray-500">{{ item.findings.length }} shown</span>
                                 </div>
-                                <p data-testid="gone-findings-read" class="text-[11px] text-gray-400">{{ readLine(item.version) }}</p>
+                                <p data-testid="gone-findings-read" class="text-xs text-gray-400">{{ readLine(item.version) }}</p>
                                 <div
                                     v-for="group in item.groups"
                                     :key="group.key"
                                     data-testid="gone-findings-reason-group"
-                                    class="mt-2 rounded-lg border border-white/5"
+                                    class="mt-2 rounded-lg border border-gray-600/30"
                                 >
                                     <div class="flex items-center gap-2 px-2 py-1.5">
                                         <button
                                             type="button"
-                                            class="flex flex-1 items-center gap-1 text-left text-[11px] font-semibold text-amber-200"
+                                            class="flex flex-1 items-center gap-1 text-left text-xs font-semibold text-amber-200"
                                             :aria-expanded="isOpen(`${item.version.project_uuid}|${group.key}`)"
                                             data-testid="gone-findings-reason-toggle"
                                             @click="toggleGroup(`${item.version.project_uuid}|${group.key}`)"
@@ -526,7 +527,7 @@ onBeforeUnmount(() => {
                                             type="button"
                                             :disabled="busy"
                                             data-testid="gone-findings-acknowledge-reason"
-                                            class="inline-flex items-center gap-1 rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-200 hover:bg-white/10 disabled:opacity-50"
+                                            class="inline-flex items-center gap-1 rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60 disabled:opacity-50"
                                             @click="acknowledgeGroup(`${item.version.project_uuid}|${group.key}`, item.version.project_uuid, group.components.flatMap(c => c.findings))"
                                         ><Check :size="11" /> Acknowledge all</button>
                                     </div>
@@ -535,13 +536,13 @@ onBeforeUnmount(() => {
                                         role="alertdialog"
                                         aria-label="Acknowledge risky findings"
                                         data-testid="gone-findings-risky-confirm"
-                                        class="mx-2 mb-2 rounded-md border border-amber-400/40 bg-amber-950/40 p-2 text-[11px] text-amber-100"
+                                        class="mx-2 mb-2 rounded-md border border-amber-400/40 bg-amber-950/40 p-2 text-xs text-amber-100"
                                     >
                                         <p>
                                             {{ pendingGroup.risky.length }} of the {{ pendingGroup.findings.length }} finding(s) were exploitable,
                                             in triage or ticketed. Acknowledging hides them for everyone.
                                         </p>
-                                        <ul class="mt-1 list-disc pl-4 font-mono text-[10px]" data-testid="gone-findings-risky-list">
+                                        <ul class="mt-1 list-disc pl-4 font-mono text-micro" data-testid="gone-findings-risky-list">
                                             <li v-for="finding in pendingGroup.risky.slice(0, RISKY_LISTED)" :key="`${finding.component_uuid}/${finding.vulnerability_uuid}`">
                                                 {{ riskyLine(finding) }}
                                             </li>
@@ -555,13 +556,13 @@ onBeforeUnmount(() => {
                                                 type="button"
                                                 :disabled="busy"
                                                 data-testid="gone-findings-risky-confirm-yes"
-                                                class="rounded-md border border-amber-300/50 px-2 py-0.5 text-[10px] font-semibold hover:bg-amber-400/20"
+                                                class="rounded-md border border-amber-300/50 px-2 py-0.5 text-micro font-semibold hover:bg-amber-400/20"
                                                 @click="confirmGroup"
                                             >Acknowledge {{ pendingGroup.findings.length }}, including {{ pendingGroup.risky.length }} risky</button>
                                             <button
                                                 type="button"
                                                 data-testid="gone-findings-risky-confirm-cancel"
-                                                class="rounded-md border border-white/10 px-2 py-0.5 text-[10px] hover:bg-white/10"
+                                                class="rounded-md border border-gray-600/50 px-2 py-0.5 text-micro hover:bg-gray-700/60"
                                                 @click="cancelGroup"
                                             >Cancel</button>
                                         </div>
@@ -571,12 +572,12 @@ onBeforeUnmount(() => {
                                             v-for="component in group.components"
                                             :key="component.key"
                                             data-testid="gone-findings-component-group"
-                                            class="rounded-md bg-white/[0.02]"
+                                            class="rounded-md bg-gray-700/20"
                                         >
                                             <div class="flex items-center gap-2 px-2 py-1">
                                                 <button
                                                     type="button"
-                                                    class="flex flex-1 items-center gap-1 text-left font-mono text-[11px] text-gray-200"
+                                                    class="flex flex-1 items-center gap-1 text-left font-mono text-xs text-gray-200"
                                                     :aria-expanded="isOpen(`${item.version.project_uuid}|${group.key}|${component.key}`)"
                                                     data-testid="gone-findings-component-toggle"
                                                     @click="toggleGroup(`${item.version.project_uuid}|${group.key}|${component.key}`)"
@@ -596,7 +597,7 @@ onBeforeUnmount(() => {
                                                     type="button"
                                                     :disabled="busy"
                                                     data-testid="gone-findings-acknowledge-component"
-                                                    class="inline-flex items-center gap-1 rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-200 hover:bg-white/10 disabled:opacity-50"
+                                                    class="inline-flex items-center gap-1 rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60 disabled:opacity-50"
                                                     @click="acknowledgeGroup(`${item.version.project_uuid}|${group.key}|${component.key}`, item.version.project_uuid, component.findings)"
                                                 ><Check :size="11" /> Acknowledge</button>
                                             </div>
@@ -605,13 +606,13 @@ onBeforeUnmount(() => {
                                         role="alertdialog"
                                         aria-label="Acknowledge risky findings"
                                         data-testid="gone-findings-risky-confirm"
-                                        class="mx-2 mb-2 rounded-md border border-amber-400/40 bg-amber-950/40 p-2 text-[11px] text-amber-100"
+                                        class="mx-2 mb-2 rounded-md border border-amber-400/40 bg-amber-950/40 p-2 text-xs text-amber-100"
                                     >
                                         <p>
                                             {{ pendingGroup.risky.length }} of the {{ pendingGroup.findings.length }} finding(s) were exploitable,
                                             in triage or ticketed. Acknowledging hides them for everyone.
                                         </p>
-                                        <ul class="mt-1 list-disc pl-4 font-mono text-[10px]" data-testid="gone-findings-risky-list">
+                                        <ul class="mt-1 list-disc pl-4 font-mono text-micro" data-testid="gone-findings-risky-list">
                                             <li v-for="finding in pendingGroup.risky.slice(0, RISKY_LISTED)" :key="`${finding.component_uuid}/${finding.vulnerability_uuid}`">
                                                 {{ riskyLine(finding) }}
                                             </li>
@@ -625,13 +626,13 @@ onBeforeUnmount(() => {
                                                 type="button"
                                                 :disabled="busy"
                                                 data-testid="gone-findings-risky-confirm-yes"
-                                                class="rounded-md border border-amber-300/50 px-2 py-0.5 text-[10px] font-semibold hover:bg-amber-400/20"
+                                                class="rounded-md border border-amber-300/50 px-2 py-0.5 text-micro font-semibold hover:bg-amber-400/20"
                                                 @click="confirmGroup"
                                             >Acknowledge {{ pendingGroup.findings.length }}, including {{ pendingGroup.risky.length }} risky</button>
                                             <button
                                                 type="button"
                                                 data-testid="gone-findings-risky-confirm-cancel"
-                                                class="rounded-md border border-white/10 px-2 py-0.5 text-[10px] hover:bg-white/10"
+                                                class="rounded-md border border-gray-600/50 px-2 py-0.5 text-micro hover:bg-gray-700/60"
                                                 @click="cancelGroup"
                                             >Cancel</button>
                                         </div>
@@ -641,7 +642,7 @@ onBeforeUnmount(() => {
                                                     v-for="finding in component.findings"
                                                     :key="`${finding.component_uuid}/${finding.vulnerability_uuid}`"
                                                     data-testid="gone-finding"
-                                                    class="rounded-md border border-white/5 px-2 py-1 text-[11px] text-gray-300"
+                                                    class="rounded-md border border-gray-600/30 px-2 py-1 text-xs text-gray-300"
                                                     :class="finding.acknowledged_by ? 'opacity-60' : ''"
                                                 >
                                                     <div class="flex flex-wrap items-baseline gap-x-2">
@@ -653,7 +654,7 @@ onBeforeUnmount(() => {
                                                                 type="button"
                                                                 :disabled="busy"
                                                                 data-testid="gone-finding-acknowledge"
-                                                                class="inline-flex items-center gap-1 rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-200 hover:bg-white/10 disabled:opacity-50"
+                                                                class="inline-flex items-center gap-1 rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60 disabled:opacity-50"
                                                                 @click="acknowledge(item.version.project_uuid, [finding])"
                                                             ><Check :size="11" /> Acknowledge</button>
                                                             <button
@@ -661,7 +662,7 @@ onBeforeUnmount(() => {
                                                                 type="button"
                                                                 :disabled="busy"
                                                                 data-testid="gone-finding-withdraw"
-                                                                class="inline-flex items-center gap-1 rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-300 hover:bg-white/10 disabled:opacity-50"
+                                                                class="inline-flex items-center gap-1 rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-300 hover:bg-gray-700/60 disabled:opacity-50"
                                                                 @click="acknowledge(item.version.project_uuid, [finding], false)"
                                                             ><Undo2 :size="11" /> Withdraw</button>
                                                         </span>
@@ -700,7 +701,7 @@ onBeforeUnmount(() => {
                                                             type="button"
                                                             :disabled="busy"
                                                             data-testid="gone-finding-apply-alias"
-                                                            class="rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-200 hover:bg-white/10 disabled:opacity-50"
+                                                            class="rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60 disabled:opacity-50"
                                                             :title="finding.alias.proposal === 'copy'
                                                                 ? 'Copy this assessment to it, pending review'
                                                                 : 'Add the team blocks it lacks as historical blocks, pending review'"
@@ -736,7 +737,7 @@ onBeforeUnmount(() => {
                                                                     type="button"
                                                                     :disabled="busy"
                                                                     data-testid="gone-finding-apply-candidate"
-                                                                    class="rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-200 hover:bg-white/10 disabled:opacity-50"
+                                                                    class="rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60 disabled:opacity-50"
                                                                     title="Confirm that this is the finding the assessment belongs to and copy it there, pending review"
                                                                     @click="applyToCandidates(item.version.project_uuid, finding, [candidate])"
                                                                 >Confirm and apply here</button>
@@ -747,7 +748,7 @@ onBeforeUnmount(() => {
                                                             type="button"
                                                             :disabled="busy"
                                                             data-testid="gone-finding-apply-all-candidates"
-                                                            class="mt-0.5 rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-200 hover:bg-white/10 disabled:opacity-50"
+                                                            class="mt-0.5 rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60 disabled:opacity-50"
                                                             title="Copy this assessment to every one of them, pending review"
                                                             @click="applyToCandidates(item.version.project_uuid, finding, (finding.same_issue.candidates || []).filter(c => c.proposal))"
                                                         >Apply to all {{ (finding.same_issue.candidates || []).filter(c => c.proposal).length }}</button>
@@ -774,7 +775,7 @@ onBeforeUnmount(() => {
                                                                 type="button"
                                                                 :disabled="busy"
                                                                 data-testid="gone-finding-confirm-same-issue"
-                                                                class="rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-200 hover:bg-white/10 disabled:opacity-50"
+                                                                class="rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60 disabled:opacity-50"
                                                                 title="No source links the two; confirm that they are one issue before applying anything"
                                                                 @click="confirmSameIssue(item.version.project_uuid, finding)"
                                                             >Confirm same issue</button>
@@ -784,7 +785,7 @@ onBeforeUnmount(() => {
                                                                     type="button"
                                                                     :disabled="busy"
                                                                     data-testid="gone-finding-apply-same-issue"
-                                                                    class="rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-200 hover:bg-white/10 disabled:opacity-50"
+                                                                    class="rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60 disabled:opacity-50"
                                                                     :title="finding.same_issue.proposal === 'copy'
                                                                         ? 'Copy this assessment to it, pending review'
                                                                         : 'Add the team blocks it lacks as historical blocks, pending review'"
@@ -794,7 +795,7 @@ onBeforeUnmount(() => {
                                                                     type="button"
                                                                     :disabled="busy"
                                                                     data-testid="gone-finding-withdraw-same-issue"
-                                                                    class="rounded-md border border-white/10 px-1.5 py-0.5 text-[10px] text-gray-300 hover:bg-white/10 disabled:opacity-50"
+                                                                    class="rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-300 hover:bg-gray-700/60 disabled:opacity-50"
                                                                     @click="confirmSameIssue(item.version.project_uuid, finding, false)"
                                                                 >Not the same</button>
                                                             </template>
@@ -811,9 +812,9 @@ onBeforeUnmount(() => {
                         <details
                             v-if="disagreements.length || sameIssueDisagreements.length"
                             data-testid="gone-findings-duplicates"
-                            class="mt-4 rounded-lg border border-white/10 px-2 py-1.5"
+                            class="mt-4 rounded-lg border border-gray-600/50 px-2 py-1.5"
                         >
-                            <summary class="cursor-pointer text-[11px] font-semibold text-gray-200">
+                            <summary class="cursor-pointer text-xs font-semibold text-gray-200">
                                 {{ disagreements.length + sameIssueDisagreements.length }}
                                 probable duplicate{{ disagreements.length + sameIssueDisagreements.length === 1 ? '' : 's' }}
                                 with different assessments
@@ -822,7 +823,7 @@ onBeforeUnmount(() => {
                             <div
                                 v-if="disagreements.length"
                                 data-testid="gone-findings-disagreements"
-                                class="mt-2 text-[11px] text-gray-300"
+                                class="mt-2 text-xs text-gray-300"
                             >
                                 <div class="font-semibold text-gray-200">One vulnerability, two ids, different assessments</div>
                                 <div v-for="entry in disagreements" :key="`${entry.version.project_uuid}/${entry.item.component_uuid}/${entry.item.findings.map(f => f.vuln_id).join('/')}`">
@@ -834,7 +835,7 @@ onBeforeUnmount(() => {
                             <div
                                 v-if="sameIssueDisagreements.length"
                                 data-testid="gone-findings-same-issue-disagreements"
-                                class="mt-2 text-[11px] text-gray-300"
+                                class="mt-2 text-xs text-gray-300"
                             >
                                 <div class="font-semibold text-gray-200">Probably one issue, two ids, different assessments</div>
                                 <div v-for="entry in sameIssueDisagreements" :key="`${entry.version.project_uuid}/${entry.item.component_uuid}/${entry.item.findings.map(f => f.vuln_id).join('/')}`">

@@ -1,3 +1,4 @@
+import { REOPEN_REASON_LABELS } from './assessmentReopening'
 import { cutoffLabel, cutoffPurpose } from './cutoff'
 import type { AutomaticAssessmentFilter, DependencyRelationship, TMRescoreProposalFilter } from './vulnListIndex'
 import type { InconsistencyReason } from '../types'
@@ -28,6 +29,7 @@ export type ActiveFilterChipKey =
     | 'cvss'
     | 'notRescored'
     | 'newFindings'
+    | 'reopened'
     | 'awaitingReview'
     | 'cutoff'
 
@@ -73,10 +75,14 @@ export interface BuildActiveFilterChipsInput {
     cvssVersionMismatchOnly: boolean
     notRescoredOnly?: boolean
     newFindingsOnly?: boolean
+    reopenReasonFilter?: string
+    reopenedOnly?: boolean
     awaitingReviewOnly?: boolean
     cutoff: string
-    cutoffMode: 'before' | 'after'
+    cutoffMode: 'before' | 'after' | 'between'
     cutoffBasis?: 'published' | 'attributed'
+    cutoffStart?: string
+    cutoffEnd?: string
 }
 
 export interface HasCustomProjectVulnFilterStateInput {
@@ -96,8 +102,12 @@ export interface HasCustomProjectVulnFilterStateInput {
     cvssVersionMismatchOnly: boolean
     notRescoredOnly?: boolean
     newFindingsOnly?: boolean
+    reopenReasonFilter?: string
+    reopenedOnly?: boolean
     awaitingReviewOnly?: boolean
     cutoff: string
+    cutoffStart?: string
+    cutoffEnd?: string
     sortBy: string
     sortOrder: 'asc' | 'desc'
     lifecycleFilters: readonly string[]
@@ -180,10 +190,14 @@ export function buildActiveFilterChips({
     cvssVersionMismatchOnly,
     notRescoredOnly,
     newFindingsOnly,
+    reopenReasonFilter,
+    reopenedOnly,
     awaitingReviewOnly,
     cutoff,
     cutoffMode,
     cutoffBasis = 'published',
+    cutoffStart = '',
+    cutoffEnd = '',
 }: BuildActiveFilterChipsInput): ActiveFilterChip[] {
     const chips: ActiveFilterChip[] = []
     if (awaitingReviewOnly) chips.push({ key: 'awaitingReview', label: 'Awaiting review' })
@@ -213,6 +227,7 @@ export function buildActiveFilterChips({
         })
     }
     if (newFindingsOnly) chips.push({ key: 'newFindings', label: 'New findings' })
+    if (reopenedOnly || reopenReasonFilter) chips.push({ key: 'reopened', label: reopenReasonFilter ? `Reopened: ${REOPEN_REASON_LABELS[reopenReasonFilter] || reopenReasonFilter}` : 'Reopened after approval' })
     if (originalSeverityFilters.length) chips.push({ key: 'originalSeverity', label: `Original severity: ${originalSeverityFilters.join(', ')}` })
     if (ssvcFilters.length) chips.push({ key: 'ssvc', label: `SSVC: ${ssvcFilters.map(v => v.replaceAll('_', ' ')).join(', ')}` })
     if (evidenceFilters.length) chips.push({ key: 'evidence', label: `Evidence: ${evidenceFilters.map(evidenceLabel).join(', ')}` })
@@ -221,7 +236,13 @@ export function buildActiveFilterChips({
     }
     if (notRescoredOnly) chips.push({ key: 'notRescored', label: 'CVSS: not rescored' })
     if (cvssVersionMismatchOnly) chips.push({ key: 'cvss', label: 'CVSS: version mismatch' })
-    if (cutoff) chips.push({ key: 'cutoff', label: cutoffLabel(cutoff, cutoffMode, cutoffBasis), title: `${cutoffLabel(cutoff, cutoffMode, cutoffBasis)}: ${cutoffPurpose(cutoffBasis)} (according to the FDA guidance)` })
+    if (cutoffMode === 'between' && cutoffStart && cutoffEnd) {
+        const label = `${cutoffBasis === 'attributed' ? 'First attributed' : 'Published'} between ${cutoffStart} and ${cutoffEnd}`
+        chips.push({ key: 'cutoff', label, title: `${label}: ${cutoffPurpose(cutoffBasis)} (according to the FDA guidance)` })
+    } else if (cutoff) {
+        const label = cutoffLabel(cutoff, cutoffMode, cutoffBasis)
+        chips.push({ key: 'cutoff', label, title: `${label}: ${cutoffPurpose(cutoffBasis)} (according to the FDA guidance)` })
+    }
 
     // Legacy, removed in 2.1.0 (#342).
     if (tmrescoreFilters.length !== tmrescoreOptions.length) {
@@ -260,9 +281,13 @@ export function hasCustomProjectVulnFilterState({
     cvssVersionMismatchOnly,
     notRescoredOnly,
     newFindingsOnly,
+    reopenReasonFilter,
+    reopenedOnly,
     awaitingReviewOnly,
     defaultAwaitingReviewOnly = false,
     cutoff,
+    cutoffStart = '',
+    cutoffEnd = '',
     sortBy,
     sortOrder,
     lifecycleFilters,
@@ -296,8 +321,10 @@ export function hasCustomProjectVulnFilterState({
         || cvssVersionMismatchOnly
         || notRescoredOnly
         || newFindingsOnly
+        || !!reopenReasonFilter
+        || reopenedOnly
         || !!awaitingReviewOnly !== defaultAwaitingReviewOnly
-        || !!cutoff
+        || !!cutoff || !!cutoffStart || !!cutoffEnd
         || sortBy !== 'rescored-severity'
         || sortOrder !== 'desc'
         || !sameStringSet(lifecycleFilters, defaultLifecycleFilters)

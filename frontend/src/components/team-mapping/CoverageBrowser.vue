@@ -7,10 +7,10 @@
 // open "Assign to a team". With a draft, the tree shows the draft's owners
 // and marks those that differ from the saved mapping.
 import { computed, nextTick, reactive, ref, useId, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { getTeamMappingTree } from '../../lib/api'
 import type { Team, TeamEntry } from '../../lib/team-config'
 import type { TeamMappingSelector } from '../../lib/team-mapping'
-import { plural } from '../../lib/team-mapping-editing'
 import {
     selectorMatchesItem,
     suggestEntry,
@@ -40,6 +40,7 @@ const props = defineProps<{
     draft: Record<string, TeamEntry> | null
     feedback: AssignFeedback | null
 }>()
+const { t } = useI18n()
 const emit = defineEmits<{
     assign: [team: string, entries: SuggestedEntry[]]
     undo: []
@@ -117,7 +118,7 @@ const loadRoot = async () => {
         }
         rootState.value = { loading: false, error: '' }
     } catch (err: any) {
-        rootState.value = { loading: false, error: errorText(err, 'Unable to load the tree.') }
+        rootState.value = { loading: false, error: errorText(err, t('teamMapping.treeLoadFailed')) }
     }
 }
 
@@ -128,7 +129,7 @@ const loadLevel = async (nodeRef: string) => {
         const level = await fetchLevel(nodeRef)
         levels.set(nodeRef, { loading: false, error: '', nodes: level.nodes || [], total: level.total || 0 })
     } catch (err: any) {
-        levels.set(nodeRef, { loading: false, error: errorText(err, 'Unable to load.'), nodes: [], total: 0 })
+        levels.set(nodeRef, { loading: false, error: errorText(err, t('teamMapping.treeLevelLoadFailed')), nodes: [], total: 0 })
     }
 }
 
@@ -185,7 +186,7 @@ const rows = computed<Row[]>(() => {
             if (cycle || !expanded.has(path)) return
             const level = levels.get(node.ref)
             if (!level || level.loading) {
-                result.push({ type: 'status', path: `${path}\u0001loading`, depth: depth + 1, parentPath: path, text: 'Loading…', posinset: 0, setsize: 0 })
+                result.push({ type: 'status', path: `${path}\u0001loading`, depth: depth + 1, parentPath: path, text: t('teamMapping.loading'), posinset: 0, setsize: 0 })
             } else if (level.error) {
                 result.push({ type: 'status', path: `${path}\u0001error`, depth: depth + 1, parentPath: path, text: level.error, posinset: 0, setsize: 0 })
             } else {
@@ -377,29 +378,29 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
 <template>
   <section data-testid="coverage-browser">
     <div v-if="!report" class="rounded border border-gray-700 bg-gray-900/40 p-4 text-xs text-gray-300">
-      The coverage report is not built yet; it shows here as soon as it is ready.
+      {{ t('teamMapping.coverageNotBuilt') }}
     </div>
 
     <div v-else-if="mode === 'projects'" class="grid gap-4 lg:grid-cols-[14rem_minmax(0,1fr)] xl:grid-cols-[17rem_minmax(0,1fr)]">
       <div class="min-w-0">
-        <label :for="`${uid}-project-filter`" class="sr-only">Filter projects</label>
+        <label :for="`${uid}-project-filter`" class="sr-only">{{ t('teamMapping.filterProjects') }}</label>
         <input
           :id="`${uid}-project-filter`"
           v-model="projectQuery"
-          placeholder="Filter projects"
+          :placeholder="t('teamMapping.filterProjects')"
           class="mb-2 w-full rounded border border-gray-600 bg-gray-900 px-2 py-1 text-xs text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
         <label class="mb-2 flex items-center gap-2 text-xs text-gray-300">
           <input v-model="belowFullOnly" type="checkbox" class="accent-blue-500" />
-          Only projects with unowned findings
+          {{ t('teamMapping.onlyProjectsUnowned') }}
         </label>
-        <ul class="max-h-[28rem] space-y-1 overflow-y-auto pr-1 lg:max-h-[36rem]" aria-label="Projects by unowned findings">
+        <ul class="max-h-[28rem] space-y-1 overflow-y-auto pr-1 lg:max-h-[36rem]" :aria-label="t('teamMapping.projectsByUnowned')">
           <li v-for="item in projects" :key="item.name">
             <button
               type="button"
               :data-testid="`coverage-project-${item.name}`"
               :aria-current="selectedProject === item.name ? 'true' : undefined"
-              :aria-label="`${item.name}: ${percent(item)}% owned, ${item.unmapped} of ${item.findings} findings unowned`"
+              :aria-label="t('teamMapping.projectCoverage', { name: item.name, percent: percent(item), unowned: item.unmapped, total: item.findings })"
               :class="[
                 'w-full rounded border px-2 py-1.5 text-left text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400',
                 selectedProject === item.name ? 'border-blue-500 bg-blue-900/30' : 'border-gray-700 hover:bg-gray-700/40',
@@ -409,64 +410,64 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
             >
               <div class="flex items-center justify-between gap-2">
                 <span class="truncate font-medium text-gray-100">{{ item.name }}</span>
-                <span class="tabular-nums text-gray-300">{{ percent(item) }}% owned</span>
+                <span class="tabular-nums text-gray-300">{{ percent(item) }}{{ t('teamMapping.ownedPercent') }}</span>
               </div>
               <div class="mt-1 h-1.5 w-full overflow-hidden rounded bg-amber-700/60" aria-hidden="true">
                 <div class="h-full bg-emerald-500" :style="{ width: `${coverage(item) * 100}%` }" />
               </div>
-              <div class="mt-1 text-[11px] text-gray-400">
-                {{ plural(item.versions.length, 'version') }} · {{ plural(item.findings, 'finding') }}<span v-if="item.unmapped" class="text-amber-300"> · {{ item.unmapped }} unowned</span>
+              <div class="mt-1 text-xs text-gray-400">
+                {{ t(item.versions.length === 1 ? 'teamMapping.oneVersion' : 'teamMapping.manyVersions', { count: item.versions.length }) }} · {{ t(item.findings === 1 ? 'teamMapping.oneFinding' : 'teamMapping.manyFindings', { count: item.findings }) }}<span v-if="item.unmapped" class="text-amber-300"> · {{ t('teamMapping.unownedCount', { count: item.unmapped }) }}</span>
               </div>
             </button>
           </li>
-          <li v-if="!projects.length" class="text-xs text-gray-400">No project matches the filter.</li>
+          <li v-if="!projects.length" class="text-xs text-gray-400">{{ t('teamMapping.noProjectMatchesFilter') }}</li>
         </ul>
       </div>
 
       <div class="min-w-0">
-        <div v-if="!project" class="text-xs text-gray-300">Pick a project to see its components and owners.</div>
+        <div v-if="!project" class="text-xs text-gray-300">{{ t('teamMapping.pickProject') }}</div>
         <template v-else>
           <div class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
             <h5 class="text-sm font-semibold text-gray-100">{{ project.name }}</h5>
             <label class="flex items-center gap-1 text-gray-300">
-              Version
+              {{ t('teamMapping.version') }}
               <select v-model="selectedVersion" data-testid="coverage-version" class="rounded border border-gray-600 bg-gray-900 px-1 py-0.5 text-gray-100">
                 <option v-for="version in project.versions" :key="version.uuid" :value="version.uuid">{{ version.version || version.uuid }}</option>
               </select>
             </label>
             <label class="flex items-center gap-1 text-gray-300">
               <input v-model="unownedOnly" type="checkbox" class="accent-blue-500" />
-              Only components with unowned findings
+              {{ t('teamMapping.onlyComponentsUnowned') }}
             </label>
-            <span v-if="project.fallback_key" class="text-gray-300">Owned as a project: {{ project.fallback_key }}</span>
+            <span v-if="project.fallback_key" class="text-gray-300">{{ t('teamMapping.ownedAsProject', { entry: project.fallback_key }) }}</span>
             <button
               v-else
               type="button"
               data-testid="coverage-assign-project"
               class="rounded border border-gray-600 px-2 py-0.5 text-gray-200 hover:bg-gray-700"
               @click="pickProjectRoot(project.name)"
-            >Assign the whole project…</button>
+            >{{ t('teamMapping.assignWholeProject') }}</button>
           </div>
-          <p class="mb-2 text-[11px] text-gray-300">
-            Pick components to assign them to a team: click a row, or press Space. Arrow keys move, open and close.
-            <span v-if="draft" class="text-amber-200">Owners include your unsaved changes.</span>
+          <p class="mb-2 text-xs text-gray-300">
+            {{ t('teamMapping.pickComponents') }}
+            <span v-if="draft" class="text-amber-200">{{ t('teamMapping.unsavedOwners') }}</span>
           </p>
-          <div class="flex items-end gap-2 border-b border-gray-700 px-1 pb-1 text-[11px] font-semibold text-gray-300" aria-hidden="true">
+          <div class="flex items-end gap-2 border-b border-gray-700 px-1 pb-1 text-xs font-semibold text-gray-300" aria-hidden="true">
             <span class="flex-1">Component</span>
-            <span class="w-56 xl:w-72">Owner and why</span>
-            <span class="w-16 text-right">Findings</span>
-            <span class="w-16 text-right">Unowned</span>
+            <span class="w-56 xl:w-72">{{ t('teamMapping.ownerAndWhy') }}</span>
+            <span class="w-16 text-right">{{ t('teamMapping.findings') }}</span>
+            <span class="w-16 text-right">{{ t('teamMapping.unowned') }}</span>
           </div>
-          <div v-if="rootState.loading" class="py-2 text-xs text-gray-300">Loading the components…</div>
+          <div v-if="rootState.loading" class="py-2 text-xs text-gray-300">{{ t('teamMapping.loadingComponents') }}</div>
           <div v-else-if="rootState.error" class="py-2 text-xs text-red-300">
             {{ rootState.error }}
-            <button type="button" class="ml-2 text-blue-300 hover:underline" @click="loadRoot">Try again</button>
+            <button type="button" class="ml-2 text-blue-300 hover:underline" @click="loadRoot">{{ t('teamMapping.tryAgain') }}</button>
           </div>
           <ul
             v-else
             role="tree"
             aria-multiselectable="true"
-            :aria-label="`Components of ${project.name}`"
+            :aria-label="t('teamMapping.componentsOf', { project: project.name })"
             class="max-h-[36rem] overflow-y-auto py-1"
             data-testid="coverage-tree"
             @keydown="onTreeKeydown"
@@ -490,12 +491,12 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
               <li
                 v-else
                 role="none"
-                :class="['py-0.5 text-[11px]', row.path.endsWith('error') ? 'text-red-300' : 'text-gray-400']"
+                :class="['py-0.5 text-xs', row.path.endsWith('error') ? 'text-red-300' : 'text-gray-400']"
                 :style="{ paddingLeft: `${row.depth * 16 + 40}px` }"
               >{{ row.text }}</li>
             </template>
             <li v-if="!rows.length" role="none" class="py-2 text-xs text-gray-400">
-              {{ unownedOnly ? 'No component here has unowned findings.' : 'This version has no components.' }}
+              {{ t(unownedOnly ? 'teamMapping.noComponentUnowned' : 'teamMapping.versionNoComponents') }}
             </li>
           </ul>
         </template>
@@ -504,31 +505,30 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
 
     <div v-else data-testid="coverage-unowned">
       <p class="mb-2 text-xs text-gray-300">
-        The project roots and topmost components above the findings no team owns, by unowned findings. Picking a row
-        preselects the suggested entry.
+        {{ t('teamMapping.unownedIntro') }}
       </p>
       <div class="mb-2 flex flex-wrap gap-2">
-        <label :for="`${uid}-unowned-filter`" class="sr-only">Filter by name, purl or project</label>
+        <label :for="`${uid}-unowned-filter`" class="sr-only">{{ t('teamMapping.filterNamePurlProject') }}</label>
         <input
           :id="`${uid}-unowned-filter`"
           v-model="unownedQuery"
-          placeholder="Filter by name, purl or project"
+          :placeholder="t('teamMapping.filterNamePurlProject')"
           class="min-w-[16rem] flex-1 rounded border border-gray-600 bg-gray-900 px-2 py-1 text-xs text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
         />
-        <select v-model="unownedKind" aria-label="Show" class="rounded border border-gray-600 bg-gray-900 px-2 py-1 text-xs text-gray-100">
-          <option value="all">Projects and components</option>
-          <option value="root">Whole projects</option>
-          <option value="component">Components</option>
+        <select v-model="unownedKind" :aria-label="t('teamMapping.show')" class="rounded border border-gray-600 bg-gray-900 px-2 py-1 text-xs text-gray-100">
+          <option value="all">{{ t('teamMapping.projectsComponents') }}</option>
+          <option value="root">{{ t('teamMapping.wholeProjects') }}</option>
+          <option value="component">{{ t('teamMapping.components') }}</option>
         </select>
       </div>
       <table class="w-full text-xs">
-        <thead class="border-b border-gray-700 text-left text-[11px] text-gray-300">
+        <thead class="border-b border-gray-700 text-left text-xs text-gray-300">
           <tr>
-            <th class="w-8 py-1"><span class="sr-only">Pick</span></th>
-            <th class="px-2 py-1 font-semibold">Component</th>
-            <th class="px-2 py-1 font-semibold">Projects (versions)</th>
-            <th class="px-2 py-1 text-right font-semibold">Unowned</th>
-            <th class="px-2 py-1 font-semibold">Suggested entry</th>
+            <th class="w-8 py-1"><span class="sr-only">{{ t('teamMapping.pick') }}</span></th>
+            <th class="px-2 py-1 font-semibold">{{ t('teamMapping.component') }}</th>
+            <th class="px-2 py-1 font-semibold">{{ t('teamMapping.projectsVersions') }}</th>
+            <th class="px-2 py-1 text-right font-semibold">{{ t('teamMapping.unowned') }}</th>
+            <th class="px-2 py-1 font-semibold">{{ t('teamMapping.suggestedEntry') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -543,7 +543,7 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
               <input
                 type="checkbox"
                 class="accent-blue-500"
-                :aria-label="`Pick ${row.name}`"
+                :aria-label="t('teamMapping.pickName', { name: row.name })"
                 :checked="picked.has(unownedId(row))"
                 @click.stop
                 @change="toggleRow(row)"
@@ -551,10 +551,10 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
             </td>
             <td class="px-2 py-1.5">
               <span class="font-medium text-gray-100">{{ row.name }}</span>
-              <span v-if="row.kind === 'root'" class="ml-1 rounded bg-gray-700 px-1 text-[10px] uppercase text-gray-200">project root</span>
-              <span v-if="!row.in_bom" class="ml-1 text-[11px] text-gray-400">not in the BOM</span>
-              <div v-if="row.group || row.purl" class="text-[11px] text-gray-400">{{ [row.group, row.purl].filter(Boolean).join(' · ') }}</div>
-              <div v-if="draftOwner(row)" class="mt-0.5 text-[11px] text-amber-200">Given to {{ draftOwner(row) }} in your unsaved changes</div>
+              <span v-if="row.kind === 'root'" class="ml-1 rounded bg-gray-700 px-1 text-micro uppercase text-gray-200">{{ t('teamMapping.projectRoot') }}</span>
+              <span v-if="!row.in_bom" class="ml-1 text-xs text-gray-400">{{ t('teamMapping.notInBom') }}</span>
+              <div v-if="row.group || row.purl" class="text-xs text-gray-400">{{ [row.group, row.purl].filter(Boolean).join(' · ') }}</div>
+              <div v-if="draftOwner(row)" class="mt-0.5 text-xs text-amber-200">{{ t('teamMapping.assignedInDraft', { team: draftOwner(row) }) }}</div>
             </td>
             <td class="px-2 py-1.5 text-gray-200">
               <span v-for="item in row.projects" :key="item.name" class="mr-2 inline-block">
@@ -563,13 +563,13 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
             </td>
             <td class="px-2 py-1.5 text-right font-semibold tabular-nums text-amber-300">{{ row.findings }}</td>
             <td class="px-2 py-1.5">
-              <code class="font-mono text-[11px] text-blue-200">{{ row.suggested_key }}</code>
-              <div class="text-[11px] text-gray-400">{{ row.suggestion_reason }}</div>
+              <code class="font-mono text-xs text-blue-200">{{ row.suggested_key }}</code>
+              <div class="text-xs text-gray-400">{{ row.suggestion_reason }}</div>
             </td>
           </tr>
           <tr v-if="!unownedRows.length">
             <td colspan="5" class="py-3 text-center text-gray-300">
-              {{ report.unmapped.length ? 'Nothing matches the filter.' : 'Every finding has an owner.' }}
+              {{ t(report.unmapped.length ? 'teamMapping.nothingMatchesFilter' : 'teamMapping.everyFindingOwned') }}
             </td>
           </tr>
         </tbody>
@@ -583,8 +583,8 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
       class="mt-4 flex flex-wrap items-center gap-2 rounded border border-emerald-700 bg-emerald-950/40 p-3 text-xs text-emerald-100"
     >
       <span>{{ feedback.text }}</span>
-      <button v-if="feedback.canUndo" type="button" data-testid="assign-undo" class="ml-auto rounded border border-emerald-600 px-2 py-0.5 hover:bg-emerald-900" @click="emit('undo')">Undo</button>
-      <button type="button" :class="['rounded px-2 py-0.5 hover:bg-emerald-900', feedback.canUndo ? '' : 'ml-auto']" aria-label="Dismiss" @click="emit('dismiss-feedback')">Dismiss</button>
+      <button v-if="feedback.canUndo" type="button" data-testid="assign-undo" class="ml-auto rounded border border-emerald-600 px-2 py-0.5 hover:bg-emerald-900" @click="emit('undo')">{{ t('teamMapping.undo') }}</button>
+      <button type="button" :class="['rounded px-2 py-0.5 hover:bg-emerald-900', feedback.canUndo ? '' : 'ml-auto']" :aria-label="t('teamMapping.dismiss')" @click="emit('dismiss-feedback')">{{ t('teamMapping.dismiss') }}</button>
     </div>
 
     <AssignPanel

@@ -5,9 +5,9 @@ from unittest.mock import patch
 
 import pytest
 
-from dtvp import main
-from dtvp.access_token_services import access_token_store
-from dtvp.logic import calculate_aggregated_state, remove_assessment_blocks
+from mosa import main
+from mosa.access_token_services import access_token_store
+from mosa.logic import calculate_aggregated_state, remove_assessment_blocks
 from tests.helpers import wait_for_grouped_task
 
 TEAM_A = "--- [Team: Team A] [State: NOT_AFFECTED] [Assessed By: alice] ---\nA's reasoning."
@@ -85,7 +85,7 @@ def assessed(client, mock_dt_client):
         "analysisDetails": FULL,
         "isSuppressed": True,
     }
-    with patch("dtvp.main.DTClient", return_value=mock_dt_client):
+    with patch("mosa.main.DTClient", return_value=mock_dt_client):
         task_id = client.post(
             "/api/tasks/group-vulns?name=TestApp&response_mode=summary"
         ).json()["task_id"]
@@ -100,7 +100,7 @@ def _stored():
 def test_analyst_deletes_a_team_assessment_and_it_is_exported(
     client, assessed, mock_dt_client
 ):
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         response = client.post(
             "/api/assessment/delete", json={"instances": [INSTANCE], "team": "Team B"}
         )
@@ -114,7 +114,7 @@ def test_analyst_deletes_a_team_assessment_and_it_is_exported(
     assert "[Team: General]" in stored["analysisDetails"]
     assert stored["analysisDetails"].endswith("[Status: Pending Review]")
     assert stored["isSuppressed"] is True  # untouched by a team deletion
-    assert stored["dtvpSyncStatus"] == "pending"
+    assert stored["mosaSyncStatus"] == "pending"
     history = main.cache_manager.get_assessment_history("p1", "component-1", "vuln-1")
     assert (history[0]["origin"], history[0]["author"]) == ("assessment-deletion", "rita")
     # The open view follows.
@@ -127,7 +127,7 @@ def test_analyst_deletes_a_team_assessment_and_it_is_exported(
 def test_a_deletion_keeps_the_grouped_snapshot(client, assessed):
     """It is patched into the snapshot, so the next request does not build
     the project again."""
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         response = client.post(
             "/api/assessment/delete", json={"instances": [INSTANCE], "team": "Team B"}
         )
@@ -144,7 +144,7 @@ def test_a_deletion_keeps_the_grouped_snapshot(client, assessed):
 async def test_reviewer_deletes_everything_and_the_source_is_cleared_for_good(
     client, assessed, mock_dt_client
 ):
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         response = client.post("/api/assessment/delete", json={"instances": [INSTANCE]})
     assert response.status_code == 200
     stored = _stored()
@@ -162,7 +162,7 @@ async def test_reviewer_deletes_everything_and_the_source_is_cleared_for_good(
         "",
         False,
     )
-    assert _stored()["dtvpSyncStatus"] == "synced"
+    assert _stored()["mosaSyncStatus"] == "synced"
 
     # The source now reports nothing, and that is not mistaken for a loss.
     mock_dt_client.get_vulnerabilities.return_value[0]["analysis"] = {
@@ -178,7 +178,7 @@ async def test_reviewer_deletes_everything_and_the_source_is_cleared_for_good(
 
 
 def test_only_reviewers_delete_the_general_assessment_or_everything(client, assessed):
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         for body in (
             {"instances": [INSTANCE]},
             {"instances": [INSTANCE], "team": None},
@@ -187,7 +187,7 @@ def test_only_reviewers_delete_the_general_assessment_or_everything(client, asse
             assert client.post("/api/assessment/delete", json=body).status_code == 403
     assert _stored() is None
 
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         response = client.post(
             "/api/assessment/delete", json={"instances": [INSTANCE], "team": "General"}
         )
@@ -199,7 +199,7 @@ def test_only_reviewers_delete_the_general_assessment_or_everything(client, asse
 
 
 def test_nothing_to_delete_and_bad_requests_are_refused(client, assessed):
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         assert client.post(
             "/api/assessment/delete", json={"instances": [INSTANCE], "team": "Team Z"}
         ).status_code == 422
@@ -213,11 +213,11 @@ def test_nothing_to_delete_and_bad_requests_are_refused(client, assessed):
         assert client.post("/api/assessment/delete", json={"instances": [INSTANCE]}).status_code == 200
         # Already empty.
         assert client.post("/api/assessment/delete", json={"instances": [INSTANCE]}).status_code == 422
-    assert _stored()["dtvpRevision"] == 1
+    assert _stored()["mosaRevision"] == 1
 
 
 def test_an_access_token_cannot_delete(client, assessed, monkeypatch):
-    monkeypatch.setenv("DTVP_ACCESS_TOKENS_ENABLED", "true")
+    monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
     main.app.dependency_overrides.pop(main.get_current_user)
     _record, plain = access_token_store.create(
         username="rita", name="bot", scopes=["read", "write"]
@@ -234,7 +234,7 @@ def test_an_access_token_cannot_delete(client, assessed, monkeypatch):
 async def test_global_cleanup_without_general_clears_shared_fields_but_keeps_team_assessments(
     client, assessed, mock_dt_client
 ):
-    from dtvp.assessment_model import parse_assessment
+    from mosa.assessment_model import parse_assessment
 
     details = f'[Rescored: 0.0] [Rescored Vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N] [Response: UPDATE]\n\n{TEAM_A}\n\n{TEAM_B}\n\n[Status: Pending Review]'
     await main.cache_manager.persist_assessment_updates([
@@ -242,7 +242,7 @@ async def test_global_cleanup_without_general_clears_shared_fields_but_keeps_tea
          'state': 'EXPLOITABLE', 'details': details, 'suppressed': True}
     ], origin='individual-assessment')
     before = parse_assessment('EXPLOITABLE', _stored()['analysisDetails'], True)
-    with patch('dtvp.main.get_user_role', return_value='REVIEWER'):
+    with patch('mosa.main.get_user_role', return_value='REVIEWER'):
         response = client.post('/api/assessment/delete', json={'instances': [INSTANCE], 'team': 'General'})
     assert response.status_code == 200
     stored = _stored()
@@ -256,5 +256,5 @@ async def test_global_cleanup_without_general_clears_shared_fields_but_keeps_tea
     exported = mock_dt_client.update_analysis.await_args.kwargs
     assert '[Status: Pending Review]' not in exported['details']
     assert '[Team: Team A]' in exported['details'] and '[Team: Team B]' in exported['details']
-    with patch('dtvp.main.get_user_role', return_value='REVIEWER'):
+    with patch('mosa.main.get_user_role', return_value='REVIEWER'):
         assert client.post('/api/assessment/delete', json={'instances': [INSTANCE], 'team': 'General'}).status_code == 422

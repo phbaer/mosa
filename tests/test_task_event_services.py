@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from dtvp.task_event_services import TaskEventHub
+from mosa.task_event_services import TaskEventHub
 
 
 @pytest.mark.asyncio

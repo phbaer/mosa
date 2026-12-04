@@ -3,9 +3,9 @@
 // browser owns focus and keys). Its name for screen readers says the
 // component, its owner and why, and its findings.
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Check, ChevronDown, ChevronRight } from '@lucide/vue'
 import type { TreeNode, TreeOwner } from '../../lib/team-mapping-insights'
-import { plural } from '../../lib/team-mapping-editing'
 import TeamChip from './TeamChip.vue'
 
 const props = defineProps<{
@@ -20,24 +20,25 @@ const props = defineProps<{
     setsize: number
 }>()
 const emit = defineEmits<{ toggle: []; pick: []; focus: [] }>()
+const { t } = useI18n()
 
 const why = (owner: TreeOwner): string => {
-    if (owner.kind === 'component') return `own entry ${owner.key}`
-    if (owner.kind === 'inherited') return `inherited from ${(owner.from || []).join(', ')}`
-    if (owner.kind === 'project') return 'the project'
-    if (owner.kind === 'wildcard') return 'catch-all, unowned'
-    return 'no owner'
+    if (owner.kind === 'component') return t('teamMapping.ownEntry', { key: owner.key })
+    if (owner.kind === 'inherited') return t('teamMapping.inheritedFrom', { owners: (owner.from || []).join(', ') })
+    if (owner.kind === 'project') return t('teamMapping.projectOwner')
+    if (owner.kind === 'wildcard') return t('teamMapping.catchallUnowned')
+    return t('teamMapping.noOwner')
 }
 const reason = computed(() => why(props.node.owner))
 const before = computed(() => props.node.saved_owner)
 
 const label = computed(() => [
     props.node.name,
-    props.node.root ? 'project root' : '',
-    `owner ${props.node.owner.team || 'none'}, ${reason.value}`,
-    before.value ? `unsaved, was ${before.value.team || 'no owner'}` : '',
-    plural(props.node.findings, 'finding'),
-    props.node.unowned ? `${props.node.unowned} unowned` : '',
+    props.node.root ? t('teamMapping.projectRoot') : '',
+    t('teamMapping.ownerReason', { team: props.node.owner.team || t('teamMapping.noOwner'), reason: reason.value }),
+    before.value ? t('teamMapping.unsavedWas', { owner: before.value.team || t('teamMapping.noOwner') }) : '',
+    t(props.node.findings === 1 ? 'teamMapping.oneFinding' : 'teamMapping.manyFindings', { count: props.node.findings }),
+    props.node.unowned ? t('teamMapping.unownedCount', { count: props.node.unowned }) : '',
 ].filter(Boolean).join(', '))
 
 const onClick = () => {
@@ -70,7 +71,7 @@ const onClick = () => {
         v-if="node.children > 0"
         aria-hidden="true"
         class="rounded text-gray-400 hover:bg-gray-700 hover:text-gray-100"
-        :title="expanded ? 'Collapse' : 'Expand'"
+        :title="t(expanded ? 'teamMapping.collapse' : 'teamMapping.expand')"
         @click.stop="emit('focus'); emit('toggle')"
       >
         <ChevronDown v-if="expanded" :size="14" />
@@ -85,14 +86,14 @@ const onClick = () => {
         ]"
       ><Check v-if="picked" :size="11" /></span>
       <span class="truncate font-medium text-gray-100" :title="node.purl || node.name">{{ node.name }}</span>
-      <span v-if="node.root" class="shrink-0 rounded bg-gray-700 px-1 text-[10px] uppercase text-gray-200">project root</span>
-      <span v-if="node.unlinked" class="shrink-0 text-[11px] text-gray-400" title="No dependency in the BOM links to it">unlinked</span>
+      <span v-if="node.root" class="shrink-0 rounded bg-gray-700 px-1 text-micro uppercase text-gray-200">{{ t('teamMapping.projectRoot') }}</span>
+      <span v-if="node.unlinked" class="shrink-0 text-xs text-gray-400" :title="t('teamMapping.noBomDependency')">{{ t('teamMapping.unlinked') }}</span>
       <span v-if="node.group" class="truncate text-gray-400">{{ node.group }}</span>
     </span>
     <span class="flex w-56 shrink-0 xl:w-72 items-center gap-1.5 overflow-hidden" :title="before ? `Unsaved; the saved owner is ${before.team || 'none'}. ${reason}` : reason">
       <TeamChip :team="node.owner.team" :kind="node.owner.kind" />
-      <span v-if="before" data-testid="coverage-node-unsaved" class="shrink-0 rounded bg-amber-900/60 px-1 text-[10px] font-semibold text-amber-100">was {{ before.team || 'no owner' }}</span>
-      <span class="truncate text-[11px] text-gray-300">{{ reason }}</span>
+      <span v-if="before" data-testid="coverage-node-unsaved" class="shrink-0 rounded bg-amber-900/60 px-1 text-micro font-semibold text-amber-100">{{ t('teamMapping.was', { owner: before.team || t('teamMapping.noOwner') }) }}</span>
+      <span class="truncate text-xs text-gray-300">{{ reason }}</span>
     </span>
     <span class="w-16 shrink-0 text-right tabular-nums text-gray-200">{{ node.findings }}</span>
     <span :class="['w-16 shrink-0 text-right tabular-nums', node.unowned ? 'font-semibold text-amber-300' : 'text-gray-400']">

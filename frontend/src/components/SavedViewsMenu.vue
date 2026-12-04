@@ -20,6 +20,8 @@ const props = defineProps<{
     currentQuery: string
     /** The full URL of the current filters: unsaved filters have no short link. */
     currentUrl: string
+    /** The matching factory view, when the current filters are exactly that preset. */
+    factoryViewName?: string
 }>()
 
 const emit = defineEmits<{
@@ -36,6 +38,8 @@ const data = ref<SavedViewList | null>(null)
 const triggerRef = ref<HTMLElement | null>(null)
 const menuRef = ref<HTMLElement | null>(null)
 const menuStyle = ref<Record<string, string>>({})
+const menuOpensAbove = ref(false)
+const menuExtendSide = ref<'left' | 'right' | ''>('')
 const newName = ref('')
 const newAllProjects = ref(false)
 const newGlobal = ref(false)
@@ -50,6 +54,11 @@ const globalViews = computed(() => views.value.filter(view => view.scope === 'gl
 const defaults = computed(() => data.value?.defaults)
 const canManageGlobal = computed(() => !!data.value?.can_manage_global)
 const currentView = computed(() => views.value.find(view => view.query === props.currentQuery) || null)
+const duplicateFilterMessage = computed(() => currentView.value
+    ? `These filters are already saved as “${currentView.value.name}”.`
+    : props.factoryViewName
+        ? `These filters match the built-in “${props.factoryViewName}” view.`
+        : '')
 const effectiveName = computed(() => {
     const effective = defaults.value?.effective
     if (!effective || effective.source === 'builtin') return 'Built-in'
@@ -91,15 +100,25 @@ const updateMenuPosition = () => {
     if (!trigger) return
     const rect = trigger.getBoundingClientRect()
     const width = Math.min(352, window.innerWidth - 16)
-    const left = Math.min(Math.max(8, rect.right - width), window.innerWidth - width - 8)
-    const top = Math.min(window.innerHeight - 16, rect.bottom + 4)
+    menuExtendSide.value = width > rect.width + 1 ? 'right' : ''
+    const margin = 8
+    const availableBelow = Math.max(0, window.innerHeight - rect.bottom - margin)
+    const availableAbove = Math.max(0, rect.top - margin)
+    const opensAbove = availableBelow < 240 && availableAbove > availableBelow
+    menuOpensAbove.value = opensAbove
+    const left = rect.left + width <= window.innerWidth - margin
+        ? Math.max(margin, rect.left)
+        : Math.max(margin, rect.right - width)
     menuStyle.value = {
         position: 'fixed',
         left: `${left}px`,
-        top: `${top}px`,
         width: `${width}px`,
-        maxHeight: `${Math.max(240, window.innerHeight - top - 12)}px`,
+        '--mosa-dropdown-trigger-width': `${rect.width}px`,
+        maxHeight: `${Math.max(80, Math.min(480, opensAbove ? availableAbove : availableBelow))}px`,
         zIndex: '11000',
+        ...(opensAbove
+            ? { bottom: `${window.innerHeight - rect.top}px` }
+            : { top: `${rect.bottom}px` }),
     }
 }
 
@@ -109,6 +128,7 @@ const open = async () => {
     await nextTick()
     updateMenuPosition()
     window.addEventListener('resize', updateMenuPosition)
+    document.addEventListener('scroll', updateMenuPosition, true)
     void reload()
 }
 
@@ -117,6 +137,7 @@ const close = () => {
     renaming.value = null
     confirmingDelete.value = null
     window.removeEventListener('resize', updateMenuPosition)
+    document.removeEventListener('scroll', updateMenuPosition, true)
 }
 
 const toggle = () => (isOpen.value ? close() : open())
@@ -136,6 +157,7 @@ onBeforeUnmount(() => {
     document.removeEventListener('mousedown', handlePointerDown)
     document.removeEventListener('keydown', handleKeydown)
     window.removeEventListener('resize', updateMenuPosition)
+    document.removeEventListener('scroll', updateMenuPosition, true)
 })
 
 const copyText = async (text: string) => {
@@ -169,6 +191,11 @@ const applyView = (view: SavedView) => {
 }
 
 const saveCurrent = async () => {
+    if (duplicateFilterMessage.value) {
+        error.value = duplicateFilterMessage.value
+        notice.value = ''
+        return
+    }
     const name = newName.value.trim()
     if (!name) {
         error.value = 'Name the view first'
@@ -263,23 +290,46 @@ const setRoleDefault = async (role: string, code: string) => {
     }
 }
 
-const chip = 'inline-flex h-6 w-6 items-center justify-center rounded border border-transparent text-gray-400 hover:border-white/10 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400'
+const chip = 'inline-flex h-6 w-6 items-center justify-center rounded border border-transparent text-gray-400 hover:border-gray-600/50 hover:bg-gray-700/60 hover:text-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400'
 </script>
 
 <template>
-    <div ref="triggerRef" class="relative flex-none">
+    <div class="contents">
         <button
+            ref="triggerRef"
             type="button"
             data-testid="saved-views-trigger"
             :aria-expanded="isOpen"
             aria-haspopup="dialog"
-            title="Saved views and short links"
-            class="h-10 max-w-[8.5rem] inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-900/10 px-3 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-900/20 hover:text-white"
+            :data-connected-dropdown-trigger="isOpen ? (menuOpensAbove ? 'above' : 'below') : undefined"
+            :title="`Saved views and short links · Active: ${currentView?.name || 'Custom filters'}`"
+            class="col-span-2 h-10 w-full inline-flex min-w-0 items-center gap-2 rounded-lg border border-gray-600/50 bg-slate-900/10 px-3 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-900/20 hover:text-gray-100"
             @click="toggle"
         >
             <Bookmark :size="14" class="shrink-0" />
-            <span class="truncate">{{ currentView?.name || 'Views' }}</span>
+            <span class="shrink-0">Custom filters</span>
+            <span class="min-w-0 flex-1 truncate text-left font-medium text-gray-400">{{ currentView?.name || 'Unsaved filters' }}</span>
             <ChevronDown :size="12" class="shrink-0 text-gray-400 transition-transform" :class="isOpen && 'rotate-180'" />
+        </button>
+
+        <button
+            v-for="view in views"
+            :key="`quick-${view.code}`"
+            type="button"
+            :data-testid="`saved-view-quick-${view.code}`"
+            :aria-pressed="currentView?.code === view.code"
+            :title="view.name"
+            :class="[
+                'inline-flex min-h-9 min-w-0 w-full items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400',
+                currentView?.code === view.code
+                    ? 'border-green-500/80 bg-green-500/10 text-green-100'
+                    : 'border-green-700/55 bg-green-500/10 text-green-200 hover:border-green-600/80 hover:bg-green-500/15',
+            ]"
+            @click="emit('apply', view.query)"
+        >
+            <Check v-if="currentView?.code === view.code" :size="12" class="shrink-0 text-green-300" aria-hidden="true" />
+            <Bookmark v-else :size="12" class="shrink-0 opacity-70" aria-hidden="true" />
+            <span class="min-w-0 truncate">{{ view.name }}</span>
         </button>
 
         <Teleport to="body">
@@ -290,14 +340,16 @@ const chip = 'inline-flex h-6 w-6 items-center justify-center rounded border bor
                 role="dialog"
                 aria-label="Saved views"
                 data-testid="saved-views-menu"
-                class="overflow-y-auto rounded-xl border border-white/10 bg-[#1e1e2e] p-3 text-xs text-gray-200 shadow-2xl space-y-3"
+                :data-connected-dropdown-panel="menuOpensAbove ? 'above' : 'below'"
+                :data-connected-dropdown-extend="menuExtendSide || undefined"
+                class="mosa-dropdown-surface overflow-y-auto rounded-xl border border-gray-600/50 bg-gray-850 p-2.5 text-xs text-gray-200 shadow-2xl space-y-2"
             >
                 <div class="flex items-center justify-between gap-2">
-                    <div class="text-[10px] font-semibold uppercase tracking-widest text-gray-500">Views</div>
+                    <div class="text-micro font-semibold uppercase tracking-widest text-gray-500">Views</div>
                     <button
                         type="button"
                         data-testid="copy-link"
-                        class="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-gray-200 hover:bg-white/10 hover:text-white"
+                        class="inline-flex items-center gap-1.5 rounded-full border border-gray-600/50 bg-gray-700/30 px-2.5 py-1 text-xs font-semibold text-gray-200 hover:bg-gray-700/60 hover:text-gray-100"
                         title="Copy the full link to the current filters; save them as a view for a short link"
                         @click="copyCurrentLink"
                     >
@@ -305,10 +357,10 @@ const chip = 'inline-flex h-6 w-6 items-center justify-center rounded border bor
                     </button>
                 </div>
 
-                <div class="min-h-7">
+                <div v-if="error || notice">
                     <p v-if="error" class="rounded-lg border border-red-500/30 bg-red-500/10 px-2 py-1 text-red-200" role="alert" data-testid="saved-views-error">{{ error }}</p>
                     <p
-                        v-else
+                        v-else-if="notice"
                         role="status"
                         data-testid="saved-views-notice"
                         :class="notice ? 'rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-emerald-200' : ''"
@@ -318,23 +370,22 @@ const chip = 'inline-flex h-6 w-6 items-center justify-center rounded border bor
                 <div v-if="loading && !data" class="text-gray-500">Loading views…</div>
                 <template v-else>
                     <section v-for="section in [
-                        { key: 'personal', title: 'My views', items: personalViews, empty: 'No views yet: save the current filters below.' },
-                        { key: 'global', title: 'Shared views', items: globalViews, empty: 'No shared views.' },
-                    ]" :key="section.key" class="space-y-1">
-                        <h4 class="text-[10px] font-semibold uppercase tracking-widest text-gray-500">{{ section.title }}</h4>
-                        <p v-if="!section.items.length" class="text-[11px] text-gray-500">{{ section.empty }}</p>
+                        { key: 'personal', title: 'My views', items: personalViews },
+                        { key: 'global', title: 'Shared views', items: globalViews },
+                    ].filter(section => section.items.length)" :key="section.key" class="space-y-1">
+                        <h4 class="text-micro font-semibold uppercase tracking-widest text-gray-500">{{ section.title }}</h4>
                         <ul class="space-y-0.5">
                             <li
                                 v-for="view in section.items"
                                 :key="view.code"
-                                class="group flex items-center gap-1 rounded-lg px-1 py-0.5 hover:bg-white/5"
+                                class="group flex items-center gap-1 rounded-lg px-1 py-0.5 hover:bg-gray-700/30"
                                 :class="currentView?.code === view.code ? 'bg-blue-500/10' : ''"
                             >
                                 <input
                                     v-if="renaming === view.code"
                                     v-model="renameText"
                                     :data-testid="`saved-view-rename-input-${view.code}`"
-                                    class="min-w-0 flex-1 rounded border border-white/10 bg-black/40 px-1.5 py-0.5 text-xs text-white focus:border-blue-400/50 focus:outline-none"
+                                    class="min-w-0 flex-1 rounded border border-gray-600/50 bg-gray-950/30 px-1.5 py-0.5 text-xs text-white focus:border-blue-400/50 focus:outline-none"
                                     aria-label="View name"
                                     @keydown.enter.prevent="finishRename(view)"
                                     @keydown.escape.stop="renaming = null"
@@ -344,12 +395,12 @@ const chip = 'inline-flex h-6 w-6 items-center justify-center rounded border bor
                                     v-else
                                     type="button"
                                     :data-testid="`saved-view-${view.code}`"
-                                    class="min-w-0 flex-1 truncate text-left text-xs text-gray-200 hover:text-white"
+                                    class="min-w-0 flex-1 truncate text-left text-xs text-gray-200 hover:text-gray-100"
                                     :title="view.query || 'Built-in filters'"
                                     @click="applyView(view)"
                                 >
                                     <Check v-if="currentView?.code === view.code" :size="11" class="mr-1 inline text-blue-300" />{{ view.name }}
-                                    <span v-if="!view.project" class="ml-1 text-[9px] uppercase text-gray-500">all projects</span>
+                                    <span v-if="!view.project" class="ml-1 text-micro uppercase text-gray-500">all projects</span>
                                 </button>
                                 <button
                                     type="button"
@@ -381,15 +432,16 @@ const chip = 'inline-flex h-6 w-6 items-center justify-center rounded border bor
                                         @click="removeView(view)"
                                     >
                                         <Trash2 :size="12" />
-                                        <span v-if="confirmingDelete === view.code" class="ml-1 text-[10px]">Delete?</span>
+                                        <span v-if="confirmingDelete === view.code" class="ml-1 text-micro">Delete?</span>
                                     </button>
                                 </template>
                             </li>
                         </ul>
                     </section>
+                    <p v-if="!personalViews.length && !globalViews.length" class="text-xs text-gray-500">No saved views yet.</p>
 
-                    <form class="space-y-1.5 rounded-lg border border-white/10 bg-white/3 p-2" @submit.prevent="saveCurrent">
-                        <label class="block text-[10px] font-semibold uppercase tracking-widest text-gray-500" for="saved-view-name">Save current filters as</label>
+                    <form class="space-y-1.5 rounded-lg border border-gray-600/50 bg-gray-700/20 p-2" @submit.prevent="saveCurrent">
+                        <label class="block text-micro font-semibold uppercase tracking-widest text-gray-500" for="saved-view-name">Save current filters as</label>
                         <div class="flex gap-1.5">
                             <input
                                 id="saved-view-name"
@@ -397,45 +449,53 @@ const chip = 'inline-flex h-6 w-6 items-center justify-center rounded border bor
                                 data-testid="saved-view-name"
                                 maxlength="80"
                                 placeholder="Release 7.2 freeze"
-                                class="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-xs text-white focus:border-blue-400/50 focus:outline-none"
+                                class="min-w-0 flex-1 rounded-lg border border-gray-600/50 bg-gray-950/30 px-2 py-1 text-xs text-white focus:border-blue-400/50 focus:outline-none"
                             />
-                            <button type="submit" data-testid="saved-view-save" class="rounded-lg border border-blue-400/40 bg-blue-500/20 px-2.5 py-1 text-xs font-semibold text-blue-100 hover:bg-blue-500/30">Save</button>
+                            <button
+                                type="submit"
+                                data-testid="saved-view-save"
+                                :disabled="loading || !!duplicateFilterMessage || !newName.trim()"
+                                class="rounded-lg border border-blue-400/40 bg-blue-500/20 px-2.5 py-1 text-xs font-semibold text-blue-100 hover:bg-blue-500/30 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-blue-500/20"
+                            >
+                                {{ duplicateFilterMessage ? 'Already exists' : 'Save' }}
+                            </button>
                         </div>
-                        <div class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-400">
+                        <p v-if="duplicateFilterMessage" class="text-micro text-gray-500">{{ duplicateFilterMessage }}</p>
+                        <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-400">
                             <label class="inline-flex items-center gap-1.5"><input v-model="newAllProjects" type="checkbox" data-testid="saved-view-all-projects" class="accent-blue-500" /> For all projects</label>
                             <label v-if="canManageGlobal" class="inline-flex items-center gap-1.5"><input v-model="newGlobal" type="checkbox" data-testid="saved-view-global" class="accent-blue-500" /> Shared with everyone</label>
                         </div>
                     </form>
 
-                    <section class="space-y-1.5 border-t border-white/10 pt-2">
-                        <div class="flex items-center justify-between gap-2 text-[11px] text-gray-400">
+                    <section class="space-y-1.5 border-t border-gray-600/50 pt-2">
+                        <div class="flex items-center justify-between gap-2 text-xs text-gray-400">
                             <span>Default here: <span class="font-semibold text-gray-200" data-testid="saved-views-effective">{{ effectiveName }}</span></span>
                         </div>
-                        <label class="flex items-center justify-between gap-2 text-[11px] text-gray-400">
+                        <label class="flex items-center justify-between gap-2 text-xs text-gray-400">
                             <span>My default for all projects</span>
                             <select
                                 data-testid="default-everywhere"
                                 :value="defaults?.user_all || ''"
-                                class="max-w-[11rem] rounded border border-white/10 bg-black/40 px-1.5 py-0.5 text-xs text-gray-200"
+                                class="max-w-[11rem] rounded border border-gray-600/50 bg-gray-950/30 px-1.5 py-0.5 text-xs text-gray-200"
                                 @change="setMyDefaultEverywhere(($event.target as HTMLSelectElement).value)"
                             >
                                 <option value="">None</option>
                                 <option v-for="view in views.filter(item => !item.project)" :key="view.code" :value="view.code">{{ view.name }}</option>
                             </select>
                         </label>
-                        <details v-if="canManageGlobal" class="rounded-lg border border-dashed border-white/10 p-2" data-testid="role-defaults">
-                            <summary class="cursor-pointer text-[11px] text-gray-400">Role defaults</summary>
+                        <details v-if="canManageGlobal" class="rounded-lg border border-dashed border-gray-600/50 p-2" data-testid="role-defaults">
+                            <summary class="cursor-pointer text-xs text-gray-400">Role defaults</summary>
                             <div class="mt-2 space-y-1.5">
-                                <div class="flex gap-3 text-[11px] text-gray-400">
+                                <div class="flex gap-3 text-xs text-gray-400">
                                     <label class="inline-flex items-center gap-1"><input v-model="roleDefaultScope" type="radio" value="project" class="accent-blue-500" /> This project</label>
                                     <label class="inline-flex items-center gap-1"><input v-model="roleDefaultScope" type="radio" value="all" class="accent-blue-500" /> All projects</label>
                                 </div>
-                                <label v-for="role in ['ANALYST', 'REVIEWER']" :key="role" class="flex items-center justify-between gap-2 text-[11px] text-gray-400">
+                                <label v-for="role in ['ANALYST', 'REVIEWER']" :key="role" class="flex items-center justify-between gap-2 text-xs text-gray-400">
                                     <span>{{ role === 'REVIEWER' ? 'Reviewers' : 'Analysts' }}</span>
                                     <select
                                         :data-testid="`role-default-${role}`"
                                         :value="roleDefault(role)"
-                                        class="max-w-[11rem] rounded border border-white/10 bg-black/40 px-1.5 py-0.5 text-xs text-gray-200"
+                                        class="max-w-[11rem] rounded border border-gray-600/50 bg-gray-950/30 px-1.5 py-0.5 text-xs text-gray-200"
                                         @change="setRoleDefault(role, ($event.target as HTMLSelectElement).value)"
                                     >
                                         <option value="">Built-in</option>
@@ -446,7 +506,7 @@ const chip = 'inline-flex h-6 w-6 items-center justify-center rounded border bor
                                         >{{ view.name }}</option>
                                     </select>
                                 </label>
-                                <p class="text-[10px] text-gray-500">Role defaults use shared views. A user's own default comes first.</p>
+                                <p class="text-micro text-gray-500">Role defaults use shared views. A user's own default comes first.</p>
                             </div>
                         </details>
                     </section>

@@ -8,7 +8,7 @@ test.describe('Bulk Changes: restore team assessments from an export', () => {
     const workflow = {
         id: 'team-assessment-restore',
         label: 'Restore Team Assessments From Export',
-        description: 'Adds team assessments a Dependency-Track export has and DTVP has in no form, as historical assessments. Changes no state.',
+        description: 'Adds team assessments a Dependency-Track export has and mosa has in no form, as historical assessments. Changes no state.',
         supports_apply: true,
         supports_document: false,
         requires_source: true,
@@ -66,7 +66,7 @@ test.describe('Bulk Changes: restore team assessments from an export', () => {
             status: 200, contentType: 'application/json', body: JSON.stringify({ transitions: [] }),
         }));
         await page.addInitScript(() => {
-            window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+            window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
         });
 
         await page.route('**/api/bulk-workflows/summary', route => route.fulfill({
@@ -150,7 +150,8 @@ test.describe('Bulk Changes: restore team assessments from an export', () => {
 
         await page.goto('/project/TestProject?lifecycle=ASSESSED');
         await expect(page.locator('.vuln-card').first()).toBeVisible({ timeout: 30000 });
-        await page.getByRole('button', { name: 'Bulk Changes' }).click();
+        await page.getByTestId('app-menu-toggle').click();
+        await page.getByTestId('menu-bulk-changes').click();
         const modal = page.locator('.fixed.inset-0').filter({ hasText: 'Bulk Changes' }).first();
         await modal.getByTestId('bulk-workflow-team-assessment-restore').click();
         await expect(modal.getByTestId('bulk-workflow-source-empty-state')).toBeVisible();

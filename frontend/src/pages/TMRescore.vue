@@ -53,10 +53,10 @@ const syntheticSbomSummaryRequestId = ref(0)
 const cachedProjectState = ref<TMRescoreProjectState | null>(null)
 const refreshingCachedState = ref(false)
 
-const contextPathRaw = getRuntimeConfig('DTVP_CONTEXT_PATH', '')
+const contextPathRaw = getRuntimeConfig('MOSA_CONTEXT_PATH', '')
 const contextPath = contextPathRaw ? (contextPathRaw.startsWith('/') ? contextPathRaw.replace(/\/$/, '') : '/' + contextPathRaw.replace(/\/$/, '')) : ''
 const apiPrefix = `${contextPath || ''}/api`
-const refreshSignalKey = computed(() => `dtvp:tmrescore-refresh:${projectName.value}`)
+const refreshSignalKey = computed(() => `mosa:tmrescore-refresh:${projectName.value}`)
 const projectReturnUrl = computed(() => `/project/${projectName.value}`)
 const syntheticSbomDownloadUrl = computed(() => getTMRescoreSyntheticSbomDownloadUrl(projectName.value, selectedScope.value))
 
@@ -550,7 +550,7 @@ watch(enrich, (enabled) => {
         <div>
           <h2 class="text-4xl font-extrabold tracking-tight text-white leading-none">Threat-Model Analysis for {{ projectName }}</h2>
           <p class="mt-2 text-sm text-gray-400 max-w-3xl">
-            This runs the external tmrescore service from DTVP. The recommended mode builds an analysis-only synthetic SBOM across all versions so historical vulnerabilities remain attached to the versioned components that actually carried them.
+            This runs the external tmrescore service from mosa. The recommended mode builds an analysis-only synthetic SBOM across all versions so historical vulnerabilities remain attached to the versioned components that actually carried them.
           </p>
         </div>
       </div>
@@ -562,7 +562,7 @@ watch(enrich, (enabled) => {
         <div class="h-full rounded-full bg-blue-500 transition-all duration-300" :style="{ width: `${progressValue}%` }"></div>
       </div>
       <div class="mt-2 text-sm text-gray-400">{{ progressValue }}%</div>
-      <div ref="logContainer" data-testid="tmrescore-progress-log" class="mt-4 max-h-48 overflow-y-auto rounded-xl border border-gray-700 bg-black/30 p-3 text-left">
+      <div ref="logContainer" data-testid="tmrescore-progress-log" class="mt-4 max-h-48 overflow-y-auto rounded-xl border border-gray-700 bg-gray-950/30 p-3 text-left">
         <div v-for="(entry, index) in progressLog" :key="`${index}-${entry}`" class="py-0.5 font-mono text-xs text-gray-300">
           <span class="select-none text-gray-600">{{ String(index + 1).padStart(2, '0') }}</span>
           {{ entry }}
@@ -586,7 +586,7 @@ watch(enrich, (enabled) => {
           </div>
 
           <div v-if="!context.enabled" class="rounded-xl border border-amber-700/40 bg-amber-950/30 p-4 text-sm text-amber-100">
-            TMRescore is not configured on the backend. Set <span class="font-mono">DTVP_TMRESCORE_URL</span> and reload the app.
+            TMRescore is not configured on the backend. Set <span class="font-mono">MOSA_TMRESCORE_URL</span> and reload the app.
           </div>
 
           <template v-else-if="!isReviewer">
@@ -606,7 +606,7 @@ watch(enrich, (enabled) => {
 
           <form v-else class="space-y-5" @submit.prevent="submit">
             <div>
-              <label class="block text-[11px] font-bold uppercase tracking-widest text-gray-400 mb-2">Scope</label>
+              <label class="block text-xs font-bold uppercase tracking-widest text-gray-400 mb-2">Scope</label>
               <div class="grid gap-3 md:grid-cols-2">
                 <button
                   v-for="scopeOption in context.scopes"
@@ -623,7 +623,7 @@ watch(enrich, (enabled) => {
                 >
                   <div class="flex items-center justify-between gap-3">
                     <span class="font-semibold">{{ scopeOption.label }}</span>
-                    <span v-if="scopeOption.id === context.recommended_scope" class="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-blue-200">Recommended</span>
+                    <span v-if="scopeOption.id === context.recommended_scope" class="rounded-full bg-blue-500/20 px-2 py-0.5 text-micro font-bold uppercase tracking-wider text-blue-200">Recommended</span>
                   </div>
                   <p class="mt-2 text-sm text-gray-400">{{ scopeOption.description }}</p>
                 </button>
@@ -632,25 +632,25 @@ watch(enrich, (enabled) => {
 
             <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               <label class="block rounded-2xl border border-gray-800 bg-gray-950/60 p-4">
-                <span class="block text-[11px] font-bold uppercase tracking-widest text-gray-400 mb-2">Threat Model</span>
+                <span class="block text-xs font-bold uppercase tracking-widest text-gray-400 mb-2">Threat Model</span>
                 <input type="file" accept=".tm7" @change="handleFileChange($event, 'threatmodel')" data-testid="threatmodel-input" class="block w-full text-sm text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-2 file:text-white" />
                 <span class="mt-2 block text-xs text-gray-500">Required. Upload the current TM7 export.</span>
               </label>
 
               <label class="block rounded-2xl border border-gray-800 bg-gray-950/60 p-4">
-                <span class="block text-[11px] font-bold uppercase tracking-widest text-gray-400 mb-2">items.csv</span>
+                <span class="block text-xs font-bold uppercase tracking-widest text-gray-400 mb-2">items.csv</span>
                 <input type="file" accept=".csv" @change="handleFileChange($event, 'items')" class="block w-full text-sm text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-gray-700 file:px-3 file:py-2 file:text-white" />
                 <span class="mt-2 block text-xs text-gray-500">Optional component-to-threat-model mapping.</span>
               </label>
 
               <label class="block rounded-2xl border border-gray-800 bg-gray-950/60 p-4">
-                <span class="block text-[11px] font-bold uppercase tracking-widest text-gray-400 mb-2">Config YAML</span>
+                <span class="block text-xs font-bold uppercase tracking-widest text-gray-400 mb-2">Config YAML</span>
                 <input type="file" accept=".yaml,.yml" @change="handleFileChange($event, 'config')" class="block w-full text-sm text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-gray-700 file:px-3 file:py-2 file:text-white" />
                 <span class="mt-2 block text-xs text-gray-500">Optional rescoring config for trust boundaries and overrides.</span>
               </label>
 
               <label class="block rounded-2xl border border-gray-800 bg-gray-950/60 p-4">
-                <span class="block text-[11px] font-bold uppercase tracking-widest text-gray-400 mb-2">MITRE Countermeasures</span>
+                <span class="block text-xs font-bold uppercase tracking-widest text-gray-400 mb-2">MITRE Countermeasures</span>
                 <input
                   type="file"
                   accept=".yaml,.yml"
@@ -669,7 +669,7 @@ watch(enrich, (enabled) => {
               </label>
               <label class="flex items-center gap-3 rounded-xl border border-gray-800 bg-gray-950/60 px-4 py-3 text-sm text-gray-300">
                 <input v-model="prioritize" type="checkbox" class="h-4 w-4 rounded border-gray-600 bg-gray-900 text-blue-500" />
-                Prioritize results
+                Prioritise results
               </label>
               <label class="flex items-center gap-3 rounded-xl border border-gray-800 bg-gray-950/60 px-4 py-3 text-sm text-gray-300">
                 <input v-model="whatIf" type="checkbox" class="h-4 w-4 rounded border-gray-600 bg-gray-900 text-blue-500" />
@@ -699,7 +699,7 @@ watch(enrich, (enabled) => {
                 </label>
                 <span
                   data-testid="llm-enrichment-status"
-                  class="rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider"
+                  class="rounded-full px-2.5 py-1 text-micro font-bold uppercase tracking-wider"
                   :class="enrichmentBadgeClass"
                 >
                   {{ enrichmentBadgeLabel }}
@@ -707,14 +707,14 @@ watch(enrich, (enabled) => {
               </div>
 
               <div class="grid gap-3 md:grid-cols-[1fr_auto] md:items-center">
-                <div class="rounded-lg border border-gray-800 bg-black/20 px-3 py-2" data-testid="llm-configured-model">
-                  <div class="text-[11px] font-bold uppercase tracking-widest text-gray-500">Vscorer Model</div>
+                <div class="rounded-lg border border-gray-800 bg-gray-950/20 px-3 py-2" data-testid="llm-configured-model">
+                  <div class="text-xs font-bold uppercase tracking-widest text-gray-500">Vscorer Model</div>
                   <div class="mt-1 text-sm font-medium text-gray-200">
                     {{ context.llm_enrichment?.model || 'Managed by vscorer' }}
                   </div>
                 </div>
                 <div class="text-xs text-gray-500 md:max-w-xs">
-                  The model is selected by vscorer and cannot be overridden in DTVP. LLM enrichment and offline mode are mutually exclusive.
+                  The model is selected by vscorer and cannot be overridden in mosa. LLM enrichment and offline mode are mutually exclusive.
                 </div>
               </div>
 
@@ -730,7 +730,7 @@ watch(enrich, (enabled) => {
             <div class="rounded-2xl border border-gray-800 bg-gray-950/60 p-4">
               <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <div class="text-[11px] font-bold uppercase tracking-widest text-gray-500">Synthetic Analysis SBOM</div>
+                  <div class="text-xs font-bold uppercase tracking-widest text-gray-500">Synthetic Analysis SBOM</div>
                   <div class="mt-1 text-sm text-gray-300">
                     Download the generated CycloneDX input for the currently selected scope before sending it to tmrescore.
                   </div>
@@ -746,22 +746,22 @@ watch(enrich, (enabled) => {
                 </a>
               </div>
               <div class="mt-4 grid gap-3 md:grid-cols-3">
-                <div class="rounded-xl border border-gray-800 bg-black/20 px-4 py-3">
-                  <div class="text-[11px] font-bold uppercase tracking-widest text-gray-500">Versions</div>
+                <div class="rounded-xl border border-gray-800 bg-gray-950/20 px-4 py-3">
+                  <div class="text-xs font-bold uppercase tracking-widest text-gray-500">Versions</div>
                   <div v-if="syntheticSbomSummary" data-testid="analysis-sbom-summary-versions" class="mt-1 text-lg font-semibold text-white">
                     {{ syntheticSbomSummary.analyzed_versions.length }}
                   </div>
                   <div v-else class="mt-1 text-sm text-gray-500">{{ syntheticSbomSummaryLoading ? 'Preparing...' : 'Unavailable' }}</div>
                 </div>
-                <div class="rounded-xl border border-gray-800 bg-black/20 px-4 py-3">
-                  <div class="text-[11px] font-bold uppercase tracking-widest text-gray-500">Components</div>
+                <div class="rounded-xl border border-gray-800 bg-gray-950/20 px-4 py-3">
+                  <div class="text-xs font-bold uppercase tracking-widest text-gray-500">Components</div>
                   <div v-if="syntheticSbomSummary" data-testid="analysis-sbom-summary-components" class="mt-1 text-lg font-semibold text-white">
                     {{ syntheticSbomSummary.component_count }}
                   </div>
                   <div v-else class="mt-1 text-sm text-gray-500">{{ syntheticSbomSummaryLoading ? 'Preparing...' : 'Unavailable' }}</div>
                 </div>
-                <div class="rounded-xl border border-gray-800 bg-black/20 px-4 py-3">
-                  <div class="text-[11px] font-bold uppercase tracking-widest text-gray-500">Vulnerabilities</div>
+                <div class="rounded-xl border border-gray-800 bg-gray-950/20 px-4 py-3">
+                  <div class="text-xs font-bold uppercase tracking-widest text-gray-500">Vulnerabilities</div>
                   <div v-if="syntheticSbomSummary" data-testid="analysis-sbom-summary-vulnerabilities" class="mt-1 text-lg font-semibold text-white">
                     {{ syntheticSbomSummary.vulnerability_count }}
                   </div>
@@ -774,9 +774,9 @@ watch(enrich, (enabled) => {
               <div v-else-if="syntheticSbomSummaryError" class="mt-3 text-sm text-amber-200" data-testid="analysis-sbom-summary-error">
                 {{ syntheticSbomSummaryError }}
               </div>
-              <div v-if="cachedProjectState" class="mt-4 rounded-xl border border-gray-800 bg-black/20 p-4" data-testid="cached-analysis-state-meta">
+              <div v-if="cachedProjectState" class="mt-4 rounded-xl border border-gray-800 bg-gray-950/20 p-4" data-testid="cached-analysis-state-meta">
                 <div class="flex items-center justify-between gap-3">
-                  <div class="text-[11px] font-bold uppercase tracking-widest text-gray-500">Cached Analysis State</div>
+                  <div class="text-xs font-bold uppercase tracking-widest text-gray-500">Cached Analysis State</div>
                   <button
                     type="button"
                     class="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs font-semibold text-gray-200 transition-colors hover:border-gray-600 disabled:cursor-not-allowed disabled:opacity-50"
@@ -831,7 +831,7 @@ watch(enrich, (enabled) => {
             >
               <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <div class="text-[11px] font-bold uppercase tracking-widest text-gray-500">Progress Log</div>
+                  <div class="text-xs font-bold uppercase tracking-widest text-gray-500">Progress Log</div>
                   <div class="mt-1 text-sm text-gray-300">{{ progressMessage }}</div>
                 </div>
                 <div class="text-sm font-medium text-gray-400">{{ progressValue }}%</div>
@@ -839,7 +839,7 @@ watch(enrich, (enabled) => {
               <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-gray-800">
                 <div class="h-full rounded-full bg-blue-500 transition-all duration-300" :style="{ width: `${progressValue}%` }"></div>
               </div>
-              <div ref="logContainer" data-testid="tmrescore-progress-log" class="mt-4 max-h-52 overflow-y-auto rounded-xl border border-gray-700 bg-black/30 p-3 text-left">
+              <div ref="logContainer" data-testid="tmrescore-progress-log" class="mt-4 max-h-52 overflow-y-auto rounded-xl border border-gray-700 bg-gray-950/30 p-3 text-left">
                 <div v-for="(entry, index) in progressLog" :key="`${index}-${entry}`" class="py-0.5 font-mono text-xs text-gray-300">
                   <span class="select-none text-gray-600">{{ String(index + 1).padStart(2, '0') }}</span>
                   {{ entry }}
@@ -859,7 +859,7 @@ watch(enrich, (enabled) => {
               </button>
 
               <div class="text-sm text-gray-500">
-                {{ context.versions.length }} version<span v-if="context.versions.length !== 1">s</span> available in DTVP
+                {{ context.versions.length }} version<span v-if="context.versions.length !== 1">s</span> available in mosa
               </div>
             </div>
           </form>
@@ -910,26 +910,26 @@ watch(enrich, (enabled) => {
 
         <div class="mt-6 grid gap-4 md:grid-cols-4">
           <div class="rounded-2xl border border-gray-800 bg-gray-950/60 p-4">
-            <div class="text-[11px] uppercase tracking-widest text-gray-500">Analyzed Versions</div>
+            <div class="text-xs uppercase tracking-widest text-gray-500">Analysed Versions</div>
             <div class="mt-2 text-2xl font-bold text-white">{{ result.analyzed_versions.length }}</div>
           </div>
           <div class="rounded-2xl border border-gray-800 bg-gray-950/60 p-4">
-            <div class="text-[11px] uppercase tracking-widest text-gray-500">SBOM Components</div>
+            <div class="text-xs uppercase tracking-widest text-gray-500">SBOM Components</div>
             <div class="mt-2 text-2xl font-bold text-white">{{ result.sbom_component_count }}</div>
           </div>
           <div class="rounded-2xl border border-gray-800 bg-gray-950/60 p-4">
-            <div class="text-[11px] uppercase tracking-widest text-gray-500">Total CVEs</div>
+            <div class="text-xs uppercase tracking-widest text-gray-500">Total CVEs</div>
             <div class="mt-2 text-2xl font-bold text-white">{{ result.total_cves }}</div>
           </div>
           <div class="rounded-2xl border border-gray-800 bg-gray-950/60 p-4">
-            <div class="text-[11px] uppercase tracking-widest text-gray-500">Rescored</div>
+            <div class="text-xs uppercase tracking-widest text-gray-500">Rescored</div>
             <div class="mt-2 text-2xl font-bold text-white">{{ result.rescored_count }}</div>
           </div>
         </div>
 
         <div class="mt-6 grid gap-6 lg:grid-cols-[1fr_0.8fr]">
           <div class="rounded-2xl border border-gray-800 bg-gray-950/60 p-5">
-            <div class="text-[11px] uppercase tracking-widest text-gray-500">Summary</div>
+            <div class="text-xs uppercase tracking-widest text-gray-500">Summary</div>
             <dl class="mt-4 space-y-3 text-sm text-gray-300">
               <div class="flex items-center justify-between gap-4">
                 <dt>Session ID</dt>
@@ -967,7 +967,7 @@ watch(enrich, (enabled) => {
           </div>
 
           <div class="rounded-2xl border border-gray-800 bg-gray-950/60 p-5">
-            <div class="text-[11px] uppercase tracking-widest text-gray-500">Downloads</div>
+            <div class="text-xs uppercase tracking-widest text-gray-500">Downloads</div>
             <div class="mt-4 flex flex-col gap-3 text-sm">
               <a :href="result.download_urls.json" target="_blank" rel="noopener noreferrer" class="rounded-xl border border-blue-500/30 bg-blue-600/10 px-4 py-3 text-blue-200 transition-colors hover:bg-blue-600/20">
                 Download Raw JSON Results

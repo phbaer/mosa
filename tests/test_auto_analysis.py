@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
-import dtvp.auto_analysis_services as auto_analysis_services
-from dtvp.auto_analysis_services import (
+import mosa.auto_analysis_services as auto_analysis_services
+from mosa.auto_analysis_services import (
     AutoAnalysisQueueCandidate,
     AutoAnalysisQueuePlan,
     AutoAnalysisSweepDeps,
@@ -15,8 +15,8 @@ from dtvp.auto_analysis_services import (
     queue_open_vulnerabilities_for_analysis,
     select_auto_analysis_targets,
 )
-from dtvp.logic import BOMAnalysisCache, group_vulnerabilities
-from dtvp.vulnerability_support_services import merge_vulnerability_details
+from mosa.logic import BOMAnalysisCache, group_vulnerabilities
+from mosa.vulnerability_support_services import merge_vulnerability_details
 
 
 class FakeAnalysisQueue:
@@ -496,7 +496,7 @@ def test_open_unassessed_group_is_queued_once():
     assert queued == 1
     assert duplicate == 0
     assert queue.submissions[0]["source"] == "automatic"
-    assert queue.submissions[0]["submitted_by"] == "dtvp-auto-analysis"
+    assert queue.submissions[0]["submitted_by"] == "mosa-auto-analysis"
     assert queue.submissions[0]["component_name"] == "team-lib"
     assert queue.submissions[0]["project_name"] == "ExampleApp"
     assert queue.submissions[0]["context_fingerprint"]
@@ -835,7 +835,7 @@ def test_closed_group_cancels_stale_automatic_queue_item():
     item, _ = queue.submit_once(
         vuln_id=group["id"],
         component_name="team-lib",
-        submitted_by="dtvp-auto-analysis",
+        submitted_by="mosa-auto-analysis",
         source="automatic",
     )
 
@@ -893,7 +893,7 @@ def test_handled_group_cancels_stale_automatic_item_by_vulnerability_id():
     item, _ = queue.submit_once(
         vuln_id=group["id"],
         component_name="previous-target",
-        submitted_by="dtvp-auto-analysis",
+        submitted_by="mosa-auto-analysis",
         source="automatic",
     )
 
@@ -930,7 +930,7 @@ def test_open_group_without_owned_target_cancels_stale_automatic_item():
     item, _ = queue.submit_once(
         vuln_id=group["id"],
         component_name="previous-target",
-        submitted_by="dtvp-auto-analysis",
+        submitted_by="mosa-auto-analysis",
         source="automatic",
     )
 

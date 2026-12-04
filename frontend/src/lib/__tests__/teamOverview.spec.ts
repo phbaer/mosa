@@ -35,7 +35,7 @@ describe('buildTeamOverview', () => {
             blocks: [block('A-Core', 'NOT_AFFECTED'), block('B-Core', 'NOT_AFFECTED')],
             pendingReview: true,
         })
-        expect(overview.summary).toBe('2 teams: 2 Not affected')
+        expect(overview.summary).toBe('2 of 2 teams have recorded an assessment.')
         expect(overview.hasDisagreement).toBe(false)
         expect(overview.rows.map(row => [row.team, row.status, row.disagrees])).toEqual([
             ['A-Core', 'pending', false],
@@ -64,7 +64,7 @@ describe('buildTeamOverview', () => {
             blocks: ['A-Core', 'B-Core', 'C-Core'].map(team => block(team, 'NOT_AFFECTED')).concat(block('H-Core', 'EXPLOITABLE')),
             pendingReview: true,
         })
-        expect(overview.summary).toBe('5 teams: 3 Not affected, 1 Exploitable (H-Core) · 1 missing (K-Core)')
+        expect(overview.summary).toBe('4 of 5 teams have recorded an assessment.')
         expect(overview.rows.map(row => row.team)).toEqual(['H-Core', 'K-Core', 'A-Core', 'B-Core', 'C-Core'])
         expect(overview.rows[0]!.disagrees).toBe(true)
         expect(overview.rows[1]!.status).toBe('missing')
@@ -78,7 +78,7 @@ describe('buildTeamOverview', () => {
             blocks: [block('A', 'NOT_AFFECTED'), block('B', 'EXPLOITABLE')],
         })
         expect(overview.rows.every(row => row.disagrees)).toBe(true)
-        expect(overview.summary).toBe('2 teams: 1 Exploitable (B), 1 Not affected (A)')
+        expect(overview.summary).toBe('2 of 2 teams have recorded an assessment.')
     })
 
     it('highlights teams that differ from the Global decision', () => {
@@ -88,7 +88,7 @@ describe('buildTeamOverview', () => {
             globalState: 'EXPLOITABLE',
         })
         expect(overview.rows.every(row => row.disagrees && row.disagreesWithGlobal)).toBe(true)
-        expect(overview.summary).toBe('2 teams: 2 Not affected · 2 differ from Global Exploitable')
+        expect(overview.summary).toBe('2 of 2 teams have recorded an assessment.')
         expect(overview.rows[0]!.status).toBe('approved')
     })
 
@@ -161,7 +161,7 @@ describe('buildTeamOverview', () => {
             ['B', 'missing', 'draft', 'NOT_AFFECTED'],
             ['C', 'submitted', 'saved', 'NOT_AFFECTED'],
         ])
-        expect(overview.summary).toBe('3 teams: 1 Not affected · 2 missing (A, B)')
+        expect(overview.summary).toBe('1 of 3 teams has recorded an assessment.')
         expect(overview.hasDisagreement).toBe(false)
     })
 
@@ -187,7 +187,7 @@ describe('buildTeamOverview', () => {
     it('skips a General entry in the inputs', () => {
         const overview = buildTeamOverview({ teams: [saved('General', 'NOT_AFFECTED')], blocks: [] })
         expect(overview.rows).toEqual([])
-        expect(overview.summary).toBe('0 teams')
+        expect(overview.summary).toBe('No team assessments.')
     })
 })
 

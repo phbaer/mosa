@@ -11,7 +11,8 @@ vi.mock('../../lib/api', () => ({
 }))
 
 // Mock Icons
-vi.mock('@lucide/vue', () => ({
+vi.mock('@lucide/vue', async (importOriginal) => ({
+    ...(await importOriginal()),
     ChevronDown: { template: '<span />' },
     Info: { template: '<span />' },
     ChevronUp: { template: '<span />' },
@@ -50,7 +51,14 @@ vi.mock('@lucide/vue', () => ({
     MoreHorizontal: { template: '<span />' },
     ChevronRight: { template: '<span />' },
     EyeOff: { template: '<span />' },
-    X: { template: '<span />' }
+    X: { template: '<span />' },
+    ArrowDown: { template: '<span />' },
+    ArrowUp: { template: '<span />' },
+    Siren: { template: '<span />' },
+    Check: { template: '<span />' },
+    Clock3: { template: '<span />' },
+    CircleSlash2: { template: '<span />' },
+    CircleHelp: { template: '<span />' },
 }))
 
 

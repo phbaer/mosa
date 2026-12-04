@@ -1,10 +1,9 @@
-// The DTVP logo. The canonical files are in data/ (dtvp-lucide-radar.svg,
-// dtvp-wordmark.svg); the Docker image copies the icon for the frontend build.
-import radarIconUrl from '../../../data/dtvp-lucide-radar.svg'
+// The favicon uses Lucide Radar, paired with lowercase “mosa” in the wordmark.
+import faviconUrl from '../../../data/mosa-favicon.svg'
 
-export { radarIconUrl }
+export { faviconUrl }
 
-/** Point the page's icon at the DTVP radar. */
+/** Point the page's icon at the mosa radar mark. */
 export const applyFavicon = (doc: Document = document) => {
     let link = doc.querySelector<HTMLLinkElement>('link[rel="icon"]')
     if (!link) {
@@ -13,5 +12,5 @@ export const applyFavicon = (doc: Document = document) => {
         doc.head.appendChild(link)
     }
     link.type = 'image/svg+xml'
-    link.href = radarIconUrl
+    link.href = faviconUrl
 }

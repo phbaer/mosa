@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
-from dtvp import main
+from mosa import main
 
 
 # Mock auth
@@ -18,8 +18,8 @@ def test_update_team_mapping(client, tmp_path):
     new_mapping = {"comp1": "team1", "comp2": "team2"}
     target = tmp_path / "test_mapping_update.json"
 
-    with patch("dtvp.main.get_team_mapping_path", return_value=str(target)):
-        with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_team_mapping_path", return_value=str(target)):
+        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
             response = client.put("/api/settings/mapping", json=new_mapping)
 
             assert response.status_code == 200
@@ -37,8 +37,8 @@ def test_update_team_mapping_failure(client, tmp_path):
     settings_dir.mkdir()
     target = settings_dir / "test_mapping_update.json"
 
-    with patch("dtvp.main.get_team_mapping_path", return_value=str(target)):
-        with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_team_mapping_path", return_value=str(target)):
+        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
             with patch("os.replace", side_effect=OSError("Write error")):
                 response = client.put("/api/settings/mapping", json=new_mapping)
 
@@ -64,10 +64,10 @@ def test_update_team_groups_reviewer(client, tmp_path):
     target = tmp_path / "test_team_groups.json"
 
     with (
-        patch("dtvp.main.get_user_role", return_value="REVIEWER"),
-        patch("dtvp.main.load_team_mapping", return_value=team_mapping),
-        patch("dtvp.main.load_team_mapping_document", return_value=team_mapping),
-        patch("dtvp.main.get_team_groups_path", return_value=str(target)),
+        patch("mosa.main.get_user_role", return_value="REVIEWER"),
+        patch("mosa.main.load_team_mapping", return_value=team_mapping),
+        patch("mosa.main.load_team_mapping_document", return_value=team_mapping),
+        patch("mosa.main.get_team_groups_path", return_value=str(target)),
     ):
         response = client.put("/api/settings/team-groups", json=groups)
 
@@ -86,12 +86,12 @@ def test_update_team_groups_rejects_unknown_team(client, tmp_path):
     target = tmp_path / "test_team_groups.json"
 
     with (
-        patch("dtvp.main.get_user_role", return_value="REVIEWER"),
+        patch("mosa.main.get_user_role", return_value="REVIEWER"),
         patch(
-            "dtvp.main.load_team_mapping",
+            "mosa.main.load_team_mapping",
             return_value={"core": "Core-MUC"},
         ),
-        patch("dtvp.main.get_team_groups_path", return_value=str(target)),
+        patch("mosa.main.get_team_groups_path", return_value=str(target)),
     ):
         response = client.put("/api/settings/team-groups", json=groups)
 
@@ -102,7 +102,7 @@ def test_update_team_groups_rejects_unknown_team(client, tmp_path):
 
 
 def test_update_team_groups_analyst_forbidden(client):
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         response = client.put(
             "/api/settings/team-groups",
             json={"Core-MUC": {"teams": ["Core-MUC"], "groups": []}},
@@ -117,8 +117,8 @@ def test_update_roles_reviewer(client, tmp_path):
     target = tmp_path / "test_roles_update.json"
 
     # Mock user role to be REVIEWER
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
-        with patch("dtvp.main.get_user_roles_path", return_value=str(target)):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_user_roles_path", return_value=str(target)):
             response = client.put("/api/settings/roles", json=new_roles)
 
             assert response.status_code == 200
@@ -131,7 +131,7 @@ def test_update_roles_analyst_forbidden(client):
     new_roles = {"alice": "REVIEWER"}
 
     # Mock user role to be ANALYST (default for 'testuser' if not mapped, but we force it)
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         response = client.put("/api/settings/roles", json=new_roles)
 
         assert response.status_code == 403
@@ -142,9 +142,9 @@ def test_update_auto_analysis_guidance_reviewer(client, tmp_path):
     guidance = {"components": {"keycloak-extension": "Check upstream Keycloak too."}}
     target = tmp_path / "test_auto_guidance.json"
 
-    with patch("dtvp.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         with patch(
-            "dtvp.main.get_auto_analysis_guidance_path",
+            "mosa.main.get_auto_analysis_guidance_path",
             return_value=str(target),
         ):
             response = client.put(
@@ -158,7 +158,7 @@ def test_update_auto_analysis_guidance_reviewer(client, tmp_path):
 
 
 def test_update_auto_analysis_guidance_analyst_forbidden(client):
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         response = client.put(
             "/api/settings/auto-analysis-guidance",
             json={"components": {}},
@@ -171,7 +171,7 @@ def test_update_auto_analysis_guidance_analyst_forbidden(client):
 def test_update_team_mapping_analyst_forbidden(client):
     new_mapping = {"comp1": "team1"}
 
-    with patch("dtvp.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_role", return_value="ANALYST"):
         response = client.put("/api/settings/mapping", json=new_mapping)
 
         assert response.status_code == 403

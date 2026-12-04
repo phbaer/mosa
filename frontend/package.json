@@ -18,33 +18,34 @@
     "pretest:ui": "npm run verify:native-deps",
     "test:ui": "playwright test",
     "pretest:ui:docs": "npm run verify:native-deps",
-    "test:ui:docs": "playwright test --config=playwright.manual.config.ts e2e/capture-readme-screenshots.manual.ts",
+    "test:ui:docs": "playwright test --config=playwright.manual.config.ts --project=chromium e2e/capture-readme-screenshots.manual.ts",
     "pretest:ui:real-stack": "npm run verify:native-deps",
-    "test:ui:real-stack": "DTVP_E2E_REAL_STACK=true playwright test --config=playwright.manual.config.ts e2e/tmrescore-real-stack.manual.ts e2e/code-analysis-real-stack.manual.ts"
+    "test:ui:real-stack": "MOSA_E2E_REAL_STACK=true playwright test --config=playwright.real-stack.config.ts"
   },
   "dependencies": {
-    "@lucide/vue": "^1.74.0",
+    "@lucide/vue": "^1.87.0",
     "@tailwindcss/postcss": "^4.3.5",
     "ae-cvss-calculator": "^1.0.13",
-    "autoprefixer": "^10.6.2",
-    "axios": "^1.21.1",
-    "marked": "^18.2.1",
-    "postcss": "^8.5.33",
-    "vue": "^3.5.45",
-    "vue-router": "^5.5.1"
+    "autoprefixer": "^10.7.1",
+    "axios": "^1.22.0",
+    "marked": "^18.4.0",
+    "postcss": "^8.5.34",
+    "vue": "^3.5.47",
+    "vue-i18n": "^11.4.25",
+    "vue-router": "^5.6.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
-    "@types/node": "^26.6.6",
-    "@vitejs/plugin-vue": "^6.0.11",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "@vue/test-utils": "^2.6.0",
     "@vue/tsconfig": "^0.9.1",
     "flush-promises": "^1.0.2",
     "jsdom": "^31.0.1",
     "typescript": "^6.0.3",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.14"
   }
 }

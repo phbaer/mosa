@@ -33,7 +33,7 @@ const open = async (canAnalyse = true, synced: unknown[] = [], queue: unknown = 
         last_success_at: '2026-11-23T08:00:00Z',
     })
     vi.mocked(api.getSyncVersions).mockResolvedValue(synced as any)
-    const wrapper = mount(SourceSyncMenu, { props: { projectName: 'App' } })
+    const wrapper = mount(SourceSyncMenu, { props: { projectName: 'App' }, global: { stubs: { teleport: true } } })
     await wrapper.get('[data-testid="source-sync-button"]').trigger('click')
     await flushPromises()
     return wrapper

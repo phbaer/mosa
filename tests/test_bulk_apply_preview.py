@@ -4,8 +4,8 @@ the background sync changes the findings all the time."""
 import pytest
 from fastapi import HTTPException
 
-from dtvp.bulk_workflows.base import build_preview_token, group_fingerprints
-from dtvp.general_api_routes import (
+from mosa.bulk_workflows.base import build_preview_token, group_fingerprints
+from mosa.general_api_routes import (
     BulkWorkflowApplyRequest,
     _bulk_workflow_error_detail,
     check_preview,
@@ -153,7 +153,7 @@ def test_a_real_change_in_the_selected_group_blocks_and_names_the_field():
 
 
 def test_the_diff_says_where_a_list_changed_and_ignores_its_order():
-    from dtvp.bulk_workflows.base import diff_items
+    from mosa.bulk_workflows.base import diff_items
 
     before = {"group_id": "CVE-A", "repairs": [{"id": "sync"}], "review": ["a"]}
     assert diff_items(before, {"group_id": "CVE-A", "repairs": [{"id": "sync"}], "review": ["a"]}) == []

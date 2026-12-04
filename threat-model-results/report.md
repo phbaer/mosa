@@ -1,37 +1,37 @@
-# DTVP and Agentyzer OWASP pytm Analysis
+# MOSA and Agentyzer OWASP pytm Analysis
 
-> Generated from `threatmodel/dtvp.py`. Generated findings are review inputs,
+> Generated from `threatmodel/mosa.py`. Generated findings are review inputs,
 > not accepted-risk decisions. The curated decisions and residual-risk register
 > remain in `docs/threat-model.md`.
 
 ## System Description
 
-DTVP authenticates reviewers, exchanges vulnerability information with a selected external backend, requests threat rescoring from vscorer, and delegates source analysis to Agentyzer. Agentyzer clones approved repositories, invokes a configured LLM, and performs bounded public research. External service internals are out of scope; their interfaces and the data sent to them are in scope.
+MOSA authenticates reviewers, exchanges vulnerability information with a selected external backend, requests threat rescoring from vscorer, and delegates source analysis to Agentyzer. Agentyzer clones approved repositories, invokes a configured LLM, and performs bounded public research. External service internals are out of scope; their interfaces and the data sent to them are in scope.
 
 ## Assumptions
 
 - **Privileged deployment operator** — The container host and Arcane or Compose operator can read mounted secrets and application volumes.
 - **Approved external services** — Operators configure trusted IdP, vulnerability-backend, vscorer, Git, and LLM endpoints with normal TLS validation.
-- **Single writer per local volume** — One DTVP scheduler and one Agentyzer executor operate on each local state volume.
+- **Single writer per local volume** — One MOSA scheduler and one Agentyzer executor operate on each local state volume.
 
 
 ## Trust Boundaries
 
-- **DTVP deployment** — Operator-controlled container host and network policy.
-- **DTVP service** — Authenticated vulnerability-management application.
+- **MOSA deployment** — Operator-controlled container host and network policy.
+- **MOSA service** — Authenticated vulnerability-management application.
 - **Agentyzer service** — Token-authenticated source-analysis application.
-- **Local state volumes** — DTVP durable state and the separately disposable Agentyzer clone cache.
+- **Local state volumes** — MOSA durable state and the separately disposable Agentyzer clone cache.
 - **External services** — Independently operated identity, backend, source, and AI systems.
 
 
 ## Components
 
-- **DTVP ingress or reverse proxy** (`Server`) — TLS termination and host-validated routing in front of DTVP. This may be packaged nginx or an operator-managed reverse proxy.
-- **DTVP API** (`Server`) — FastAPI service enforcing OIDC sessions, roles, backend namespace isolation, bounded input, audit, and integration policy.
+- **MOSA ingress or reverse proxy** (`Server`) — TLS termination and host-validated routing in front of MOSA. This may be packaged nginx or an operator-managed reverse proxy.
+- **MOSA API** (`Server`) — FastAPI service enforcing OIDC sessions, roles, backend namespace isolation, bounded input, audit, and integration policy.
 - **Agentyzer API** (`Server`) — FastAPI service enforcing independent service/admin bearer tokens, owner scope, queue admission, and filesystem constraints.
 - **Agentyzer assessment pipeline** (`Agent`) — Bounded multi-stage analysis pipeline using approved repository, research, and LLM tools; outputs require human review.
-- **DTVP durable state** (`Datastore`) — Backend-scoped caches, queues, results, audits, archives, and backup-status data.
-- **Disposable Agentyzer repository and job state** (`Datastore`) — Credential-free clone objects, detached worktrees, and local job records. This volume is excluded from DTVP backups.
+- **MOSA durable state** (`Datastore`) — Backend-scoped caches, queues, results, audits, archives, and backup-status data.
+- **Disposable Agentyzer repository and job state** (`Datastore`) — Credential-free clone objects, detached worktrees, and local job records. This volume is excluded from MOSA backups.
 - **OIDC identity provider** (`ExternalEntity`) — External authorization server, discovery, JWKS, and token issuer.
 - **Vulnerability backend** (`ExternalEntity`) — Selected vendor-neutral backend instance providing findings, assessments, projects, and SBOM import.
 - **vscorer threat-rescoring service** (`ExternalEntity`) — External tmrescore/vscorer API accepting a threat model and SBOM, then returning an immediate result or asynchronous task reference.
@@ -44,20 +44,20 @@ DTVP authenticates reviewers, exchanges vulnerability information with a selecte
 
 Name | From | To | Data | Protocol | Port
 --- | --- | --- | --- | --- | ---
-Send authenticated browser request | Reviewer or analyst | DTVP ingress or reverse proxy | Authenticated browser request | HTTPS | 443
-Return browser response | DTVP ingress or reverse proxy | Reviewer or analyst | Vulnerability and assessment data | HTTPS | 443
-Forward authenticated review request | DTVP ingress or reverse proxy | DTVP API | Authenticated browser request | HTTP | 8000
-Return portfolio and mutation result | DTVP API | DTVP ingress or reverse proxy | Vulnerability and assessment data | HTTP | 8000
-Discover provider and exchange authorization code | DTVP API | OIDC identity provider | OIDC authorization material | HTTPS | 443
-Return discovery, JWKS, and signed tokens | OIDC identity provider | DTVP API | OIDC authorization material | HTTPS | 443
-Read findings and write authorized assessments | DTVP API | Vulnerability backend | Vulnerability and assessment data | HTTPS | 443
-Return backend resources and mutation result | Vulnerability backend | DTVP API | Vulnerability and assessment data | HTTPS | 443
-Submit threat model and SBOM for rescoring | DTVP API | vscorer threat-rescoring service | vscorer rescoring bundle | HTTPS | 443
-Return immediate result or asynchronous task reference | vscorer threat-rescoring service | DTVP API | vscorer task and result | HTTPS | 443
-Poll asynchronous vscorer task | DTVP API | vscorer threat-rescoring service | vscorer task and result | HTTPS | 443
-Return vscorer task status or completed assessment | vscorer threat-rescoring service | DTVP API | vscorer task and result | HTTPS | 443
-Submit scoped code-analysis job | DTVP API | Agentyzer API | Code-analysis request | HTTP | 8000
-Return job status and analysis result | Agentyzer API | DTVP API | Agentyzer analysis result | HTTP | 8000
+Send authenticated browser request | Reviewer or analyst | MOSA ingress or reverse proxy | Authenticated browser request | HTTPS | 443
+Return browser response | MOSA ingress or reverse proxy | Reviewer or analyst | Vulnerability and assessment data | HTTPS | 443
+Forward authenticated review request | MOSA ingress or reverse proxy | MOSA API | Authenticated browser request | HTTP | 8000
+Return portfolio and mutation result | MOSA API | MOSA ingress or reverse proxy | Vulnerability and assessment data | HTTP | 8000
+Discover provider and exchange authorization code | MOSA API | OIDC identity provider | OIDC authorization material | HTTPS | 443
+Return discovery, JWKS, and signed tokens | OIDC identity provider | MOSA API | OIDC authorization material | HTTPS | 443
+Read findings and write authorized assessments | MOSA API | Vulnerability backend | Vulnerability and assessment data | HTTPS | 443
+Return backend resources and mutation result | Vulnerability backend | MOSA API | Vulnerability and assessment data | HTTPS | 443
+Submit threat model and SBOM for rescoring | MOSA API | vscorer threat-rescoring service | vscorer rescoring bundle | HTTPS | 443
+Return immediate result or asynchronous task reference | vscorer threat-rescoring service | MOSA API | vscorer task and result | HTTPS | 443
+Poll asynchronous vscorer task | MOSA API | vscorer threat-rescoring service | vscorer task and result | HTTPS | 443
+Return vscorer task status or completed assessment | vscorer threat-rescoring service | MOSA API | vscorer task and result | HTTPS | 443
+Submit scoped code-analysis job | MOSA API | Agentyzer API | Code-analysis request | HTTP | 8000
+Return job status and analysis result | Agentyzer API | MOSA API | Agentyzer analysis result | HTTP | 8000
 Dispatch admitted assessment pipeline | Agentyzer API | Agentyzer assessment pipeline | Code-analysis request | In-process | -1
 Return evidence and verdict | Agentyzer assessment pipeline | Agentyzer API | Agentyzer analysis result | In-process | -1
 Clone or update approved repository | Agentyzer assessment pipeline | Approved Git hosts | Repository source | Git over HTTPS or SSH | 443
@@ -66,8 +66,8 @@ Fetch allowlisted public research | Agentyzer assessment pipeline | Public resea
 Return untrusted research content | Public research sites | Agentyzer assessment pipeline | Public research content | HTTPS | 443
 Submit source-derived model prompt | Agentyzer assessment pipeline | Configured LLM provider | Source-derived LLM prompt and output | HTTP(S) OpenAI-compatible API | -1
 Return untrusted model output and tool calls | Configured LLM provider | Agentyzer assessment pipeline | Source-derived LLM prompt and output | HTTP(S) OpenAI-compatible API | -1
-Persist DTVP-owned state | DTVP API | DTVP durable state | Agentyzer analysis result, Vulnerability and assessment data, vscorer task and result | Local filesystem and SQLite | -1
-Read DTVP-owned state | DTVP durable state | DTVP API | Agentyzer analysis result, Vulnerability and assessment data, vscorer task and result | Local filesystem and SQLite | -1
+Persist MOSA-owned state | MOSA API | MOSA durable state | Agentyzer analysis result, Vulnerability and assessment data, vscorer task and result | Local filesystem and SQLite | -1
+Read MOSA-owned state | MOSA durable state | MOSA API | Agentyzer analysis result, Vulnerability and assessment data, vscorer task and result | Local filesystem and SQLite | -1
 Persist disposable clones, worktrees, and job records | Agentyzer assessment pipeline | Disposable Agentyzer repository and job state | Agentyzer analysis result, Repository source | Local filesystem and SQLite | -1
 Read clones and job context | Disposable Agentyzer repository and job state | Agentyzer assessment pipeline | Agentyzer analysis result, Repository source | Local filesystem and SQLite | -1
 
@@ -77,7 +77,7 @@ Read clones and job context | Disposable Agentyzer repository and job state | Ag
 
 ### INP03 — Server Side Include (SSI) Injection
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -90,7 +90,7 @@ References: https://capec.mitre.org/data/definitions/101.html, http://cwe.mitre.
 
 ### CR01 — Session Sidejacking
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -103,7 +103,7 @@ References: https://capec.mitre.org/data/definitions/102.html, http://cwe.mitre.
 
 ### DS01 — Excavation
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: High
 
@@ -116,7 +116,7 @@ References: https://capec.mitre.org/data/definitions/116.html, http://cwe.mitre.
 
 ### DE02 — Double Encoding
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: Low
 
@@ -129,7 +129,7 @@ References: https://capec.mitre.org/data/definitions/120.html, http://cwe.mitre.
 
 ### AC01 — Privilege Abuse
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: 
 
@@ -142,7 +142,7 @@ References: https://capec.mitre.org/data/definitions/122.html, http://cwe.mitre.
 
 ### DO01 — Flooding
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: High
 
@@ -155,7 +155,7 @@ References: https://capec.mitre.org/data/definitions/125.html, http://cwe.mitre.
 
 ### DO02 — Excessive Allocation
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -168,7 +168,7 @@ References: https://capec.mitre.org/data/definitions/130.html, http://cwe.mitre.
 
 ### INP08 — Format String Injection
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -181,7 +181,7 @@ References: https://capec.mitre.org/data/definitions/135.html, http://cwe.mitre.
 
 ### INP11 — Relative Path Traversal
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -194,7 +194,7 @@ References: https://capec.mitre.org/data/definitions/139.html, http://cwe.mitre.
 
 ### CR03 — Dictionary-based Password Attack
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: Medium
 
@@ -207,7 +207,7 @@ References: https://capec.mitre.org/data/definitions/16.html, http://cwe.mitre.o
 
 ### HA03 — Web Application Fingerprinting
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Low**
 - Likelihood: High
 
@@ -220,7 +220,7 @@ References: https://capec.mitre.org/data/definitions/170.html, http://cwe.mitre.
 
 ### SC02 — XSS Targeting Non-Script Elements
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Very High**
 - Likelihood: High
 
@@ -233,7 +233,7 @@ References: https://capec.mitre.org/data/definitions/18.html, http://cwe.mitre.o
 
 ### SC03 — Embedding Scripts within Scripts
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -246,7 +246,7 @@ References: https://capec.mitre.org/data/definitions/19.html, http://cwe.mitre.o
 
 ### CR04 — Session Credential Falsification through Forging
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -259,7 +259,7 @@ References: https://capec.mitre.org/data/definitions/196.html, http://cwe.mitre.
 
 ### DS04 — XSS Targeting Error Pages
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: 
 
@@ -272,7 +272,7 @@ References: https://capec.mitre.org/data/definitions/198.html, http://cwe.mitre.
 
 ### SC04 — XSS Using Alternate Syntax
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -285,7 +285,7 @@ References: https://capec.mitre.org/data/definitions/199.html, http://cwe.mitre.
 
 ### CR05 — Encryption Brute Forcing
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Low**
 - Likelihood: Low
 
@@ -298,7 +298,7 @@ References: https://capec.mitre.org/data/definitions/20.html, http://cwe.mitre.o
 
 ### SC05 — Removing Important Client Functionality
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: Medium
 
@@ -311,7 +311,7 @@ References: http://cwe.mitre.org/data/definitions/602.html
 
 ### INP17 — XSS Using MIME Type Mismatch
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -324,7 +324,7 @@ References: http://cwe.mitre.org/data/definitions/79.html, http://cwe.mitre.org/
 
 ### AA03 — Exploitation of Trusted Credentials
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -337,7 +337,7 @@ References: https://capec.mitre.org/data/definitions/21.html, http://cwe.mitre.o
 
 ### AC09 — Functionality Misuse
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -350,7 +350,7 @@ References: https://capec.mitre.org/data/definitions/212.html
 
 ### INP18 — Fuzzing and observing application log data/errors for application mapping
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Low**
 - Likelihood: High
 
@@ -363,7 +363,7 @@ References: https://capec.mitre.org/data/definitions/215.html, http://cwe.mitre.
 
 ### AA04 — Exploiting Trust in Client
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -376,7 +376,7 @@ References: https://capec.mitre.org/data/definitions/22.html, http://cwe.mitre.o
 
 ### INP19 — XML External Entities Blowup
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: Low
 
@@ -389,7 +389,7 @@ References: https://capec.mitre.org/data/definitions/221.html, http://cwe.mitre.
 
 ### AC11 — Session Credential Falsification through Manipulation
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -402,7 +402,7 @@ References: https://capec.mitre.org/data/definitions/226.html, http://cwe.mitre.
 
 ### INP21 — DTD Injection
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -415,7 +415,7 @@ References: https://capec.mitre.org/data/definitions/228.html, http://cwe.mitre.
 
 ### INP22 — XML Attribute Blowup
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -428,7 +428,7 @@ References: https://capec.mitre.org/data/definitions/229.html, http://cwe.mitre.
 
 ### INP28 — XSS Targeting URI Placeholders
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -441,7 +441,7 @@ References: https://capec.mitre.org/data/definitions/244.html, http://cwe.mitre.
 
 ### INP29 — XSS Using Doubled Characters
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -454,7 +454,7 @@ References: https://capec.mitre.org/data/definitions/245.html
 
 ### INP34 — SOAP Array Overflow
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: Medium
 
@@ -467,7 +467,7 @@ References: https://capec.mitre.org/data/definitions/256.html
 
 ### AC16 — Session Credential Falsification through Prediction
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -480,7 +480,7 @@ References: https://capec.mitre.org/data/definitions/59.html
 
 ### AC17 — Session Hijacking - ServerSide
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **Very High**
 - Likelihood: High
 
@@ -493,7 +493,7 @@ References: https://capec.mitre.org/data/definitions/593.html
 
 ### AC19 — Reusing Session IDs (aka Session Replay) - ServerSide
 
-- Target: **DTVP ingress or reverse proxy**
+- Target: **MOSA ingress or reverse proxy**
 - Severity: **High**
 - Likelihood: High
 
@@ -506,7 +506,7 @@ References: https://capec.mitre.org/data/definitions/60.html
 
 ### CR01 — Session Sidejacking
 
-- Target: **DTVP API**
+- Target: **MOSA API**
 - Severity: **High**
 - Likelihood: High
 
@@ -519,7 +519,7 @@ References: https://capec.mitre.org/data/definitions/102.html, http://cwe.mitre.
 
 ### DO01 — Flooding
 
-- Target: **DTVP API**
+- Target: **MOSA API**
 - Severity: **Medium**
 - Likelihood: High
 
@@ -532,7 +532,7 @@ References: https://capec.mitre.org/data/definitions/125.html, http://cwe.mitre.
 
 ### CR05 — Encryption Brute Forcing
 
-- Target: **DTVP API**
+- Target: **MOSA API**
 - Severity: **Low**
 - Likelihood: Low
 
@@ -545,7 +545,7 @@ References: https://capec.mitre.org/data/definitions/20.html, http://cwe.mitre.o
 
 ### SC05 — Removing Important Client Functionality
 
-- Target: **DTVP API**
+- Target: **MOSA API**
 - Severity: **High**
 - Likelihood: Medium
 
@@ -558,7 +558,7 @@ References: http://cwe.mitre.org/data/definitions/602.html
 
 ### INP17 — XSS Using MIME Type Mismatch
 
-- Target: **DTVP API**
+- Target: **MOSA API**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -571,7 +571,7 @@ References: http://cwe.mitre.org/data/definitions/79.html, http://cwe.mitre.org/
 
 ### AA03 — Exploitation of Trusted Credentials
 
-- Target: **DTVP API**
+- Target: **MOSA API**
 - Severity: **High**
 - Likelihood: High
 
@@ -584,7 +584,7 @@ References: https://capec.mitre.org/data/definitions/21.html, http://cwe.mitre.o
 
 ### INP19 — XML External Entities Blowup
 
-- Target: **DTVP API**
+- Target: **MOSA API**
 - Severity: **Medium**
 - Likelihood: Low
 
@@ -597,7 +597,7 @@ References: https://capec.mitre.org/data/definitions/221.html, http://cwe.mitre.
 
 ### INP21 — DTD Injection
 
-- Target: **DTVP API**
+- Target: **MOSA API**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -610,7 +610,7 @@ References: https://capec.mitre.org/data/definitions/228.html, http://cwe.mitre.
 
 ### INP22 — XML Attribute Blowup
 
-- Target: **DTVP API**
+- Target: **MOSA API**
 - Severity: **High**
 - Likelihood: High
 
@@ -766,7 +766,7 @@ References: https://capec.mitre.org/data/definitions/593.html
 
 ### AC01 — Privilege Abuse
 
-- Target: **DTVP durable state**
+- Target: **MOSA durable state**
 - Severity: **Medium**
 - Likelihood: 
 
@@ -779,7 +779,7 @@ References: https://capec.mitre.org/data/definitions/122.html, http://cwe.mitre.
 
 ### DO02 — Excessive Allocation
 
-- Target: **DTVP durable state**
+- Target: **MOSA durable state**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -792,7 +792,7 @@ References: https://capec.mitre.org/data/definitions/130.html, http://cwe.mitre.
 
 ### CR05 — Encryption Brute Forcing
 
-- Target: **DTVP durable state**
+- Target: **MOSA durable state**
 - Severity: **Low**
 - Likelihood: Low
 
@@ -805,7 +805,7 @@ References: https://capec.mitre.org/data/definitions/20.html, http://cwe.mitre.o
 
 ### DE04 — Audit Log Manipulation
 
-- Target: **DTVP durable state**
+- Target: **MOSA durable state**
 - Severity: **High**
 - Likelihood: High
 
@@ -2066,7 +2066,7 @@ References: https://capec.mitre.org/data/definitions/220.html, http://cwe.mitre.
 
 ### DE01 — Interception
 
-- Target: **Persist DTVP-owned state**
+- Target: **Persist MOSA-owned state**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -2079,7 +2079,7 @@ References: https://capec.mitre.org/data/definitions/117.html, http://cwe.mitre.
 
 ### AC05 — Content Spoofing
 
-- Target: **Persist DTVP-owned state**
+- Target: **Persist MOSA-owned state**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -2092,7 +2092,7 @@ References: https://capec.mitre.org/data/definitions/148.html, http://cwe.mitre.
 
 ### DE03 — Sniffing Attacks
 
-- Target: **Persist DTVP-owned state**
+- Target: **Persist MOSA-owned state**
 - Severity: **Medium**
 - Likelihood: 
 
@@ -2105,7 +2105,7 @@ References: https://capec.mitre.org/data/definitions/157.html, http://cwe.mitre.
 
 ### CR06 — Communication Channel Manipulation
 
-- Target: **Persist DTVP-owned state**
+- Target: **Persist MOSA-owned state**
 - Severity: **High**
 - Likelihood: Medium
 
@@ -2118,7 +2118,7 @@ References: https://capec.mitre.org/data/definitions/216.html
 
 ### CR08 — Client-Server Protocol Manipulation
 
-- Target: **Persist DTVP-owned state**
+- Target: **Persist MOSA-owned state**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -2131,7 +2131,7 @@ References: https://capec.mitre.org/data/definitions/220.html, http://cwe.mitre.
 
 ### DE01 — Interception
 
-- Target: **Read DTVP-owned state**
+- Target: **Read MOSA-owned state**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -2144,7 +2144,7 @@ References: https://capec.mitre.org/data/definitions/117.html, http://cwe.mitre.
 
 ### AC05 — Content Spoofing
 
-- Target: **Read DTVP-owned state**
+- Target: **Read MOSA-owned state**
 - Severity: **Medium**
 - Likelihood: Medium
 
@@ -2157,7 +2157,7 @@ References: https://capec.mitre.org/data/definitions/148.html, http://cwe.mitre.
 
 ### DE03 — Sniffing Attacks
 
-- Target: **Read DTVP-owned state**
+- Target: **Read MOSA-owned state**
 - Severity: **Medium**
 - Likelihood: 
 
@@ -2170,7 +2170,7 @@ References: https://capec.mitre.org/data/definitions/157.html, http://cwe.mitre.
 
 ### CR06 — Communication Channel Manipulation
 
-- Target: **Read DTVP-owned state**
+- Target: **Read MOSA-owned state**
 - Severity: **High**
 - Likelihood: Medium
 
@@ -2183,7 +2183,7 @@ References: https://capec.mitre.org/data/definitions/216.html
 
 ### CR08 — Client-Server Protocol Manipulation
 
-- Target: **Read DTVP-owned state**
+- Target: **Read MOSA-owned state**
 - Severity: **Medium**
 - Likelihood: Medium
 

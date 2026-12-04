@@ -25,7 +25,7 @@ const sseBody = [
 
 async function mockLiveUpdates(context: BrowserContext) {
     await context.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.4');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.4');
     });
 
     // Playwright checks routes in reverse registration order: catch-alls first.

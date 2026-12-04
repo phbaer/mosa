@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, toRefs } from 'vue'
-import { Bot, CheckCircle, ChevronDown, ChevronUp, Layers, Package, RotateCcw } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue'
+import { ArrowDown, ArrowRight, ArrowUp, Bot, Bug, Check, CheckCircle, ChevronDown, ChevronUp, CircleHelp, CircleSlash2, Clock3, Flag, Info, Layers, Package, PencilLine, RotateCcw, ShieldCheck, Siren, Tag } from '@lucide/vue'
 import type { GroupedVuln } from '../types'
 import { parseAttributionTimestamp, type AutomaticAssessmentStatus } from '../lib/vulnListIndex'
 import { getGroupGlobalDecision, getGroupInconsistencyReasons } from '../lib/assessment-helpers'
@@ -8,7 +8,9 @@ import { inconsistencyReasonLabel } from '../lib/inconsistency'
 import { getGroupAssessmentSyncIssues } from '../lib/assessmentSyncIssues'
 import { evidenceLabel, evidenceSources } from '../lib/evidence'
 import { severityTextColour } from '../lib/vulnCardSeverity'
+import { lifecycleLabel as cardLifecycleLabel, lifecycleClass as cardLifecycleClass } from '../lib/vulnCardPresentation'
 import VulnCardDates from './VulnCardDates.vue'
+import MosaDialogHeading from './MosaDialogHeading.vue'
 import { originalSeverityOf } from '../lib/vulnListIndex'
 
 const props = defineProps<{
@@ -20,14 +22,15 @@ const props = defineProps<{
   originalSeverity?: string
   normalizedTags: string[]
   assessedTeams: Set<string>
-  missingAssessmentTeams?: string[]
   expanded: boolean
   canApprove: boolean
   isPendingReview: boolean
   dependencyRelationship: 'DIRECT' | 'TRANSITIVE' | 'UNKNOWN'
   compact?: boolean
-  workflowLabel?: string
+  compacted?: boolean
+  workflowFlags?: string[]
   reserveCornerSpace?: boolean
+  dialogHeading?: boolean
   showExpandToggle?: boolean
   scoreTitle?: string
   hasUnsavedDraft?: boolean
@@ -70,19 +73,59 @@ const {
 const emit = defineEmits<{
   (e: 'approve-assessment', event: Event): void
   (e: 'copy-id'): void
+  (e: 'open'): void
 }>()
 
 const baseScore = computed(() => group.value.cvss ?? group.value.cvss_score)
 const formatScore = (score: number | null | undefined) =>
   typeof score === 'number' && Number.isFinite(score) ? score.toFixed(1) : '—'
 const original = computed(() => props.originalSeverity || originalSeverityOf(group.value))
+const hasRescore = computed(() => props.rescoredSeverity != null && props.rescoredScore != null)
+const currentSeverity = computed(() => hasRescore.value ? props.rescoredSeverity! : original.value)
+const currentScore = computed(() => hasRescore.value ? props.rescoredScore : baseScore.value)
+const currentScoreTitle = computed(() => hasRescore.value
+  ? props.hasUnsavedDraft ? 'Current severity: unsaved rescore' : 'Current severity: saved rescore'
+  : 'Current severity: original, not rescored')
 const severityLabel = (severity: string) => severity === 'INFO' ? 'Info'
   : severity.charAt(0) + severity.slice(1).toLowerCase()
+const severityIcon = (severity: string) => {
+  switch (severity.toUpperCase()) {
+    case 'CRITICAL': return Siren
+    case 'HIGH': return ArrowUp
+    case 'MEDIUM': return ArrowRight
+    case 'LOW': return ArrowDown
+    case 'INFO': return Info
+    default: return Info
+  }
+}
+const verdictIcon = (state: string) => {
+  switch (state.toUpperCase()) {
+    case 'EXPLOITABLE': return Bug
+    case 'IN_TRIAGE': return Clock3
+    case 'FALSE_POSITIVE': return CircleSlash2
+    case 'RESOLVED': return Check
+    case 'NOT_AFFECTED': return ShieldCheck
+    default: return CircleHelp
+  }
+}
 const advisoryTitle = computed(() => {
   const title = group.value.title?.trim()
   return title && title !== group.value.id ? title : ''
 })
 const kev = computed(() => evidenceSources(group.value).includes('KEV'))
+const showReviewFlag = computed(() => !props.compact && props.displayState !== 'NEEDS_APPROVAL' && (props.isPendingReview || (props.displayState === 'INCOMPLETE' && props.technicalState !== 'NOT_SET')))
+const showAnalysisFlag = computed(() => !props.compact
+  && !['ASSESSED', 'ASSESSED_LEGACY', 'NEEDS_APPROVAL'].includes(props.displayState)
+  && props.technicalState === 'NOT_SET'
+  && !showReviewFlag.value
+  && !(props.workflowFlags || []).some(flag => ['Needs mapping', 'Result ready'].includes(flag)))
+const flags = computed(() => {
+  const values = [...(props.workflowFlags || [])]
+  if (showReviewFlag.value && !values.includes('Review needed')) values.push('Review needed')
+  if (showAnalysisFlag.value && !values.includes('Needs analysis')) values.push('Needs analysis')
+  if (kev.value) values.push('KEV')
+  return values.filter(Boolean)
+})
 const teamKey = (team: string) => team.trim().toLowerCase()
 const assessed = computed(() => new Set([...assessedTeams.value].map(teamKey)))
 const returned = computed(() => new Set((props.changesRequestedTeams || []).map(teamKey)))
@@ -90,31 +133,8 @@ const mcpTeams = computed(() => new Set((group.value.list_metadata?.mcp_assessme
 const teamStatus = (team: string) => returned.value.has(teamKey(team)) ? 'Changes requested'
   : assessed.value.has(teamKey(team)) ? 'Assessment recorded' : 'Missing assessment'
 
-const lifecycleClass = computed(() => {
-  switch (displayState.value) {
-    case 'OPEN':
-    case 'NOT_SET': return 'text-red-300'
-    case 'INCOMPLETE': return 'text-amber-300'
-    case 'INCONSISTENT': return 'text-indigo-300'
-    case 'ASSESSED': return 'text-emerald-300'
-    case 'ASSESSED_LEGACY': return 'text-sky-300'
-    case 'NEEDS_APPROVAL': return 'text-violet-300'
-    default: return 'text-gray-400'
-  }
-})
-
-const lifecycleLabel = computed(() => {
-  switch (displayState.value) {
-    case 'OPEN':
-    case 'NOT_SET': return 'Open'
-    case 'INCOMPLETE': return 'Incomplete'
-    case 'INCONSISTENT': return 'Conflicting'
-    case 'ASSESSED': return 'Assessed'
-    case 'ASSESSED_LEGACY': return 'Assessed'
-    case 'NEEDS_APPROVAL': return 'Ready for approval'
-    default: return displayState.value
-  }
-})
+const lifecycleClass = computed(() => cardLifecycleClass(displayState.value))
+const lifecycleLabel = computed(() => cardLifecycleLabel(displayState.value))
 
 const analysisStateClass = computed(() => {
   switch (technicalState.value) {
@@ -182,7 +202,7 @@ const analysisStateBaseTooltip = computed(() => {
     case 'FALSE_POSITIVE': return 'Analysis: False Positive — this finding does not apply'
     case 'RESOLVED': return 'Analysis: Resolved — the vulnerability has been mitigated'
     case 'NOT_AFFECTED': return 'Analysis: Not Affected — the component is not impacted'
-    default: return ''
+    default: return 'Analysis: Not Set — no technical decision has been recorded'
   }
 })
 
@@ -191,6 +211,69 @@ const instanceCount = computed(() =>
     ? props.instanceCountOverride
     : group.value.affected_versions?.reduce((sum, v) => sum + (v.components?.length || 0), 0) || 0
 )
+
+const teamTagsEl = ref<HTMLElement | null>(null)
+const teamMeasureEl = ref<HTMLElement | null>(null)
+const teamSummaryMeasureEl = ref<HTMLElement | null>(null)
+const visibleTeamCount = ref(normalizedTags.value.length)
+const visibleTeams = computed(() => props.compact
+  ? normalizedTags.value.slice(0, visibleTeamCount.value)
+  : normalizedTags.value)
+const hiddenTeams = computed(() => normalizedTags.value.slice(visibleTeams.value.length))
+let teamResizeObserver: ResizeObserver | null = null
+
+const teamTagsFitInRows = (widths: number[], availableWidth: number, maxRows: number) => {
+  let rows = 1
+  let rowWidth = 0
+  for (const width of widths) {
+    const neededWidth = rowWidth === 0 ? width : rowWidth + 3 + width
+    if (neededWidth <= availableWidth) {
+      rowWidth = neededWidth
+      continue
+    }
+    rows += 1
+    if (rows > maxRows || width > availableWidth) return false
+    rowWidth = width
+  }
+  return true
+}
+
+const updateVisibleTeams = () => {
+  if (!props.compact) {
+    visibleTeamCount.value = normalizedTags.value.length
+    return
+  }
+  const width = teamTagsEl.value?.clientWidth || 0
+  const measurements = teamMeasureEl.value?.children
+  if (!width || !measurements || measurements.length !== normalizedTags.value.length + 1) {
+    visibleTeamCount.value = normalizedTags.value.length
+    return
+  }
+  const widths = Array.from(measurements).slice(0, normalizedTags.value.length)
+    .map(element => element.getBoundingClientRect().width)
+  const summaryWidth = teamSummaryMeasureEl.value?.getBoundingClientRect().width || 52
+  let count = normalizedTags.value.length
+  for (; count >= 0; count -= 1) {
+    const rows = widths.slice(0, count)
+    if (count < widths.length) rows.push(summaryWidth)
+    if (teamTagsFitInRows(rows, width, 2)) break
+  }
+  visibleTeamCount.value = Math.max(0, count)
+}
+
+const scheduleVisibleTeamUpdate = () => {
+  void nextTick(updateVisibleTeams)
+}
+
+watch(() => [props.compact, ...normalizedTags.value], scheduleVisibleTeamUpdate)
+onMounted(() => {
+  scheduleVisibleTeamUpdate()
+  if (typeof ResizeObserver !== 'undefined' && teamTagsEl.value) {
+    teamResizeObserver = new ResizeObserver(scheduleVisibleTeamUpdate)
+    teamResizeObserver.observe(teamTagsEl.value)
+  }
+})
+onBeforeUnmount(() => teamResizeObserver?.disconnect())
 
 // Findings added after the vulnerability was assessed and still unassessed.
 const suppressedCount = computed(() => props.suppressedCount ?? 0)
@@ -208,13 +291,15 @@ const newFindings = computed(() =>
   ),
 )
 
+const newCount = computed(() => Math.max(newFindings.value.length, group.value.list_metadata?.new_finding_count || 0))
+
 const newFindingsTitle = computed(() => {
   const versions = [...new Set(newFindings.value.map(finding => finding.version).filter(Boolean))]
   const dates = newFindings.value
     .map(finding => finding.reported)
     .filter((value): value is number => value != null)
   const since = dates.length ? `, first reported ${new Date(Math.min(...dates)).toISOString().slice(0, 10)}` : ''
-  const count = newFindings.value.length
+  const count = newCount.value
   return `${count} finding${count !== 1 ? 's were' : ' was'} added after this vulnerability was assessed`
     + `${versions.length ? ` (version ${versions.join(', ')})` : ''}${since}. Not assessed yet.`
 })
@@ -230,18 +315,38 @@ const scopeTitle = computed(() => {
 
 const publishedOnMs = computed(() => {
   const publication = group.value.list_metadata?.cutoff_dates?.published
-  const dates = publication
-    ? Object.values(publication.by_version || {}).map(([earliest]) => earliest)
-    : (group.value.affected_versions || []).flatMap(version =>
-        (version.components || []).map(component => component.published_ms))
+  const dates = [
+    ...Object.values(publication?.by_version || {}).map(([earliest]) => earliest),
+    ...(group.value.affected_versions || []).flatMap(version =>
+      (version.components || []).map(component => component.published_ms)),
+  ]
   const known = dates.filter((date): date is number => typeof date === 'number' && Number.isFinite(date) && date > 0)
   return known.length ? Math.min(...known) : null
 })
 
 const showCompactDates = computed(() => props.compact && (publishedOnMs.value != null || props.oldestAttributedOnMsOverride != null))
-const showFooter = computed(() => (props.compact || props.showExpandToggle !== false)
-  && (normalizedTags.value.length > 0 || codeAssessmentAvailable.value || showCompactDates.value))
-const newCount = computed(() => Math.max(newFindings.value.length, group.value.list_metadata?.new_finding_count || 0))
+const versionTotal = computed(() => props.versionCount ?? group.value.affected_versions?.length ?? 0)
+const workflowTooltip = (label: string) => {
+  switch (label) {
+    case 'Review needed': return 'A recorded assessment still needs review. Team badges show which teams have assessed the findings.'
+    case 'Changes requested': return `A reviewer requested changes${props.changesRequestedTeams?.length ? ` from ${props.changesRequestedTeams.join(', ')}` : ''}. Update and resubmit the affected team assessment.`
+    case 'Ready for approval': return 'Required team assessments are complete. A reviewer can check and approve the Global assessment.'
+    case 'Needs assessment': return 'Record an assessment for the findings. Team badges show which teams still need to assess them.'
+    case 'Needs analysis': return 'No technical decision has been recorded. Review the evidence and assess the findings.'
+    case 'Needs mapping': return 'No responsible team is mapped to these findings. Assign a team before requesting its assessment.'
+    case 'Result ready': return 'A code-analysis assessment result is available. Review it before applying it.'
+    case 'Analysis running': return 'Automated code analysis is running. Its progress appears below the card summary.'
+    case 'Analysis queued': return 'Automated code analysis is queued and will start when a worker is available.'
+    case 'Assessed': return 'The assessment is complete and no reviewer approval is pending.'
+    case 'Conflicting': return 'Findings carry inconsistent assessments. Open the vulnerability to compare and resolve the differences.'
+    default: return lifecycleTooltip.value
+  }
+}
+const workflowFlagClass = (flag: string) => flag === 'Review needed'
+  ? 'text-violet-300'
+  : ['Analysis running', 'Analysis queued', 'Result ready'].includes(flag)
+    ? 'text-cyan-300'
+    : 'text-amber-300'
 
 const componentSummary = computed(() => {
   if (props.componentSummaryOverride !== undefined) return props.componentSummaryOverride
@@ -260,168 +365,273 @@ const componentSummary = computed(() => {
 </script>
 
 <template>
-  <div class="@container min-w-0 flex-1 space-y-0.5">
-    <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-      <div class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <button
-          v-if="!compact"
-          type="button"
-          data-testid="vuln-primary-id"
-          class="text-left font-mono text-sm font-bold text-blue-200 [overflow-wrap:anywhere] hover:underline"
-          title="Copy vulnerability ID"
-          @click.stop="emit('copy-id')"
-        >{{ group.id }}</button>
-        <span
-          v-else
-          data-testid="vuln-primary-id"
-          class="font-mono text-sm font-bold text-blue-200 [overflow-wrap:anywhere]"
-        >{{ group.id }}</span>
-        <h2 v-if="advisoryTitle && !compact" class="text-sm font-semibold text-gray-100 [overflow-wrap:anywhere]">{{ advisoryTitle }}</h2>
-      </div>
-      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <template v-if="!compact">
-          <span v-if="lifecycleLabel !== 'Assessed' || (!isPendingReview && !returned.size)" data-testid="lifecycle-badge" :class="['font-semibold', lifecycleClass]" :title="lifecycleTooltip">
-            {{ lifecycleLabel }}
-          </span>
-          <span v-if="displayState === 'ASSESSED_LEGACY'" class="text-sky-300" data-testid="legacy-assessment-badge">Legacy</span>
-          <span
-            v-if="displayState !== 'NEEDS_APPROVAL' && (isPendingReview || (displayState === 'INCOMPLETE' && technicalState !== 'NOT_SET'))"
-            data-testid="header-review-chip"
-            class="text-violet-300"
-            :title="approvalUnavailableReason || 'A reviewer decision is still needed; team coverage is shown separately.'"
-          >Review needed</span>
-          <span v-if="hasUnsavedDraft" data-testid="header-draft-chip" class="font-semibold text-amber-300">Unsaved draft</span>
+  <div class="vuln-header @container min-w-0 flex-1" :class="{ 'vuln-header--compact': compact, 'vuln-header--compacted': compacted, 'vuln-header--expanded': expanded && !compact, 'vuln-header--corner': reserveCornerSpace }">
+    <div class="vuln-header-layout">
+      <div class="vuln-header-identity min-w-0">
+        <MosaDialogHeading v-if="dialogHeading" :title="group.id" :subtitle="componentSummary" step="Vulnerability assessment" :icon="ShieldCheck">
+          <button type="button" data-testid="vuln-primary-id" title="Copy vulnerability ID"
+            class="max-w-full text-left [overflow-wrap:anywhere] hover:underline" @click.stop="emit('copy-id')">{{ group.id }}</button>
+        </MosaDialogHeading>
+        <div v-else class="vuln-header-titleline flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1" :class="{ 'pr-6': reserveCornerSpace }">
           <button
-            v-if="canApprove && !expanded"
+            v-if="!compact"
             type="button"
-            data-testid="approve-btn"
-            class="rounded border border-green-600/50 px-2 py-1 font-semibold text-green-300 hover:bg-green-600/20"
-            title="Open the Global assessment to check and approve it"
-            @click.stop="emit('approve-assessment', $event)"
-          >Approve</button>
-        </template>
-        <slot name="actions"></slot>
-        <component v-if="!compact && showExpandToggle !== false" :is="expanded ? ChevronUp : ChevronDown" :size="14" class="text-gray-400" />
-      </div>
-    </div>
-
-    <p v-if="missingAssessmentTeams?.length && ['OPEN', 'INCOMPLETE'].includes(displayState)"
-      data-testid="missing-team-assessments" class="break-words text-[11px] text-amber-200">
-      Missing team assessments: {{ missingAssessmentTeams.join(', ') }}
-    </p>
-    <span v-if="compact && workflowLabel !== lifecycleLabel" data-testid="lifecycle-badge" class="sr-only" :title="lifecycleTooltip">{{ lifecycleLabel }}</span>
-    <span v-if="compact && displayState === 'ASSESSED_LEGACY'" data-testid="legacy-assessment-badge" class="sr-only">Legacy</span>
-    <div :class="compact
-      ? 'space-y-0.5'
-      : 'grid gap-x-5 gap-y-0.5 @[34rem]:grid-cols-[20rem_minmax(0,1fr)] @[34rem]:items-center @[34rem]:border-t @[34rem]:border-gray-700/80 @[34rem]:pt-0.5'"
-    >
-      <div
-        class="min-w-0 text-[11px] text-gray-300"
-        :class="compact
-          ? 'flex flex-wrap items-baseline gap-x-2'
-          : 'grid w-fit max-w-full grid-cols-[minmax(5.5rem,1fr)_minmax(5.5rem,auto)] items-start gap-x-3 @[34rem]:col-start-2 @[34rem]:row-start-1 @[34rem]:justify-self-end'"
-      >
-        <div v-if="(compact && advisoryTitle) || componentSummary" class="flex min-w-0 max-w-full items-baseline gap-x-2" :class="compact ? 'grow basis-32' : ''">
-          <span v-if="compact && advisoryTitle" class="min-w-0 truncate font-medium text-gray-100" :title="advisoryTitle">
-            {{ advisoryTitle }}
-          </span>
-          <span v-if="componentSummary" class="inline-flex min-w-0 items-center gap-1" data-testid="component-summary" :title="componentSummary">
-            <Package v-if="!compact" :size="12" class="shrink-0 text-gray-400" aria-hidden="true" />
-            <span class="truncate">{{ componentSummary }}</span>
-          </span>
+            data-testid="vuln-primary-id"
+            class="text-left font-mono text-sm font-bold text-blue-200 [overflow-wrap:anywhere] hover:underline"
+            title="Copy vulnerability ID"
+            @click.stop="emit('copy-id')"
+          >{{ group.id }}</button>
+          <button v-else type="button" data-testid="open-finding" :aria-label="`Open ${group.id}`"
+            class="vuln-header-primary-id min-w-0 max-w-full justify-self-start text-left font-mono text-sm font-bold text-blue-200 [overflow-wrap:anywhere] hover:underline focus-visible:outline-2 focus-visible:outline-current"
+            @click.stop="emit('open')"><span data-testid="vuln-primary-id">{{ group.id }}</span></button>
+          <div v-if="!compact" class="ml-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            <span v-if="hasUnsavedDraft && !expanded" data-testid="header-draft-chip" class="whitespace-nowrap font-semibold text-amber-300">Unsaved draft</span>
+            <button
+              v-if="canApprove && !expanded"
+              type="button"
+              data-testid="approve-btn"
+              class="rounded border border-green-600/50 px-2 py-1 font-semibold text-green-300 hover:bg-green-600/20"
+              title="Open the Global assessment to check and approve it"
+              @click.stop="emit('approve-assessment', $event)"
+            >Approve</button>
+            <slot name="actions"></slot>
+            <component v-if="showExpandToggle !== false" :is="expanded ? ChevronUp : ChevronDown" :size="14" class="text-gray-400" />
+          </div>
         </div>
-        <span data-testid="instance-count" class="inline-flex items-start gap-1 tabular-nums" :class="compact ? 'shrink-0 whitespace-nowrap' : 'col-start-2 row-start-1 min-w-0'" :title="scopeTitle || undefined">
-          <Layers v-if="!compact" :size="12" class="mt-[2px] shrink-0 text-gray-400" aria-hidden="true" />
-          <span>
-            {{ instanceCount }} {{ instanceCount === 1 ? 'finding' : 'findings' }}
-            <template v-if="!compact && versionCount"> across {{ versionCount }} {{ versionCount === 1 ? 'version' : 'versions' }}</template>
-          </span>
-        </span>
-        <VulnCardDates v-if="!compact" :publishedOnMs="publishedOnMs" :attributedOnMs="oldestAttributedOnMsOverride" />
-        <div v-if="newCount || suppressedCount || kev || syncFailed" :class="compact ? 'contents' : 'col-span-2 flex flex-wrap gap-x-2'">
-          <span v-if="newCount" class="text-emerald-300" data-testid="new-findings-chip" :title="newFindingsTitle || undefined">{{ newCount }} new</span>
-          <span v-if="suppressedCount" class="text-gray-300" data-testid="suppressed-chip" :title="suppressedTitle">{{ suppressedCount }} suppressed</span>
-          <span v-if="kev" data-testid="evidence-badge" class="font-semibold text-amber-300" :title="`Listed in CISA KEV. ${evidenceSources(group).map(evidenceLabel).join('; ')}`">
-            {{ compact ? 'KEV' : 'Known exploited (CISA KEV)' }}
-          </span>
+        <div v-if="componentSummary && !dialogHeading" class="vuln-header-component inline-flex min-w-0 max-w-full items-center gap-1 text-xs" data-testid="component-summary" :title="componentSummary">
+          <Package :size="11" class="shrink-0 text-gray-400" aria-hidden="true" />
+          <span class="truncate">{{ componentSummary }}</span>
+        </div>
+        <h2 v-if="advisoryTitle && !compact" class="text-sm font-semibold text-gray-100 [overflow-wrap:anywhere]">{{ advisoryTitle }}</h2>
+        <div class="vuln-header-summary mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-gray-300">
+          <div class="vuln-header-subject flex min-w-0 max-w-full items-center gap-x-2" :class="{ 'has-title': compact && advisoryTitle }">
+            <span v-if="compact && advisoryTitle" class="min-w-0 truncate text-gray-400" :title="advisoryTitle">{{ advisoryTitle }}</span>
+          </div>
+          <span v-if="suppressedCount" data-testid="suppressed-chip" :title="suppressedTitle">{{ suppressedCount }} suppressed</span>
           <span v-if="syncFailed" data-testid="header-sync-failed" class="font-semibold text-red-300">Export failed</span>
         </div>
       </div>
 
-      <dl
-        data-testid="header-cvss-block"
-        class="grid max-w-[20rem] grid-cols-[minmax(0,1.2fr)_repeat(2,minmax(0,1fr))] gap-x-2 border-t border-gray-700/80 pt-0.5"
-        :class="[
-          reserveCornerSpace && !showFooter ? 'w-[calc(100%_-_1rem)]' : 'w-full',
-          !compact && '@[34rem]:col-start-1 @[34rem]:row-start-1 @[34rem]:border-0 @[34rem]:pt-0',
-        ]"
-        :title="scoreTitle"
-      >
-        <div class="min-w-0">
-          <dt class="text-[10px] text-gray-300">Effective verdict</dt>
-          <dd data-testid="analysis-state-badge" :title="analysisStateTooltip" :class="['text-xs font-semibold', analysisStateClass || 'text-gray-300']">
-            {{ analysisStateLabel }}
-            <span v-if="derivedDecision" data-testid="analysis-state-derived" class="text-[10px] font-normal text-gray-300">· Derived</span>
+      <dl class="vuln-header-metrics" data-testid="header-cvss-block" :title="scoreTitle">
+        <div class="vuln-header-status">
+          <dt>Status</dt>
+          <dd class="vuln-header-status-values" :class="{ 'space-y-0.5': !compact }">
+            <span :class="compact ? 'inline-flex' : 'block'"><span
+              data-testid="lifecycle-badge"
+              :class="['whitespace-nowrap text-xs font-semibold', lifecycleClass, compact ? 'rounded border border-current/25 px-1.5 py-0.5' : 'block']"
+              :title="lifecycleTooltip"
+            >{{ lifecycleLabel }}</span></span>
+            <span v-if="displayState === 'ASSESSED_LEGACY'" class="inline-flex rounded border border-current/25 bg-sky-500/5 px-1.5 py-0.5 text-xs font-semibold text-sky-300" data-testid="legacy-assessment-badge" title="This assessment was recorded using the legacy assessment format.">Legacy</span>
           </dd>
         </div>
-        <div class="min-w-0">
-          <dt class="text-[10px] text-gray-300">Original severity</dt>
-          <dd class="flex flex-wrap items-baseline gap-x-1 text-xs">
-            <span class="text-[10px] tabular-nums text-gray-300">
-              <span class="sr-only">CVSS </span><span data-testid="base-score-value">{{ formatScore(baseScore) }}</span>
-            </span>
-            <span data-testid="severity-badge" :class="['font-semibold', severityTextColour(original)]">{{ severityLabel(original) }}</span>
+        <div class="vuln-header-verdict">
+          <dt>Effective verdict</dt>
+          <dd data-testid="analysis-state-badge" :title="analysisStateTooltip" :class="['inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-xs font-semibold', analysisStateClass || 'text-gray-300']">
+            <component :is="verdictIcon(technicalState)" :size="14" aria-hidden="true" :data-verdict-icon="technicalState.toLowerCase()" data-testid="effective-verdict-icon" />
+            <span data-testid="effective-verdict-label">{{ analysisStateLabel }}</span>
+            <span v-if="derivedDecision" data-testid="analysis-state-derived" class="text-micro font-normal text-gray-300">· Derived</span>
           </dd>
         </div>
-        <div class="min-w-0">
-          <dt class="text-[10px] text-gray-300">Rescored severity</dt>
-          <dd v-if="rescoredSeverity && rescoredScore != null" class="flex flex-wrap items-baseline gap-x-1 text-xs">
-            <span class="text-[10px] tabular-nums text-gray-300">
-              <span class="sr-only">CVSS </span><span data-testid="rescored-value-badge">{{ formatScore(rescoredScore) }}</span>
+        <div class="vuln-header-flags">
+          <dt>Flags</dt>
+          <dd class="flex min-w-0 flex-wrap items-center gap-1">
+            <span v-for="flag in flags" :key="flag" :data-testid="flag === 'KEV' ? 'evidence-badge' : 'workflow-state-badge'"
+              class="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold"
+              :class="flag === 'KEV' ? 'text-amber-300' : workflowFlagClass(flag)"
+              :title="flag === 'KEV' ? `Listed in CISA KEV. ${evidenceSources(group).map(evidenceLabel).join('; ')}` : flag === 'Review needed' ? (approvalUnavailableReason || 'A reviewer decision is still needed; team coverage is shown separately.') : workflowTooltip(flag)">
+              <Flag :size="10" aria-hidden="true" />
+              {{ flag }}
             </span>
-            <span data-testid="rescored-severity-badge" :class="['font-semibold', severityTextColour(rescoredSeverity)]">
-              {{ severityLabel(rescoredSeverity) }}
-            </span>
+            <span v-if="!flags.length" class="text-xs text-gray-500">—</span>
           </dd>
-          <dd v-else data-testid="rescored-severity-badge" class="text-xs font-semibold text-gray-400">Not rescored</dd>
+        </div>
+        <div class="vuln-header-original-severity">
+            <dt>Original severity</dt>
+            <dd class="vuln-original-comparison inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold tabular-nums" :class="severityTextColour(original)" title="Original severity reported by the vulnerability source">
+              <component :is="severityIcon(original)" :size="14" aria-hidden="true" :data-severity-icon="original.toLowerCase()" data-testid="original-severity-icon" />
+              <span data-testid="base-score-value">{{ formatScore(baseScore) }}</span>
+              <span data-testid="severity-badge" :class="severityTextColour(original)">{{ severityLabel(original) }}</span>
+            </dd>
+          </div>
+          <div class="vuln-header-current-severity">
+            <dt>Current severity</dt>
+            <dd class="vuln-current-comparison inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold tabular-nums" :class="severityTextColour(currentSeverity)" :title="currentScoreTitle">
+              <component :is="severityIcon(currentSeverity)" :size="14" aria-hidden="true" :data-severity-icon="currentSeverity.toLowerCase()" data-testid="current-severity-icon" />
+              <span :data-testid="hasRescore ? 'rescored-value-badge' : 'current-score-value'">{{ formatScore(currentScore) }}</span>
+              <span :data-testid="hasRescore ? 'rescored-severity-badge' : 'current-severity-badge'" :class="severityTextColour(currentSeverity)">{{ severityLabel(currentSeverity) }}</span>
+              <span v-if="hasRescore" data-testid="rescore-indicator" role="img" :aria-label="currentScoreTitle" :title="currentScoreTitle"><PencilLine :size="12" aria-hidden="true" /></span>
+            </dd>
         </div>
       </dl>
     </div>
 
-    <div v-if="showFooter" class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-gray-300" :class="{ 'pr-4': reserveCornerSpace }">
-      <span
-        v-for="team in normalizedTags"
-        :key="team"
-        data-testid="team-tag"
-        class="inline-flex max-w-full items-center gap-1 [overflow-wrap:anywhere]"
-        :title="`${team}: ${teamStatus(team)}`"
-        role="img"
-        :aria-label="`${team}: ${teamStatus(team)}${mcpTeams.has(teamKey(team)) ? ', submitted via MCP' : ''}`"
-      >
-        <span>{{ team }}</span>
-        <RotateCcw v-if="returned.has(teamKey(team))" :size="10" class="shrink-0 text-red-300" aria-hidden="true" />
-        <CheckCircle v-else-if="assessed.has(teamKey(team))" :size="10" class="shrink-0 text-emerald-300" aria-hidden="true" />
-        <span v-else class="size-2 shrink-0 rounded-full border border-amber-300" aria-hidden="true"></span>
-        <span v-if="mcpTeams.has(teamKey(team))" data-testid="team-mcp" class="shrink-0 font-semibold text-violet-300" title="Current team assessment submitted via MCP">MCP</span>
-      </span>
-      <VulnCardDates
-        v-if="showCompactDates"
-        class="ml-auto"
-        :publishedOnMs="publishedOnMs"
-        :attributedOnMs="oldestAttributedOnMsOverride"
-        compact
-      />
-      <span
-        v-if="codeAssessmentAvailable"
-        data-testid="automatic-assessment-badge"
-        class="inline-flex shrink-0 items-center text-blue-300"
-        :class="{ 'ml-auto': !showCompactDates }"
-        data-availability="available"
-        :data-assessment-status="codeAssessmentStatus || undefined"
-        role="img"
-        :title="codeAssessmentTitle"
-        :aria-label="codeAssessmentTitle"
-      ><Bot :size="15" aria-hidden="true" /></span>
+    <div class="vuln-header-footer flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-card-meta text-gray-300">
+      <div v-if="normalizedTags.length" ref="teamTagsEl" class="vuln-header-teams flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+        <span
+          v-for="team in visibleTeams"
+          :key="team"
+          data-testid="team-tag"
+          class="inline-flex min-w-16 max-w-full items-center justify-start gap-1 rounded px-1.5 py-0.5 [overflow-wrap:anywhere]"
+          :class="returned.has(teamKey(team)) ? 'bg-red-500/10 text-red-300' : assessed.has(teamKey(team)) ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'"
+          :title="`${team}: ${teamStatus(team)}`"
+          role="img"
+          :aria-label="`${team}: ${teamStatus(team)}${mcpTeams.has(teamKey(team)) ? ', submitted via MCP' : ''}`"
+        >
+          <RotateCcw v-if="returned.has(teamKey(team))" :size="12" class="shrink-0" aria-hidden="true" />
+          <CheckCircle v-else-if="assessed.has(teamKey(team))" :size="12" class="shrink-0" aria-hidden="true" />
+          <span v-else class="size-2.5 shrink-0 rounded-full border border-current" aria-hidden="true"></span>
+          <span>{{ team }}</span>
+          <span v-if="mcpTeams.has(teamKey(team))" data-testid="team-mcp" class="shrink-0 font-semibold text-violet-300" title="Current team assessment submitted via MCP">MCP</span>
+        </span>
+        <span v-if="hiddenTeams.length" data-testid="team-tag-summary" class="whitespace-nowrap rounded bg-gray-700/70 px-1.5 py-0.5 text-gray-300"
+          role="img" :title="`Additional teams: ${hiddenTeams.join(', ')}`" :aria-label="`Plus ${hiddenTeams.length} teams: ${hiddenTeams.join(', ')}`">+{{ hiddenTeams.length }} teams</span>
+      </div>
+      <div ref="teamMeasureEl" class="vuln-team-measure" aria-hidden="true">
+        <span
+          v-for="team in normalizedTags"
+          :key="team"
+          class="inline-flex min-w-16 items-center justify-start gap-1 rounded px-1.5 py-0.5 whitespace-nowrap"
+          :class="returned.has(teamKey(team)) ? 'bg-red-500/10 text-red-300' : assessed.has(teamKey(team)) ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'"
+        >
+          <RotateCcw v-if="returned.has(teamKey(team))" :size="10" aria-hidden="true" />
+          <CheckCircle v-else-if="assessed.has(teamKey(team))" :size="10" aria-hidden="true" />
+          <span v-else class="size-2 border border-current" aria-hidden="true"></span>
+          <span>{{ team }}</span>
+          <span v-if="mcpTeams.has(teamKey(team))" class="font-semibold text-violet-300">MCP</span>
+        </span>
+        <span ref="teamSummaryMeasureEl" class="whitespace-nowrap rounded bg-gray-700/70 px-1.5 py-0.5 text-gray-300">+{{ normalizedTags.length }} teams</span>
+      </div>
+      <div class="vuln-header-finding-meta ml-auto">
+        <div class="vuln-header-finding-totals">
+          <span data-testid="instance-count" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums" :title="scopeTitle || undefined">
+          <Layers :size="14" class="shrink-0 text-gray-400" aria-hidden="true" />
+            <span>{{ instanceCount }} {{ instanceCount === 1 ? 'finding' : 'findings' }}<span v-if="newCount" data-testid="new-findings-chip" class="ml-1 text-emerald-300" :title="newFindingsTitle" :aria-label="`${newCount} finding${newCount === 1 ? '' : 's'} added since assessment`">+{{ newCount }}</span></span>
+          </span>
+          <span v-if="versionTotal" data-testid="version-count" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums" :title="`${versionTotal} affected project ${versionTotal === 1 ? 'version' : 'versions'}`">
+            <Tag :size="14" class="shrink-0 text-gray-400" aria-hidden="true" />
+            <span>{{ versionTotal }} {{ versionTotal === 1 ? 'version' : 'versions' }}</span>
+          </span>
+        </div>
+        <div v-if="showCompactDates || codeAssessmentAvailable || (!compact && (publishedOnMs != null || oldestAttributedOnMsOverride != null))" class="vuln-header-finding-context">
+          <VulnCardDates
+            v-if="!compact || showCompactDates"
+            :publishedOnMs="publishedOnMs"
+            :attributedOnMs="oldestAttributedOnMsOverride"
+            :compact="compact"
+          />
+          <span
+            v-if="codeAssessmentAvailable"
+            data-testid="automatic-assessment-badge"
+            class="inline-flex shrink-0 items-center text-blue-300"
+            data-availability="available"
+            :data-assessment-status="codeAssessmentStatus || undefined"
+            role="img"
+            :title="codeAssessmentTitle"
+            :aria-label="codeAssessmentTitle"
+          ><Bot :size="15" aria-hidden="true" /></span>
+        </div>
+      </div>
     </div>
+    <div v-if="compact" class="vuln-header-actions"><slot name="actions" /></div>
   </div>
 </template>
+
+<style scoped>
+.vuln-header-layout { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.vuln-header-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: 'status verdict original' 'flags blank current'; gap: 5px 0; margin: 0; min-width: 0; text-align: left; }
+.vuln-header-status { grid-area: status; }
+.vuln-header-verdict { grid-area: verdict; }
+.vuln-header-flags { grid-area: flags; }
+.vuln-header-original-severity { grid-area: original; }
+.vuln-header-current-severity { grid-area: current; }
+.vuln-header-metrics > div { min-width: 0; padding: 0 8px; border-left: 1px solid var(--color-gray-700); }
+.vuln-header-metrics > div:nth-child(3n + 1), .vuln-header-flags { border-left: 0; padding-left: 0; }
+.vuln-header-metrics dt { margin-bottom: 2px; color: var(--color-gray-300); font-size: var(--text-xs); }
+.vuln-header-metrics dd { margin: 0; min-width: 0; }
+.vuln-header-metrics dd, .vuln-header-metrics dd span { font-size: var(--text-sm); line-height: 1.25; }
+.vuln-header-status-values { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.vuln-header-footer { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 4px 8px; margin-top: 7px; }
+.vuln-header-finding-meta, .vuln-header-finding-totals, .vuln-header-finding-context { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; }
+.vuln-header-finding-meta { max-width: 100%; margin-left: auto; }
+.vuln-header-finding-context { order: 1; }
+.vuln-header-finding-totals { order: 2; }
+.vuln-header-footer :deep([data-testid="vulnerability-dates"]) { display: inline-flex; flex-wrap: wrap; column-gap: 8px; }
+.vuln-team-measure { position: absolute; top: 0; left: -10000px; display: flex; width: max-content; gap: 3px; font-size: var(--text-card-meta); line-height: 1.25; visibility: hidden; pointer-events: none; }
+.vuln-header--compact { position: relative; }
+.vuln-header-actions { position: absolute; top: 0; right: 0; display: flex; align-items: center; }
+.vuln-header--corner .vuln-header-actions { right: 24px; }
+.vuln-header--compact .vuln-header-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.vuln-header--compact .vuln-header-titleline { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 5px 8px; padding-right: 28px; }
+.vuln-header--compact.vuln-header--corner .vuln-header-titleline { padding-right: 52px; }
+.vuln-header--compact .vuln-header-primary-id { min-width: 0; }
+.vuln-header-identity > .vuln-header-titleline > button { line-height: 1.05; }
+.vuln-header-identity :deep(.mosa-dialog-heading__subtitle) { overflow-wrap: anywhere; }
+.vuln-header-component { position: relative; top: -4px; margin-top: -4px; margin-bottom: -4px; font-weight: 500; line-height: 1.1; color: var(--color-gray-200); }
+.vuln-header--compact .vuln-header-summary { margin-top: 2px; }
+.vuln-header--compact .vuln-header-footer { grid-template-columns: minmax(0, 1fr) max-content; gap: 5px 10px; margin-top: 9px; }
+.vuln-header--compact .vuln-header-teams { width: auto; min-width: 0; gap: 3px; }
+.vuln-header--compact .vuln-header-teams > span { padding-block: 1px; }
+.vuln-header--compact .vuln-header-finding-meta { width: 100%; margin-left: 0; justify-content: flex-end; flex-wrap: wrap; gap: 3px 10px; white-space: normal; }
+.vuln-header--compact .vuln-header-finding-context,
+.vuln-header--compact .vuln-header-finding-totals { justify-content: flex-end; }
+.vuln-header--compact .vuln-header-finding-context { order: 0; }
+.vuln-header--compact .vuln-header-finding-totals { order: 1; }
+.vuln-header--compact .vuln-header-metrics { width: 100%; }
+.vuln-header--compact .vuln-header-metrics > div { border-left: 0; padding-inline: 0; }
+.vuln-header--compacted .vuln-header-footer { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.vuln-header--compacted .vuln-header-finding-meta { width: 100%; }
+.vuln-header--expanded .vuln-header-layout { width: 100%; grid-template-columns: minmax(0, 1fr); }
+.vuln-header--expanded .vuln-header-footer { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 5px 10px; }
+.vuln-header--expanded .vuln-header-teams { grid-column: 1; }
+.vuln-header--expanded .vuln-header-finding-meta { grid-column: 2; justify-content: flex-end; margin-left: 0; padding-top: 0; border-top: 0; }
+.vuln-header--expanded .vuln-header-finding-context { order: 0; }
+.vuln-header--expanded .vuln-header-finding-totals { order: 1; }
+.vuln-header--expanded .vuln-header-metrics { width: 100%; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-areas: none; column-gap: 12px; }
+.vuln-header--expanded .vuln-header-metrics > div { grid-area: auto; border-left: 0; padding-inline: 0; }
+@container (min-width: 64rem) {
+  .vuln-header-layout { grid-template-columns: minmax(0, 1fr) minmax(46rem, 48rem); align-items: center; column-gap: 16px; }
+  .vuln-header-metrics { grid-template-columns: 1fr 1.2fr 1fr 1fr 1fr; grid-template-areas: none; gap: 0; }
+  .vuln-header-metrics > div { padding: 0 10px; border-left: 1px solid var(--color-gray-700); }
+  .vuln-header-metrics > div:first-child { border-left: 0; padding-left: 0; }
+  .vuln-header-status, .vuln-header-verdict, .vuln-header-flags, .vuln-header-original-severity, .vuln-header-current-severity { grid-area: auto; }
+  .vuln-header-footer { margin-top: 7px; }
+  .vuln-header--compact .vuln-header-footer { margin-top: 9px; }
+  .vuln-header--compact:not(.vuln-header--compacted) .vuln-header-layout { grid-template-columns: minmax(0, 1fr) minmax(40rem, 48rem); align-items: center; column-gap: 16px; }
+  .vuln-header--compact:not(.vuln-header--compacted) .vuln-header-metrics { justify-self: end; }
+}
+@container (min-width: 68rem) {
+  .vuln-header--expanded .vuln-header-layout { grid-template-columns: minmax(14rem, .75fr) minmax(0, 2fr); align-items: start; column-gap: 20px; }
+  .vuln-header--expanded .vuln-header-metrics { width: 100%; grid-template-columns: 1fr 1.2fr 1fr 1fr 1fr; }
+  .vuln-header--expanded .vuln-header-metrics { column-gap: 16px; }
+  .vuln-header--expanded .vuln-header-footer { grid-template-columns: minmax(0, 1fr) max-content; align-items: center; }
+  .vuln-header--expanded .vuln-header-finding-meta { grid-column: auto; justify-content: flex-end; margin-left: auto; padding-top: 0; border-top: 0; }
+}
+@container (max-width: 67.999rem) {
+  .vuln-header--expanded .vuln-header-layout { grid-template-columns: minmax(0, 1fr); }
+  .vuln-header--expanded .vuln-header-metrics { width: 100%; }
+}
+@container (max-width: 42rem) {
+  .vuln-header--expanded .vuln-header-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 8px;
+  }
+  .vuln-header--expanded .vuln-header-metrics > .vuln-header-flags { grid-column: 1 / -1; }
+  .vuln-header--expanded .vuln-header-metrics dd[data-testid="analysis-state-badge"] { white-space: normal; }
+}
+@container (max-width: 30rem) {
+  .vuln-header:not(.vuln-header--compact) .vuln-header-footer { grid-template-columns: minmax(0, 1fr); }
+  .vuln-header:not(.vuln-header--compact) .vuln-header-finding-meta { justify-content: flex-end; margin-left: 0; }
+}
+@container (max-width: 22rem) {
+  .vuln-header-metrics { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'status' 'verdict' 'original' 'flags' 'current'; }
+  .vuln-header-metrics > div { border-left: 0; padding-inline: 0; }
+  .vuln-header--compact .vuln-header-titleline { grid-template-columns: minmax(0, 1fr); }
+  .vuln-header--compact .vuln-header-titleline { padding-right: 24px; }
+}
+@container (max-width: 22rem) {
+  .vuln-header--expanded .vuln-header-footer { grid-template-columns: minmax(0, 1fr); }
+  .vuln-header--compact .vuln-header-teams,
+  .vuln-header--expanded .vuln-header-teams,
+  .vuln-header--expanded .vuln-header-finding-meta { grid-column: 1; }
+}
+</style>

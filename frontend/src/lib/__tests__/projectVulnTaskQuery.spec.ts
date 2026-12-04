@@ -226,3 +226,10 @@ describe('projectVulnTaskQuery', () => {
         expect(ids).toEqual(['CVE-2026-0001', 'GHSA-0001'])
     })
 })
+
+it('passes reopening reasons to the server without changing lifecycle selections', () => {
+    const query = buildTaskVulnGroupListQuery(baseInput({ reopenedOnly: true, reopenReasonFilter: 'team_removed' }))
+    expect(query.reopened).toBe(true)
+    expect(query.reopen_reason).toBe('team_removed')
+    expect(query.lifecycle).toEqual(buildTaskVulnGroupListQuery(baseInput()).lifecycle)
+})

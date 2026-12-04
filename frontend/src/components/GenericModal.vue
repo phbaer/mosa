@@ -1,11 +1,12 @@
 <template>
   <teleport to="body">
-    <div v-if="show" class="fixed inset-0 bg-black/80 flex items-center justify-center p-4 overflow-y-auto" style="z-index: 10000">
-      <div class="bg-gray-800 w-full max-w-md rounded-lg border border-gray-700 shadow-2xl overflow-hidden scale-in-center">
-        <div class="p-4 border-b border-gray-700 bg-gray-800 flex justify-between items-center">
-          <h3 class="font-bold text-lg text-gray-200">{{ title }}</h3>
-          <button @click="$emit('response', false)" class="text-gray-400 hover:text-white transition-colors">✕</button>
-        </div>
+    <div v-if="show" class="fixed inset-0 mosa-modal-overlay flex items-center justify-center p-4 overflow-y-auto" style="z-index: 10000">
+      <div role="dialog" aria-modal="true" aria-labelledby="generic-modal-title" class="bg-gray-800 w-full max-w-md rounded-lg border border-gray-700 shadow-2xl overflow-hidden scale-in-center">
+        <MosaDialogHeader :title="title" step="Pond · Consider your next step" :icon="CircleHelp" tone="pond" title-id="generic-modal-title">
+          <template #actions>
+            <button @click="$emit('response', false)" aria-label="Close confirmation" class="rounded-lg p-2 text-gray-400 hover:bg-gray-700/60 hover:text-gray-100 transition-colors">✕</button>
+          </template>
+        </MosaDialogHeader>
         <div class="p-6 bg-gray-850 text-gray-300">
           <p class="text-sm leading-relaxed">{{ message }}</p>
         </div>
@@ -37,6 +38,8 @@
 </template>
 
 <script setup lang="ts">
+import { CircleHelp } from '@lucide/vue'
+import MosaDialogHeader from './MosaDialogHeader.vue'
 
 const props = defineProps<{
   show: boolean

@@ -6,6 +6,7 @@ instance, whose directory this test process holds the instance lock on."""
 import copy
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -15,12 +16,12 @@ from pathlib import Path
 
 import pytest
 
-from dtvp.assessment_outbox_services import AssessmentOutboxStore
-from dtvp.backup import restore, schemas, sqlite_target
-from dtvp.backup.errors import DumpError
-from dtvp.backup.export import export_dump
-from dtvp.backup.restore import RestoreOptions, recover, restore_dump, verify_deep
-from dtvp.instance_stores import (
+from mosa.assessment_outbox_services import AssessmentOutboxStore
+from mosa.backup import restore, schemas, sqlite_target
+from mosa.backup.errors import DumpError
+from mosa.backup.export import export_dump
+from mosa.backup.restore import RestoreOptions, recover, restore_dump, verify_deep
+from mosa.instance_stores import (
     RestoreInProgressError,
     claim_instance,
     release_instance,
@@ -29,13 +30,13 @@ from dtvp.instance_stores import (
     unlock,
     write_instance_registry,
 )
-from dtvp.local_store import LocalStore
-from tests.backup_instance import all_files, configure_instance, populate
+from mosa.local_store import LocalStore
+from tests.backup_instance import all_files, configure_instance, copy_populated_instance, populate
 from tests.dump_helpers import FIXTURE_V1, build_dump, fixture_records, pack_tree
 
 MIGRATION_0007 = (
     Path(__file__).resolve().parent.parent
-    / "dtvp/migrations/assessment_outbox/0007_store_each_text_once.sql"
+    / "mosa/migrations/assessment_outbox/0007_store_each_text_once.sql"
 )
 
 
@@ -70,21 +71,17 @@ def _fresh(monkeypatch, root):
     return target
 
 
-@pytest.fixture
-def source_dump(tmp_path, monkeypatch):
-    """A dump of a populated instance, with tokens."""
-    source = configure_instance(monkeypatch, tmp_path / "source")
-    source.keys = populate(source)
-    result = export_dump(include_access_tokens=True)
-    with source.sql() as connection:
-        source.fields = (
-            connection.execute("SELECT * FROM assessment_fields ORDER BY 1, 2, 3").fetchall(),
-            connection.execute("SELECT * FROM assessment_team_fields ORDER BY 1, 2, 3, 4").fetchall(),
-        )
-        source.history = connection.execute(
-            "SELECT * FROM assessment_revisions ORDER BY revision_id"
-        ).fetchall()
-    source.dump = result.path
+@pytest.fixture(scope="module")
+def source_dump(tmp_path_factory, populated_backup_template):
+    """One read-only export and its expected records. Each restore has a new target."""
+    with pytest.MonkeyPatch.context() as patch:
+        source = copy_populated_instance(populated_backup_template, patch, tmp_path_factory.mktemp("restore-source"))
+        source.dump = export_dump(include_access_tokens=True).path
+        source.fields = _fields(source)
+        with source.sql() as connection:
+            source.history = connection.execute(
+                "SELECT * FROM assessment_revisions ORDER BY revision_id"
+            ).fetchall()
     return source
 
 
@@ -140,8 +137,8 @@ def test_round_trip_gives_identical_records(source_dump, tmp_path, monkeypatch):
     assert _fields(target) == source_dump.fields
     # Absent settings stay absent; the registry is written; no journal.
     assert not (target.root / "data" / "user_roles.json").exists()
-    assert (target.dt_cache / ".dtvp-instance.json").exists()
-    assert not list(target.dt_cache.glob(".dtvp-restore-*"))
+    assert (target.dt_cache / ".mosa-instance.json").exists()
+    assert not list(target.dt_cache.glob(".mosa-restore-*"))
     assert not list((target.root / "data").rglob("*.restore-*"))
 
 
@@ -155,8 +152,8 @@ def test_a_restore_ends_restored_sessions_and_revives_no_revoked_one(
     # 0, 1 or 2 is not valid on the restored instance.
     assert tokens.session_version("alice") == 3
     # The gone findings and the last read are back as they were.
-    from dtvp.assessment_outbox_services import get_assessment_outbox_path
-    from dtvp.finding_lifecycle_services import FindingLifecycleStore
+    from mosa.assessment_outbox_services import get_assessment_outbox_path
+    from mosa.finding_lifecycle_services import FindingLifecycleStore
 
     lifecycle = FindingLifecycleStore(get_assessment_outbox_path(str(target.dt_cache)))
     old = lifecycle.presence("p-lifecycle")[("c-old", "v-l")]
@@ -169,7 +166,7 @@ def test_a_restore_ends_restored_sessions_and_revives_no_revoked_one(
 def test_saved_views_and_defaults_come_back(source_dump, tmp_path, monkeypatch):
     target = _fresh(monkeypatch, tmp_path / "target")
     assert restore_dump(source_dump.dump).ok
-    from dtvp.saved_view_services import SavedViewStore
+    from mosa.saved_view_services import SavedViewStore
 
     views = SavedViewStore(target.database)
     # Every view's code still resolves.
@@ -304,7 +301,7 @@ def test_t9_files_of_an_earlier_restore_in_the_way(source_dump, tmp_path, monkey
         connection.execute("CREATE TABLE week_of_work (x)")
     before = _snapshot(target.root)
     error = _refused("T9", source_dump.dump, replace=True)
-    assert f"dtvp.sqlite3.pre-restore-{source_dump_id(source_dump)}-same" in error.message
+    assert f"mosa.sqlite3.pre-restore-{source_dump_id(source_dump)}-same" in error.message
     assert _snapshot(target.root) == before
     report = restore_dump(source_dump.dump, options=RestoreOptions(replace=True), dry_run=True)
     assert [finding.code for finding in report.refusals] == ["T9"]
@@ -344,7 +341,7 @@ def test_moved_aside_side_files_stay_with_their_database(source_dump, tmp_path, 
 def test_the_frozen_fixture_restores_and_round_trips(tmp_path, monkeypatch):
     fixture = pack_tree(FIXTURE_V1, tmp_path / "fixture.zip")
     _fresh(monkeypatch, tmp_path / "target")
-    monkeypatch.setenv("DTVP_DT_API_URL", "https://dtrack.example.test/api")
+    monkeypatch.setenv("MOSA_DT_API_URL", "https://dtrack.example.test/api")
     result = restore_dump(str(fixture))
     assert result.ok
     again = export_dump(include_access_tokens=True)
@@ -353,7 +350,7 @@ def test_the_frozen_fixture_restores_and_round_trips(tmp_path, monkeypatch):
 
 
 def test_upcaster_chain_on_restore(tmp_path, monkeypatch):
-    from dtvp.backup import upcasters
+    from mosa.backup import upcasters
 
     def upcast(record):
         record = dict(record)
@@ -368,7 +365,7 @@ def test_upcaster_chain_on_restore(tmp_path, monkeypatch):
         old.append(record)
 
     def version_0(manifest):
-        manifest["entities"]["known_project"]["schema"] = "dtvp.dump.known_project/0"
+        manifest["entities"]["known_project"]["schema"] = "mosa.dump.known_project/0"
 
     dump = build_dump(tmp_path / "old.zip", records={"known_project": old}, change_manifest=version_0)
     target = _fresh(monkeypatch, tmp_path / "target")
@@ -377,7 +374,7 @@ def test_upcaster_chain_on_restore(tmp_path, monkeypatch):
         assert connection.execute("SELECT COUNT(*) FROM known_projects").fetchone()[0] == 2
 
     def version_9(manifest):
-        manifest["entities"]["known_project"]["schema"] = "dtvp.dump.known_project/9"
+        manifest["entities"]["known_project"]["schema"] = "mosa.dump.known_project/9"
 
     newer = build_dump(tmp_path / "new.zip", change_manifest=version_9)
     with pytest.raises(DumpError) as raised:
@@ -442,20 +439,20 @@ def test_t1_backend_running(source_dump, tmp_path, monkeypatch):
 
 def test_t2_journal_exists(source_dump, tmp_path, monkeypatch):
     target = _fresh(monkeypatch, tmp_path / "target")
-    (target.dt_cache / ".dtvp-restore-x.json").write_text("{}")
+    (target.dt_cache / ".mosa-restore-x.json").write_text("{}")
     _refused("T2", source_dump.dump)
 
 
 def test_t4_dependency_track_differs(source_dump, tmp_path, monkeypatch):
     _fresh(monkeypatch, tmp_path / "target")
-    monkeypatch.setenv("DTVP_DT_API_URL", "https://other.example.test/api")
+    monkeypatch.setenv("MOSA_DT_API_URL", "https://other.example.test/api")
     _refused("T4", source_dump.dump)
     assert restore_dump(source_dump.dump, options=RestoreOptions(accept_dt_url_change=True)).ok
 
 
-def test_t5_pruning(source_dump, tmp_path, monkeypatch):
+def test_t5_pruning(tmp_path, monkeypatch):
     _fresh(monkeypatch, tmp_path / "target")
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_RESULTS_MAX_RECORDS", "1")
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS", "1")
     fixture = build_dump(
         tmp_path / "two.zip",
         records={
@@ -463,10 +460,10 @@ def test_t5_pruning(source_dump, tmp_path, monkeypatch):
             + [{"analysis_run_id": "run-0002", "payload": {"analysis_run_id": "run-0002"}}]
         },
     )
-    monkeypatch.setenv("DTVP_DT_API_URL", "https://dtrack.example.test/api")
+    monkeypatch.setenv("MOSA_DT_API_URL", "https://dtrack.example.test/api")
     _refused("T5", fixture)
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_RESULTS_MAX_RECORDS", "10")
-    monkeypatch.setenv("DTVP_CODE_ANALYSIS_RESULTS_RETENTION_DAYS", "1")
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS", "10")
+    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_RETENTION_DAYS", "1")
     _refused("T5", fixture)
     assert restore_dump(str(fixture), options=RestoreOptions(accept_pruning=True)).ok
 
@@ -498,7 +495,7 @@ def test_t8_no_room_for_the_staged_copies(source_dump, tmp_path, monkeypatch):
 
 def test_dry_run_reports_and_changes_nothing(source_dump, tmp_path, monkeypatch):
     target = configure_instance(monkeypatch, tmp_path / "target")
-    monkeypatch.setenv("DTVP_DT_API_URL", "https://other.example.test/")
+    monkeypatch.setenv("MOSA_DT_API_URL", "https://other.example.test/")
     before = all_files(target.root)
     report = restore_dump(source_dump.dump, dry_run=True)
     assert all_files(target.root) == before
@@ -515,7 +512,7 @@ def test_dry_run_reports_and_changes_nothing(source_dump, tmp_path, monkeypatch)
 
 def test_restore_refuses_what_verify_refuses(tmp_path, monkeypatch):
     _fresh(monkeypatch, tmp_path / "target")
-    monkeypatch.setenv("DTVP_DT_API_URL", "https://dtrack.example.test/api")
+    monkeypatch.setenv("MOSA_DT_API_URL", "https://dtrack.example.test/api")
     cases = {
         "S1": {"known_project": [{"project_uuid": 1}]},
         "R1": {"known_project": fixture_records("known_project") * 2},
@@ -535,7 +532,7 @@ def test_restore_refuses_what_verify_refuses(tmp_path, monkeypatch):
 
 def test_f6_newer_minor_needs_allow_unknown(tmp_path, monkeypatch):
     target = _fresh(monkeypatch, tmp_path / "target")
-    monkeypatch.setenv("DTVP_DT_API_URL", "https://dtrack.example.test/api")
+    monkeypatch.setenv("MOSA_DT_API_URL", "https://dtrack.example.test/api")
     records = copy.deepcopy(fixture_records("known_project"))
     records[0]["future_field"] = 1
 
@@ -614,6 +611,9 @@ def test_crash_at_every_rename_then_resume_or_abort(source_dump, tmp_path, monke
     probe = configure_instance(monkeypatch, tmp_path / "probe")
     populate(probe)
     (probe.root / "data" / "grouped_vuln_summary_index.sqlite").write_bytes(b"c")
+    # Each crash starts with the same records. Write the path-specific
+    # registry separately for each copy.
+    initial_data = shutil.copytree(probe.root / "data", tmp_path / "initial-data")
     write_instance_registry(resolve_instance_stores())
     calls = _crash_after(monkeypatch, 10**6)
     restore_dump(source_dump.dump, options=RestoreOptions(replace=True))
@@ -625,19 +625,18 @@ def test_crash_at_every_rename_then_resume_or_abort(source_dump, tmp_path, monke
         for mode in ("resume", "abort"):
             root = tmp_path / f"t{count}{mode}"
             target = configure_instance(monkeypatch, root)
-            populate(target)
-            (root / "data" / "grouped_vuln_summary_index.sqlite").write_bytes(b"c")
+            shutil.copytree(initial_data, root / "data", dirs_exist_ok=True)
             write_instance_registry(resolve_instance_stores())
             original = _snapshot(root)
             _crash_after(monkeypatch, count)
             with pytest.raises(OSError, match="simulated crash"):
                 restore_dump(source_dump.dump, options=RestoreOptions(replace=True))
             monkeypatch.setattr(restore, "_replace", os.replace)
-            assert list(target.dt_cache.glob(".dtvp-restore-*.json"))
+            assert list(target.dt_cache.glob(".mosa-restore-*.json"))
             with pytest.raises(RestoreInProgressError):
                 claim_instance(str(target.dt_cache))
             recover(mode)
-            assert not list(target.dt_cache.glob(".dtvp-restore-*.json"))
+            assert not list(target.dt_cache.glob(".mosa-restore-*.json"))
             if mode == "resume":
                 _assert_restored_members(_members(export_dump(include_access_tokens=True).path), expected)
             else:
@@ -665,15 +664,15 @@ def test_recover_stops_on_files_changed_outside(source_dump, tmp_path, monkeypat
     with pytest.raises(OSError):
         restore_dump(source_dump.dump, options=RestoreOptions(replace=True))
     monkeypatch.setattr(restore, "_replace", os.replace)
-    journal = json.loads(next(target.dt_cache.glob(".dtvp-restore-*.json")).read_text())
+    journal = json.loads(next(target.dt_cache.glob(".mosa-restore-*.json")).read_text())
     database = next(a for a in journal["actions"] if a["kind"] == "database" and a["staged"])
-    # Something outside DTVP put a file where the moved original was.
+    # Something outside mosa put a file where the moved original was.
     Path(database["target"]).write_bytes(b"intruder")
     if not Path(database["aside"]).exists():
         Path(database["aside"]).write_bytes(b"x")
     if not Path(database["staged"]).exists():
         Path(database["staged"]).write_bytes(b"y")
-    with pytest.raises(DumpError, match="changed outside DTVP"):
+    with pytest.raises(DumpError, match="changed outside mosa"):
         recover("abort")
 
 
@@ -702,13 +701,13 @@ def test_a_restore_cannot_swap_files_of_a_backend_on_another_dt_cache(tmp_path, 
         # A practice restore with a scratch dt_cache and scratch settings
         # paths, but the results and proposals paths left at their defaults.
         scratch = tmp_path / "scratch"
-        monkeypatch.setenv("DTVP_DT_CACHE_PATH", str(scratch / "dt_cache"))
+        monkeypatch.setenv("MOSA_DT_CACHE_PATH", str(scratch / "dt_cache"))
         for variable in ("TEAM_MAPPING_PATH", "TEAM_GROUPS_PATH", "USER_ROLES_PATH",
-                         "RESCORE_RULES_PATH", "DTVP_AUTO_ANALYSIS_GUIDANCE_PATH"):
+                         "RESCORE_RULES_PATH", "MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"):
             monkeypatch.setenv(variable, str(scratch / f"{variable.lower()}.json"))
         for replace in (False, True):
             error = _refused("T1", dump, new_instance=True, replace=replace)
-            assert str(production.root / "data" / ".dtvp-instance.lock") in error.message
+            assert str(production.root / "data" / ".mosa-instance.lock") in error.message
         assert restore_dump(dump, options=RestoreOptions(new_instance=True), dry_run=True).lock_held
         assert results.stat().st_ino == inode
         assert not list((production.root / "data").glob("*.pre-restore-*"))
@@ -717,7 +716,7 @@ def test_a_restore_cannot_swap_files_of_a_backend_on_another_dt_cache(tmp_path, 
 
 
 def test_supporting_files_and_team_revision_links_survive_dump_restore(tmp_path, monkeypatch):
-    from dtvp.code_evidence_services import CodeEvidenceStore
+    from mosa.code_evidence_services import CodeEvidenceStore
     source = _fresh(monkeypatch, tmp_path / 'source-material')
     populate(source)
     store = CodeEvidenceStore(path_provider=lambda: source.code_analysis_results)

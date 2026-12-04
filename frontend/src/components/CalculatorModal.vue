@@ -1,10 +1,15 @@
 <template>
   <teleport to="body">
-    <div v-if="show" class="fixed inset-0 bg-black/80 flex items-center justify-center p-4" style="z-index: 10000">
-      <div class="bg-gray-800 w-full max-w-3xl max-h-[90vh] flex flex-col rounded-lg border border-gray-700 shadow-2xl">
-        <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-800">
-          <h3 class="font-bold text-lg text-gray-300">CVSS v{{ activeVersion }} Calculator</h3>
-          <div class="flex items-center gap-3">
+    <div v-if="show" class="fixed inset-0 mosa-modal-overlay flex items-center justify-center p-4 backdrop-blur-sm" style="z-index: 10000">
+      <div role="dialog" aria-modal="true" aria-labelledby="cvss-calculator-title" class="bg-gray-800 w-full max-w-3xl max-h-[90vh] flex flex-col rounded-lg border border-gray-700 shadow-2xl">
+        <MosaDialogHeader
+          :title="`CVSS v${activeVersion} Calculator`"
+          step="Ripples · Reassess context"
+          :icon="Waves"
+          tone="ripples"
+          title-id="cvss-calculator-title"
+        >
+          <template #actions>
             <button
               @click="$emit('clear')"
               class="px-3 py-1 bg-gray-700 hover:bg-gray-600 rounded text-xs font-bold text-gray-300 transition-colors"
@@ -19,9 +24,9 @@
             >
               Reset
             </button>
-            <button @click="$emit('close')" class="text-gray-400 hover:text-white text-xl font-bold cursor-pointer">✕</button>
-          </div>
-        </div>
+            <button @click="$emit('close')" aria-label="Close CVSS calculator" class="rounded-lg p-2 text-gray-400 hover:bg-gray-700/60 hover:text-gray-100 cursor-pointer">✕</button>
+          </template>
+        </MosaDialogHeader>
 
         <div class="flex border-b border-gray-700 bg-gray-850">
           <button
@@ -88,6 +93,8 @@
 </template>
 
 <script setup lang="ts">
+import { Waves } from '@lucide/vue'
+import MosaDialogHeader from './MosaDialogHeader.vue'
 import CvssCalculatorV2 from './CvssCalculatorV2.vue'
 import CvssCalculatorV3 from './CvssCalculatorV3.vue'
 import CvssCalculatorV4 from './CvssCalculatorV4.vue'

@@ -1,7 +1,7 @@
-"""DTVP's finding key: Dependency-Track's matrix, else the same composite."""
+"""mosa's finding key: Dependency-Track's matrix, else the same composite."""
 
-from dtvp.code_analysis_result_services import CodeAnalysisResultStore
-from dtvp.finding_keys import (
+from mosa.code_analysis_result_services import CodeAnalysisResultStore
+from mosa.finding_keys import (
     composite_finding_key,
     finding_key,
     instance_finding_key,

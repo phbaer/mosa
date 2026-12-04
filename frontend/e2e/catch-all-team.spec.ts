@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import ssvcModel from '../../dtvp/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
+import ssvcModel from '../../mosa/resources/ssvc/deployer-1.0.0.json' with { type: 'json' };
 import { mockGroupedVulnTask } from './helpers/grouped-task';
 import { routeMappingTeams } from './helpers/mapping-teams';
 
@@ -86,13 +86,6 @@ async function mockShell(page: Page) {
             details: 'The parser is not shipped.', preview: 'The parser is not shipped.',
         }] }));
     });
-    // The live-update stream: one hello, then the stream ends and is reopened later.
-    await page.route(url => url.pathname.endsWith('/api/events'), route => route.fulfill({
-        status: 200,
-        headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
-        body: 'id: e2e:1\nevent: hello\ndata: {"boot_id":"e2e","seq":1}\n\n',
-    }));
-    await page.route('**/api/events/poll*', route => route.fulfill(json({ boot_id: 'e2e', cursor: 'e2e:1', events: [], resync: null, more: false })));
     // The leader tab reports the products the tabs show (ADR 0004 step 4a).
     // The Sync menu reads what the background sync does now.
     await page.route('**/api/sync/status', route => route.fulfill(json({ scheduler_state: {
@@ -128,7 +121,7 @@ async function mockShell(page: Page) {
     });
 
     await page.addInitScript(() => {
-        window.localStorage.setItem('dtvp_last_seen_version', '1.0.0');
+        window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });
 }
 
@@ -166,6 +159,7 @@ test.describe('Catch-all team', () => {
         await page.setViewportSize({ width: 1280, height: 900 });
         const inspector = await selectVulnerability(page);
 
+        await inspector.getByRole('button', {name: 'Inspect finding locations'}).click();
         const whereFound = inspector.getByTestId('where-found');
         const teams = whereFound.getByTestId('finding-matrix-team');
         await expect(teams).toHaveText(['S-Web', 'Unknown · catch-all']);
