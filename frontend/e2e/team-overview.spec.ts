@@ -219,9 +219,12 @@ test.describe('Team overview on the Global assessment', () => {
         await expect(approve).toHaveText('Review & approve');
         await approve.click();
         await expect(inspector.locator('#analysis-state-select')).toContainText('Exploitable');
-        await expect(approve).toHaveAttribute('title', /the worst team assessment unless you changed it/);
-        await expect(inspector.getByTestId('review-saved-decision')).toHaveCount(0);
-        await expect(inspector.locator('#analysis-state-select')).toContainText('Exploitable');
+        await expect(approve).toHaveText('Confirm approval')
+        await expect(inspector.getByTestId('approval-confirmation')).toContainText('Global: Exploitable')
+        await expect(approve).toBeEnabled();
+        const note = inspector.getByTestId('approval-prefilled-note');
+        await expect(note).toContainText('it is derived: the worst of the team assessments, Exploitable (H-Core)');
+        await expect(note).toContainText('Approve records it as the Global assessment unless you change it here');
         await approve.click();
 
         await expect.poll(() => saves.length).toBe(1);

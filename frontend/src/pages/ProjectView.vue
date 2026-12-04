@@ -29,6 +29,7 @@ import {
 } from '../lib/useProjectVulnSearchControls'
 import { useProjectViewLayout } from '../lib/useProjectViewLayout'
 import { useProjectAssessmentUpdates } from '../lib/useProjectAssessmentUpdates'
+import { useProjectActivityHistory, type ProjectActivity } from '../lib/useProjectActivityHistory'
 import { useProjectVulnSelection } from '../lib/useProjectVulnSelection'
 import { useTaskGroupDetails } from '../lib/useTaskGroupDetails'
 import { useTaskGroupWindows } from '../lib/useTaskGroupWindows'
@@ -78,6 +79,7 @@ import ProjectStatistics from '../components/ProjectStatistics.vue'
 import ProjectSidebarFrame from '../components/ProjectSidebarFrame.vue'
 import StatsSidebar from '../components/StatsSidebar.vue'
 import SavedViewsMenu from '../components/SavedViewsMenu.vue'
+import ProjectActivityMenu from '../components/ProjectActivityMenu.vue'
 import { Archive, BarChart3, ChevronDown, Download, Loader2, Plus, Search, SlidersHorizontal, Waves, X } from '@lucide/vue'
 import CycloneDxExportMenu from '../components/CycloneDxExportMenu.vue'
 import SourceSyncMenu from '../components/SourceSyncMenu.vue'
@@ -192,6 +194,11 @@ const closeSelectedGroupWithDraftGuard = async () => {
     target?.focus({ preventScroll: true })
 }
 const user = inject<any>('user', { role: 'ANALYST' })
+const activity = useProjectActivityHistory(
+    computed(routeProjectName), computed(() => (user?.value ?? user)?.username || ''),
+)
+const activityError = ref('')
+const activityBusy = ref(false)
 const currentUserRole = computed(() => (user?.value ?? user)?.role || 'ANALYST')
 const groups = ref<GroupedVuln[]>([])
 const currentVulnTaskId = ref<string | null>(null)
@@ -596,6 +603,8 @@ const {
     reopenReasonFilter,
     reopenedOnly,
     awaitingReviewOnly,
+    changesRequestedOnly,
+    mcpAssessmentsOnly,
     cutoff,
     cutoffMode,
     cutoffBasis,
@@ -699,8 +708,8 @@ const ANALYSIS_OPTIONS = [
     { value: 'EXPLOITABLE', label: 'Exploitable', color: 'bg-red-600' },
     { value: 'IN_TRIAGE', label: 'In Triage', color: 'bg-amber-500' },
     { value: 'RESOLVED', label: 'Resolved', color: 'bg-purple-500' },
-    { value: 'FALSE_POSITIVE', label: 'False Positive', color: 'bg-teal-500' },
-    { value: 'NOT_AFFECTED', label: 'Not Affected', color: 'bg-green-500' }
+    { value: 'NOT_AFFECTED', label: 'Not Affected', color: 'bg-green-500' },
+    { value: 'FALSE_POSITIVE', label: 'False Positive', color: 'bg-teal-500' }
 ]
 
 const allLifecycleFilterValues = computed(() => LIFECYCLE_OPTIONS.map(option => option.value))
@@ -740,6 +749,8 @@ const taskGroupListQuery = computed<TaskVulnGroupListQuery>(() => buildTaskVulnG
     reopenReasonFilter: reopenReasonFilter.value,
     reopenedOnly: reopenedOnly.value,
     awaitingReviewOnly: awaitingReviewOnly.value,
+    changesRequestedOnly: changesRequestedOnly.value,
+    mcpAssessmentsOnly: mcpAssessmentsOnly.value,
     cutoff: cutoff.value,
     cutoffMode: cutoffMode.value,
     cutoffBasis: cutoffBasis.value,
@@ -891,6 +902,8 @@ const listFilterOptions = computed(() => ({
     reopenReasonFilter: reopenReasonFilter.value,
     reopenedOnly: reopenedOnly.value,
     awaitingReviewOnly: awaitingReviewOnly.value,
+    changesRequestedOnly: changesRequestedOnly.value,
+    mcpAssessmentsOnly: mcpAssessmentsOnly.value,
     cutoff: cutoffMode.value === 'between' ? '' : cutoff.value,
     cutoffMode: cutoffMode.value === 'between' && !(cutoffStart.value && cutoffEnd.value) ? 'before' : cutoffMode.value,
     cutoffBasis: cutoffBasis.value,
@@ -1090,6 +1103,41 @@ const {
     findListGroup,
 })
 
+watch(() => [selectedGroup.value?.id, loadedProjectName.value, activity.key.value], () => {
+    if (isProjectReviewRouteActive() && loadedProjectName.value === routeProjectName() && selectedGroup.value) {
+        activity.record(selectedGroup.value, 'opened')
+    }
+})
+watch(activity.key, () => { activityError.value = '' })
+
+const openActivity = async (entry: ProjectActivity) => {
+    if (activityBusy.value) return
+    const context = activity.key.value
+    const taskId = currentVulnTaskId.value
+    const sourceId = selectedGroupId.value
+    const isCurrent = () => context === activity.key.value && taskId === currentVulnTaskId.value
+        && sourceId === selectedGroupId.value
+    activityBusy.value = true
+    activityError.value = ''
+    try {
+        if (!await confirmSelectedDraftBeforeLeave() || !isCurrent()) return
+        const group = await refreshTaskGroupDetail(entry.id, { showLoading: false, allowStale: false, cacheResult: false })
+        if (!isCurrent()) return
+        if (!group) {
+            activityError.value = `${entry.id} could not be reopened. It may no longer be available; try again after refreshing the project.`
+            return
+        }
+        // A fetch can take long enough for another edit to be made.
+        if (!await confirmSelectedDraftBeforeLeave() || !isCurrent()) return
+        cacheFullGroup(group)
+        selectGroup(group)
+    } catch {
+        if (context === activity.key.value) activityError.value = `${entry.id} could not be reopened. Please try again.`
+    } finally {
+        activityBusy.value = false
+    }
+}
+
 // A refresh after a change (a save, an approval, a reload, new evidence)
 // asks for the rows again in place and keeps the selection steady; see
 // listSelectionAnchor. Only a new query (filters, sort) starts at the top.
@@ -1151,6 +1199,7 @@ const {
     isTaskWindowActive: isTaskWindowListActive,
     refreshTaskWindow: refreshActiveTaskWindowAndDetails,
     refreshOwnership: fetchVulns,
+    onAssessmentChanged: group => activity.record(group, 'updated'),
 })
 
 const reloadingGroupIds = ref<Set<string>>(new Set())
@@ -1563,6 +1612,8 @@ const activeFilterChips = computed(() => buildActiveFilterChips({
     reopenReasonFilter: reopenReasonFilter.value,
     reopenedOnly: reopenedOnly.value,
     awaitingReviewOnly: awaitingReviewOnly.value,
+    changesRequestedOnly: changesRequestedOnly.value,
+    mcpAssessmentsOnly: mcpAssessmentsOnly.value,
     cutoff: cutoff.value,
     cutoffMode: cutoffMode.value,
     cutoffBasis: cutoffBasis.value,
@@ -1631,6 +1682,12 @@ const removeActiveFilterChip = (key: ActiveFilterChipKey) => {
         case 'newFindings':
             newFindingsOnly.value = false
             break
+        case 'mcpAssessments':
+            mcpAssessmentsOnly.value = false
+            break
+        case 'changesRequested':
+            changesRequestedOnly.value = false
+            break
         case 'awaitingReview':
             // Through the update, so a reviewer's choice outlives a reload.
             handleFilterUpdate({ ...filterState.value, awaitingReviewOnly: false })
@@ -1662,6 +1719,8 @@ const customFilterArgs = computed(() => ({
     reopenReasonFilter: reopenReasonFilter.value,
     reopenedOnly: reopenedOnly.value,
     awaitingReviewOnly: awaitingReviewOnly.value,
+    changesRequestedOnly: changesRequestedOnly.value,
+    mcpAssessmentsOnly: mcpAssessmentsOnly.value,
     cutoff: cutoff.value,
     cutoffStart: cutoffStart.value,
     cutoffEnd: cutoffEnd.value,
@@ -1942,6 +2001,11 @@ watch(currentUserRole, (role) => {
                         </button>
                     </div>
                 </div>
+                <ProjectActivityMenu v-if="!detailOpen"
+                    :entries="activity.entries.value" :persistent="activity.persistent.value"
+                    :busy="activityBusy" :error="activityError"
+                    @open="openActivity" @clear="activity.clear"
+                />
                 <GoneFindingsPanel
                     :project-name="($route.params.name as string)"
                     :can-acknowledge="projectHeaderState.isReviewer.value"
@@ -2330,6 +2394,11 @@ watch(currentUserRole, (role) => {
             <nav aria-label="Finding navigation" class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm text-gray-300">
                 <button ref="backButton" type="button" class="font-semibold text-cyan-300" @click="closeSelectedGroupWithDraftGuard">← Back to findings</button>
                 <button v-if="!showStatisticsRail" type="button" class="text-cyan-300" @click="openStatisticsDrawer">Statistics</button>
+                <ProjectActivityMenu
+                    :entries="activity.entries.value" :persistent="activity.persistent.value"
+                    :busy="activityBusy" :error="activityError"
+                    @open="openActivity" @clear="activity.clear"
+                />
                 <span v-if="selectedIndex >= 0" class="ml-auto text-xs">{{ selectedIndex + 1 }} of {{ filteredGroupCount }}</span>
                 <span v-else class="ml-auto text-xs">{{ hasMoreTaskListGroups ? 'Outside loaded results' : 'Outside current results' }}</span>
                 <button type="button" :disabled="selectedIndex <= 0" class="disabled:opacity-40" @click="navigateFinding(-1)">Previous</button>

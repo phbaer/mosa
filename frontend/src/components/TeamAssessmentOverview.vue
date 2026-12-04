@@ -9,12 +9,11 @@ import {
     type TeamOverview,
     type TeamOverviewRow,
 } from '../lib/teamOverview'
-import type { GlobalDecision } from '../lib/assessment-helpers'
+import { STATE_PRIORITY, type GlobalDecision } from '../lib/assessment-helpers'
 
 const props = defineProps<{
     inline?: boolean
     overview: TeamOverview
-    /** The worst team state, for "Use worst for Global"; '' for none. */
     /** The saved effective Global decision: set by a reviewer, or derived. */
     globalDecision?: GlobalDecision | null
 }>()
@@ -57,6 +56,14 @@ const statusClass = (row: TeamOverviewRow) => ({
 })[row.status]
 
 const decision = computed(() => (props.globalDecision && props.globalDecision.source !== 'none' ? props.globalDecision : null))
+/** A reviewer's Global decision other than the worst team decision. */
+const differsFromDerived = computed(() => !!decision.value
+    && decision.value.source === 'manual'
+    && !!decision.value.derived
+    && decision.value.derived.state !== decision.value.state)
+const DERIVED_HELP = 'No reviewer has set the Global decision, so it is the worst team assessment '
+    + `(${Object.keys(STATE_PRIORITY).filter(state => state !== 'NOT_SET').sort((a, b) => STATE_PRIORITY[a]! - STATE_PRIORITY[b]!).map(stateLabel).join(', ')}). `
+    + 'It is what the findings export; approving records it as the Global assessment.'
 
 const day = (timestamp?: number) => (timestamp ? new Date(timestamp).toLocaleDateString() : '')
 const rowTitle = (row: TeamOverviewRow) => [
@@ -78,6 +85,29 @@ const rowTitle = (row: TeamOverviewRow) => [
             <template v-if="decision?.source === 'manual'">Using the Global decision: {{ overview.missingTeams.join(', ') }}.</template>
             <template v-else>No team assessment from: {{ overview.missingTeams.join(', ') }}.</template>
         </p>
+        <div
+            v-if="inline && decision"
+            data-testid="team-overview-global"
+            :data-source="decision.source"
+            class="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-gray-700/60 px-2 py-1.5"
+            :title="decision.source === 'derived' ? DERIVED_HELP : 'A reviewer set the Global decision; it takes precedence over the team assessments.'"
+        >
+            <span v-if="decision.source === 'derived'" class="text-gray-400">
+                <span class="font-semibold text-gray-300">Global:</span> derived, worst of team assessments:
+                <span :class="['font-semibold', stateClass(decision.state)]">{{ stateLabel(decision.state) }}</span>
+                ({{ decision.teams.join(', ') }})
+                <span class="text-gray-500">· no reviewer set it; approving records it</span>
+            </span>
+            <template v-else>
+                <span class="text-gray-400">
+                    <span class="font-semibold text-gray-300">Global:</span> set by reviewer:
+                    <span :class="['font-semibold', stateClass(decision.state)]">{{ stateLabel(decision.state) }}</span>
+                </span>
+                <template v-if="differsFromDerived && decision.derived">
+                    <span data-testid="team-overview-global-differs" class="text-amber-200">· differs from the worst team assessment ({{ stateLabel(decision.derived.state) }}, {{ decision.derived.teams.join(', ') }})</span>
+                </template>
+            </template>
+        </div>
         <ul class="divide-y divide-gray-800">
             <li
                 v-for="row in shownRows"

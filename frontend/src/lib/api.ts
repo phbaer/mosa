@@ -402,6 +402,8 @@ export interface TaskVulnGroupListQuery {
     reopen_reason?: string;
     reopened?: boolean;
     awaiting_review?: boolean;
+    changes_requested?: boolean;
+    mcp_assessments?: boolean;
     cutoff?: string;
     cutoff_mode?: 'before' | 'after' | 'between';
     cutoff_start?: string;
@@ -566,6 +568,8 @@ export interface TaskVulnGroupListCounts {
     reopen_reason?: Record<string, number>;
     reopened?: number;
     awaiting_review?: number;
+    changes_requested?: number;
+    mcp_assessments?: number;
     ids?: Record<string, number>;
     versions: Record<string, number>;
     tags: Record<string, number>;

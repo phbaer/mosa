@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ExternalLink } from '@lucide/vue'
+import { Bug, ExternalLink, Network, Wrench } from '@lucide/vue'
 import { markdownToPlainText, renderSafeMarkdown } from '../lib/safeMarkdown'
 
 const props = defineProps<{
@@ -68,8 +68,7 @@ const cweSummary = computed(() => {
     return cwes.map(cwe => `CWE-${cwe.id}`).join(', ')
 })
 const cweNames = computed(() => (props.cwes || [])
-    .filter(cwe => cwe.name)
-    .map(cwe => `CWE-${cwe.id}: ${cwe.name}`)
+    .map(cwe => cwe.name ? `CWE-${cwe.id}: ${cwe.name}` : `CWE-${cwe.id}`)
     .join('\n'))
 </script>
 
@@ -91,19 +90,19 @@ const cweNames = computed(() => (props.cwes || [])
                 </dd>
             </div>
             <div v-if="attackConditions" class="flex min-w-0 gap-1" data-testid="vuln-about-attack" :title="cvssVector || undefined">
-                <dt class="shrink-0 text-gray-500">Attack</dt>
+                <dt class="shrink-0 text-gray-500" title="CVSS attack conditions from the advisory base vector"><Network :size="12" aria-hidden="true" /><span class="sr-only">Attack</span></dt>
                 <dd class="min-w-0 text-gray-300">{{ attackConditions }}</dd>
             </div>
             <div v-if="cweSummary" class="flex min-w-0 gap-1" data-testid="vuln-about-cwe" :title="cweNames || undefined">
-                <dt class="sr-only">Weakness</dt>
-                <dd class="min-w-0 text-gray-300">{{ cweSummary }}</dd>
+                <dt class="shrink-0 text-gray-500" title="Advisory weakness identifiers"><Bug :size="12" aria-hidden="true" /><span class="sr-only">Weakness</span></dt>
+                <dd class="min-w-0 text-gray-300" :aria-label="cweNames || undefined">{{ cweSummary }}</dd>
             </div>
             <div v-if="recommendation" class="flex min-w-0 basis-full gap-1" data-testid="vuln-about-fix">
-                <dt class="shrink-0 text-gray-500">Fix</dt>
+                <dt class="shrink-0 text-gray-500" title="Advisory remediation recommendation"><Wrench :size="12" aria-hidden="true" /><span class="sr-only">Fix</span></dt>
                 <dd class="min-w-0 text-gray-300">{{ recommendation }}</dd>
             </div>
-            <div v-if="links.length" class="flex min-w-0 items-center gap-1.5">
-                <dt class="sr-only">References</dt>
+            <div v-if="links.length" data-testid="vuln-about-references" class="flex min-w-0 items-center gap-1.5">
+                <dt class="shrink-0 text-gray-500" title="External advisory references"><ExternalLink :size="12" aria-hidden="true" /><span class="sr-only">References</span></dt>
                 <dd v-for="link in links" :key="link.url">
                     <a
                         :href="link.url"
@@ -111,7 +110,6 @@ const cweNames = computed(() => (props.cwes || [])
                         rel="noopener noreferrer"
                         class="inline-flex items-center gap-0.5 text-blue-300 hover:text-blue-200"
                     >
-                        <ExternalLink :size="9" aria-hidden="true" />
                         {{ link.label }}
                     </a>
                 </dd>

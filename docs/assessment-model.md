@@ -237,10 +237,36 @@ The **effective Global decision** of a vulnerability is:
 - otherwise **none**.
 
 The worst-state order, worst first, is the one order mosa uses for every
-"worst": **Exploitable > In triage > False positive > Not affected >
-Resolved** (then Not set). Repair, the analyser verdicts of Apply Automatic
+"worst": **Exploitable > In triage > Resolved > Not affected >
+False positive** (then Not set). Repair, the analyser verdicts of Apply Automatic
 Assessments (Affected → Exploitable; Probably affected and Inconclusive →
 In triage; Not affected) and the finding matrix use the same order.
+False positive is the least concerning completed outcome. Not set is excluded
+from deciding team blocks; it remains unassessed, not a safe outcome. This
+same order sorts completed outcomes in work lists; unassessed findings appear
+between In triage and Resolved when sorting by analysis state. This
+order does not change the advisory severity or overwrite a reviewer’s General
+block; see [ADR 0018](adr/0018-completed-assessment-priority.md).
+
+The assessment pane lists the selected team's reported component names and
+versions, paired with their product versions. It uses each finding's resolved
+team ownership, including aliases and inherited dependency ownership, rather
+than selecting every version of a matching component name. Selecting another
+team through **Show all teams** changes this scope independently of the outer
+list filter. The reported-components table is the single detailed component/version summary;
+Global explicitly shows all teams' findings. Repeated product versions are
+comma-separated. Component versions combine only when they have identical
+release coverage and assessment state; grouping never invents a component/
+release association or hides a different decision.
+
+The team table shows that team's own current assessment blocks, resolving
+aliases and keeping conflicting states separate. A General block or the
+finding's combined state is not presented as an explicit team decision;
+without its own block the table says **Not assessed by this team**. A scanner
+report alone does not establish affectedness, and an absent finding does not
+establish that a release is unaffected. Missing ownership is shown explicitly
+instead of falling back to the global component list. Unknown product and
+component versions are labelled explicitly.
 
 - **Export.** The state mosa writes to Dependency-Track for a finding is its
   effective decision (`calculate_aggregated_state`): the same derived worst

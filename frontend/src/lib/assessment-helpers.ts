@@ -202,9 +202,9 @@ export const setAssessmentResponse = (fullText: string, response: string | undef
 export const STATE_PRIORITY: Record<string, number> = {
     "EXPLOITABLE": 0,
     "IN_TRIAGE": 1,
-    "FALSE_POSITIVE": 2,
+    "RESOLVED": 2,
     "NOT_AFFECTED": 3,
-    "RESOLVED": 4,
+    "FALSE_POSITIVE": 4,
     "NOT_SET": 5,
 };
 
@@ -1219,6 +1219,17 @@ export function isPendingReview(group: GroupedVuln): boolean {
 
 export function getAssessedTeams(group: GroupedVuln): Set<string> {
     return new Set(getGroupAssessmentSummary(group).assessedTeams);
+}
+
+/** Active saved agent assessments; historical or empty blocks do not count. */
+export function getGroupMcpAssessmentTeams(group: GroupedVuln): string[] {
+    const summary = getGroupAssessmentSummary(group);
+    if (!summary.allInstances.some(instance => typeof (instance.analysis_details ?? instance.analysisDetails) === 'string')) {
+        return group.list_metadata?.mcp_assessment_teams || [];
+    }
+    return [...new Set(summary.blocks.filter(block => summary.assessedTeams.has(block.team)
+        && block.state !== 'NOT_SET' && / \(via [A-Za-z0-9 ._-]+\)$/.test(block.user || ''))
+        .map(block => block.team))];
 }
 
 export function hasGlobalAssessmentForGroup(group: GroupedVuln): boolean {

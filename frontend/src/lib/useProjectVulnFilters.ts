@@ -109,6 +109,8 @@ const FILTER_QUERY_KEYS = new Set([
     'cvss_mismatch',
     'not_rescored',
     'new_findings',
+    'changes_requested',
+    'mcp_assessments',
     'reopen_reason',
     'reopened',
     'awaiting_review',
@@ -186,6 +188,8 @@ export function useProjectVulnFilters({
     const cvssVersionMismatchOnly = ref(false)
     const notRescoredOnly = ref(false)
     const newFindingsOnly = ref(false)
+    const changesRequestedOnly = ref(false)
+    const mcpAssessmentsOnly = ref(false)
     const reopenReasonFilter = ref('')
     const reopenedOnly = ref(false)
     const awaitingReviewOnly = ref(false)
@@ -268,6 +272,8 @@ export function useProjectVulnFilters({
         cvssVersionMismatchOnly.value = false
         notRescoredOnly.value = false
         newFindingsOnly.value = false
+        changesRequestedOnly.value = false
+        mcpAssessmentsOnly.value = false
         reopenReasonFilter.value = ''
         reopenedOnly.value = false
         awaitingReviewOnly.value = defaultAwaitingReviewOnly.value
@@ -369,6 +375,8 @@ export function useProjectVulnFilters({
         if (q.cvss_mismatch === 'true') cvssVersionMismatchOnly.value = true
         if (q.not_rescored === 'true') notRescoredOnly.value = true
         if (q.new_findings === 'true') newFindingsOnly.value = true
+        if (q.changes_requested === 'true') changesRequestedOnly.value = true
+        if (q.mcp_assessments === 'true') mcpAssessmentsOnly.value = true
         reopenReasonFilter.value = ['assessment_changed', 'assessment_cleared', 'team_removed', 'changes_requested', 'resubmitted', 'unknown'].includes(queryString(q.reopen_reason)) ? queryString(q.reopen_reason) : ''
         if (q.reopened === 'true') reopenedOnly.value = true
         // Awaiting review is written whenever it is on, and as false when a
@@ -446,6 +454,8 @@ export function useProjectVulnFilters({
 
         setList('inconsistency_reason', inconsistencyReasonFilters.value)
         setFlag('new_findings', newFindingsOnly.value)
+        setFlag('changes_requested', changesRequestedOnly.value)
+        setFlag('mcp_assessments', mcpAssessmentsOnly.value)
         if (reopenReasonFilter.value) query.reopen_reason = reopenReasonFilter.value
         else delete query.reopen_reason
         setFlag('reopened', reopenedOnly.value)
@@ -540,6 +550,8 @@ export function useProjectVulnFilters({
         cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
         notRescoredOnly: notRescoredOnly.value,
         newFindingsOnly: newFindingsOnly.value,
+        changesRequestedOnly: changesRequestedOnly.value,
+        mcpAssessmentsOnly: mcpAssessmentsOnly.value,
         reopenReasonFilter: reopenReasonFilter.value,
         reopenedOnly: reopenedOnly.value,
         awaitingReviewOnly: awaitingReviewOnly.value,
@@ -584,6 +596,8 @@ export function useProjectVulnFilters({
         cvssVersionMismatchOnly.value = newFilters.cvssVersionMismatchOnly
         notRescoredOnly.value = !!newFilters.notRescoredOnly
         newFindingsOnly.value = !!newFilters.newFindingsOnly
+        changesRequestedOnly.value = !!newFilters.changesRequestedOnly
+        mcpAssessmentsOnly.value = !!newFilters.mcpAssessmentsOnly
         reopenReasonFilter.value = newFilters.reopenReasonFilter || ''
         reopenedOnly.value = !!newFilters.reopenedOnly
         awaitingReviewOnly.value = !!newFilters.awaitingReviewOnly
@@ -626,6 +640,8 @@ export function useProjectVulnFilters({
         cvssVersionMismatchOnly,
         notRescoredOnly,
         newFindingsOnly,
+        changesRequestedOnly,
+        mcpAssessmentsOnly,
         reopenReasonFilter,
         reopenedOnly,
         awaitingReviewOnly,
@@ -753,6 +769,8 @@ export function useProjectVulnFilters({
         cvssVersionMismatchOnly,
         notRescoredOnly,
         newFindingsOnly,
+        changesRequestedOnly,
+        mcpAssessmentsOnly,
         reopenReasonFilter,
         reopenedOnly,
         awaitingReviewOnly,

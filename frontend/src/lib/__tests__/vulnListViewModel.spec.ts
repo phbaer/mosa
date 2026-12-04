@@ -75,6 +75,32 @@ const baseFilters = (overrides: Partial<VulnListViewFilters> = {}): VulnListView
     ...overrides,
 })
 
+it('sorts completed assessments with false positive last and keeps unassessed work ahead', () => {
+    const expected = ['EXPLOITABLE', 'IN_TRIAGE', 'NOT_SET', 'RESOLVED', 'NOT_AFFECTED', 'FALSE_POSITIVE']
+    const items = buildVulnListItems([...expected].reverse().map(state => makeGroup({
+        id: state, list_metadata: { technical_state: state, lifecycle: 'ASSESSED' },
+    })), {})
+    expect(sortVulnListItems(items, 'analysis', 'asc').map(item => item.id)).toEqual(expected)
+    expect(sortVulnListItems(items, 'analysis', 'desc').map(item => item.id)).toEqual([...expected].reverse())
+})
+
+it.each([false, true])('filters review change requests independently of pending review (summary=%s)', summary => {
+    const requested = makeGroup({ id: 'requested', list_metadata: { lifecycle: 'INCOMPLETE', changes_requested_teams: ['Team A'] } })
+    if (summary) requested.affected_versions = []
+    else {
+        const marker = btoa(JSON.stringify({ team: 'Team A', rationale: 'Check the release scope.', reviewer: 'rita', requested_at_ms: 1794000000000 }))
+            .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+        requested.affected_versions[0]!.components[0]!.analysis_details = `[Team Changes Requested: ${marker}]`
+    }
+    const items = buildVulnListItems([
+        requested,
+        makeGroup({ id: 'pending', affected_versions: [], list_metadata: { lifecycle: 'NEEDS_APPROVAL', is_pending: true } }),
+        makeGroup({ id: 'other' }),
+    ], {})
+    expect(deriveVulnListFilterModel(items, baseFilters({ changesRequestedOnly: true })).matchingItems.map(item => item.id)).toEqual(['requested'])
+    expect(deriveVulnListFilterModel(items, baseFilters({ changesRequestedOnly: true, awaitingReviewOnly: true })).matchingItems).toEqual([])
+})
+
 describe('vulnListViewModel', () => {
     it('finds documented team work across global lifecycles and keeps Missing separate', () => {
         const items = buildVulnListItems([
@@ -669,4 +695,21 @@ describe('vulnListViewModel', () => {
         expect(counts.team_tags).toEqual({ 'team-a': { open: 1, assessed: 0 } })
         expect(counts.cutoff).toBe(1)
     })
+})
+
+
+it.each([true, false])('filters MCP assessments independently of pending approval (summary=%s)', summary => {
+    const agent = makeGroup({ id: 'agent', affected_versions: [], list_metadata: { lifecycle: 'ASSESSED', mcp_assessment_teams: ['Team A'] } })
+    const human = makeGroup({ id: 'human', affected_versions: [], list_metadata: { lifecycle: 'INCOMPLETE', is_pending: true } })
+    if (!summary) {
+        agent.affected_versions = makeGroup({}).affected_versions
+        agent.affected_versions[0]!.components[0]!.analysis_details = '--- [Team: Team A] [State: NOT_AFFECTED] [Assessed By: rita (via Codex)] ---\nReviewed.'
+        human.affected_versions = makeGroup({}).affected_versions
+        human.affected_versions[0]!.components[0]!.analysis_details = '--- [Team: Team A] [State: NOT_AFFECTED] [Historical: yes] [Assessed By: rita (via Codex)] ---\nOld.\n--- [Team: Team B] [State: NOT_SET] [Assessed By: rita (via Codex)] ---\nDraft.'
+    }
+    const items = buildVulnListItems([agent, human], {})
+    const model = deriveVulnListFilterModel(items, baseFilters({ mcpAssessmentsOnly: true }))
+    expect(model.matchingItems.map(item => item.id)).toEqual(['agent'])
+    expect(deriveVulnListFacetCounts(items, baseFilters({ mcpAssessmentsOnly: true }), deriveVulnListStaticStats(items)).mcp_assessments).toBe(1)
+    expect(deriveVulnListFilterModel(items, baseFilters({ mcpAssessmentsOnly: true, awaitingReviewOnly: true })).matchingItems).toEqual([])
 })

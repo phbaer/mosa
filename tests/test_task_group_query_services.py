@@ -84,6 +84,57 @@ def _query(index: dict, **overrides) -> dict:
     return query_services.query_task_groups(index, **options)
 
 
+def test_analysis_sort_keeps_unassessed_work_ahead_and_false_positive_last():
+    expected = ["EXPLOITABLE", "IN_TRIAGE", "NOT_SET", "RESOLVED", "NOT_AFFECTED", "FALSE_POSITIVE"]
+    groups = []
+    for number, state in enumerate(reversed(expected)):
+        group = _group(number)
+        group["list_metadata"]["technical_state"] = state
+        groups.append(group)
+    index = query_services.build_task_group_query_index(groups)
+    for order, states in (("asc", expected), ("desc", list(reversed(expected)))):
+        result = _query(index, sort_by="analysis", sort_order=order)
+        assert [item["list_metadata"]["technical_state"] for item in result["items"]] == states
+
+
+def test_changes_requested_filter_has_independent_counts_and_cache_keys():
+    groups = [_group(i) for i in range(3)]
+    groups[0]["list_metadata"]["changes_requested_teams"] = ["Team A"]
+    groups[1]["list_metadata"].update({"is_pending": True, "lifecycle": "NEEDS_APPROVAL"})
+    index = query_services.build_task_group_query_index(groups)
+    assert _query(index)["filtered"] == 3
+    result = _query(index, changes_requested=True)
+    assert [item["id"] for item in result["items"]] == [groups[0]["id"]]
+    assert result["counts"]["facets"]["changes_requested"] == 1
+    assert _query(index, awaiting_review=True)["items"][0]["id"] == groups[1]["id"]
+    assert _query(index, changes_requested=True, awaiting_review=True)["filtered"] == 0
+    assert _query(index, changes_requested=True, q="not-found")["counts"]["facets"]["changes_requested"] == 0
+    assert _query(index, changes_requested=False)["filtered"] == 3
+    bulk = general_api_routes._filter_bulk_workflow_groups(
+        index, general_api_routes.BulkWorkflowFilters(changes_requested=True)
+    )
+    assert [group["id"] for group in bulk] == [groups[0]["id"]]
+
+
+def test_mcp_assessments_filter_has_independent_counts_and_cache_keys():
+    groups = [_group(i) for i in range(3)]
+    groups[0]["list_metadata"]["mcp_assessment_teams"] = ["Team A"]
+    groups[1]["list_metadata"].update({"is_pending": True, "lifecycle": "NEEDS_APPROVAL"})
+    index = query_services.build_task_group_query_index(groups)
+    assert _query(index)["filtered"] == 3
+    result = _query(index, mcp_assessments=True)
+    assert [item["id"] for item in result["items"]] == [groups[0]["id"]]
+    assert result["counts"]["facets"]["mcp_assessments"] == 1
+    assert _query(index, awaiting_review=True)["items"][0]["id"] == groups[1]["id"]
+    assert _query(index, mcp_assessments=True, awaiting_review=True)["filtered"] == 0
+    assert _query(index, mcp_assessments=True, q="not-found")["counts"]["facets"]["mcp_assessments"] == 0
+    assert _query(index, mcp_assessments=False)["filtered"] == 3
+    bulk = general_api_routes._filter_bulk_workflow_groups(
+        index, general_api_routes.BulkWorkflowFilters(mcp_assessments=True)
+    )
+    assert [group["id"] for group in bulk] == [groups[0]["id"]]
+
+
 def test_identical_concurrent_queries_share_one_computation(monkeypatch):
     groups = [_group(index) for index in range(100)]
     query_index = query_services.build_task_group_query_index(groups)
