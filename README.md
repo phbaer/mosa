@@ -195,7 +195,19 @@ constraints, and CI conventions.
 1. Search for a project on the dashboard and open it to review vulnerabilities
    across its versions. Enter a CVE to open it directly in the selected project.
 2. Filter by lifecycle, team, component, version, or evidence; open a finding
-   for context and assessment details.
+   for context and assessment details. Each team's assessment shows its own
+   reported component names and versions, their product versions, and that
+   team's saved decisions. Global explicitly shows all teams' findings. Equivalent release/component versions are comma-grouped;
+   different release coverage or decisions remain separate. Long team-mapping
+   lists show a compact preview with expandable details.
+   Resizing the screen keeps the selected team and unsaved assessment fields.
+   The advisory uses labelled icons
+   and hover explanations; component coverage stays in the reported-components table.
+   Combined decisions use the [shared assessment order](docs/assessment-model.md#the-global-decision),
+   with False positive the least concerning completed outcome.
+   The project toolbar’s **History** reopens recently viewed or changed vulnerabilities, including
+   findings hidden by the current filters. See [Recent activity](docs/review-workflows.md#recent-activity).
+   Use **Changes requested** for assessments a reviewer returned to a team.
 3. Record team assessments, optionally using earlier team assessments,
    threat-model or code-analysis proposals. Reviewers approve global decisions
    and adjust CVSS scores. **Reset to Original** removes saved rescoring on
@@ -231,6 +243,10 @@ The list shows **Review needed** for submitted work and incomplete assessments
 with an existing decision, and names missing team assessments separately.
 **Ready for approval** requires complete coverage. Explicit approval records
 the reviewer and approval time separately from the original assessor/date.
+Approval uses an inline confirmation: review the Global decision and scope,
+then confirm after a short pause. Edits cancel confirmation; stale revisions
+require a fresh review. **Use worst for Global** sits beside approval and only
+fills the draft; **Save draft** remains separate.
 The **History** tab shows previous approvers and recorded withdrawal reasons.
 Above the tabs’ content, **Needs attention** gives priority to approval blockers
 and requested changes. A reopened assessment shows what changed, who changed it,
@@ -271,7 +287,10 @@ Plain search still matches team names, without selecting teams. `team:` tokens
 resolve to visible team selections; ambiguous matches require a choice.
 Filters combine with AND across categories and OR within a category. Option
 counts exclude their own category; result totals and bulk actions include all
-filters. Specialist controls live under **More filters**; the threat-model and
+filters. **MCP assessments only** selects vulnerabilities with an active team assessment
+submitted through MCP, including approved assessments; combine it with
+**Awaiting review** for pending submissions. It persists in URLs and saved views
+and applies to Bulk Changes. Specialist controls live under **More filters**; the threat-model and
 automatic-assessment filters sit in its legacy section until their removal in
 2.1.0. Selections persist in shared URLs (retired parameters of saved links are
 mapped; see [filters](docs/review-workflows.md#project-review)); Reset returns

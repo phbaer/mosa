@@ -83,6 +83,8 @@ FILTER_PARAMETERS: dict[str, Any] = {
     "reopen_reason": ("assessment_changed", "assessment_cleared", "team_removed", "changes_requested", "resubmitted", "unknown"),
     "reopened": _TRUE_FALSE,
     "awaiting_review": _TRUE_FALSE,
+    "changes_requested": _FLAG,
+    "mcp_assessments": _FLAG,
     "new_findings": _FLAG,
     "not_rescored": _FLAG,
     "cvss_mismatch": _FLAG,

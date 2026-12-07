@@ -16,7 +16,7 @@ const id = useId()
 
 <template>
     <section
-        :class="flat ? 'min-w-0' : 'overflow-hidden rounded-lg border border-gray-700/70 bg-gray-900/45 shadow-sm shadow-black/10'"
+        :class="flat ? 'min-w-0' : 'min-w-0 max-w-full overflow-hidden rounded-lg border border-gray-700/70 bg-gray-900/45 shadow-sm shadow-black/10'"
         :aria-labelledby="`${id}-title`"
         :aria-describedby="help ? `${id}-help` : undefined"
     >

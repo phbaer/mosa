@@ -31,6 +31,8 @@ export type ActiveFilterChipKey =
     | 'newFindings'
     | 'reopened'
     | 'awaitingReview'
+    | 'changesRequested'
+    | 'mcpAssessments'
     | 'cutoff'
 
 export interface ActiveFilterChip {
@@ -78,6 +80,8 @@ export interface BuildActiveFilterChipsInput {
     reopenReasonFilter?: string
     reopenedOnly?: boolean
     awaitingReviewOnly?: boolean
+    changesRequestedOnly?: boolean
+    mcpAssessmentsOnly?: boolean
     cutoff: string
     cutoffMode: 'before' | 'after' | 'between'
     cutoffBasis?: 'published' | 'attributed'
@@ -105,6 +109,8 @@ export interface HasCustomProjectVulnFilterStateInput {
     reopenReasonFilter?: string
     reopenedOnly?: boolean
     awaitingReviewOnly?: boolean
+    changesRequestedOnly?: boolean
+    mcpAssessmentsOnly?: boolean
     cutoff: string
     cutoffStart?: string
     cutoffEnd?: string
@@ -193,6 +199,8 @@ export function buildActiveFilterChips({
     reopenReasonFilter,
     reopenedOnly,
     awaitingReviewOnly,
+    changesRequestedOnly,
+    mcpAssessmentsOnly,
     cutoff,
     cutoffMode,
     cutoffBasis = 'published',
@@ -201,6 +209,8 @@ export function buildActiveFilterChips({
 }: BuildActiveFilterChipsInput): ActiveFilterChip[] {
     const chips: ActiveFilterChip[] = []
     if (awaitingReviewOnly) chips.push({ key: 'awaitingReview', label: 'Awaiting review' })
+    if (changesRequestedOnly) chips.push({ key: 'changesRequested', label: 'Changes requested' })
+    if (mcpAssessmentsOnly) chips.push({ key: 'mcpAssessments', label: 'MCP assessments' })
     if (!hasAllOptionsSelected(lifecycleFilters, lifecycleOptions)) {
         chips.push({ key: 'lifecycle', label: `Status: ${summarizedSelection(lifecycleFilters, lifecycleOptions, 'All')}` })
     }
@@ -284,6 +294,8 @@ export function hasCustomProjectVulnFilterState({
     reopenReasonFilter,
     reopenedOnly,
     awaitingReviewOnly,
+    changesRequestedOnly,
+    mcpAssessmentsOnly,
     defaultAwaitingReviewOnly = false,
     cutoff,
     cutoffStart = '',
@@ -321,6 +333,8 @@ export function hasCustomProjectVulnFilterState({
         || cvssVersionMismatchOnly
         || notRescoredOnly
         || newFindingsOnly
+        || changesRequestedOnly
+        || mcpAssessmentsOnly
         || !!reopenReasonFilter
         || reopenedOnly
         || !!awaitingReviewOnly !== defaultAwaitingReviewOnly

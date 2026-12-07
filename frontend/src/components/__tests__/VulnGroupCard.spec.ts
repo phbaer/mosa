@@ -139,6 +139,72 @@ describe('VulnGroupCard', () => {
         })
     })
 
+    it.each(['', 'Security'])('shows the selected team’s actual component versions independently of outer filter %s', async activeTeamFilter => {
+        const global = '--- [Team: General] [State: EXPLOITABLE] ---\nGlobal decision.'
+        const component = (version: string, team: string, state: string) => ({
+            ...mockComponents[0], component_version: version,
+            component_uuid: `lib-${version}`, finding_uuid: `finding-${version}`,
+            project_version: undefined, tags: [team],
+            analysis_state: 'EXPLOITABLE',
+            analysis_details: `${global}\n\n--- [Team: ${team}] [State: ${state}] ---\nOwn decision.`,
+            // The finding's resolved ownership, not an ancestor name, decides
+            // which team sees this component version.
+            dependency_chains: ['lib -> runtime-app -> App1'],
+        })
+        const group: any = {
+            ...mockGroup, tags: ['Security', 'Runtime'],
+            affected_versions: [
+                { project_version: '10.0', components: [component('1.0', 'Security', 'NOT_AFFECTED'), component('2.0', 'Runtime Old', 'FALSE_POSITIVE')] },
+                { project_version: '20.0', components: [component('3.0', 'Runtime', 'NOT_AFFECTED')] },
+            ],
+        }
+        const wrapper = mount(VulnGroupCard, {
+            props: { group, activeTeamFilter },
+            global: { provide: {
+                user: ref({ role: 'REVIEWER', username: 'reviewer' }),
+                teamMapping: ref({ lib: ['Security'], 'runtime-app': ['Runtime', 'Runtime Old'] }),
+            } },
+        })
+        await wrapper.find('.cursor-pointer').trigger('click')
+        await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Assessment'))!.trigger('click')
+        if (activeTeamFilter) await wrapper.get('[data-testid="toggle-assessment-team-scope"]').trigger('click')
+        await wrapper.findAll('[data-testid="review-team-tab"]').find(tab => tab.text().trim() === 'Runtime')!.trigger('click')
+        await flushPromises()
+        const scope = wrapper.get('[data-testid="reported-finding-scope"]')
+        expect(scope.get('h4').text()).toBe('Reported components for Runtime')
+        expect(scope.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
+            ['10.0', 'lib', '2.0', 'False positive'],
+            ['20.0', 'lib', '3.0', 'Not affected'],
+        ])
+        expect(wrapper.find('[data-testid="assessment-team-components"]').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="vuln-about-affects"]').exists()).toBe(false)
+        await wrapper.findAll('button').find(button => button.text().trim() === 'Global')!.trigger('click')
+        expect(scope.get('h4').text()).toBe('Reported components — all teams')
+        expect(scope.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
+            ['10.0', 'lib', '1.0, 2.0', 'Exploitable'],
+            ['20.0', 'lib', '3.0', 'Exploitable'],
+        ])
+        wrapper.unmount()
+    })
+
+    it('does not replace missing per-finding ownership with every global component', async () => {
+        const wrapper = mount(VulnGroupCard, {
+            props: { group: {
+                ...mockGroup, tags: ['Security'],
+                affected_versions: [{ ...mockGroup.affected_versions[0], components: [{ ...mockComponents[0], tags: [] }] }],
+            } },
+            global: { provide: { user: ref({ role: 'REVIEWER', username: 'reviewer' }), teamMapping: ref({}) } },
+        })
+        await wrapper.find('.cursor-pointer').trigger('click')
+        await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Assessment'))!.trigger('click')
+        await wrapper.findAll('[data-testid="review-team-tab"]').find(tab => tab.text().trim() === 'Security')!.trigger('click')
+        const scope = wrapper.get('[data-testid="reported-finding-scope"]')
+        expect(scope.find('table').exists()).toBe(false)
+        expect(scope.text()).toContain('No reported components have confirmed ownership by Security.')
+        expect(wrapper.find('[data-testid="vuln-about-affects"]').exists()).toBe(false)
+        wrapper.unmount()
+    })
+
     it('renders vulnerability details', () => {
         const wrapper = mount(VulnGroupCard, {
             props: { group: mockGroup }
@@ -659,6 +725,7 @@ describe('VulnGroupCard', () => {
                         '',
                         ...Array.from({ length: 4 }, (_, index) => `Paragraph ${index + 2} explains more.`).flatMap(line => [line, '']),
                     ].join('\n'),
+                    aliases: ['CVE-2026-0002', 'CVE-2026-0002'],
                     cwes: [{ id: 125, name: 'Out-of-bounds Read' }],
                     recommendation: 'Upgrade to **2.0**.',
                 },
@@ -675,7 +742,7 @@ describe('VulnGroupCard', () => {
         const about = wrapper.get(`#vuln-${mockGroup.id}-detail-panel-overview [data-testid="vuln-about"]`)
         expect(review.find('[data-testid="vuln-about"]').exists()).toBe(false)
         expect(review.get('[data-testid="assessment-decision-section"]').find('[data-testid="assessment-scope"]').exists()).toBe(true)
-        expect(about.get('[data-testid="vuln-about-title"]').text()).toBe('Test Vulnerability')
+        expect(about.find('[data-testid="vuln-about-title"]').exists()).toBe(false)
 
         // Plain text, sanitised: no markup, no script text.
         const description = about.get('[data-testid="vuln-about-description"]')
@@ -687,9 +754,9 @@ describe('VulnGroupCard', () => {
         expect(wrapper.get('[aria-label="Finding scope and approval"]').text()).toContain('lib 1.0')
         expect(about.get('[data-testid="vuln-about-attack"]').text())
             .toContain('network, low complexity, no privileges, no user interaction')
-        expect(about.get('[data-testid="vuln-about-cwe"]').text()).toContain('CWE-125 Out-of-bounds Read')
+        expect(about.get('[data-testid="vuln-about-cwe"]').text()).toContain('CWE-125')
         expect(about.get('[data-testid="vuln-about-fix"] dd').text()).toBe('Upgrade to 2.0.')
-        expect(about.findAll('a').map(link => link.text())).toEqual(['NVD', 'MITRE'])
+        expect(about.findAll('a').map(link => link.text())).toEqual(['NVD', 'MITRE', 'NVD (CVE-2026-0002)'])
 
     })
 
@@ -717,7 +784,7 @@ describe('VulnGroupCard', () => {
         // Explanations are tooltips (and screen-reader descriptions), not subtitles.
         expect(whereFound.find('header p').exists()).toBe(false)
         expect(whereFound.get('[data-testid="detail-section-help"]').attributes('title'))
-            .toContain('Every affected component by project version')
+            .toContain('Every reported component by product version')
     })
 
     it('shows the generated text read-only instead of an editable raw text', async () => {
@@ -859,8 +926,7 @@ describe('VulnGroupCard', () => {
         await wrapper.vm.$nextTick()
 
         const proposal = wrapper.get('[data-testid="automatic-assessment-proposal"]')
-        expect(wrapper.get('[data-testid="assessment-team-components"]').text()).toContain('Component:')
-        expect(wrapper.get('[data-testid="assessment-team-components"]').text()).toContain('lib')
+        expect(wrapper.get('[data-testid="reported-finding-scope"]').text()).toContain('lib')
         expect(proposal.text()).toContain('Analyser proposal')
         expect(proposal.text()).toContain('Reachable parser use.')
         expect(proposal.text()).toContain('The request path reaches the parser.')
@@ -1125,8 +1191,7 @@ describe('VulnGroupCard', () => {
         await wrapper.findAll('[data-testid="review-team-tab"]')
             .find(tab => tab.text() === 'Runtime')
             ?.trigger('click')
-        expect(wrapper.get('[data-testid="assessment-team-components"]').text()).toContain('Component:')
-        expect(wrapper.get('[data-testid="assessment-team-components"]').text()).toContain('worker')
+        expect(wrapper.get('[data-testid="reported-finding-scope"]').text()).toContain('worker')
 
         await wrapper.get('[data-testid="toggle-assessment-team-scope"]').trigger('click')
         await wrapper.vm.$nextTick()
@@ -2021,7 +2086,7 @@ describe('VulnGroupCard', () => {
         expect(wrapper.get('[data-testid="assessment-more-menu"]').text()).toContain('Clear assessment')
     })
 
-    it('lets a reviewer approve a pending assessment in one step', async () => {
+    it('requires a delayed confirmation before a reviewer approves a pending assessment', async () => {
         const pending = JSON.parse(JSON.stringify(mockGroup))
         pending.affected_versions[0].components[0].analysis_state = 'NOT_AFFECTED'
         pending.affected_versions[0].components[0].analysis_details =
@@ -2044,7 +2109,12 @@ describe('VulnGroupCard', () => {
         expect(wrapper.find('[data-testid="approve-btn"]').exists()).toBe(false)
 
         const approve = wrapper.get('[data-vuln-card-sticky-nav] [data-testid="assessment-approve-button"]')
-        expect(approve.text()).toBe('Approve')
+        expect(approve.text()).toBe('Confirm approval')
+        expect(approve.attributes('disabled')).toBeDefined()
+        await approve.trigger('click')
+        expect(updateAssessment).not.toHaveBeenCalled()
+        await new Promise(resolve => setTimeout(resolve, 710))
+        await flushPromises()
         await approve.trigger('click')
         await flushPromises()
 
@@ -2691,8 +2761,10 @@ describe('VulnGroupCard', () => {
             await flushPromises()
             expect((wrapper.vm as any).selectedTeam).toBe('')
             expect((wrapper.vm as any).activeDetailTab).toBe('overview')
-            expect(approve().text()).toBe('Approve')
-
+            expect(approve().text()).toBe('Confirm approval')
+            expect(updateAssessment).not.toHaveBeenCalled()
+            await new Promise(resolve => setTimeout(resolve, 710))
+            await flushPromises()
             await approve().trigger('click')
             await flushPromises()
             expect(updateAssessment).toHaveBeenCalledTimes(1)
@@ -2701,6 +2773,52 @@ describe('VulnGroupCard', () => {
             expect(payload.fields.pending_review).toBeFalsy()
             // The approval is said in so many words; the server asks for it.
             expect(payload.approve).toBe(true)
+            expect(payload.force).toBe(false)
+            expect(Object.keys(payload.original_analysis)).not.toHaveLength(0)
+        })
+
+        it('cancels a prepared approval on edits, current assessment changes and Escape', async () => {
+            const group = pendingGroup()
+            const wrapper = await mountCard({ group, role: 'REVIEWER' })
+            const approve = () => wrapper.get('[data-testid="assessment-approve-button"]')
+            await approve().trigger('click')
+            await flushPromises()
+            expect(wrapper.find('[data-testid="approval-confirmation"]').exists()).toBe(true)
+            await wrapper.get('#analysis-details-textarea').setValue('A revised Global rationale.')
+            expect(wrapper.find('[data-testid="approval-confirmation"]').exists()).toBe(false)
+            await approve().trigger('click')
+            await flushPromises()
+            globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+            await flushPromises()
+            expect(wrapper.find('[data-testid="approval-confirmation"]').exists()).toBe(false)
+            expect(wrapper.props('workspace')).toBe(true)
+            await approve().trigger('click')
+            await flushPromises()
+            const newer = JSON.parse(JSON.stringify(group))
+            newer.affected_versions[0].components[0].dtvp_revision = 99
+            await wrapper.setProps({ group: newer })
+            expect(wrapper.find('[data-testid="approval-confirmation"]').exists()).toBe(false)
+            expect(updateAssessment).not.toHaveBeenCalled()
+            wrapper.unmount()
+        })
+
+        it('ignores repeated activations and never approves when the delay alone expires', async () => {
+            const wrapper = await mountCard({ group: pendingGroup(), role: 'REVIEWER' })
+            const approve = wrapper.get('[data-testid="assessment-approve-button"]')
+            await approve.trigger('click')
+            await flushPromises()
+            await new Promise(resolve => setTimeout(resolve, 710))
+            await flushPromises()
+            expect(updateAssessment).not.toHaveBeenCalled()
+            await approve.trigger('click', { detail: 2 })
+            const repeated = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
+            approve.element.dispatchEvent(repeated)
+            expect(repeated.defaultPrevented).toBe(true)
+            expect(updateAssessment).not.toHaveBeenCalled()
+            await approve.trigger('click', { detail: 1 })
+            await flushPromises()
+            expect(updateAssessment).toHaveBeenCalledTimes(1)
+            wrapper.unmount()
         })
 
         it('saves a reviewer\'s change to a pending assessment without approving it', async () => {

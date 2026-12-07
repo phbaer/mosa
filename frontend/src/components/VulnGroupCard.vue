@@ -6,7 +6,7 @@ import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
 import EarlierAssessments from './EarlierAssessments.vue'
 
 import type { GroupedVuln, AssessmentPayload, AssessmentReopening, TMRescoreProposal } from '../types'
-import { ChevronDown, ChevronUp, Shield, RefreshCw, Calculator, ExternalLink, CheckCircle, RotateCcw, Zap, X, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, Info, List, History } from '@lucide/vue'
+import { ChevronDown, ChevronUp, Shield, RefreshCw, Calculator, ExternalLink, CheckCircle, RotateCcw, Zap, X, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, List, History, AlertTriangle, Loader2 } from '@lucide/vue'
 
 import { ANALYSIS_RESPONSE_OPTIONS, parseAssessmentResponse, parseAssessmentBlocks, getAssessmentSyncDraft, parseJustificationFromText, getAssessedTeams, isPendingReview as isPendingReviewHelper, getGroupGlobalDecision, getGroupLifecycle, getGroupTechnicalState, sanitizeAssessmentDetails, normalizeTags, STATE_PRIORITY, assessmentTeamKey, assessmentVariantKey, type AssessmentBlock } from '../lib/assessment-helpers'
 import { AMBIGUOUS_SCOPE, BASE_SCOPE, getAssessmentScopes } from '../lib/assessmentScopes'
@@ -26,12 +26,15 @@ import { calculateScoreFromVector } from '../lib/cvss'
 import { hasGlobalAssessmentData } from '../lib/assessmentCleanup'
 import { buildTeamAliasGroups, type TeamRosterEntry } from '../lib/team-mapping'
 import { useVulnDependencyInfo } from '../lib/useVulnDependencyInfo'
+import { useApprovalConfirmation } from '../lib/useApprovalConfirmation'
 import { Cvss2, Cvss3P0, Cvss3P1, Cvss4P0 } from 'ae-cvss-calculator'
 import CvssVectorDisplay from './CvssVectorDisplay.vue'
 import CustomSelect from './CustomSelect.vue'
 import VulnGroupCardHeader from './VulnGroupCardHeader.vue'
 import VulnGroupAssessmentDetails from './VulnGroupAssessmentDetails.vue'
 import FindingMatrix from './FindingMatrix.vue'
+import TeamMappedComponents from './TeamMappedComponents.vue'
+import ReportedFindingScope from './ReportedFindingScope.vue'
 import CalculatorModal from './CalculatorModal.vue'
 import SsvcCalculator from './SsvcCalculator.vue'
 import { summarizeSsvc, ssvcReviewText, stripSsvcDocumentation, type SsvcSelection } from '../lib/ssvc'
@@ -73,22 +76,31 @@ const props = defineProps<{
 
 const handleCloseOnEscape = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
+        if (approvalConfirmation.armed.value) {
+            e.preventDefault()
+            approvalConfirmation.cancel()
+            return
+        }
         if (genericModal.value.show) {
+            e.preventDefault()
             handleModalResponse(false)
         } else if (showConflictModal.value) {
+            e.preventDefault()
             showConflictModal.value = false
         } else if (showCalculatorModal.value) {
+            e.preventDefault()
             showCalculatorModal.value = false
         } else if (isWorkspace.value && showMoreMenu.value) {
             // In the workspace the first Esc closes the menu, a second one
             // leaves the workspace.
+            e.preventDefault()
             showMoreMenu.value = false
         }
     }
 }
 
 onMounted(() => {
-    globalThis.addEventListener('keydown', handleCloseOnEscape)
+    globalThis.addEventListener('keydown', handleCloseOnEscape, true)
     globalThis.addEventListener('resize', handleViewportResize)
     getKnownUsers().then(users => { knownUsers.value = users }).catch(() => {})
     if (props.inModal && isPendingReview.value && props.group.reopening === undefined) void refreshReopening()
@@ -96,7 +108,7 @@ onMounted(() => {
 
 onUnmounted(() => {
     if (formHighlightTimer) clearTimeout(formHighlightTimer)
-    globalThis.removeEventListener('keydown', handleCloseOnEscape)
+    globalThis.removeEventListener('keydown', handleCloseOnEscape, true)
     globalThis.removeEventListener('resize', handleViewportResize)
     if (expanded.value && openCardCount > 0) {
         openCardCount -= 1
@@ -123,11 +135,11 @@ const emit = defineEmits([
 
 const ANALYSIS_STATES = [
     { value: 'NOT_SET', label: 'Not Set', description: 'No decision for this assessment.' },
-    { value: 'NOT_AFFECTED', label: 'Not Affected', description: 'The component is not affected by this vulnerability.' },
     { value: 'EXPLOITABLE', label: 'Exploitable', description: 'The vulnerability is exploitable in this component.' },
     { value: 'IN_TRIAGE', label: 'In Triage', description: 'The vulnerability is currently being investigated.' },
-    { value: 'FALSE_POSITIVE', label: 'False Positive', description: 'This finding is a false positive.' },
     { value: 'RESOLVED', label: 'Resolved', description: 'The vulnerability has been resolved or mitigated.' },
+    { value: 'NOT_AFFECTED', label: 'Not Affected', description: 'The component is not affected by this vulnerability.' },
+    { value: 'FALSE_POSITIVE', label: 'False Positive', description: 'This finding is a false positive.' },
 ]
 
 const JUSTIFICATION_OPTIONS = [
@@ -827,6 +839,7 @@ const hasOpenOverlay = () => Boolean(
     || showCalculatorModal.value
     || showClearModal.value
     || reviewModal.value.show
+    || approvalConfirmation.armed.value
     || Boolean(reviewRequest.value)
     || showMoreMenu.value
 )
@@ -1582,6 +1595,8 @@ const whenDetailsLoaded = () => loadingDetails.value
  * the Global assessment. An explicit approval action can prepare a draft
  * from the team decisions when there is no saved Global decision.
  */
+const approvalPrefilled = ref(false)
+
 const openApproval = async (prefill = true) => {
     if (!canApprove.value) return
     if (!expanded.value) expanded.value = true
@@ -1592,12 +1607,14 @@ const openApproval = async (prefill = true) => {
     if (selectedTeam.value) await moveToGlobalForm()
     if (prefill && !hasSavedGlobalAssessment.value && !formTouched.value && effectiveAssessmentWorst.value) {
         await applyEffectiveAssessmentSummary()
+        approvalPrefilled.value = true
     }
 }
 
 const requestApproval = (e?: Event) => {
     e?.stopPropagation() // Prevent card expansion
-    void openApproval()
+    if (e && 'detail' in e && Number(e.detail) > 1) return
+    void beginApprovalConfirmation()
 }
 
 const approvalBlockedReason = computed(() => {
@@ -1620,10 +1637,11 @@ const canApproveNow = computed(() => (
 
 /** Saves the Global assessment as shown and clears the pending status. */
 const approveAssessment = async () => {
-    if (!canApproveNow.value) return
+    if (!canApproveNow.value || !approvalConfirmation.consume()) return
     updating.value = true
     try {
-        await handleUpdate(true, true) // force=true, isApprove=true
+        await handleUpdate(false, true) // Keep revision checks; confirmation was already explicit.
+        approvalPrefilled.value = false
     } finally {
         updating.value = false
     }
@@ -2395,35 +2413,7 @@ const handleUpdate = async (force = false, isApprove = false, resubmit = false) 
 
     updating.value = true
     try {
-        const currentUser = user.value?.username || 'unknown'
-        const preparedSubmission = prepareAssessmentSubmission({
-            allInstances: allInstances.value,
-            originalAnalysis: originalAnalysis.value,
-            selectedTeam: selectedTeam.value,
-            state: state.value,
-            details: details.value,
-            justification: justification.value,
-            currentAssigned: currentAssigned.value,
-            evidenceReviewed: evidenceReviewed.value,
-            versionCoverageChecked: versionCoverageChecked.value,
-            ticket: ticketReference.value,
-            // Saved with the Global assessment only, like SSVC.
-            response: selectedTeam.value ? undefined : response.value,
-            teamDrafts: teamDrafts.value,
-            takeoverSources: takeoverSources.value,
-            isReviewer: isReviewer.value,
-            pendingVector: pendingVector.value,
-            pendingScore: pendingScore.value,
-            resetRescoring: resetRescoring.value,
-            initialVector: initialVector.value,
-            initialScore: initialScore.value,
-            originalVector: props.group.cvss_vector || '',
-            originalScore: props.group.cvss_score ?? props.group.cvss ?? null,
-            currentUser,
-            isApprove,
-            suppressed: suppressed.value,
-            force,
-        })
+        const preparedSubmission = prepareCurrentSubmission(force, isApprove)
         const targetTeam = preparedSubmission.targetTeam
         teamDrafts.value = preparedSubmission.nextDrafts
 
@@ -2446,7 +2436,7 @@ const handleUpdate = async (force = false, isApprove = false, resubmit = false) 
         const reviewText = ssvcTouched.value && !selectedTeam.value
             ? ssvcReviewText(preparedSubmission.reviewText, pendingSsvc.value)
             : preparedSubmission.reviewText
-        if (!await confirmAssessmentReview(force, reviewText)) {
+        if (!await confirmAssessmentReview(force || isApprove, reviewText)) {
             return
         }
 
@@ -2474,7 +2464,10 @@ const handleUpdate = async (force = false, isApprove = false, resubmit = false) 
 
         await handleAssessmentUpdateResults(results, finalState, finalText)
     } catch (err: any) {
-        if (resubmit && err?.response?.status === 409) {
+        if (isApprove && err?.response?.status === 409) {
+            await showAlert('Approval changed',
+                'The saved assessment changed. Reload the details and review the Global decision again before approving.')
+        } else if (resubmit && err?.response?.status === 409) {
             await showAlert('Resubmission changed',
                 'The saved assessment changed. Reload the details before resubmitting.')
         } else {
@@ -2526,7 +2519,7 @@ const externalLinks = computed(() => {
             links.push({ label: `GitHub (${alias})`, url: `https://github.com/advisories/${encodeURIComponent(alias)}` })
         }
     }
-    return links
+    return [...new Map(links.map(link => [link.url, link])).values()]
 })
 
 const assessmentScoreTitle = computed(() => {
@@ -2817,11 +2810,24 @@ const assessmentComponentsByTeam = computed(() => {
     }
     return componentsByTeam
 })
-const selectedAssessmentTeamComponents = computed(() => (
-    selectedTeam.value
-        ? assessmentComponentsByTeam.value.get(selectedTeam.value.toLocaleLowerCase()) || []
-        : []
-))
+/** The form's scope follows its selected team, independently of the list's
+ * team filter. Ownership is the backend-resolved ownership of each finding;
+ * a shared component name or a mapped ancestor does not identify its versions. */
+const assessmentScopeInstances = computed(() => {
+    const versionOf = new Map<unknown, string>()
+    for (const version of props.group.affected_versions || []) {
+        for (const instance of version.components || []) versionOf.set(instance, version.project_version || '')
+    }
+    const selected = selectedTeam.value ? canonicalReviewTeam(selectedTeam.value) : ''
+    return allInstances.value.filter((instance, index) => !selected || (
+        unscopedDependencyInfo.instanceTeams.value.get(unscopedDependencyInfo.getInstanceTeamKey(instance, index)) || []
+    ).some(team => canonicalReviewTeam(team) === selected)).map(instance => (
+        instance.project_version ? instance : { ...instance, project_version: versionOf.get(instance) || '' }
+    ))
+})
+const selectedAssessmentTeamAliases = computed(() => selectedTeam.value
+    ? Object.entries(teamAliasGroups.value).find(([primary]) => canonicalReviewTeam(primary) === canonicalReviewTeam(selectedTeam.value))?.[1] || []
+    : [])
 const stringifyAssessmentTicketValue = (value: unknown): string => {
     if (value == null || value === '') return ''
     if (typeof value === 'string') return value.trim()
@@ -3384,12 +3390,88 @@ const teamBlockStateColor = (state?: string): string => {
 watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefreshKey.value] as const, () => {
     void checkRepair()
 }, { immediate: true })
+// Use the same domain projection for the inline review and the actual save.
+const prepareCurrentSubmission = (force: boolean, isApprove: boolean) => prepareAssessmentSubmission({
+            allInstances: allInstances.value,
+            originalAnalysis: originalAnalysis.value,
+            selectedTeam: selectedTeam.value,
+            state: state.value,
+            details: details.value,
+            justification: justification.value,
+            currentAssigned: currentAssigned.value,
+            evidenceReviewed: evidenceReviewed.value,
+            versionCoverageChecked: versionCoverageChecked.value,
+            ticket: ticketReference.value,
+            // Saved with the Global assessment only, like SSVC.
+            response: selectedTeam.value ? undefined : response.value,
+            teamDrafts: teamDrafts.value,
+            takeoverSources: takeoverSources.value,
+            isReviewer: isReviewer.value,
+            pendingVector: pendingVector.value,
+            pendingScore: pendingScore.value,
+            resetRescoring: resetRescoring.value,
+            initialVector: initialVector.value,
+            initialScore: initialScore.value,
+            originalVector: props.group.cvss_vector || '',
+            originalScore: props.group.cvss_score ?? props.group.cvss ?? null,
+            currentUser: user.value?.username || 'unknown',
+            isApprove,
+            suppressed: suppressed.value,
+            force,
+        })
+const approvalPreview = computed(() => prepareCurrentSubmission(false, true))
+const approvalFingerprint = computed(() => JSON.stringify({
+    id: props.group.id, team: selectedTeam.value, tab: activeDetailTab.value,
+    payload: approvalPreview.value.payload, original: originalAnalysis.value,
+    ssvc: [ssvcTouched.value, pendingSsvc.value], runs: [...codeAnalysisRunIds.value],
+    evidence: [...dirtyEvidenceTeams.value].map(team => [team, codeEvidenceByTeam.value[team] || []]),
+    task: vulnTaskId.value, filter: props.activeTeamFilter,
+    scoring: [props.group.cvss, props.group.cvss_score, props.group.cvss_vector, props.group.rescored_cvss, props.group.rescored_vector],
+    ownership: [teamMapping.value, teamRoster.value],
+    overlays: [showMoreMenu.value, genericModal.value.show, reviewModal.value.show, showCalculatorModal.value, showConflictModal.value],
+}))
+const approvalVersionCount = computed(() => new Set((props.group.affected_versions || [])
+    .filter(version => version.components?.length)
+    .map(version => version.project_uuid || version.project_version || '(unknown)')).size)
+const approvalCvssSummary = computed(() => {
+    const score = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value.toFixed(1) : 'unknown'
+    const base = props.group.cvss_score ?? props.group.cvss
+    const before = score(props.group.rescored_cvss ?? base)
+    const after = score(approvalPreview.value.payload.fields?.rescored_score ?? base)
+    const vectorChanges = (props.group.rescored_vector || props.group.cvss_vector || '')
+        !== (approvalPreview.value.payload.fields?.rescored_vector || props.group.cvss_vector || '')
+    return `${before === after ? after : `${before} → ${after}`}${vectorChanges ? ' (vector changes)' : ''}`
+})
+const approvalSuppressionSummary = computed(() => {
+    const saved = new Set(allInstances.value.map(instance => Boolean(
+        originalAnalysis.value[instance.finding_uuid]?.isSuppressed ?? instance.is_suppressed,
+    )))
+    const before = saved.size > 1 ? 'Mixed suppression' : saved.has(true) ? 'Suppressed' : 'Not suppressed'
+    const after = suppressed.value ? 'Suppressed' : 'Not suppressed'
+    return before === after ? after : `${before} → ${after}`
+})
+const approvalConfirmation = useApprovalConfirmation(approvalFingerprint, canApproveNow)
+const beginApprovalConfirmation = async () => {
+    const groupId = props.group.id
+    await openApproval()
+    await nextTick()
+    if (props.group.id === groupId) approvalConfirmation.arm()
+}
+const activateApproval = (event: MouseEvent) => {
+    if (event.detail > 1) return // A double/triple click is one gesture.
+    if (approvalConfirmation.armed.value) void approveAssessment()
+    else void beginApprovalConfirmation()
+}
+const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+}
+
 </script>
 
 <template>
     <div
         ref="cardEl"
-        class="vuln-card relative rounded-lg border transition-colors"
+        class="vuln-card relative min-w-0 max-w-full rounded-lg border transition-colors"
         :class="[
             isWorkspace ? 'flex min-h-0 flex-auto flex-col overflow-hidden'
                 : fixedCardHeader ? 'flex min-h-0 flex-auto flex-col overflow-hidden mosa-expanded-vuln-card'
@@ -3543,23 +3625,22 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                         </span>
                     </button>
                 </div>
-                <div class="my-1.5 flex max-w-full flex-wrap items-center gap-2" data-testid="assessment-actions">
-                    <button
-                        v-if="canApprove && reviewVisible"
-                        type="button"
-                        :disabled="approvalAtForm && !canApproveNow"
-                        :title="approvalAtForm
-                            ? (approvalBlockedReason || (groupGlobalDecision.source === 'manual'
-                                ? 'Save this Global assessment and remove the pending review status'
-                                : 'Record this Global decision (the worst team assessment unless you changed it) as the Global assessment and remove the pending review status'))
-                            : 'Open the Global assessment to check and approve it'"
-                        data-testid="assessment-approve-button"
-                        :class="[actionButton, actionButtonApprove]"
-                        @click="approvalAtForm ? approveAssessment() : requestApproval()"
-                    >
-                        <CheckCircle :size="13" />
-                        {{ approvalAtForm ? 'Approve' : 'Review & approve' }}
-                    </button>
+                <div
+                    v-if="assessmentPersistenceStatus"
+                    data-testid="assessment-persistence-status"
+                    class="my-1.5 inline-flex shrink-0 items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-semibold"
+                    :class="assessmentPersistenceStatus.kind === 'error'
+                        ? 'border-red-800/70 bg-red-950/50 text-red-300'
+                        : 'border-amber-700/70 bg-amber-950/40 text-amber-200'"
+                    :title="assessmentPersistenceStatus.detail || assessmentPersistenceStatus.label"
+                    role="status"
+                >
+                    <AlertTriangle v-if="assessmentPersistenceStatus.kind === 'error'" :size="12" />
+                    <Loader2 v-else :size="12" class="animate-spin" />
+                    {{ assessmentPersistenceStatus.label }}
+                </div>
+                <div class="my-1.5 ml-auto flex max-w-full flex-wrap items-center justify-end gap-2" :class="canApprove || (isReviewer && effectiveAssessmentWorst) ? 'w-full' : ''" data-testid="assessment-actions">
+                    <div class="flex items-center gap-2">
                     <button
                         type="button"
                         v-show="reviewVisible"
@@ -3569,7 +3650,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                         data-testid="assessment-submit-button"
                         :class="[actionButton, canApprove ? actionButtonSecondary : actionButtonPrimary]"
                     >
-                        {{ assessmentActionLabel }}
+                        {{ canApprove ? 'Save draft' : assessmentActionLabel }}
                     </button>
                     <button
                         type="button"
@@ -3666,6 +3747,43 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                             </button>
                         </div>
                     </div>
+                    <button
+                        v-if="canApprove" type="button" data-testid="approval-cancel"
+                        :aria-hidden="!approvalConfirmation.armed.value" :disabled="!approvalConfirmation.armed.value"
+                        :class="[actionButton, actionButtonSecondary, !approvalConfirmation.armed.value && 'invisible']"
+                        @click="approvalConfirmation.cancel()"
+                    >Cancel</button>
+                    </div>
+                    <div v-if="canApprove || (isReviewer && effectiveAssessmentWorst)" class="grid w-full grid-cols-[minmax(0,1fr)_11rem] items-stretch gap-2 sm:w-auto sm:grid-cols-[auto_11rem]">
+                        <button
+                            v-if="isReviewer && effectiveAssessmentWorst" type="button" data-testid="use-effective-assessment-summary"
+                            :disabled="updating || loadingDetails"
+                            title="Use worst for Global: prepare the worst team decision and rationale; nothing is saved. An existing Global decision is replaced only by this explicit action."
+                            :class="[actionButton, actionButtonSecondary, 'h-10 justify-center whitespace-normal px-2 text-center leading-tight']"
+                            @click="applyEffectiveAssessmentSummary"
+                        >Use worst for Global</button>
+                        <span v-else aria-hidden="true"></span>
+                        <button
+                            v-if="canApprove" type="button" data-testid="assessment-approve-button"
+                            :disabled="(approvalAtForm && !canApproveNow) || (approvalConfirmation.armed.value && !approvalConfirmation.ready.value)"
+                            :title="approvalConfirmation.armed.value ? 'Confirm this reviewed Global decision with a fresh click; nothing is saved automatically.' : (approvalBlockedReason || 'Review the Global decision before approving it')"
+                            :class="[actionButton, actionButtonApprove, 'h-10 w-44 justify-center']"
+                            @click="activateApproval" @keydown="preventRepeatedApprovalKey"
+                        >
+                            <CheckCircle :size="13" />
+                            {{ approvalConfirmation.armed.value ? 'Confirm approval' : approvalAtForm ? 'Approve' : 'Review & approve' }}
+                        </button>
+                    </div>
+                    <section
+                        v-if="approvalConfirmation.armed.value" data-testid="approval-confirmation" aria-label="Approval confirmation"
+                        class="w-full basis-full rounded border border-green-700/60 bg-green-950/35 px-3 py-2 text-xs text-green-100"
+                    >
+                        <p role="status">Global: <strong>{{ stateLabelOf(approvalPreview.finalState) }}</strong> · All teams · {{ allInstances.length }} findings · {{ approvalVersionCount }} product versions</p>
+                        <p class="mt-1">{{ groupGlobalDecision.source === 'manual' ? 'Reviewing the Global form; the saved reviewer decision was not automatically replaced.' : 'Reviewing the Global form, including any draft taken from the team assessments.' }}</p>
+                        <p class="mt-1">CVSS: {{ approvalCvssSummary }} · {{ approvalSuppressionSummary }}</p>
+                        <p v-if="ssvcTouched" class="mt-1">Updated SSVC answers and rationale are included.</p>
+                        <p class="mt-1 text-green-200/75">Check the decision, rationale and scope below. {{ approvalConfirmation.ready.value ? 'Confirm approval to save; Escape or Cancel returns to editing.' : 'Confirmation enables after a short pause; nothing is saved automatically.' }}</p>
+                    </section>
                 </div>
             </div>
         </div>
@@ -3875,7 +3993,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                 <section class="review-advisory min-w-0" aria-label="Advisory">
                     <h3 class="reading-heading">Advisory</h3>
                     <p v-if="evidenceSources(group).includes('CISA_SSVC')" class="mt-2 text-sm text-gray-300">CISA Vulnrichment exploitation assessment available in the SSVC calculator.</p>
-                    <VulnAboutSummary class="mt-3" :vulnId="group.id" :title="group.title" :description="group.description"
+                    <VulnAboutSummary class="mt-3" :vulnId="group.id" :description="group.description"
                         :cwes="group.cwes" :recommendation="group.recommendation" :cvssVector="group.cvss_vector"
                         :components="[]" :projectVersions="visibleProjectVersions" :links="externalLinks" />
                 </section>
@@ -3884,7 +4002,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
             <button type="button" class="review-link text-cyan-300" @click="setDetailTab('overview')">← Back to Context</button>
             <DetailSection
                 title="Where it was found"
-                help="Every affected component by project version, with its team and the assessment of each finding. Open a component to see how it enters the product."
+                help="Every reported component by product version, with its team and the assessment of each finding. Open a component to see how it enters the product."
                 data-testid="where-found"
                 bodyClass="space-y-3"
             >
@@ -3915,42 +4033,7 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                     No components in this vulnerability currently resolve to {{ activeTeamScope }}.
                 </div>
 
-            <!-- The matrix shows each component's team; this says which
-                 mapped component gives it: the component itself, one above
-                 it in a chain, or the catch-all. -->
-            <div
-                v-if="triggeringTaggedComponents.length > 0"
-                data-testid="triggering-team-components"
-                class="min-w-0 space-y-2 rounded border border-gray-800/80 bg-gray-950/30 p-3"
-            >
-                <h5 class="flex items-center gap-1.5 text-micro font-bold uppercase tracking-wider text-gray-500">
-                    Team-mapped components
-                    <span
-                        class="inline-flex cursor-help normal-case tracking-normal"
-                        title="The components whose team mapping assigns the teams above: the affected component itself or a component above it in a dependency chain. Without a mapping the catch-all '*' assigns the team."
-                    >
-                        <Info :size="11" aria-hidden="true" />
-                    </span>
-                </h5>
-                <div class="flex flex-wrap gap-1.5 overflow-x-auto pb-1">
-                    <span
-                        v-for="comp in triggeringTaggedComponents"
-                        :key="comp.name"
-                        data-testid="triggering-team-component"
-                        :data-catch-all="comp.catchAll ? 'true' : undefined"
-                        class="inline-flex shrink-0 items-center whitespace-nowrap px-2 py-0.5 rounded text-xs font-mono border"
-                        :class="comp.catchAll ? 'bg-amber-950/30 text-amber-100 border-amber-700/50' : 'bg-gray-800 text-gray-300 border-gray-700'"
-                        :title="comp.catchAll
-                            ? `Neither this component nor any component of its chain is in the team mapping, so the catch-all '*' gives the team ${comp.tag}. Add one of these names to the mapping to give it a team.`
-                            : undefined"
-                    >
-                        {{ comp.name }}
-                        <span v-if="comp.versions.length" class="text-gray-500">@{{ comp.versions.join(', ') }}</span>
-                        <span v-if="comp.under?.length" class="ml-1 font-sans text-amber-200/70">under {{ comp.under.join(', ') }}</span>
-                        <span class="ml-2 text-micro font-normal" :class="comp.catchAll ? 'text-amber-300' : 'text-blue-300'">({{ comp.tag }}<template v-if="comp.catchAll">; no team mapping, catch-all '*'</template>)</span>
-                    </span>
-                </div>
-            </div>
+                <TeamMappedComponents :components="triggeringTaggedComponents" />
             </DetailSection>
 
             <DetailSection
@@ -4139,26 +4222,9 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                         </div>
 
                         <div
-                            v-if="selectedTeam || selectedBlockMetaText"
+                            v-if="selectedTeam || selectedBlockMetaText || canRequestChanges"
                             class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-gray-500"
                         >
-                            <span
-                                v-if="selectedTeam"
-                                data-testid="assessment-team-components"
-                                class="flex flex-wrap items-center gap-1.5"
-                            >
-                                <span>{{ selectedAssessmentTeamComponents.length === 1 ? 'Component' : 'Components' }}:</span>
-                                <span
-                                    v-for="component in selectedAssessmentTeamComponents"
-                                    :key="component"
-                                    class="rounded border border-blue-800/60 bg-blue-950/30 px-1.5 py-0.5 font-mono text-blue-200"
-                                >
-                                    {{ component }}
-                                </span>
-                                <span v-if="selectedAssessmentTeamComponents.length === 0" class="text-amber-300">
-                                    No mapped component
-                                </span>
-                            </span>
                             <!-- Block header metadata (read-only) -->
                             <span v-if="selectedBlockMetaText" data-testid="assessment-block-meta">{{ selectedBlockMetaText }}</span>
                             <button
@@ -4192,6 +4258,16 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                             @use="useEarlierAssessment"
                         />
 
+                        <div
+                            v-if="approvalPrefilled && approvalConfirmation.armed.value && !selectedTeam"
+                            data-testid="approval-prefilled-note"
+                            class="mt-3 rounded border border-green-700/40 bg-green-950/20 px-3 py-2 text-[11px] leading-relaxed text-green-100/90"
+                            role="status"
+                        >
+                            No reviewer has set the Global decision, so it is derived: the worst of the team assessments<template v-if="groupGlobalDecision.source === 'derived'">,
+                            {{ stateLabelOf(groupGlobalDecision.state) }} ({{ groupGlobalDecision.teams.join(', ') }})</template>, with the rescoring rule for that state applied.
+                            Approve records it as the Global assessment unless you change it here. Nothing is saved until you confirm approval.
+                        </div>
                     </section>
 
                     <div
@@ -4410,6 +4486,11 @@ watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefresh
                             </div>
                         </div>
                         <aside class="review-reference" aria-label="Assessment reference">
+                            <ReportedFindingScope
+                                :instances="assessmentScopeInstances"
+                                :team="selectedTeam"
+                                :teamAliases="selectedAssessmentTeamAliases"
+                            />
                             <TeamAssessmentOverview v-if="isReviewer && !selectedTeam && teamOverview.rows.length"
                                 :overview="teamOverview" :globalDecision="groupGlobalDecision" inline
                                 @open="openTeamFromOverview" @use-as-global="row => handleAdoptTeamBlock(row, false)" @show-former="showFormerTeamAssessments" />

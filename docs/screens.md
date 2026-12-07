@@ -123,7 +123,17 @@ edge, using the active theme's action colour.
 
 ## Vulnerability Review Details
 
+The **Changes requested** quick view and status toggle isolate open reviewer
+requests. **History** in the project toolbar reopens recently viewed or
+changed vulnerabilities without changing the list filters; **Changes only**
+helps locate saved assessments that need correction.
+
 ### Vulnerability Card Context
+
+**Where it was found** keeps wide version matrices inside a keyboard-focusable
+scroll region. Component names stay fixed when scrolling across versions;
+version headers stay fixed when scrolling down through many components.
+The same bounds apply to narrow and wide layouts.
 
 ![Vulnerability card overview](screenshots/vuln-card-overview.png)
 
@@ -137,7 +147,18 @@ to two lines and shorten with an ellipsis; hovering a node reveals its full name
 and teams. Component boxes share dimensions, and merged branches keep their nodes
 apart. Horizontal and vertical scrolling preserve readability on narrow screens.
 
+The team-mapped component list initially shows four components and up to three
+component versions/product contexts each. Expand an entry for every version,
+or show all components in its bounded scroll area. The assessment tables
+comma-group product versions for the same component version and decision;
+component versions share a row only when their complete release coverage and
+assessment agree. Different coverage and decisions remain separate.
+
 ### Assessment Tab
+
+Resizing the review workspace preserves the selected team and unsaved fields.
+The assessment reference shows reported component and product versions for
+the selected team, or for all teams when Global is selected.
 
 ![Assessment tab of a team](screenshots/vuln-card-team-assessment.png)
 

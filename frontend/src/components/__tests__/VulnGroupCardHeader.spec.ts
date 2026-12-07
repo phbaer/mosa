@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import VulnGroupCardHeader from '../VulnGroupCardHeader.vue'
 
 const mountHeader = (displayState: string, affected_versions: any[] = [], metadata: Record<string, any> = {}, headerProps: Record<string, any> = {}) => mount(VulnGroupCardHeader, {
@@ -40,6 +40,10 @@ describe('lifecycle presentation', () => {
 })
 
 describe('new findings', () => {
+    afterEach(() => {
+        vi.useRealTimers()
+    })
+
     it.each([
         ['CRITICAL', 'Critical', 'text-red-300'],
         ['HIGH', 'High', 'text-orange-300'],
@@ -141,6 +145,8 @@ describe('new findings', () => {
     })
 
     it('shows publication and attribution ages in the card, with exact dates in tooltips', () => {
+        vi.useFakeTimers()
+        vi.setSystemTime(new Date('2026-12-07T12:00:00Z'))
         const published = Date.UTC(2026, 2, 1)
         const attributed = Date.UTC(2026, 2, 5)
         const wrapper = mount(VulnGroupCardHeader, {
@@ -162,7 +168,7 @@ describe('new findings', () => {
         expect(dates.findAll('time')[0].text()).not.toContain('2026-03-01')
         expect(dates.findAll('time')[0].attributes('title')).toBe('Published 2026-03-01')
         expect(dates.findAll('time')[1].text()).toContain('Discovered')
-        expect(dates.findAll('time')[1].text()).toContain('8mo')
+        expect(dates.findAll('time')[1].text()).toContain('9mo')
         expect(dates.findAll('time')[1].text()).not.toContain('2026-03-05')
         expect(dates.findAll('time')[1].attributes('title')).toBe('Discovered 2026-03-05')
         wrapper.unmount()

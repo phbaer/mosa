@@ -27,3 +27,4 @@ The product began as DTVP, transitioned to River under ADR 0013, and now uses mo
 | [0017: mosa identity and identifier rename](0017-mosa-identity-and-identifier-rename.md) | Accepted | Implemented |
 | [0018: Standalone assessments with supporting evidence](0018-standalone-assessments-and-supporting-evidence.md) | Accepted; amends decision 3 and export consequences of 0006 | Implemented on feature branch, not deployed |
 | [0019: Inclusive cutoff date ranges](0019-inclusive-cutoff-date-ranges.md) | Accepted; amends 0015 | Implemented, verification pending |
+| [0020: False positive is the least concerning completed assessment](0020-completed-assessment-priority.md) | Accepted; amends ordering in 0014 | Implemented |

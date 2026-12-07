@@ -1,4 +1,5 @@
 import type { FilterCounts, TeamCounts } from './group-classifier'
+import { STATE_PRIORITY } from './assessment-helpers'
 import { addTeamCounts } from './group-classifier'
 import { evidenceSources } from './evidence'
 import { expandLifecycleSelection, VISIBLE_LIFECYCLE_FILTERS } from './projectLifecycleFilters'
@@ -62,6 +63,8 @@ export interface VulnListViewFilters {
     reopenReasonFilter?: string
     reopenedOnly?: boolean
     awaitingReviewOnly?: boolean
+    changesRequestedOnly?: boolean
+    mcpAssessmentsOnly?: boolean
     cutoff: string
     cutoffMode: 'before' | 'after' | 'between'
     cutoffBasis?: 'published' | 'attributed'
@@ -172,6 +175,8 @@ export const deriveVulnListResultCounts = (
         reopened: 0,
         new_findings: 0,
         awaiting_review: 0,
+        changes_requested: 0,
+        mcp_assessments: 0,
         ids: {},
         versions: {},
         tags: {},
@@ -212,6 +217,8 @@ export const deriveVulnListResultCounts = (
         if (item.reopened) counts.reopened = (counts.reopened || 0) + 1
         if (item.hasNewFindings) counts.new_findings = (counts.new_findings || 0) + 1
         if (item.isPending) counts.awaiting_review = (counts.awaiting_review || 0) + 1
+        if (item.changesRequestedTeams?.length) counts.changes_requested = (counts.changes_requested || 0) + 1
+        if (item.mcpAssessmentTeams?.length) counts.mcp_assessments = (counts.mcp_assessments || 0) + 1
 
         incrementUniqueResultCounts(counts.ids!, [item.id, ...(item.group.aliases || [])])
         incrementUniqueResultCounts(counts.versions, item.versions)
@@ -268,12 +275,9 @@ export const deriveVulnListResultCounts = (
 }
 
 const ANALYSIS_STATE_ORDER: Record<string, number> = {
-    EXPLOITABLE: 0,
-    IN_TRIAGE: 1,
-    NOT_SET: 2,
-    RESOLVED: 3,
-    FALSE_POSITIVE: 4,
-    NOT_AFFECTED: 5,
+    ...STATE_PRIORITY,
+    // Unassessed findings stay ahead of completed decisions in work lists.
+    NOT_SET: 1.5,
 }
 
 const createFilterCounts = (): FilterCounts => ({
@@ -572,6 +576,8 @@ export const deriveVulnListFilterModel = (
         reopenReasonFilter: filters.reopenReasonFilter,
         reopenedOnly: filters.reopenedOnly,
         awaitingReviewOnly: filters.awaitingReviewOnly,
+        changesRequestedOnly: filters.changesRequestedOnly,
+        mcpAssessmentsOnly: filters.mcpAssessmentsOnly,
         cutoff: filters.cutoff,
         cutoffMode: filters.cutoffMode,
         cutoffBasis: filters.cutoffBasis,
@@ -692,6 +698,8 @@ export const deriveVulnListFacetCounts = (
         ['new_findings', { newFindingsOnly: false }],
         ['reopened', { reopenedOnly: false, reopenReasonFilter: '' }],
         ['awaiting_review', { awaitingReviewOnly: false }],
+        ['changes_requested', { changesRequestedOnly: false }],
+        ['mcp_assessments', { mcpAssessmentsOnly: false }],
     ]
     const parsed = typeof filters.smartSearch === 'string' ? parseVulnSearchQuery(filters.smartSearch) : filters.smartSearch
     const searchOverrides: Partial<Record<keyof TaskVulnGroupListCounts, Partial<ParsedVulnSearchQuery>>> = {

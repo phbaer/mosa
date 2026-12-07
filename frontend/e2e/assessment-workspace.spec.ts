@@ -500,12 +500,14 @@ test.describe('Assessment workspace', () => {
 
         const about = inspector.getByTestId('vuln-about');
         await expect(about).toBeVisible();
-        await expect(about.getByTestId('vuln-about-title')).toHaveText('Parser vulnerability');
+        await expect(about.getByTestId('vuln-about-title')).toHaveCount(0);
+        await expect(inspector.getByRole('heading', { name: 'Parser vulnerability', exact: true })).toHaveCount(1);
         const description = about.getByTestId('vuln-about-description');
         await expect(description).toContainText('Paragraph 1 of the advisory.');
         await expect(description).toContainText('Paragraph 12');
         expect(await description.evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
-        await expect(about.getByTestId('vuln-about-cwe')).toContainText('CWE-125 Out-of-bounds Read');
+        await expect(about.getByTestId('vuln-about-cwe')).toContainText('CWE-125');
+        await expect(about.getByTestId('vuln-about-cwe')).toHaveAttribute('title', /Out-of-bounds Read/);
         await expect(about.getByTestId('vuln-about-fix')).toContainText('Upgrade the parser to 3.0.');
         await expect(about.getByTestId('vuln-about-attack')).toContainText('network, low complexity, no privileges, no user interaction');
         await expect(inspector.getByRole('complementary', { name: 'Finding scope and approval' })).toContainText('Project versions');
@@ -652,6 +654,26 @@ test.describe('Assessment workspace', () => {
         for (const headers of headerTops.values()) {
             expect(Math.max(...headers) - Math.min(...headers)).toBeLessThanOrEqual(1);
         }
+    });
+
+    test('keeps the selected team and unsaved rationale across responsive inspector moves', async ({ page }) => {
+        const errors = collectConsoleErrors(page);
+        await page.setViewportSize({ width: 1280, height: 900 });
+        const inspector = await selectVulnerability(page);
+        await inspector.getByRole('tab', { name: /Assessment/ }).click();
+        const team = inspector.getByTestId('review-team-tab').filter({ hasText: 'Security' });
+        await team.click();
+        const details = inspector.locator('#analysis-details-textarea');
+        await details.fill('Security rationale survives a viewport change.');
+        // DOM identity also catches remounts that restore only a few fields.
+        await details.evaluate(element => { element.setAttribute('data-resize-draft', 'original'); });
+        for (const width of [1600, 430, 1600]) {
+            await page.setViewportSize({ width, height: 900 });
+            await expect(team).toHaveAttribute('aria-pressed', 'true');
+            await expect(details).toHaveValue('Security rationale survives a viewport change.');
+            await expect(details).toHaveAttribute('data-resize-draft', 'original');
+        }
+        expect(errors).toEqual([]);
     });
 
 });

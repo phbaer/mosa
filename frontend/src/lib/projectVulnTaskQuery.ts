@@ -40,6 +40,8 @@ export interface BuildTaskVulnGroupListQueryInput {
     reopenReasonFilter?: string
     reopenedOnly?: boolean
     awaitingReviewOnly?: boolean
+    changesRequestedOnly?: boolean
+    mcpAssessmentsOnly?: boolean
     cutoff: string
     cutoffMode: 'before' | 'after' | 'between'
     cutoffBasis: 'published' | 'attributed'
@@ -135,6 +137,8 @@ export function buildTaskVulnGroupListQuery({
     reopenReasonFilter,
     reopenedOnly,
     awaitingReviewOnly,
+    changesRequestedOnly,
+    mcpAssessmentsOnly,
     cutoff,
     cutoffMode,
     cutoffBasis,
@@ -202,6 +206,8 @@ export function buildTaskVulnGroupListQuery({
         reopen_reason: reopenReasonFilter || undefined,
         reopened: reopenedOnly,
         awaiting_review: awaitingReviewOnly || parsedSearch.awaitingReviewOnly,
+        changes_requested: !!changesRequestedOnly,
+        mcp_assessments: !!mcpAssessmentsOnly,
         cutoff: cutoffMode === 'between' ? '' : cutoff || '',
         cutoff_start: cutoffMode === 'between' && cutoffStart && cutoffEnd ? cutoffStart : undefined,
         cutoff_end: cutoffMode === 'between' && cutoffStart && cutoffEnd ? cutoffEnd : undefined,
