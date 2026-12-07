@@ -13,6 +13,9 @@ and applies consistent decisions across releases.
 - Code-analysis proposals use Agentyzer's compact `assessment.details`, with the
   human review notice first. Detailed rationale stays in the saved run payload;
   older responses retain the legacy formatter.
+- Assessment exports remove characters Dependency-Track rejects, including invisible
+  word joiners, and retain rejection details on failure. Local records stay intact;
+  already queued writes benefit on retry. See [runtime details](docs/runtime.md#runtime-behavior).
 - Mock services for local development and testing.
 
 [Quick start](#quick-start) · [Deployment](#docker-deployment) ·

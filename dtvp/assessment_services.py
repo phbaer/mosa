@@ -8,6 +8,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 import httpx
 
 from .dt_client import DTClient
+from .dt_text import export_text
 from .general_api_routes import AssessmentRequest
 from .ssvc_services import new_record, preserve_record, write_record
 
@@ -94,6 +95,7 @@ def _normalize_analysis_details(details: Optional[str]) -> str:
     if not details:
         return ""
 
+    details = export_text(details)
     normalized = re.sub(r"\[Date:\s*[^\]]*\]", "", details)
     normalized = re.sub(r"\[Assessed By:\s*[^\]]*\]", "", normalized)
     normalized = re.sub(r"\[Rescored:\s*[\d\.]+\]", "", normalized)

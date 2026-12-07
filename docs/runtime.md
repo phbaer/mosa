@@ -133,7 +133,15 @@ Important frontend components:
   a live findings-API check. Only a valid response confirming that the exact
   project/component/vulnerability tuple is absent drops the queued revision
   and its unsynced overlay; failed checks and findings that still exist keep
-  retrying. Legacy
+  retrying. Export filters details and comments using Dependency-Track's
+  printable-text rules, preserving Unicode letters, accents, symbols and
+  whitespace while removing invisible format characters such as `U+2060`.
+  Local text and history remain intact. Strict conflict checks compare this
+  exported representation. HTTP failures include up to 2,000 characters of
+  the source response body when supplied. Existing queued writes benefit on retry.
+  Verified 2026-12-07 with mocked HTTP exports, queue round trips and strict
+  conflict tests; not against the internal deployment.
+  Legacy
   `pending_updates.json` entries import once on first use. Interactive and bulk
   assessment requests return after the outbox transaction commits instead of
   waiting for Dependency-Track. Per-finding local revisions reject stale DTVP

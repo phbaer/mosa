@@ -8,6 +8,7 @@ import pytest
 
 from dtvp.assessment_services import (
     AssessmentServiceDeps,
+    collect_assessment_conflicts,
     apply_assessment_payloads,
     fetch_current_assessment_analyses,
     finalize_assessment_results,
@@ -179,3 +180,22 @@ async def test_failed_assessment_writes_are_queued_in_one_batch():
     cache_manager.queue_analysis_update.assert_not_awaited()
     assert all(result["queued"] is True for result in results)
     assert all("payload" not in result for result in results)
+
+
+@pytest.mark.parametrize("remote_text, expected_conflicts", [
+    ("Not invoked at runtime", 0),
+    ("Invoked at runtime", 1),
+])
+def test_conflict_check_compares_exported_text(remote_text, expected_conflicts):
+    request = SimpleNamespace(
+        state="NOT_AFFECTED", details="Updated", suppressed=False,
+        instances=[{"finding_uuid": "finding"}],
+        original_analysis={"finding": {
+            "analysisState": "NOT_AFFECTED",
+            "analysisDetails": "Not invoked at runtime\u2060",
+        }},
+    )
+    conflicts = collect_assessment_conflicts(_deps(), request, [{
+        "analysisState": "NOT_AFFECTED", "analysisDetails": remote_text,
+    }])
+    assert len(conflicts) == expected_conflicts

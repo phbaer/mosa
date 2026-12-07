@@ -992,3 +992,46 @@ async def test_get_vulnerabilities_marks_review_when_threadmodel_score_changes(t
     assert "Updated TM review." in analysis["analysisDetails"]
     assert "[Status: Pending Review]" in analysis["analysisDetails"]
     assert "TM rescoring changed from 3.5 to 4.0." in analysis["analysisDetails"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [200, 400])
+async def test_export_filters_queued_text_and_keeps_local_record(tmp_path, respx_mock, status):
+    import json
+    from dtvp.dt_client import DTClient
+
+    manager = CacheManager(base_path=str(tmp_path))
+    client = DTClient("http://dt.example.test", "test-key")
+    original = "Not invoked at runtime\u2060\nRésumé 中文"
+    reason = "The comment may only contain printable characters"
+    route = respx_mock.put("http://dt.example.test/api/v1/analysis").respond(
+        status_code=status, json={} if status == 200 else {"message": reason},
+    )
+    try:
+        await manager.queue_analysis_update({
+            "project_uuid": "project", "component_uuid": "component",
+            "vulnerability_uuid": "vulnerability", "state": "NOT_AFFECTED",
+            "details": original, "suppressed": False,
+        })
+        await manager.flush_pending_updates(client)
+        wire = json.loads(route.calls.last.request.content)
+        assert wire["analysisDetails"] == original.replace("\u2060", "")
+        local = manager.get_assessment_overlay("project", "component", "vulnerability")
+        assert local["analysisDetails"] == original
+        if status == 200:
+            assert manager._load_pending_updates() == []
+            assert local["dtvpSyncStatus"] == "synced"
+            respx_mock.get("http://dt.example.test/api/v1/analysis").respond(json={
+                "analysisState": "NOT_AFFECTED", "analysisDetails": wire["analysisDetails"],
+            })
+            echoed = await manager.get_analysis(client, "project", "component", "vulnerability", refresh=True)
+            assert echoed["analysisDetails"] == original
+            assert manager._load_pending_updates() == []
+        else:
+            pending = manager._load_pending_updates()
+            assert len(pending) == 1
+            assert pending[0]["attempts"] == 1
+            assert reason in pending[0]["last_error"]
+    finally:
+        await client.close()
+        await manager.close()
