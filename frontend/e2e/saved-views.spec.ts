@@ -263,6 +263,42 @@ test.describe('Saved views and the first-seen cutoff', () => {
         await expect(sidebar.getByTestId('cutoff-preset-14d')).toHaveAttribute('aria-pressed', 'true');
     });
 
+    test('jumps to a month and year at a stable size and accepts typed cutoff dates', async ({ page }) => {
+        await mockViews(page);
+        await page.goto('/project/TestProject?awaiting_review=false');
+        const trigger = page.getByTestId('cutoff-date');
+        const calendar = page.getByTestId('cutoff-calendar');
+        await trigger.click();
+        await calendar.getByLabel('Year', { exact: true }).selectOption('2021');
+        const month = calendar.getByLabel('Month', { exact: true });
+        await month.selectOption('02');
+        const size = () => calendar.evaluate(el => [el.clientWidth, el.clientHeight]);
+        const february = await size();
+        await month.selectOption('08');
+        await expect(calendar).toHaveAttribute('data-calendar-month', '2021-08');
+        expect(await size()).toEqual(february);
+        await page.getByTestId('cutoff-calendar-day-2021-08-31').click();
+        await expect(page).toHaveURL(/cutoff=2021-08-31/);
+
+        await trigger.click();
+        const date = calendar.getByLabel('Date', { exact: true });
+        await date.fill('31/02/2024');
+        await date.press('Enter');
+        await expect(calendar).toBeVisible();
+        expect(await date.evaluate(el => (el as HTMLInputElement).validity.valid)).toBe(false);
+        await date.fill('29/02/2024');
+        await date.press('Enter');
+        await expect(page).toHaveURL(/cutoff=2024-02-29/);
+
+        await selectCustomOption(page, 'cutoff-mode', 'Between dates');
+        await trigger.click();
+        await calendar.getByLabel('Start date').fill('2024-02-28');
+        await calendar.getByLabel('End date').fill('01/03/2024');
+        await calendar.getByRole('button', { name: 'Apply typed dates' }).click();
+        await expect(page).toHaveURL(/cutoff_start=2024-02-28/);
+        await expect(page).toHaveURL(/cutoff_end=2024-03-01/);
+    });
+
     test('copies the current filters and keeps the menu stable during a second copy', async ({ page }) => {
         await mockViews(page);
         await page.goto('/project/TestProject?awaiting_review=false&cutoff=2026-03-01');

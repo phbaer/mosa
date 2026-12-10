@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cardFlagLabel, workflowFlag } from '../lib/cardFlags'
 import { ref, computed, watch, inject, onMounted, onUnmounted, nextTick, type Component, type Ref } from 'vue'
 import { updateAssessment, getAssessmentDetails, getKnownUsers, deleteAssessment, previewGroupRepair, requestAssessmentChanges } from '../lib/api'
 import type { AssessmentChangesTarget, EarlierAssessment } from '../lib/api'
@@ -6,7 +7,7 @@ import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
 import EarlierAssessments from './EarlierAssessments.vue'
 
 import type { GroupedVuln, AssessmentPayload, AssessmentReopening, TMRescoreProposal } from '../types'
-import { ChevronDown, ChevronUp, Shield, RefreshCw, Calculator, ExternalLink, CheckCircle, RotateCcw, Zap, X, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, List, History, AlertTriangle, Loader2 } from '@lucide/vue'
+import { Boxes, Package, ChevronDown, ChevronUp, Shield, RefreshCw, Calculator, ExternalLink, CheckCircle, RotateCcw, Zap, X, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, List, History, AlertTriangle, Loader2 } from '@lucide/vue'
 
 import { ANALYSIS_RESPONSE_OPTIONS, parseAssessmentResponse, parseAssessmentBlocks, getAssessmentSyncDraft, parseJustificationFromText, getAssessedTeams, isPendingReview as isPendingReviewHelper, getGroupGlobalDecision, getGroupLifecycle, getGroupTechnicalState, sanitizeAssessmentDetails, normalizeTags, STATE_PRIORITY, assessmentTeamKey, assessmentVariantKey, type AssessmentBlock } from '../lib/assessment-helpers'
 import { AMBIGUOUS_SCOPE, BASE_SCOPE, getAssessmentScopes } from '../lib/assessmentScopes'
@@ -63,6 +64,8 @@ const props = defineProps<{
     inModal?: boolean
     /** The vulnerability list remains visible beside this detail card. */
     listVisible?: boolean
+    /** Component/module summary is already visible in the review backlog. */
+    componentScopeInBacklog?: boolean
     hasAutomaticAssessment?: boolean
     automaticAssessmentStatus?: AutomaticAssessmentStatus | null
     activeTeamFilter?: string
@@ -3022,14 +3025,17 @@ const scopedHeaderTags = computed(() => activeTeamScope.value
     : normalizedTags.value
 )
 const headerWorkflowFlags = computed(() => {
-    const flags: string[] = []
-    if (changesRequestedTeams.value.length) flags.push('Changes requested')
-    if (!['ASSESSED', 'ASSESSED_LEGACY', 'NEEDS_APPROVAL'].includes(displayState.value)) {
-        if (normalizedTags.value.filter(team => team.toLocaleLowerCase() !== 'automation').length === 0) flags.push('Needs mapping')
-        else if (props.hasAutomaticAssessment || props.automaticAssessmentStatus) flags.push('Result ready')
-    }
-    return flags
+    const flag = workflowFlag({
+        group: props.group, lifecycle: displayState.value, isPending: isPendingReview.value,
+        technicalState: technicalState.value, normalizedTags: normalizedTags.value,
+        changesRequestedTeams: changesRequestedTeams.value,
+        hasAutomaticAssessment: Boolean(props.hasAutomaticAssessment || props.automaticAssessmentStatus),
+    })
+    return flag ? [cardFlagLabel(flag)] : []
 })
+const scopedProductComponents = computed(() => [...new Set(
+    visibleInstances.value.flatMap(instance => instance.product_components || []),
+)].sort())
 const scopedComponentSummary = computed(() => {
     const names = uniqueComponents.value.map(component => component.name)
     if (names.length <= 2) return names.join(', ')
@@ -3244,6 +3250,9 @@ const selectedBlockMeta = computed(() => teamBlockMeta(selectedTeam.value || 'Ge
 const changeRequests = computed(() => teamChangesRequestsForFindings(allInstances.value))
 const canonicalReviewTeam = (team: string) =>
     resolveTeamAlias(team, teamAliasGroups.value).trim().toLowerCase()
+const nonCompliantTabs = computed(() => new Set(
+    (props.group.non_compliant_assessment_teams || []).map(canonicalReviewTeam),
+))
 const selectedTeamChangeRequests = computed(() => selectedTeam.value
     ? changeRequests.value.filter(request => canonicalReviewTeam(request.team) === canonicalReviewTeam(selectedTeam.value))
     : [])
@@ -3503,6 +3512,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
             :normalizedTags="scopedHeaderTags"
             :assessedTeams="assessedTeams"
             :dialog-heading="inModal"
+            :show-component-info="!inModal"
             @copy-id="copyId"
             :expanded="expanded"
             :canApprove="canApprove"
@@ -3577,6 +3587,18 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
             </button>
         </div>
     </header>
+    <div v-if="inModal && !componentScopeInBacklog && (uniqueComponents.length || scopedProductComponents.length)"
+        data-testid="workspace-component-scope"
+        class="flex min-w-0 shrink-0 flex-wrap items-start gap-x-4 gap-y-1 border-t border-gray-700/60 px-4 py-1.5 text-xs">
+        <span v-if="uniqueComponents.length" class="inline-flex min-w-0 max-w-full items-start gap-1 text-gray-200" :title="`Affected components: ${uniqueComponents.map(c => c.name).join(', ')}`">
+            <Package :size="12" class="mt-px shrink-0 text-gray-400" role="img" aria-label="Affected components" />
+            <span class="min-w-0 [overflow-wrap:anywhere]">{{ uniqueComponents.map(c => c.name).join(', ') }}</span>
+        </span>
+        <span v-if="scopedProductComponents.length" class="inline-flex min-w-0 max-w-full items-start gap-1 text-gray-400" :title="`Product components: ${scopedProductComponents.join(', ')}`">
+            <Boxes :size="12" class="mt-px shrink-0" role="img" aria-label="Product components" />
+            <span class="min-w-0 [overflow-wrap:anywhere]">{{ scopedProductComponents.join(', ') }}</span>
+        </span>
+    </div>
             <!-- Expanded Details -->
     <div
         v-if="expanded"
@@ -3593,8 +3615,8 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
             class="detail-nav sticky top-0 z-30 shrink-0 border-b border-gray-700/80 bg-transparent px-4 shadow-lg"
             :class="[isWorkspace || fixedCardHeader ? 'shrink-0' : '', fixedCardHeader ? 'mb-0' : 'mb-5']"
         >
-            <div class="detail-toolbar -mx-4 flex flex-wrap items-end gap-2 px-4">
-                <div class="flex min-w-0 grow basis-[min(100%,22rem)] flex-wrap items-end" role="tablist" aria-label="Vulnerability detail sections">
+            <div class="detail-toolbar -mx-4 flex flex-wrap items-stretch gap-x-2 px-4">
+                <div class="flex min-w-0 grow items-stretch" role="tablist" aria-label="Vulnerability detail sections">
                     <button
                         v-for="tab in visibleDetailTabs"
                         :key="tab.id"
@@ -3628,7 +3650,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                 <div
                     v-if="assessmentPersistenceStatus"
                     data-testid="assessment-persistence-status"
-                    class="my-1.5 inline-flex shrink-0 items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-semibold"
+                    class="my-1.5 inline-flex shrink-0 self-center items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-semibold"
                     :class="assessmentPersistenceStatus.kind === 'error'
                         ? 'border-red-800/70 bg-red-950/50 text-red-300'
                         : 'border-amber-700/70 bg-amber-950/40 text-amber-200'"
@@ -3639,7 +3661,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                     <Loader2 v-else :size="12" class="animate-spin" />
                     {{ assessmentPersistenceStatus.label }}
                 </div>
-                <div class="my-1.5 ml-auto flex max-w-full flex-wrap items-center justify-end gap-2" :class="canApprove || (isReviewer && effectiveAssessmentWorst) ? 'w-full' : ''" data-testid="assessment-actions">
+                <div class="my-1.5 ml-auto flex max-w-full flex-wrap items-center justify-end gap-2" data-testid="assessment-actions">
                     <div class="flex items-center gap-2">
                     <button
                         type="button"
@@ -3663,6 +3685,34 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                     >
                         <RefreshCw :size="14" :class="{ 'animate-spin': loadingDetails }" />
                     </button>
+                    <button
+                        v-if="canApprove" type="button" data-testid="approval-cancel"
+                        :aria-hidden="!approvalConfirmation.armed.value" :disabled="!approvalConfirmation.armed.value"
+                        :class="[actionButton, actionButtonSecondary, !approvalConfirmation.armed.value && 'invisible']"
+                        @click="approvalConfirmation.cancel()"
+                    >Cancel</button>
+                    </div>
+                    <div v-if="canApprove || (isReviewer && effectiveAssessmentWorst)"
+                        :class="canApprove ? 'grid w-full grid-cols-[minmax(0,1fr)_11rem] items-stretch gap-2 sm:w-auto sm:grid-cols-[auto_11rem]' : 'contents'">
+                        <button
+                            v-if="isReviewer && effectiveAssessmentWorst" type="button" data-testid="use-effective-assessment-summary"
+                            :disabled="updating || loadingDetails"
+                            title="Use worst for Global: prepare the worst team decision and rationale; nothing is saved. An existing Global decision is replaced only by this explicit action."
+                            :class="[actionButton, actionButtonSecondary, 'justify-center whitespace-normal px-2 text-center leading-tight']"
+                            @click="applyEffectiveAssessmentSummary"
+                        >Use worst for Global</button>
+                        <span v-else aria-hidden="true"></span>
+                        <button
+                            v-if="canApprove" type="button" data-testid="assessment-approve-button"
+                            :disabled="(approvalAtForm && !canApproveNow) || (approvalConfirmation.armed.value && !approvalConfirmation.ready.value)"
+                            :title="approvalConfirmation.armed.value ? 'Confirm this reviewed Global decision with a fresh click; nothing is saved automatically.' : (approvalBlockedReason || 'Review the Global decision before approving it')"
+                            :class="[actionButton, actionButtonApprove, 'w-44 justify-center']"
+                            @click="activateApproval" @keydown="preventRepeatedApprovalKey"
+                        >
+                            <CheckCircle :size="13" />
+                            {{ approvalConfirmation.armed.value ? 'Confirm approval' : approvalAtForm ? 'Approve' : 'Review & approve' }}
+                        </button>
+                    </div>
                     <div class="relative">
                         <button
                             ref="assessmentMoreTrigger"
@@ -3747,45 +3797,18 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                             </button>
                         </div>
                     </div>
-                    <button
-                        v-if="canApprove" type="button" data-testid="approval-cancel"
-                        :aria-hidden="!approvalConfirmation.armed.value" :disabled="!approvalConfirmation.armed.value"
-                        :class="[actionButton, actionButtonSecondary, !approvalConfirmation.armed.value && 'invisible']"
-                        @click="approvalConfirmation.cancel()"
-                    >Cancel</button>
-                    </div>
-                    <div v-if="canApprove || (isReviewer && effectiveAssessmentWorst)" class="grid w-full grid-cols-[minmax(0,1fr)_11rem] items-stretch gap-2 sm:w-auto sm:grid-cols-[auto_11rem]">
-                        <button
-                            v-if="isReviewer && effectiveAssessmentWorst" type="button" data-testid="use-effective-assessment-summary"
-                            :disabled="updating || loadingDetails"
-                            title="Use worst for Global: prepare the worst team decision and rationale; nothing is saved. An existing Global decision is replaced only by this explicit action."
-                            :class="[actionButton, actionButtonSecondary, 'h-10 justify-center whitespace-normal px-2 text-center leading-tight']"
-                            @click="applyEffectiveAssessmentSummary"
-                        >Use worst for Global</button>
-                        <span v-else aria-hidden="true"></span>
-                        <button
-                            v-if="canApprove" type="button" data-testid="assessment-approve-button"
-                            :disabled="(approvalAtForm && !canApproveNow) || (approvalConfirmation.armed.value && !approvalConfirmation.ready.value)"
-                            :title="approvalConfirmation.armed.value ? 'Confirm this reviewed Global decision with a fresh click; nothing is saved automatically.' : (approvalBlockedReason || 'Review the Global decision before approving it')"
-                            :class="[actionButton, actionButtonApprove, 'h-10 w-44 justify-center']"
-                            @click="activateApproval" @keydown="preventRepeatedApprovalKey"
-                        >
-                            <CheckCircle :size="13" />
-                            {{ approvalConfirmation.armed.value ? 'Confirm approval' : approvalAtForm ? 'Approve' : 'Review & approve' }}
-                        </button>
-                    </div>
-                    <section
-                        v-if="approvalConfirmation.armed.value" data-testid="approval-confirmation" aria-label="Approval confirmation"
-                        class="w-full basis-full rounded border border-green-700/60 bg-green-950/35 px-3 py-2 text-xs text-green-100"
-                    >
-                        <p role="status">Global: <strong>{{ stateLabelOf(approvalPreview.finalState) }}</strong> · All teams · {{ allInstances.length }} findings · {{ approvalVersionCount }} product versions</p>
-                        <p class="mt-1">{{ groupGlobalDecision.source === 'manual' ? 'Reviewing the Global form; the saved reviewer decision was not automatically replaced.' : 'Reviewing the Global form, including any draft taken from the team assessments.' }}</p>
-                        <p class="mt-1">CVSS: {{ approvalCvssSummary }} · {{ approvalSuppressionSummary }}</p>
-                        <p v-if="ssvcTouched" class="mt-1">Updated SSVC answers and rationale are included.</p>
-                        <p class="mt-1 text-green-200/75">Check the decision, rationale and scope below. {{ approvalConfirmation.ready.value ? 'Confirm approval to save; Escape or Cancel returns to editing.' : 'Confirmation enables after a short pause; nothing is saved automatically.' }}</p>
-                    </section>
                 </div>
             </div>
+            <section
+                v-if="approvalConfirmation.armed.value" data-testid="approval-confirmation" aria-label="Approval confirmation"
+                class="mb-2 rounded border border-green-700/60 bg-green-950/35 px-3 py-2 text-xs text-green-100"
+            >
+                <p role="status">Global: <strong>{{ stateLabelOf(approvalPreview.finalState) }}</strong> · All teams · {{ allInstances.length }} findings · {{ approvalVersionCount }} product versions</p>
+                <p class="mt-1">{{ groupGlobalDecision.source === 'manual' ? 'Reviewing the Global form; the saved reviewer decision was not automatically replaced.' : 'Reviewing the Global form, including any draft taken from the team assessments.' }}</p>
+                <p class="mt-1">CVSS: {{ approvalCvssSummary }} · {{ approvalSuppressionSummary }}</p>
+                <p v-if="ssvcTouched" class="mt-1">Updated SSVC answers and rationale are included.</p>
+                <p class="mt-1 text-green-200/75">Check the decision, rationale and scope below. {{ approvalConfirmation.ready.value ? 'Confirm approval to save; Escape or Cancel returns to editing.' : 'Confirmation enables after a short pause; nothing is saved automatically.' }}</p>
+            </section>
         </div>
 
         <div
@@ -4178,6 +4201,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                                     ]"
                                 >
                                     Global
+                                    <span v-if="nonCompliantTabs.has(canonicalReviewTeam('General'))" class="ml-1 text-amber-300">· Non-compliant</span>
                                     <span v-if="teamBlockMeta('General')" class="ml-1 inline-block w-1.5 h-1.5 rounded-full" :class="teamBlockStateColor(teamBlockMeta('General')!.state)"></span>
                                 </button>
                                 <button
@@ -4194,6 +4218,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                                     ]"
                                 >
                                     {{ team }}
+                                    <span v-if="nonCompliantTabs.has(canonicalReviewTeam(team))" class="ml-1 text-amber-300">· Non-compliant</span>
                                     <span
                                         v-if="changesRequestedTeams.some(requestedTeam => canonicalReviewTeam(requestedTeam) === canonicalReviewTeam(team))"
                                         class="ml-1 text-amber-200"
@@ -4832,6 +4857,17 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
 .scoring-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 1.5rem; align-items: start; }
 .scoring-tools > * { min-width: 0; }
 .review-checks { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+
+@container detail-nav (width > 38rem) {
+    .detail-toolbar { flex-wrap: nowrap; }
+    .detail-toolbar [role="tablist"] { overflow-x: auto; }
+    .detail-toolbar [role="tab"] { flex-shrink: 0; margin-bottom: 0; }
+    .detail-toolbar [data-testid="assessment-actions"] { flex-shrink: 0; }
+}
+
+@container detail-nav (38rem < width <= 75rem) {
+    .detail-toolbar [role="tab"] { padding-inline: 8px; }
+}
 
 @container detail-nav (max-width: 38rem) {
     .detail-toolbar { row-gap: 0; }

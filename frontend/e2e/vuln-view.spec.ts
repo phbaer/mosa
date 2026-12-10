@@ -242,6 +242,7 @@ test.describe('Vulnerability View and Rescoring', () => {
         await expect(assessedCard).toBeVisible({ timeout: 20000 });
 
         // Deselect "Assessed" and verify backend-windowed filtering removes assessed rows.
+        await page.getByTestId('facet-status').click();
         await page.getByRole('button', { name: /^Assessed(?!.*Legacy)/ }).click();
         await expect(assessedCard).toHaveCount(0);
 
@@ -364,6 +365,7 @@ test.describe('Vulnerability View and Rescoring', () => {
         await page.getByTestId('filter-preset-all').click();
         await expect(cards).toHaveCount(5);
         const sidebar = page.getByTestId('stats-sidebar');
+        await sidebar.getByTestId('facet-status').click();
         for (const status of [/^Open\s/, /^Assessed\s/]) await sidebar.getByRole('button', { name: status }).click();
         await sidebar.getByRole('button').and(sidebar.getByTitle('Missing assessment coverage or conflicting data that needs repair', { exact: true })).click();
         await expect(cards).toHaveCount(1);
@@ -427,17 +429,13 @@ test.describe('Vulnerability View and Rescoring', () => {
         await expect(header).toBeVisible();
         await expect(header).toHaveAttribute('data-header-layout', 'full');
         await expect(header.getByTestId('header-cvss-block')).toBeVisible();
-        const expectModuleUnderId = async () => {
-            const id = (await header.getByTestId('vuln-primary-id').boundingBox())!;
-            const module = (await header.getByText('lib-a', { exact: true }).boundingBox())!;
-            expect(module.x).toBeCloseTo(id.x);
-            expect(module.y).toBeGreaterThanOrEqual(id.y + id.height);
-        };
-        await expectModuleUnderId();
+        const backlogComponent = row.getByTestId('component-summary');
+        await expect(backlogComponent).toHaveText('lib-a');
+        await expect(header.getByTestId('component-summary')).toHaveCount(0);
 
-        // Constrain the inspector independently; the desktop viewport stays wide.
+        // Constrain the inspector independently; the desktop backlog stays visible.
         await header.evaluate(el => { (el.closest('.vuln-card') as HTMLElement).style.width = '380px'; });
-        await expectModuleUnderId();
+        await expect(backlogComponent).toBeVisible();
         const actionToolbar = header.getByTestId('header-action-toolbar');
         await expect(actionToolbar).toHaveCSS('display', 'flex');
         await expect(actionToolbar.locator('button')).toHaveCount(2);

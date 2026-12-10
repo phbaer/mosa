@@ -15,6 +15,7 @@ from .assessment_model import (
     with_analysis_response,
 )
 from .dt_client import DTClient
+from .dt_text import export_text
 from .logic import keep_team_records, with_derived_global_block, with_review_provenance
 from .assessment_use_cases import AssessmentRequest
 from .source_write_policy import require_source_writes
@@ -106,6 +107,7 @@ def _normalize_analysis_details(details: Optional[str]) -> str:
     if not details:
         return ""
 
+    details = export_text(details)
     normalized = re.sub(r"\[(?:Date|Reviewed At):\s*[^\]]*\]", "", details)
     normalized = re.sub(r"\[Assessed By:\s*[^\]]*\]", "", normalized)
     normalized = re.sub(r"\[Rescored:\s*[\d\.]+\]", "", normalized)

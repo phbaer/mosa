@@ -35,6 +35,8 @@ means the integration or override is disabled.
 | `MOSA_CYCLONEDX_PROPERTY_PREFIX` | Namespace of the properties in CycloneDX VDR exports; a request parameter overrides it | `mosa` |
 | `MOSA_CYCLONEDX_TICKET_PREFIXES` | Comma-separated project keys of ticket references (`EXP` for `EXP-123`) that CycloneDX VDR exports recognise in assessment texts; the request parameter `ticket_prefixes` overrides it | unset: only recorded ticket fields are exported |
 | `MOSA_ASSESSMENT_SYNC_CONCURRENCY` | Global concurrent background assessment writes to Dependency-Track | `4` |
+| `MOSA_FLAG_SELF_APPROVED_ASSESSMENTS` | Flag approved team decisions authored by the final reviewer, or their Global decision when no team has assessed. Set to `false` to disable. | `true` |
+| `MOSA_NON_COMPLIANT_LIFECYCLE` | Lifecycle for flagged approvals. Accepts `incomplete` or `open`. | `incomplete` |
 | `MOSA_ASSESSMENT_STRICT_DT_CONFLICTS` | Perform live Dependency-Track conflict reads before accepting assessment saves | `false` |
 | `MOSA_VERSION_FETCH_CONCURRENCY` | Parallel version fetch limit | `4` |
 | `MOSA_ASSESSMENT_IO_CONCURRENCY` | Concurrent Dependency-Track assessment reads or writes per operation | `4` |

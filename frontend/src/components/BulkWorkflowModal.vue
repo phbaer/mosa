@@ -361,6 +361,9 @@ const automaticAssessmentDetail = (item: BulkWorkflowPreviewItem) => {
 }
 
 const itemDetail = (item: BulkWorkflowPreviewItem) => {
+    if (selectedWorkflowId.value === 'reopen-non-compliant') {
+        return `${plural(item.finding_count, 'finding')} · Clear Global in ${item.scopes.join(', ')}`
+    }
     if (selectedWorkflowId.value === 'automatic-assessments') {
         return automaticAssessmentDetail(item)
     }

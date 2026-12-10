@@ -418,6 +418,35 @@ def test_incomplete_bulk_workflow_preview_hydrates_summary_lifecycle(client):
     assert preview["summary"]["rescoring_groups"] == 1
 
 
+def test_bulk_reopen_non_compliant_global(client, mock_dt_client, monkeypatch):
+    group, _ = _restore_group()
+    instance = group["affected_versions"][0]["components"][0]
+    instance.update(analysis_state="NOT_AFFECTED", analysis_details=(
+        "--- [Team: General] [State: NOT_AFFECTED] [Assessed By: rita] [Reviewed By: rita] ---"
+    ))
+    task_id = "reopen-global"
+    monkeypatch.setitem(main.tasks, task_id, {
+        "_owner": "testuser", "status": "completed", "result_mode": "summary",
+        "_full_result": [group], "_full_result_by_id": {group["id"]: group},
+        "result": summarize_grouped_vulnerabilities([group], {}),
+    })
+    path = "/api/bulk-workflows/reopen-non-compliant"
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+        response = client.post(path + "/preview", json={"task_id": task_id})
+        assert response.status_code == 200
+        preview = response.json()
+        assert preview["selectable_group_ids"] == [group["id"]]
+        response = client.post(path + "/apply", json={
+            "task_id": task_id, "group_ids": [group["id"]],
+            "preview_token": preview["preview_token"], "group_fingerprints": preview["group_fingerprints"],
+        })
+        assert response.status_code == 200
+        assert response.json()["summary"]["attempted"] == 1
+        pending = main.cache_manager._load_pending_updates()[0]["payload"]
+        assert pending["state"] == "NOT_SET" and not pending["details"]
+        assert client.post(path + "/preview", json={"task_id": task_id}).json()["items"] == []
+
+
 def test_bulk_workflow_apply_runs_as_polled_background_task(client, mock_dt_client):
     group, _vector = _restore_group()
     task_id = "background-bulk-apply-source"

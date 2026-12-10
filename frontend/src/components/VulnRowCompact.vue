@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { workflowFlag, cardFlagLabel } from '../lib/cardFlags'
 import { computed } from 'vue'
 import type { GroupedVuln } from '../types'
 import { scoreSeverity, type VulnListItem } from '../lib/vulnListIndex'
@@ -6,7 +7,7 @@ import { savedRescoredScore } from '../lib/vulnCardSeverity'
 import VulnGroupCardHeader from './VulnGroupCardHeader.vue'
 import { lifecycleLabel, lifecycleClass } from '../lib/vulnCardPresentation'
 import VulnSeverityRail from './VulnSeverityRail.vue'
-import { CheckCircle, RefreshCw } from '@lucide/vue'
+import { Boxes, CheckCircle, Flag, Package, RefreshCw } from '@lucide/vue'
 import { analysisQueueStore } from '../lib/analysisQueueStore'
 
 const props = defineProps<{
@@ -34,7 +35,6 @@ const dependencyRelationship = computed(() => listItem.value.dependencyRelations
 const displayState = computed(() => listItem.value.lifecycle)
 const technicalState = computed(() => listItem.value.technicalState)
 const isPendingReview = computed(() => listItem.value.isPending)
-const isAssessed = computed(() => listItem.value.isAssessed)
 const rescore = computed(() => savedRescoredScore(group.value))
 const rescoredSeverity = computed(() => rescore.value == null ? null : scoreSeverity(rescore.value))
 const suppressedCount = computed(() => (group.value.affected_versions || []).reduce((count, version) =>
@@ -43,6 +43,9 @@ const syncFailed = computed(() => (group.value.affected_versions || []).some(ver
     (version.components || []).some(component =>
         ['error', 'failed'].includes(component.mosa_sync_status || component.sync_status || '')),
 ))
+
+const productComponents = computed(() => group.value.list_metadata?.product_components
+    ?? [...new Set((group.value.affected_versions || []).flatMap(v => (v.components || []).flatMap(c => c.product_components || [])))])
 
 const handleClick = () => emit('select', group.value)
 const handleReload = () => emit('reload', group.value)
@@ -65,26 +68,12 @@ const activeAnalyses = computed(() => {
             : item.progress?.current_activity || item.progress?.current_title || 'Waiting for analyser progress',
     }))
 })
-const workflowState = computed<{ label: string; isFlag: boolean }>(() => {
-    if (displayState.value === 'INCONSISTENT') return { label: 'Conflicting', isFlag: false }
-    if (listItem.value.changesRequestedTeams?.length) return { label: 'Changes requested', isFlag: true }
-    if (listItem.value.isApprovalReady) return { label: 'Ready for approval', isFlag: false }
-    if (isAssessed.value && !isPendingReview.value) return { label: 'Assessed', isFlag: false }
-    if (activeAnalyses.value.length) return {
-        label: activeAnalyses.value.some(item => item.status === 'running') ? 'Analysis running' : 'Analysis queued',
-        isFlag: true,
-    }
-    if (isPendingReview.value || technicalState.value !== 'NOT_SET') return { label: 'Review needed', isFlag: true }
-    if (normalizedTags.value.filter(team => team.toLocaleLowerCase() !== 'automation').length === 0) {
-        return { label: 'Needs mapping', isFlag: true }
-    }
-    if (listItem.value.hasAutomaticAssessment) return { label: 'Result ready', isFlag: true }
-    if (technicalState.value === 'NOT_SET') return { label: 'Needs analysis', isFlag: true }
-    return { label: 'Review needed', isFlag: true }
+const nonCompliant = computed(() => Boolean(group.value.non_compliant_assessment_teams?.length))
+const showStatusCorner = computed(() => listItem.value.assessmentComplete && !isPendingReview.value)
+const workflowFlags = computed(() => {
+    const flag = workflowFlag(listItem.value)
+    return flag ? [cardFlagLabel(flag)] : []
 })
-
-const showAssessedCorner = computed(() => workflowState.value.label === 'Assessed')
-const workflowFlags = computed(() => workflowState.value.isFlag ? [workflowState.value.label] : [])
 </script>
 
 <template>
@@ -97,10 +86,18 @@ const workflowFlags = computed(() => workflowState.value.isFlag ? [workflowState
     >
         <button v-if="backlog" type="button" data-testid="open-finding" :aria-current="selected ? 'true' : undefined"
             class="block w-full px-3 py-2 text-left" @click.stop="handleClick">
-            <strong class="block break-words text-sm" :class="{ 'pr-6': showAssessedCorner }">{{ group.id }}</strong>
-            <span v-if="listItem.componentSummary" class="block truncate text-xs text-gray-400" :title="listItem.componentSummary">{{ listItem.componentSummary }}</span>
+            <strong class="block break-words text-sm" :class="{ 'pr-6': showStatusCorner }">{{ group.id }}</strong>
+            <span class="mt-0.5 flex min-w-0 flex-col items-start gap-0.5 text-xs">
+                <span v-if="listItem.componentSummary" class="inline-flex min-w-0 max-w-full items-start gap-1 text-gray-300" data-testid="component-summary" :title="listItem.componentSummary">
+                    <Package :size="12" class="mt-px shrink-0 text-gray-400" role="img" aria-label="Affected components" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ listItem.componentSummary }}</span>
+                </span>
+                <span v-if="productComponents.length" class="inline-flex min-w-0 max-w-full items-start gap-1 text-gray-400" data-testid="product-components" :title="`Product components: ${productComponents.join(', ')}`">
+                    <Boxes :size="12" class="mt-px shrink-0" role="img" aria-label="Product components" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ productComponents.join(', ') }}</span>
+                </span>
+            </span>
             <span class="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs">
                 <span :class="lifecycleClass(displayState)">{{ lifecycleLabel(displayState) }}</span>
+                <span v-if="nonCompliant" class="text-amber-300">Non-compliant</span>
                 <span class="text-gray-400">{{ rescoredSeverity || listItem.originalSeverity }}</span>
             </span>
         </button>
@@ -130,7 +127,7 @@ const workflowFlags = computed(() => workflowState.value.isFlag ? [workflowState
                 :automaticAssessmentStatus="listItem.automaticAssessmentStatus"
                 :syncFailed="syncFailed"
                 :suppressedCount="suppressedCount"
-                :reserveCornerSpace="showAssessedCorner"
+                :reserveCornerSpace="showStatusCorner"
                 :workflowFlags="workflowFlags"
                 compact
                 @open="handleClick"
@@ -150,7 +147,7 @@ const workflowFlags = computed(() => workflowState.value.isFlag ? [workflowState
                     </button>
                 </template>
             </VulnGroupCardHeader>
-            <div v-if="activeAnalyses.length" class="mt-2 space-y-2 text-xs text-cyan-200" :class="{ 'pr-4': showAssessedCorner }" data-testid="analysis-progress">
+            <div v-if="activeAnalyses.length" class="mt-2 space-y-2 text-xs text-cyan-200" :class="{ 'pr-4': showStatusCorner }" data-testid="analysis-progress">
                 <div v-for="analysis in activeAnalyses" :key="analysis.queue_id" :title="analysis.job_id ? `Analyser job ${analysis.job_id}` : undefined">
                     <div class="flex min-w-0 gap-2">
                         <span class="min-w-0 flex-1 truncate" :title="`${analysis.component_name}: ${analysis.activity}`">{{ analysis.component_name }}: {{ analysis.activity }}</span>
@@ -165,11 +162,12 @@ const workflowFlags = computed(() => workflowState.value.isFlag ? [workflowState
         </div>
         </template>
         <span
-            v-if="showAssessedCorner"
-            data-testid="assessed-corner"
+            v-if="showStatusCorner"
+            :data-testid="nonCompliant ? 'non-compliant-corner' : 'assessed-corner'"
+            :class="nonCompliant ? 'bg-amber-400 text-gray-950' : 'bg-emerald-700 text-emerald-50'"
             aria-hidden="true"
-            class="pointer-events-none absolute right-0 top-0 flex size-7 items-start justify-end rounded-tr-[calc(var(--mosa-surface-radius)_-_1px)] bg-emerald-700 p-[3px] text-emerald-50 [clip-path:polygon(0_0,100%_0,100%_100%)]"
-        ><CheckCircle :size="11" /></span>
+            class="pointer-events-none absolute right-0 top-0 flex size-7 items-start justify-end rounded-tr-[calc(var(--mosa-surface-radius)_-_1px)] p-[3px] [clip-path:polygon(0_0,100%_0,100%_100%)]"
+        ><Flag v-if="nonCompliant" :size="11" /><CheckCircle v-else :size="11" /></span>
     </div>
 </template>
 

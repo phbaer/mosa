@@ -17,6 +17,7 @@ from mosa.logic import (
     calculate_aggregated_state,
     parse_assessment_blocks,
     with_derived_global_block,
+    with_review_provenance,
 )
 from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 from mosa.task_group_query_services import (
@@ -194,3 +195,73 @@ def test_filters_facets_and_awaiting_review_follow_the_lifecycle():
     assert counts["READY_FOR_APPROVAL"] == 1
     assert counts["INCOMPLETE"] == 3
     assert counts["NEEDS_APPROVAL"] == 4  # the legacy filter value: every pending group
+
+@pytest.mark.parametrize(("assessments", "expected"), [
+    ([("General", "rita")], ["General"]),
+    ([("General", "alice")], []),
+    ([("General", "rita"), ("Core", "alice")], []),
+    ([("General", "alice"), ("Core", "rita"), ("Web", "alice")], ["Core"]),
+    ([("Core", "alice")], []),
+    ([("Core", "rita"), ("Web", "rita (via triage)")], ["Core", "Web"]),
+])
+def test_non_compliant_approval_marks_only_the_assessments_authored_by_the_approver(monkeypatch, assessments, expected):
+    monkeypatch.delenv("MOSA_FLAG_SELF_APPROVED_ASSESSMENTS", raising=False)
+    monkeypatch.delenv("MOSA_NON_COMPLIANT_LIFECYCLE", raising=False)
+    draft = "\n\n".join(
+        f"--- [Team: {team}] [State: NOT_AFFECTED] [Assessed By: {author}] ---\nReviewed."
+        for team, author in assessments
+    )
+    approved = with_review_provenance(
+        draft, with_derived_global_block(draft, "rita", 123), reviewer="rita", reviewed_at_ms=123,
+    )
+    instance = {"project_version": "1", "analysis_state": "NOT_AFFECTED", "analysis_details": approved}
+    case = {"tags": [team for team, _ in assessments if team != "General"], "instances": [instance]}
+
+    def flags():
+        return _group(case)["non_compliant_assessment_teams"]
+
+    assert flags() == expected
+    if expected:
+        assert _group(case)["list_metadata"]["lifecycle"] == "INCOMPLETE"
+        monkeypatch.setenv("MOSA_NON_COMPLIANT_LIFECYCLE", "open")
+        metadata = _group(case)["list_metadata"]
+        assert metadata["assessment_complete"] is True
+        assert metadata["lifecycle"] == "OPEN" and metadata["is_open"] and not metadata["is_assessed"]
+    monkeypatch.setenv("MOSA_FLAG_SELF_APPROVED_ASSESSMENTS", "false")
+    assert flags() == []
+    assert _group(case)["list_metadata"]["lifecycle"] == "ASSESSED"
+
+
+@pytest.mark.parametrize("details", [
+    "--- [Team: General] [State: NOT_AFFECTED] [Assessed By: rita] ---",
+    "--- [Team: Core] [State: NOT_SET] [Assessed By: rita] [Reviewed By: rita] ---",
+    "--- [Team: Core] [State: NOT_AFFECTED] [Assessed By: rita] [Reviewed By: rita] [Historical: yes] ---",
+    "--- [Team: Core] [State: NOT_AFFECTED] [Assessed By: rita] [Reviewed By: rita] ---\n[Status: Pending Review]",
+])
+def test_non_compliance_requires_an_active_approved_decision(details):
+    group = _group({"tags": ["Core"], "instances": [{
+        "project_version": "1", "analysis_state": "NOT_AFFECTED", "analysis_details": details,
+    }]})
+    assert group["non_compliant_assessment_teams"] == []
+
+def test_self_approved_finding_does_not_complete_an_unassessed_version():
+    group = _group({"tags": ["Core"], "instances": [
+        {"project_version": "1", "analysis_state": "NOT_AFFECTED", "analysis_details":
+         "--- [Team: Core] [State: NOT_AFFECTED] [Assessed By: rita] [Reviewed By: rita] ---"},
+        {"project_version": "2", "analysis_state": "NOT_SET", "analysis_details": ""},
+    ]})
+    assert group["non_compliant_assessment_teams"] == ["Core"]
+    assert group["list_metadata"]["assessment_complete"] is False
+
+
+def test_global_approval_uses_team_authors_across_findings_and_respects_version_overrides():
+    def flags(team_text):
+        return _group({"tags": ["Core"], "instances": [
+            {"project_version": "1", "analysis_state": "NOT_AFFECTED", "analysis_details":
+             "--- [Team: General] [State: NOT_AFFECTED] [Assessed By: alice] [Reviewed By: rita] ---"},
+            {"project_version": "2", "analysis_state": "NOT_AFFECTED", "analysis_details": team_text},
+        ]})["non_compliant_assessment_teams"]
+
+    team = "--- [Team: Core] [State: NOT_AFFECTED] [Assessed By: rita] ---"
+    assert flags(team) == ["Core"]
+    assert flags("[Version Override: maintained]\n" + team) == []

@@ -152,6 +152,7 @@ export async function mockGroupedVulnTask(
         const selectedTeams = [...url.searchParams.getAll('teams'), ...(team ? [team] : [])].map(name => name.toLowerCase());
         const awaitingReview = url.searchParams.get('awaiting_review') === 'true';
         const changesRequested = url.searchParams.get('changes_requested') === 'true';
+        const flags = url.searchParams.getAll('flags').flatMap(value => value.split(','));
         const mcpAssessments = url.searchParams.get('mcp_assessments') === 'true';
         const reopened = url.searchParams.get('reopened') === 'true';
         const reopenReason = url.searchParams.get('reopen_reason');
@@ -161,6 +162,13 @@ export async function mockGroupedVulnTask(
         const cutoffBasis = url.searchParams.get('cutoff_basis') || 'published';
         const versions = url.searchParams.getAll('versions').flatMap(value => value.split(',')).filter(Boolean);
         const filteredGroups = groups.filter(group => {
+            for (const [parameter, values] of [
+                ['product_component', group.list_metadata?.product_components || (group.affected_versions || []).flatMap((v: any) => (v.components || []).flatMap((c: any) => c.product_components || []))],
+                ['component', group.list_metadata?.component_names || (group.affected_versions || []).flatMap((v: any) => (v.components || []).map((c: any) => c.component_name))],
+            ] as const) {
+                const terms = (url.searchParams.get(parameter) || '').toLowerCase().split(/\s+/).filter(Boolean);
+                if (!terms.every(term => values.some((name: string) => name.toLowerCase().includes(term)))) return false;
+            }
             if (reopened && !group.list_metadata?.reopened) return false;
             if (reopenReason && !group.list_metadata?.reopen_reasons?.includes(reopenReason)) return false;
             if (versions.length && !(group.affected_versions || []).some((v: any) => versions.includes(v.project_version))) return false;
@@ -178,6 +186,10 @@ export async function mockGroupedVulnTask(
             if (selectedTeams.length && teamAssessment !== 'ANY' && status !== teamAssessment) return false;
             if (awaitingReview && !group.list_metadata?.is_pending) return false;
             if (changesRequested && !group.list_metadata?.changes_requested_teams?.length) return false;
+            if (flags.length && !flags.some(flag =>
+                (flag === 'MCP_ASSESSMENTS' && group.list_metadata?.mcp_assessment_teams?.length)
+                || (flag === 'CHANGES_REQUESTED' && group.list_metadata?.changes_requested_teams?.length)
+                || (flag === 'NON_COMPLIANT' && group.non_compliant_assessment_teams?.length))) return false;
             if (mcpAssessments && !group.list_metadata?.mcp_assessment_teams?.length) return false;
             return matchesLifecycle(group, lifecycleFilters);
         });

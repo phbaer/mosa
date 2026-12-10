@@ -119,6 +119,30 @@ describe('useTaskGroupWindows', () => {
         expect(resetVisibleItems).toHaveBeenCalledTimes(1)
     })
 
+    it('reuses unchanged filter results and replaces rows whose content changed', async () => {
+        const api = await import('../api')
+        const groups = ref<GroupedVuln[]>([])
+        const onResetVisibleItems = vi.fn()
+        const windows = useTaskGroupWindows({
+            currentTaskId: ref('task-1'), groups, query: computed(() => ({})), limit: 25, onResetVisibleItems,
+        })
+        const response = { total: 2, filtered: 2, offset: 0, limit: 25, next_cursor: null, sort: 'id', order: 'asc' } as const
+        vi.mocked(api.getTaskVulnGroups).mockImplementation(async () => ({
+            ...response, items: [group('A'), group('B')],
+        }))
+        await windows.loadWindow()
+        const previous = groups.value
+        await windows.loadWindow()
+        expect(groups.value).toBe(previous)
+        expect(onResetVisibleItems).toHaveBeenCalledTimes(1)
+        vi.mocked(api.getTaskVulnGroups).mockResolvedValueOnce({
+            ...response, items: [{ ...group('B'), title: 'Updated' }, group('A')],
+        })
+        await windows.loadWindow()
+        expect(groups.value[0]?.title).toBe('Updated')
+        expect(groups.value[1]).toBe(previous[0])
+    })
+
     it('renders the filtered card window before refreshing expensive counts', async () => {
         const api = await import('../api')
         let resolveCounts: (value: any) => void = () => {}
@@ -146,11 +170,14 @@ describe('useTaskGroupWindows', () => {
             deferCountsOnReset: true,
         })
 
+        const previousCounts = { all: { total: 100 }, filtered: { total: 9 } } as NonNullable<typeof taskWindows.counts.value>
+        taskWindows.counts.value = previousCounts
         await taskWindows.loadWindow({ reset: true })
 
         expect(groups.value.map(item => item.id)).toEqual(['CVE-Platform'])
         expect(taskWindows.windowLoading.value).toBe(false)
-        expect(taskWindows.counts.value).toBeNull()
+        expect(taskWindows.countsLoading.value).toBe(true)
+        expect(taskWindows.counts.value).toEqual(previousCounts)
         expect(api.getTaskVulnGroups).toHaveBeenNthCalledWith(1, 'task-1', {
             team: 'Platform',
             sort: 'id',
@@ -179,6 +206,7 @@ describe('useTaskGroupWindows', () => {
         })
         await flushPromises()
 
+        expect(taskWindows.countsLoading.value).toBe(false)
         expect(taskWindows.counts.value?.filtered.total).toBe(4)
         expect(api.getTaskVulnGroups).toHaveBeenNthCalledWith(2, 'task-1', {
             team: 'Platform',

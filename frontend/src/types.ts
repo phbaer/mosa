@@ -70,6 +70,7 @@ export interface Instance {
     project_name: string;
     project_version: string;
     project_uuid: string;
+    product_components?: string[];
     component_name: string;
     component_group?: string | null;
     component_purl?: string | null;
@@ -170,11 +171,13 @@ export interface GroupedVulnListMetadata {
     derived_global_state?: string;
     derived_global_teams?: string[];
     is_open?: boolean;
+    assessment_complete?: boolean;
     is_assessed?: boolean;
     technical_state?: string;
     assessed_teams?: string[];
     changes_requested_teams?: string[];
     mcp_assessment_teams?: string[];
+    product_components?: string[];
     component_names?: string[];
     versions?: string[];
     attributed_on_ms_values?: number[];
@@ -219,6 +222,8 @@ export interface AssessmentReopening {
 }
 
 export interface GroupedVuln {
+    non_compliant_lifecycle?: 'OPEN' | 'INCOMPLETE' | null
+    non_compliant_assessment_teams?: string[];
     reopening?: AssessmentReopening[];
     original_severity?: string;
     ssvc_summary?: import('./lib/ssvc').SsvcSummary;

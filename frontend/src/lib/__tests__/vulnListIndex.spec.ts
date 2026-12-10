@@ -74,6 +74,16 @@ const makeProposal = (overrides: Partial<TMRescoreProposal>): TMRescoreProposal 
 })
 
 describe('vulnListIndex', () => {
+    it('combines module and library filters in full and locally summarised groups', () => {
+        const group = makeGroup({})
+        group.affected_versions[0]!.components[0]!.product_components = ['Gateway Module']
+        for (const candidate of [group, summarizeGroupForList(group, {})]) {
+            const item = buildVulnListItem(candidate, {})
+            expect(matchesListFilters(item, { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'], tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'], productComponentFilter: 'GATEWAY mod', componentFilter: 'library-a' })).toBe(true)
+            expect(matchesListFilters(item, { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'], tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'], productComponentFilter: 'Gateway', componentFilter: 'other' })).toBe(false)
+            expect(matchesListFilters(item, { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'], tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'], productComponentFilter: 'library-a' })).toBe(false)
+        }
+    })
     it('joins dropdown team selections to explicit and searched versions for full and summary groups', () => {
         const mapping = { lib: ['Security', 'Sec'] }
         const group = (firstTags: string[]) => makeGroup({

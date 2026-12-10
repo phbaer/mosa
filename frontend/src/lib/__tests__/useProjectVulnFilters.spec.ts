@@ -42,6 +42,20 @@ const mountHarness = (options: {
 }
 
 describe('useProjectVulnFilters', () => {
+    it('keeps both component filters in shared URLs and saved views, then resets them', async () => {
+        const { wrapper, filters } = mountHarness({ query: { product_component: 'Gateway', component: 'openssl' } })
+        await nextTick()
+        expect(filters.productComponentFilter.value).toBe('Gateway')
+        expect(filters.componentFilter.value).toBe('openssl')
+        expect(filters.savedViewQuery()).toContain('product_component=Gateway')
+        expect(filters.savedViewQuery()).toContain('component=openssl')
+        filters.handleFilterUpdate({ ...filters.filterState.value, productComponentFilter: 'Worker' })
+        expect(filters.filterUrl.value).toContain('product_component=Worker')
+        filters.resetFilters()
+        expect(filters.productComponentFilter.value).toBe('')
+        expect(filters.componentFilter.value).toBe('')
+        wrapper.unmount()
+    })
     it('roundtrips and resets the Changes requested filter', async () => {
         const { wrapper, filters } = mountHarness({ query: { changes_requested: 'true', awaiting_review: 'false' } })
         await nextTick()

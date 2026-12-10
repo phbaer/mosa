@@ -201,3 +201,31 @@ describe('new findings', () => {
         wrapper.unmount()
     })
 })
+
+
+describe('product modules', () => {
+    it('keeps the opened card library and module in the same aligned icon rows', () => {
+        const wrapper = mountHeader('OPEN', [], {
+            product_components: ['Gateway'],
+        }, { dialogHeading: true, expanded: true, componentSummaryOverride: 'openssl' })
+        const library = wrapper.get('[data-testid="component-summary"]')
+        const modules = wrapper.get('[data-testid="product-components"]')
+        expect(library.text()).toBe('openssl')
+        expect(library.find('svg').exists()).toBe(true)
+        expect(modules.text()).toBe('Gateway')
+        expect(library.element.parentElement).toBe(modules.element.parentElement)
+        expect(library.element.parentElement?.classList.contains('vuln-header-component--dialog')).toBe(true)
+        expect(wrapper.find('.mosa-dialog-heading__subtitle').exists()).toBe(false)
+        wrapper.unmount()
+    })
+    it('shows resolved owning modules independently of the affected library', () => {
+        const wrapper = mountHeader('OPEN', [], {
+            product_components: ['Gateway', 'Worker'], component_names: ['openssl'],
+        }, { componentSummaryOverride: 'openssl' })
+        expect(wrapper.get('[data-testid="product-components"]').text()).toBe('Gateway, Worker')
+        expect(wrapper.get('[data-testid="product-components"]').attributes('title')).toBe('Product components: Gateway, Worker')
+        expect(wrapper.get('[data-testid="product-components"] [role="img"]').attributes('aria-label')).toBe('Product components')
+        expect(wrapper.get('[data-testid="component-summary"]').text()).toContain('openssl')
+        wrapper.unmount()
+    })
+})

@@ -33,6 +33,27 @@ To stop the stack:
 pm2 delete mock-dt mosa-backend mosa-frontend
 ```
 
+## Approval examples
+
+Open **Vulnerable Project** (version **1.0.0**), select the **All** quick view and search
+for `MOSA-DEMO`. The three findings below have a final Not Affected decision.
+
+| Finding | Final approval by Rita | Default corner badge |
+| --- | --- | --- |
+| `MOSA-DEMO-INDEPENDENT` | Alex assessed InventoryTeam and Sam assessed PaymentTeam. Rita recorded Global and approved. | Green check |
+| `MOSA-DEMO-TEAM-SELF` | Rita assessed InventoryTeam and approved. Sam assessed PaymentTeam. | Yellow flag on the card and InventoryTeam badge |
+| `MOSA-DEMO-GLOBAL-SELF` | Rita assessed Global and approved. There are no team decisions. | Yellow flag on the card, Global tab marked non-compliant |
+
+## MCP assessment examples
+
+In **Vulnerable Project** version **1.0.0**, select the **All** quick view and **Flags → MCP assessments**, then search for `MOSA-DEMO-MCP`.
+
+| Finding | Team assessments | Awaiting review | Ready for approval |
+| --- | --- | --- | --- |
+| `MOSA-DEMO-MCP-PARTIAL` | InventoryTeam submitted through MCP. PaymentTeam is still open. | Yes | No |
+| `MOSA-DEMO-MCP-READY` | InventoryTeam submitted through MCP and PaymentTeam assessed manually. | Yes | Yes |
+| `MOSA-DEMO-MCP-APPROVED` | Rita independently approved both teams’ decisions. | No | No |
+
 ## Direct Startup
 
 To run an individual mock without `pm2`, use `uv` from the repository root:

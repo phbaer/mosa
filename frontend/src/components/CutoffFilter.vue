@@ -2,7 +2,7 @@
 // The cutoff (ADR 0015): a date, or a number of days before today, on the
 // published or the first-attributed date.
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch, nextTick } from 'vue'
-import { CalendarClock, ChevronLeft, ChevronRight, Info, X } from '@lucide/vue'
+import { CalendarClock, Check, ChevronLeft, ChevronRight, Info, X } from '@lucide/vue'
 import CustomSelect from './CustomSelect.vue'
 import { getCutoffPresetDays } from '../lib/cutoffPresets'
 import {
@@ -13,6 +13,7 @@ import {
     cutoffDate,
     isRelativeCutoff,
     normalizeCutoff,
+    normalizeCutoffRangeDate,
     type CutoffBasis,
     type CutoffMode,
 } from '../lib/cutoff'
@@ -67,16 +68,27 @@ const isActive = computed(() => props.mode === 'between'
     : !!normalizeCutoff(props.cutoff))
 const dateValue = computed(() => cutoffDate(props.cutoff))
 const relativeDays = computed(() => isRelativeCutoff(props.cutoff) ? Number(props.cutoff.slice(0, -1)) : null)
-const monthLabel = computed(() => {
-    const [year, month] = calendarMonth.value.split('-').map(Number)
-    return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+const months = Array.from({ length: 12 }, (_, index) => ({
+    value: String(index + 1).padStart(2, '0'),
+    label: new Date(Date.UTC(2000, index, 1)).toLocaleDateString(undefined, { month: 'long', timeZone: 'UTC' }),
+}))
+const calendarYear = computed(() => Number(calendarMonth.value.slice(0, 4)))
+const yearOptions = computed(() => {
+    const current = new Date().getUTCFullYear()
+    const first = Math.max(1, calendarYear.value - 10)
+    const last = Math.min(9999, calendarYear.value + 10)
+    // Keep the list short even when a manually entered year is centuries away.
+    const years = new Set<number>()
+    for (let year = 1900; year <= current + 20; year++) years.add(year)
+    for (let year = first; year <= last; year++) years.add(year)
+    return [...years].sort((a, b) => a - b)
 })
 const calendarCells = computed(() => {
-    const [year, month] = calendarMonth.value.split('-').map(Number)
-    const offset = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7
-    const days = new Date(Date.UTC(year, month, 0)).getUTCDate()
-    const count = Math.ceil((offset + days) / 7) * 7
-    return Array.from({ length: count }, (_, index) => {
+    const first = new Date(`${calendarMonth.value}-01T00:00:00Z`)
+    const offset = (first.getUTCDay() + 6) % 7
+    first.setUTCMonth(first.getUTCMonth() + 1, 0)
+    const days = first.getUTCDate()
+    return Array.from({ length: 42 }, (_, index) => {
         const day = index - offset + 1
         return day > 0 && day <= days ? day : null
     })
@@ -85,6 +97,47 @@ const displayDate = (value: string) => value ? `${value.slice(8, 10)}/${value.sl
 const dateDisplay = computed(() => props.mode === 'between'
     ? `${displayDate(props.startDate || '') || 'Start date'} – ${displayDate(props.endDate || '') || 'End date'}`
     : displayDate(dateValue.value) || 'dd/mm/yyyy')
+const manualStart = ref('')
+const manualEnd = ref('')
+const startInput = ref<HTMLInputElement | null>(null)
+const endInput = ref<HTMLInputElement | null>(null)
+
+function syncManualDates() {
+    manualStart.value = displayDate(props.mode === 'between' ? props.startDate || '' : dateValue.value)
+    manualEnd.value = displayDate(props.endDate || '')
+    startInput.value?.setCustomValidity('')
+    endInput.value?.setCustomValidity('')
+}
+
+watch([dateValue, () => props.startDate, () => props.endDate, () => props.mode], syncManualDates)
+
+function readManualDate(text: string, input: HTMLInputElement) {
+    const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text.trim())
+    const iso = match ? `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}` : text.trim()
+    const value = normalizeCutoffRangeDate(iso)
+    if (!value || value.startsWith('0000-')) {
+        input.setCustomValidity('Enter a valid date in DD/MM/YYYY or YYYY-MM-DD format.')
+        input.reportValidity()
+        return ''
+    }
+    return value
+}
+
+function applyManualDates() {
+    if (!startInput.value) return
+    const start = readManualDate(manualStart.value, startInput.value)
+    if (!start) return
+    if (props.mode === 'between' && endInput.value) {
+        const end = readManualDate(manualEnd.value, endInput.value)
+        if (!end) return
+        const [startDate, endDate] = [start, end].sort()
+        emitSelection({ startDate, endDate })
+    } else {
+        emitSelection({ cutoff: start })
+    }
+    closeCalendar()
+    calendarTrigger.value?.focus({ preventScroll: true })
+}
 const selectedDay = computed(() => {
     const value = props.mode === 'between' ? props.startDate || '' : dateValue.value
     return value.startsWith(`${calendarMonth.value}-`) ? Number(value.slice(8, 10)) : null
@@ -110,7 +163,7 @@ const updateCalendarPosition = () => {
     const margin = 8
     const below = Math.max(0, window.innerHeight - rect.bottom - margin)
     const above = Math.max(0, rect.top - margin)
-    const opensAbove = below < 300 && above > below
+    const opensAbove = below < (calendarMenu.value?.scrollHeight || 390) && above > below
     calendarOpensAbove.value = opensAbove
     calendarExtendsLeft.value = width > rect.width + 1
     const left = Math.max(margin, Math.min(rect.right - width, window.innerWidth - width - margin))
@@ -138,9 +191,11 @@ const toggleCalendar = async () => {
     }
     const anchorDate = props.mode === 'between' ? props.startDate || props.endDate : dateValue.value
     if (anchorDate) calendarMonth.value = anchorDate.slice(0, 7)
+    syncManualDates()
     calendarOpen.value = true
     await nextTick()
     updateCalendarPosition()
+    calendarMenu.value?.focus({ preventScroll: true })
     window.addEventListener('resize', updateCalendarPosition)
     document.addEventListener('scroll', updateCalendarPosition, true)
 }
@@ -166,9 +221,9 @@ onBeforeUnmount(() => {
 })
 
 const moveCalendarMonth = (delta: number) => {
-    const [year, month] = calendarMonth.value.split('-').map(Number)
-    const date = new Date(Date.UTC(year, month - 1 + delta, 1))
-    calendarMonth.value = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`
+    const date = new Date(`${calendarMonth.value}-01T00:00:00Z`)
+    date.setUTCMonth(date.getUTCMonth() + delta)
+    if (date.getUTCFullYear() >= 1 && date.getUTCFullYear() <= 9999) calendarMonth.value = date.toISOString().slice(0, 7)
 }
 
 const chooseCalendarDay = (day: number) => {
@@ -287,6 +342,7 @@ const presetClass = (active: boolean) => [
                     v-if="calendarOpen"
                     ref="calendarMenu"
                     role="dialog"
+                    tabindex="-1"
                     aria-label="Choose cutoff date"
                     data-testid="cutoff-calendar"
                     :data-calendar-month="calendarMonth"
@@ -295,11 +351,34 @@ const presetClass = (active: boolean) => [
                     :style="calendarMenuStyle"
                     class="mosa-dropdown-surface overflow-y-auto rounded-lg border border-gray-600/50 bg-gray-900/90 p-3 text-gray-200 shadow-xl"
                 >
+                    <form class="mb-2 flex items-end gap-1" @submit.prevent="applyManualDates">
+                        <label class="min-w-0 flex-1 text-xs text-gray-400">
+                            {{ mode === 'between' ? 'Start date' : 'Date' }}
+                            <input ref="startInput" v-model="manualStart" type="text" required placeholder="dd/mm/yyyy"
+                                class="block h-8 w-full rounded border border-gray-600 bg-gray-900 px-1.5 text-sm text-gray-200"
+                                @input="startInput?.setCustomValidity('')" />
+                        </label>
+                        <label v-if="mode === 'between'" class="min-w-0 flex-1 text-xs text-gray-400">
+                            End date
+                            <input ref="endInput" v-model="manualEnd" type="text" required placeholder="dd/mm/yyyy"
+                                class="block h-8 w-full rounded border border-gray-600 bg-gray-900 px-1.5 text-sm text-gray-200"
+                                @input="endInput?.setCustomValidity('')" />
+                        </label>
+                        <button type="submit" class="inline-flex h-8 w-8 items-center justify-center rounded text-cyan-300 hover:bg-gray-700/50"
+                            aria-label="Apply typed dates" title="Apply typed dates"><Check :size="16" /></button>
+                    </form>
                     <div class="mb-2 flex items-center justify-between gap-2">
                         <button type="button" data-testid="cutoff-calendar-previous" class="inline-flex h-7 w-7 items-center justify-center rounded text-gray-400 hover:bg-gray-700/50 hover:text-gray-100" aria-label="Previous month" @click="moveCalendarMonth(-1)">
                             <ChevronLeft :size="15" />
                         </button>
-                        <div class="text-sm font-semibold text-gray-100">{{ monthLabel }}</div>
+                        <select aria-label="Month" :value="calendarMonth.slice(5)" class="h-7 min-w-0 flex-1 rounded bg-gray-900 text-sm"
+                            @change="calendarMonth = calendarMonth.slice(0, 5) + ($event.target as HTMLSelectElement).value">
+                            <option v-for="month in months" :key="month.value" :value="month.value">{{ month.label }}</option>
+                        </select>
+                        <select aria-label="Year" :value="calendarYear" class="h-7 rounded bg-gray-900 text-sm"
+                            @change="calendarMonth = ($event.target as HTMLSelectElement).value.padStart(4, '0') + calendarMonth.slice(4)">
+                            <option v-for="year in yearOptions" :key="year" :value="year">{{ year }}</option>
+                        </select>
                         <button type="button" data-testid="cutoff-calendar-next" class="inline-flex h-7 w-7 items-center justify-center rounded text-gray-400 hover:bg-gray-700/50 hover:text-gray-100" aria-label="Next month" @click="moveCalendarMonth(1)">
                             <ChevronRight :size="15" />
                         </button>

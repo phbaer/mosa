@@ -30,6 +30,7 @@ const summarizeComponent = (component: Instance): Instance => ({
     project_name: component.project_name,
     project_version: component.project_version,
     project_uuid: component.project_uuid,
+    product_components: component.product_components ? [...component.product_components] : undefined,
     component_name: component.component_name,
     component_version: component.component_version,
     component_uuid: component.component_uuid,
@@ -69,6 +70,8 @@ export const summarizeGroupForList = (
 
     return {
         id: group.id,
+        non_compliant_lifecycle: group.non_compliant_lifecycle,
+        non_compliant_assessment_teams: group.non_compliant_assessment_teams,
         title: group.title,
         description: group.description,
         severity: group.severity,
@@ -95,6 +98,7 @@ export const summarizeGroupForList = (
             is_approval_ready: classification.isApprovalReady,
             covers_all_teams: classification.coversAllTeams,
             is_open: classification.isOpen,
+            assessment_complete: classification.assessmentComplete,
             is_assessed: isAssessed,
             technical_state: classification.technicalState,
             assessed_teams: normalizeAssessedTeams(getAssessedTeams(group), teamMapping),

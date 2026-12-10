@@ -22,6 +22,7 @@ from .assessment_review import (
     with_changes_requests,
 )
 from .local_store import get_database_path
+from .dt_text import export_text
 from .sqlite_migration_services import run_sqlite_migrations
 from .startup_progress import report_startup_progress
 
@@ -135,13 +136,17 @@ def assessment_value(
 
 def same_assessment(left: dict[str, Any] | None, right: dict[str, Any] | None) -> bool:
     """Whether two assessment values mean the same; surrounding whitespace in
-    the details is not a difference."""
+    the details and characters Dependency-Track cannot store are ignored."""
     if left is None or right is None:
         return left is right
+    left_details = str(left.get("details") or "").strip()
+    right_details = str(right.get("details") or "").strip()
     return (
         str(left.get("state") or "NOT_SET") == str(right.get("state") or "NOT_SET")
-        and str(left.get("details") or "").strip()
-        == str(right.get("details") or "").strip()
+        and (
+            left_details == right_details
+            or export_text(left_details).strip() == export_text(right_details).strip()
+        )
         and bool(left.get("suppressed")) == bool(right.get("suppressed"))
     )
 

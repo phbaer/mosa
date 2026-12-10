@@ -24,6 +24,7 @@ const group = (id: string, lifecycle: string, pending: boolean, cvss: number) =>
     cvss,
     tags: ['Core'],
     list_metadata: {
+        product_components: [id.endsWith('0001') || id.endsWith('0002') ? 'Gateway Module' : 'Worker Module'],
         lifecycle,
         is_pending: pending,
         is_approval_ready: pending && lifecycle === 'NEEDS_APPROVAL',
@@ -69,6 +70,119 @@ const cardIds = async (page: Page) => (await cards(page).allTextContents())
     .sort();
 
 test.describe('Project filters', () => {
+    test('gives the sort field and its menu the full filter width', async ({ page }) => {
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto('/project/TestProject?awaiting_review=false');
+        const sidebar = page.getByTestId('stats-sidebar');
+        const field = sidebar.getByLabel('Sort by', { exact: true });
+        await field.click();
+        const menu = page.getByTestId('custom-select-menu');
+        const fieldBox = (await field.boundingBox())!;
+        expect((await menu.boundingBox())!.width).toBeCloseTo(fieldBox.width, 0);
+        const teamBox = (await sidebar.getByTestId('team-filter-select').boundingBox())!;
+        expect(fieldBox.width).toBeCloseTo(teamBox.width, 0);
+        const option = menu.getByRole('button', { name: 'Affected component name' });
+        const selected = menu.getByRole('button', { name: 'Rescored Criticality' });
+        const check = selected.locator('svg');
+        await expect(check).toBeVisible();
+        const checkBox = (await check.boundingBox())!;
+        const labelBox = (await selected.getByText('Rescored Criticality').boundingBox())!;
+        expect(checkBox.x + checkBox.width).toBeLessThan(labelBox.x);
+        expect((await option.getByText('Affected component name').boundingBox())!.x).toBeCloseTo(labelBox.x, 0);
+        await option.click();
+        await expect(field).toHaveText('Affected component name');
+        await sidebar.getByRole('button', { name: 'Sort descending. Switch to ascending' }).click();
+        await expect(page).toHaveURL(/order=asc/);
+        await expect(page).toHaveURL(/sort=component/);
+    });
+
+    test('matches status, flag and analysis option colours to card labels', async ({ page }) => {
+        await page.goto('/project/TestProject?awaiting_review=false');
+        const card = page.locator('[data-group-id="CVE-2026-0001"].vuln-card');
+        for (const [facet, option, badge] of [
+            ['status', 'incomplete', 'lifecycle-badge'],
+            ['flags', 'review-needed', 'workflow-state-badge'],
+            ['analysis-state', 'not-affected', 'analysis-state-badge'],
+        ] as const) {
+            await page.getByTestId(`facet-${facet}`).click();
+            const colour = await card.getByTestId(badge).first().evaluate(el => getComputedStyle(el).color);
+            await expect(page.getByTestId(`filter-${option}`).locator('.bg-current')).toHaveCSS('background-color', colour);
+        }
+    });
+
+    test('product module and affected library filters combine and survive reload', async ({ page }) => {
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await page.goto('/project/TestProject?awaiting_review=false');
+        const sidebar = page.getByTestId('stats-sidebar');
+        await expect(cards(page)).toHaveCount(4);
+        await expect(cards(page).filter({ hasText: 'CVE-2026-0001' }).getByTestId('product-components')).toHaveText('Gateway Module');
+        const list = page.getByTestId('vuln-list-scroll');
+        const rowOffset = () => cards(page).first().evaluate(el => {
+            const list = el.closest('[data-testid="vuln-list-scroll"]')!;
+            return el.getBoundingClientRect().top - list.getBoundingClientRect().top
+                - parseFloat(getComputedStyle(list).paddingTop);
+        });
+        await list.evaluate(el => {
+            // Observe the browser starting the opacity transition. A busy runner
+            // can finish the fade between two animation-frame callbacks.
+            el.addEventListener('transitionstart', event => {
+                if (!(event instanceof TransitionEvent) || event.propertyName !== 'opacity') return;
+                const row = event.target;
+                if (!(row instanceof HTMLElement) || !row.matches('.vuln-card')) return;
+                for (const phase of ['enter', 'leave']) {
+                    if (row.classList.contains(`finding-${phase}-active`)) {
+                        el.setAttribute(`data-observed-${phase}`, 'true');
+                    }
+                }
+            }, true);
+        });
+        const sortChip = page.getByText('Rescored Criticality · DESC', { exact: true });
+        const sortHeight = (await sortChip.boundingBox())!.height;
+        const initialOffset = await rowOffset();
+        const retainedCard = await list.locator('[data-group-id="CVE-2026-0001"]').elementHandle();
+        let release!: () => void;
+        const pending = new Promise<void>(resolve => { release = resolve; });
+        await page.route('**/api/tasks/task-filters/groups**', async route => {
+            await pending;
+            await route.fallback();
+        }, { times: 1 });
+        const progress = page.getByRole('progressbar', { name: 'Updating filtered results' });
+        try {
+            await sidebar.getByRole('searchbox', { name: 'Product component', exact: true }).fill('GATEWAY');
+            await expect(list).toHaveAttribute('aria-busy', 'true');
+            await expect(progress).toHaveCSS('opacity', '1');
+            await expect(progress).toHaveCSS('position', 'fixed');
+            const rows = cards(page).first().locator('..');
+            await expect(rows).toHaveCSS('opacity', '1');
+            expect((await progress.boundingBox())?.y).toBe(0);
+            await expect(cards(page)).toHaveCount(4);
+            expect(await rowOffset()).toBeCloseTo(initialOffset, 0);
+        } finally {
+            release();
+        }
+        await expect(cards(page)).toHaveCount(2);
+        await expect(progress).toHaveCount(0);
+        await expect(list).toHaveAttribute('data-observed-leave', 'true');
+        expect(await retainedCard!.evaluate(el => el.isConnected)).toBe(true);
+        await expect(page).toHaveURL(/product_component=GATEWAY/);
+        const componentChip = page.locator('[data-testid^="filter-chip-"]').filter({ hasText: /gateway/i });
+        expect((await componentChip.boundingBox())!.height).toBe(sortHeight);
+        await sidebar.getByRole('searchbox', { name: 'Affected component', exact: true }).fill('missing-library');
+        await expect(cards(page)).toHaveCount(0);
+        await sidebar.getByRole('searchbox', { name: 'Affected component', exact: true }).fill('core-lib');
+        await expect(cards(page)).toHaveCount(2);
+        await expect(list).toHaveAttribute('data-observed-enter', 'true');
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await expect(page).toHaveURL(/component=core-lib/);
+        await page.reload();
+        await expect(cards(page)).toHaveCount(2);
+        await expect(sidebar.getByRole('searchbox', { name: 'Product component', exact: true })).toHaveValue('GATEWAY');
+        await expect(sidebar.getByRole('searchbox', { name: 'Affected component', exact: true })).toHaveValue('core-lib');
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(cards(page).first().getByTestId('product-components')).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+
     test.beforeEach(async ({ page }) => {
         await mockShell(page);
     });
@@ -82,10 +196,9 @@ test.describe('Project filters', () => {
         await expect(cards(page)).toHaveCount(2, { timeout: 30000 });
         await expect.poll(() => cardIds(page)).toEqual(['CVE-2026-0001', 'CVE-2026-0002']);
         await expect(sidebar.getByTestId('filter-preset-awaiting-review')).toHaveAttribute('aria-pressed', 'true');
-        await expect(sidebar.getByTestId('filter-awaiting-review')).toHaveAttribute('aria-pressed', 'true');
-        await expect(sidebar.getByTestId('filter-awaiting-review')).toContainText('2');
         await expect(toolbar.getByText('Awaiting review', { exact: true })).toBeVisible();
         // The status chips count the waiting ones.
+        await page.getByTestId('facet-status').click();
         await expect(sidebar.getByRole('button', { name: /^Open\s/ })).toContainText('0');
         await expect(sidebar.getByRole('button', { name: /^Incomplete\s/ })).toContainText('1');
         await expect(sidebar.getByRole('button', { name: /^Ready for approval\s/i })).toContainText('1');
@@ -112,7 +225,6 @@ test.describe('Project filters', () => {
         // The chip removes the filter; the status choice stays.
         await toolbar.getByRole('button', { name: 'Remove Awaiting review' }).click();
         await expect(page).toHaveURL(/awaiting_review=false/);
-        await expect(sidebar.getByTestId('filter-awaiting-review')).toHaveAttribute('aria-pressed', 'false');
 
         // Reset returns to the reviewer's default.
         await sidebar.getByTestId('sidebar-reset-filters').click();

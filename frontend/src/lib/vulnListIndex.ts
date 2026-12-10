@@ -1,3 +1,4 @@
+import { cardFlags } from './cardFlags'
 import { cutoffMatch, cutoffRangeMatch, normalizeCutoff, normalizeCutoffBasis, normalizeCutoffMode, normalizeCutoffRangeDate, type CutoffBasis, type CutoffMode } from './cutoff'
 import { expandLifecycleSelection } from './projectLifecycleFilters'
 import type { GroupedVuln, InconsistencyReason, TMRescoreProposal } from '../types'
@@ -53,6 +54,7 @@ export interface VulnListItem {
     mcpAssessmentTeams?: string[]
     missingTeamTagsLower: string[]
     componentNames: string[]
+    productComponentsLower: string[]
     componentNamesLower: string[]
     assigneesLower: string[]
     versions: string[]
@@ -86,6 +88,7 @@ export interface VulnListItem {
     /** Every team counts as assessed: a recorded General decision or a closed vulnerability. */
     coversAllTeams: boolean
     isOpen: boolean
+    assessmentComplete: boolean
     isAssessed: boolean
     technicalState: string
     firstTag: string
@@ -107,11 +110,13 @@ export interface VulnListFilterInput {
     originalSeverityFilters?: readonly string[]
     ssvcFilters?: readonly string[]
     evidenceFilters?: readonly string[]
+    flagFilters?: readonly string[]
     teamAssessmentFilter?: string
     smartSearch?: ParsedVulnSearchQuery | string
     teamFilters?: readonly string[]
     tagFilter?: string
     idFilter?: string
+    productComponentFilter?: string
     componentFilter?: string
     assigneeFilter?: string
     dependencyFilter?: FilterSelection<DependencyRelationship>
@@ -129,6 +134,7 @@ export interface VulnListFilterInput {
     awaitingReviewOnly?: boolean
     changesRequestedOnly?: boolean
     mcpAssessmentsOnly?: boolean
+    nonCompliantOnly?: boolean
     cutoff?: string
     cutoffMode?: CutoffMode
     cutoffBasis?: CutoffBasis
@@ -140,6 +146,7 @@ export interface CompiledVulnListFilters {
     originalSeverityFilterSet: Set<string>
     ssvcFilterSet: Set<string>
     evidenceFilterSet: Set<string>
+    flagFilterSet: Set<string>
     teamAssessmentFilter?: string
     smartSearch?: ParsedVulnSearchQuery | string
     dependencyFilter: DependencyRelationship[]
@@ -158,6 +165,7 @@ export interface CompiledVulnListFilters {
     teamFiltersLower: string[]
     tagFilterLower: string
     idFilterLower: string
+    productComponentFilterLower: string
     componentFilterLower: string
     assigneeFilterLower: string
     versionFilterSet: Set<string>
@@ -170,6 +178,7 @@ export interface CompiledVulnListFilters {
     awaitingReviewOnly?: boolean
     changesRequestedOnly?: boolean
     mcpAssessmentsOnly?: boolean
+    nonCompliantOnly?: boolean
     cutoff: string
     cutoffMode: CutoffMode
     cutoffBasis: CutoffBasis
@@ -791,7 +800,7 @@ export function buildVulnListItem(
     )
     const aliasesLower = (group.aliases || []).map(alias => lower(alias)).filter(Boolean)
     const tagsLower = allTagText.map(tag => tag.toLowerCase())
-    const componentNamesLower = componentNames.map(component => component.toLowerCase())
+    const componentNamesLower = componentNames.map(component => component.trim().toLowerCase()).sort()
     const assigneesLower = (group.assignees || []).map(assignee => lower(assignee)).filter(Boolean)
     const versionsLower = versions.map(version => version.toLowerCase())
     const teamTagsByVersion = new Map<string, Set<string>>()
@@ -904,6 +913,7 @@ export function buildVulnListItem(
                 || (!coversAllTeams && !assessedTeamsLower.has(team)))
         }).map(lower),
         componentNames,
+        productComponentsLower: (metadata?.product_components ?? (group.affected_versions || []).flatMap(v => (v.components || []).flatMap(c => c.product_components || []))).map(lower),
         componentNamesLower,
         assigneesLower,
         versions,
@@ -938,6 +948,7 @@ export function buildVulnListItem(
         isApprovalReady: classification.isApprovalReady,
         coversAllTeams,
         isOpen: classification.isOpen,
+        assessmentComplete: metadata?.assessment_complete ?? fallbackClassification?.assessmentComplete ?? isAssessed,
         isAssessed,
         technicalState: classification.technicalState,
         firstTag: normalizedTags[0] || '',
@@ -1025,6 +1036,7 @@ export function compileVulnListFilters(
         originalSeverityFilterSet: new Set((filters.originalSeverityFilters || []).map(v => v.toUpperCase())),
         ssvcFilterSet: new Set((filters.ssvcFilters || []).map(v => v.toUpperCase())),
         evidenceFilterSet: new Set((filters.evidenceFilters || []).map(v => v.toUpperCase())),
+        flagFilterSet: new Set((filters.flagFilters || []).map(v => v.toUpperCase())),
         dependencyFilter,
         dependencyFilterSet: new Set(dependencyFilter),
         tmrescoreProposalFilter,
@@ -1041,6 +1053,7 @@ export function compileVulnListFilters(
         teamFiltersLower: (filters.teamFilters || (filters.tagFilter ? [filters.tagFilter] : [])).map(lower),
         tagFilterLower: lower(filters.tagFilter),
         idFilterLower: lower(filters.idFilter),
+        productComponentFilterLower: lower(filters.productComponentFilter),
         componentFilterLower: lower(filters.componentFilter),
         assigneeFilterLower: lower(filters.assigneeFilter),
         versionFilterSet: new Set((filters.versionFilterList || []).map(lower)),
@@ -1053,6 +1066,7 @@ export function compileVulnListFilters(
         awaitingReviewOnly: !!filters.awaitingReviewOnly,
         changesRequestedOnly: !!filters.changesRequestedOnly,
         mcpAssessmentsOnly: !!filters.mcpAssessmentsOnly,
+        nonCompliantOnly: !!filters.nonCompliantOnly,
         cutoff: normalizeCutoff(filters.cutoff),
         cutoffMode: normalizeCutoffMode(filters.cutoffMode),
         cutoffBasis: normalizeCutoffBasis(filters.cutoffBasis),
@@ -1221,6 +1235,7 @@ export function matchesCompiledListFilters(
     if (filters.originalSeverityFilterSet.size && !filters.originalSeverityFilterSet.has(item.originalSeverity)) return false
     if (filters.ssvcFilterSet.size && !filters.ssvcFilterSet.has(item.group.ssvc_summary?.status || 'UNASSESSED')) return false
     if (filters.evidenceFilterSet.size && !evidenceSources(item.group).some(value => filters.evidenceFilterSet.has(value))) return false
+    if (filters.flagFilterSet.size && !cardFlags(item).some(value => filters.flagFilterSet.has(value))) return false
 
     if (!matchesCompiledAutomaticAssessmentSelection(item, filters)) {
         return false
@@ -1249,9 +1264,11 @@ export function matchesCompiledListFilters(
         return false
     }
 
+    if (filters.productComponentFilterLower && !filters.productComponentFilterLower.split(/\s+/).every(term => item.productComponentsLower.some(name => name.includes(term)))) return false
+
     if (
         filters.componentFilterLower
-        && !item.componentNamesLower.some(component => component.includes(filters.componentFilterLower))
+        && !filters.componentFilterLower.split(/\s+/).every(term => item.componentNamesLower.some(component => component.includes(term)))
     ) {
         return false
     }
@@ -1291,6 +1308,7 @@ export function matchesCompiledListFilters(
 
     if (filters.changesRequestedOnly && !item.changesRequestedTeams?.length) return false
     if (filters.mcpAssessmentsOnly && !item.mcpAssessmentTeams?.length) return false
+    if (filters.nonCompliantOnly && !item.group.non_compliant_assessment_teams?.length) return false
     if (filters.awaitingReviewOnly && !item.isPending) {
         return false
     }

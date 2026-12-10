@@ -16,6 +16,7 @@ const props = defineProps<{
     activeTeamFilter?: string
     /** The host keeps the vulnerability list visible beside this inspector. */
     listVisible?: boolean
+    componentScopeInBacklog?: boolean
     /** The viewport is wide enough for the assessment workspace. */
     workspaceAvailable?: boolean
     /** Keep the card header and tabs fixed while only their panel scrolls. */
@@ -191,6 +192,7 @@ defineExpose({
                     :group="group"
                     :inModal="true"
                     :listVisible="listVisible"
+                    :componentScopeInBacklog="componentScopeInBacklog && !workspaceActive"
                     :hasAutomaticAssessment="hasAutomaticAssessment"
                     :automaticAssessmentStatus="automaticAssessmentStatus"
                     :activeTeamFilter="activeTeamFilter"

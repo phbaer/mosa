@@ -240,6 +240,7 @@ def build_general_api_route_deps(
     service_unavailable_response: dict[int | str, dict[str, Any]],
     not_found_response: dict[int | str, dict[str, Any]],
     code_analysis_result_store: Any = None,
+    active_analysis_items: Callable[[], list] = list,
     code_evidence_store: Any = None,
     load_team_groups: Callable[[], dict[str, Any]] | None = None,
     get_grouped_vuln_cache_revision: Callable[..., Any] | None = None,
@@ -315,6 +316,7 @@ def build_general_api_route_deps(
         service_unavailable_response=service_unavailable_response,
         not_found_response=not_found_response,
         code_analysis_result_store=code_analysis_result_store,
+        active_analysis_items=active_analysis_items,
         code_evidence_store=code_evidence_store,
         get_grouped_vuln_cache_revision=(
             get_grouped_vuln_cache_revision or (lambda **_kwargs: None)

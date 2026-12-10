@@ -652,24 +652,19 @@ describe('ProjectView Filters', () => {
         (getGroupedVulns as any).mockResolvedValue(mockData)
         const wrapper = await mountProjectViewRoute()
 
-        // Helper to get count from a chip button
-        const getCount = (text: string) => {
-            const btns = wrapper.findAll('button').filter((button: any) => button.text().includes(text))
-            // Only consider buttons that have the label exactly or with a count
-            const btn = btns.find((button: any) => button.text().trim().startsWith(text))
-            return parseInt(btn?.find('span').text() || '0')
-        }
+        const getCount = (option: string) =>
+            Number(wrapper.get(`[data-testid="filter-${option}"] .tabular-nums`).text())
 
         // Incomplete includes the conflicting V8 while its card retains its badge.
-        expect(getCount('Open')).toBe(1)
-        expect(getCount('Assessed')).toBe(1)
-        expect(getCount('Incomplete')).toBe(2)
+        expect(getCount('open')).toBe(1)
+        expect(getCount('assessed')).toBe(1)
+        expect(getCount('incomplete')).toBe(2)
 
         // The URL explicitly selects every lifecycle category.
         // Analysis counts should be global then.
-        expect(getCount('Not Set')).toBe(1) // V1 is NOT_SET
-        expect(getCount('False Positive')).toBe(2) // V2 and V3 are FALSE_POSITIVE
-        expect(getCount('Exploitable')).toBe(1) // V8 is EXPLOITABLE
+        expect(getCount('not-set')).toBe(1) // V1 is NOT_SET
+        expect(getCount('false-positive')).toBe(2) // V2 and V3 are FALSE_POSITIVE
+        expect(getCount('exploitable')).toBe(1) // V8 is EXPLOITABLE
         
         // Change Lifecycle selection to Open
         ;(wrapper.vm as any).lifecycleFilters = ['OPEN']
@@ -677,21 +672,21 @@ describe('ProjectView Filters', () => {
 
         // Hierarchical Analysis counts (only for Open):
         // V1 is NOT_SET
-        expect(getCount('Not Set')).toBe(1)
-        expect(getCount('False Positive')).toBe(0)
+        expect(getCount('not-set')).toBe(1)
+        expect(getCount('false-positive')).toBe(0)
 
         // Switch lifecycle to Assessed
         ;(wrapper.vm as any).lifecycleFilters = ['ASSESSED']
         await wrapper.vm.$nextTick()
         // Only V2 (FALSE_POSITIVE) should be shown
-        expect(getCount('Not Set')).toBe(0)
-        expect(getCount('False Positive')).toBe(1)
+        expect(getCount('not-set')).toBe(0)
+        expect(getCount('false-positive')).toBe(1)
 
         // Switch lifecycle to Inconsistent
         ;(wrapper.vm as any).lifecycleFilters = ['INCONSISTENT']
         await wrapper.vm.$nextTick()
         // No vulnerabilities should match (no inconsistent group in this dataset)
-        expect(getCount('Not Set')).toBe(0)
-        expect(getCount('False Positive')).toBe(0)
+        expect(getCount('not-set')).toBe(0)
+        expect(getCount('false-positive')).toBe(0)
     })
 })

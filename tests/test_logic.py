@@ -1175,6 +1175,7 @@ def test_tagging_mapped_child_shadows_ancestor_across_bypass_path():
     )
     instance = grouped[0]["affected_versions"][0]["components"][0]
     assert instance["owner_mapping_keys"] == ["@gehc/nest-back-pack"]
+    assert instance["product_components"] == ["nest-back-pack"]
 
 
 def test_tagging_name_only_key_matches_component_without_group():
@@ -1823,3 +1824,23 @@ def test_parsed_blocks_are_the_callers_own_copies():
     _shared, second = parse_assessment_blocks(text)
     assert second[0]["state"] == "NOT_AFFECTED"
     assert "bob" not in second[0]["assigned"]
+
+
+def test_product_components_keep_independent_owners_and_exclude_fallbacks():
+    bom = {
+        "components": [
+            {"bom-ref": name, "name": name}
+            for name in ["library", "module-a", "module-b", "unmapped"]
+        ],
+        "dependencies": [
+            {"ref": "module-a", "dependsOn": ["library"]},
+            {"ref": "module-b", "dependsOn": ["library"]},
+        ],
+    }
+    cache = BOMAnalysisCache(bom, {"module-a": "A", "module-b": "B", "*": "Other"})
+    assert cache.get_product_components("library", "library") == ["module-a", "module-b"]
+    assert cache.get_product_components("module-a", "module-a") == ["module-a"]
+    assert cache.get_product_components("unmapped", "unmapped") == []
+    assert cache.get_product_components("missing", "missing") == []
+    fallback = BOMAnalysisCache(bom, {"project::App": "A", "*": "Other"}, project_name="App")
+    assert fallback.get_product_components("library", "library") == []

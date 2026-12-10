@@ -15,6 +15,8 @@ a clearer, more approachable way to handle software vulnerability reviews.
 Dropdown lists open against their field and wrap long labels. Searchable selectors show a filter
 for six or more options. Use the arrow keys and Enter to choose, or Escape to close.
 
+Filtered statistics show counts for Open, Incomplete, Ready for approval, and Assessed even when the Status dropdown is closed.
+
 See the [screen guide](docs/screens.md) for more screenshots and walkthroughs.
 
 mosa replaces the former River identity and the product previously known as DTVP.
@@ -75,8 +77,14 @@ Dependency diagrams use consistently sized components in a bounded, scrollable v
   which is the record for assessments, and exports them back automatically or
   on request. With `MOSA_EXPORT_MODE=disabled`, mosa marks Dependency-Track
   as read-only in the UI and keeps assessment changes queued locally.
-  See [export modes](docs/import-export.md#export). Findings
-  Dependency-Track stops reporting are kept as gone, with a reason, once its
+  See [export modes](docs/import-export.md#export).
+  Export removes characters Dependency-Track rejects, including invisible word
+  joiners, while preserving local assessment text. Conflict checks use that same
+  representation. Failed exports include the
+  source's rejection details; see [failing exports](docs/import-export.md#when-exports-fail).
+  Manual exports retry immediately unless a project is being synchronized;
+  those entries are reported as waiting rather than as fresh failures.
+  Findings Dependency-Track stops reporting are kept as gone, with a reason, once its
   analysis of a BOM upload finished; the assessment of a replaced component is
   carried over to its successor, pending review.
 - MCP drafts validate every argument and can select supporting evidence for their team; evidence packages include readable, printable appendices.
@@ -112,6 +120,8 @@ pm2 start ecosystem.config.js --update-env
 
 Open `/login`, choose **Sign in with SSO**, then **Continue as reviewer** on the
 mock Dependency-Track page. Inspect services with `pm2 list` or `pm2 logs`.
+In **Vulnerable Project**, search for `MOSA-DEMO` with lifecycle filters cleared to
+see [three completed approval examples](test_setup/README.md#approval-examples) and [three MCP assessment examples](test_setup/README.md#mcp-assessment-examples).
 Stop the stack with:
 
 ```bash
@@ -223,7 +233,7 @@ constraints, and CI conventions.
    team assessment](docs/review-workflows.md#requesting-changes) with a
    rationale. The team's technical decision stays visible while approval
    waits for its resubmission.
-4. Use **Bulk Changes** to apply automatic assessments, run the combined
+4. Use **Bulk Changes** to reopen non-compliant approvals, apply automatic assessments, run the combined
    repair (synchronization, former-team assessments kept as historical, CVSS
    restore, the SSVC record and response the findings agree on, rescoring), or restore lost team assessments from a
    Dependency-Track export as historical blocks; use archives to export and
@@ -243,10 +253,21 @@ The list shows **Review needed** for submitted work and incomplete assessments
 with an existing decision, and names missing team assessments separately.
 **Ready for approval** requires complete coverage. Explicit approval records
 the reviewer and approval time separately from the original assessor/date.
+By default, the card and the affected team tabs show **Non-compliant** when the
+final reviewer authored a team decision they approved. When there are no team
+decisions, the same rule applies to the Global assessment and its tab. The
+approval succeeds. In the sidebar, select **Flags → Non-compliant** to find flagged approvals.
+Selecting multiple flags matches any of them within the selected statuses. MCP
+vulnerability search accepts the same selection, for example `flags=["NON_COMPLIANT", "KEV"]`.
+The corner badge appears only when the assessment is complete across
+all findings and scopes. It shows a green check for compliant assessments and a yellow
+flag for non-compliant ones. Flagged vulnerabilities appear as **Incomplete** by default. Set
+`MOSA_NON_COMPLIANT_LIFECYCLE=open` to show them as **Open**. Configure flagging with `MOSA_FLAG_SELF_APPROVED_ASSESSMENTS`.
 Approval uses an inline confirmation: review the Global decision and scope,
 then confirm after a short pause. Edits cancel confirmation; stale revisions
 require a fresh review. **Use worst for Global** sits beside approval and only
 fills the draft; **Save draft** remains separate.
+On desktop, detail tabs share a row with equal-height action buttons. **More actions** sits at the right edge.
 The **History** tab shows previous approvers and recorded withdrawal reasons.
 Above the tabs’ content, **Needs attention** gives priority to approval blockers
 and requested changes. A reopened assessment shows what changed, who changed it,
@@ -285,11 +306,14 @@ Clearing teams removes this restriction. Status choices remain unchanged.
 
 Plain search still matches team names, without selecting teams. `team:` tokens
 resolve to visible team selections; ambiguous matches require a choice.
+The sort menu uses the full filter-panel width. Use the direction button above it to switch between ascending and descending order.
+**Sort by → Affected component name** orders vulnerabilities by their alphabetically first affected library, ignoring case.
+Status, Flags and Analysis state each have a collapsible multi-select with option counts and colour markers matching the vulnerability card labels.
 Filters combine with AND across categories and OR within a category. Option
 counts exclude their own category; result totals and bulk actions include all
-filters. **MCP assessments only** selects vulnerabilities with an active team assessment
+filters. **Flags → MCP assessments** selects vulnerabilities with an active team assessment
 submitted through MCP, including approved assessments; combine it with
-**Awaiting review** for pending submissions. It persists in URLs and saved views
+the **Awaiting review** quick view for pending submissions. It persists in URLs and saved views
 and applies to Bulk Changes. Specialist controls live under **More filters**; the threat-model and
 automatic-assessment filters sit in its legacy section until their removal in
 2.1.0. Selections persist in shared URLs (retired parameters of saved links are
@@ -306,6 +330,7 @@ since when monitoring knows of it. Undated findings stay listed and are
 counted. A cutoff is a planning aid, not a compliance boundary
 ([details and the FDA guidance](docs/review-workflows.md#cutoff-and-the-fda-guidance)).
 It replaces the attribution-age filter.
+The cutoff picker accepts typed dates in `DD/MM/YYYY` or `YYYY-MM-DD` format, including both ends of a range. Month and year selectors jump directly within the calendar.
 **Views** in the filter sidebar saves filter states as personal or (reviewers)
 shared views with a short link `/v/<code>`, sets my default per project or for
 all projects and role defaults; unsaved filters are shared as the full URL; a
@@ -345,6 +370,20 @@ the checks (with inline fixes); a save bar reviews, discards or saves the
 draft ([screen](docs/screens.md#settings-team-mapping)). The backend's
 resolved finding tags drive the list and detail views. Mapping edits rerun the
 project query so both views use the same ownership.
+
+List cards place the affected library and **Product components** in two compact
+rows with aligned icons. During review, the backlog shows these details beside
+the opened card. When the backlog is hidden on narrow screens or in full-screen
+review, a compact strip below the card header keeps the scope available.
+Product components come from the explicit team mappings that own the affected
+libraries, without opening dependency trees. Separate
+**Product component** and **Affected component** name filters are available in
+the sidebar and MCP (`product_component` and `component`); shared URLs, saved
+views, and filtered bulk actions keep both. Project and catch-all ownership
+do not imply a mapped product component. While filters update, the current list
+and distribution charts stay visible. A thin progress bar at the top of the
+screen appears for slower filter requests. Repeating a filter with identical results keeps the list and scroll position.
+Cards entering or leaving the results fade briefly when motion is enabled.
 
 Vulnerability cards use aligned **Status**, **Effective verdict**, **Flags**,
 **Original severity**, and **Current severity** fields. The compact list keeps

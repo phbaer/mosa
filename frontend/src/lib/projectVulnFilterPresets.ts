@@ -10,6 +10,7 @@ export interface FilterState {
     originalSeverityFilters?: string[]
     ssvcFilters?: string[]
     evidenceFilters?: string[]
+    flagFilters?: string[]
     sortBy: string
     sortOrder: 'asc' | 'desc'
     dependencyFilter: Array<'DIRECT' | 'TRANSITIVE' | 'UNKNOWN'>
@@ -21,6 +22,7 @@ export interface FilterState {
     teamFilters?: string[]
     tagFilter: string
     teamAssessmentFilter?: string
+    productComponentFilter?: string
     componentFilter: string
     assigneeFilter: string
     versionFilterInput: string
@@ -35,6 +37,7 @@ export interface FilterState {
     awaitingReviewOnly?: boolean
     changesRequestedOnly?: boolean
     mcpAssessmentsOnly?: boolean
+    nonCompliantOnly?: boolean
     /** First-seen cutoff (ADR 0015): `YYYY-MM-DD`, `<N>d`, or ''. */
     cutoff: string
     cutoffMode: 'before' | 'after' | 'between'

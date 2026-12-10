@@ -2642,6 +2642,31 @@ describe('VulnGroupCard', () => {
             !(wrapper.get(`#vuln-${mockGroup.id}-detail-panel-${panel}`).attributes('style') || '').includes('display: none')
         const reviewShown = (wrapper: ReturnType<typeof mount>) => panelShown(wrapper, 'review')
 
+        it('moves component scope out of the opened header and restores it for inline cards', async () => {
+            const group = structuredClone(mockGroup)
+            group.affected_versions.forEach(version => version.components.forEach(component => {
+                ;(component as any).product_components = ['Gateway']
+            }))
+            const wrapper = await mountCard({ group })
+            const header = wrapper.get('[data-testid="expanded-vulnerability-header"]')
+            expect(header.find('[data-testid="component-summary"]').exists()).toBe(false)
+            expect(header.find('[data-testid="product-components"]').exists()).toBe(false)
+            await wrapper.setProps({ componentScopeInBacklog: true })
+            expect(wrapper.find('[data-testid="workspace-component-scope"]').exists()).toBe(false)
+            await wrapper.setProps({ componentScopeInBacklog: false })
+            const scope = wrapper.get('[data-testid="workspace-component-scope"]')
+            expect(scope.text()).toContain('Gateway')
+            expect(scope.find('[aria-label="Affected components"]').exists()).toBe(true)
+            expect(scope.find('[aria-label="Product components"]').exists()).toBe(true)
+            await wrapper.setProps({ workspace: false })
+            expect(wrapper.find('[data-testid="workspace-component-scope"]').exists()).toBe(true)
+            await wrapper.setProps({ inModal: false })
+            expect(wrapper.find('[data-testid="workspace-component-scope"]').exists()).toBe(false)
+            expect(header.find('[data-testid="component-summary"]').exists()).toBe(true)
+            expect(header.find('[data-testid="product-components"]').exists()).toBe(true)
+            wrapper.unmount()
+        })
+
         it('shows the context and the assessment form side by side', async () => {
             const wrapper = await mountCard()
 

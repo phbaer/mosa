@@ -157,6 +157,43 @@ async function openAssessment(page: Page, group: typeof pendingGlobal, tab = 'As
 }
 
 test.describe('Lifecycle: a pending Global decision and approval', () => {
+    for (const [role, width] of [['ANALYST', 1440], ['REVIEWER', 1440], ['REVIEWER', 1920]] as const) {
+        test(`detail tabs align beside ${role} actions at ${width}px`, async ({ page }) => {
+            await page.setViewportSize({ width, height: 1000 });
+            await mockShell(page, pendingGlobal);
+            await page.route('**/auth/me', route => route.fulfill({ json: { username: 'rita', role } }));
+            const path = '/project/TestProject?awaiting_review=false' + (role === 'ANALYST' ? '&teams=Core' : '');
+            const inspector = await openAssessment(page, pendingGlobal, 'Assessment', path);
+            const tabs = inspector.getByRole('tablist', { name: 'Vulnerability detail sections' });
+            await inspector.getByRole('tab', { name: /Assessment/ }).click();
+            if (role === 'REVIEWER') {
+                await inspector.getByTestId('assessment-approve-button').click();
+                await expect(inspector.getByTestId('approval-confirmation')).toBeVisible();
+            }
+            const bounds = await tabs.getByRole('tab').evaluateAll(elements => elements.map(el => {
+                const { top, bottom } = el.getBoundingClientRect();
+                return { top, bottom };
+            }));
+            expect(bounds).toHaveLength(4);
+            for (const tab of bounds) {
+                expect(tab.top).toBeCloseTo(bounds[0].top, 0);
+                expect(tab.bottom).toBeCloseTo(bounds[0].bottom, 0);
+            }
+            const button = (await inspector.getByTestId('assessment-submit-button').boundingBox())!;
+            expect(button.y + button.height / 2).toBeCloseTo((bounds[0].top + bounds[0].bottom) / 2, -1);
+            const actions = inspector.getByTestId('assessment-actions');
+            const more = actions.getByRole('button', { name: 'More actions' });
+            const menuButton = (await more.boundingBox())!;
+            for (const action of await actions.getByRole('button').all()) {
+                const box = (await action.boundingBox())!;
+                expect(box.height).toBe(menuButton.height);
+                expect(box.x + box.width).toBeLessThanOrEqual(menuButton.x + menuButton.width + 1);
+            }
+            await more.click();
+            await expect(actions.getByRole('menu')).toBeVisible();
+        });
+    }
+
     for (const width of [430, 1440, 1600]) {
         test(`inline approval requires a fresh confirmation and keeps its position at ${width}px`, async ({ page }) => {
             await page.setViewportSize({ width, height: 1000 });
@@ -278,7 +315,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         await expect(requestedRow).toBeVisible();
         await expect(page.locator('.vuln-card[data-group-id="CVE-OTHER-PENDING"]')).toHaveCount(0);
         await expect(page).toHaveURL(/changes_requested=true/);
-        await expect(page.getByTestId('filter-awaiting-review')).toHaveAttribute('aria-pressed', 'false');
+        await expect(page.getByRole('button', { name: 'Remove Awaiting review' })).toHaveCount(0);
         await page.reload();
         await expect(requestedRow).toBeVisible();
         await expect(page.getByTestId('filter-preset-changes-requested')).toHaveAttribute('aria-pressed', 'true');
@@ -286,6 +323,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         Object.assign(requested.list_metadata, { changes_requested_teams: [] });
         await page.reload();
         await expect(page.locator('.vuln-card')).toHaveCount(0);
+        await page.getByTestId('facet-flags').click();
         await page.getByTestId('filter-changes-requested').click();
         await expect(page.locator('.vuln-card[data-group-id]')).toHaveCount(2);
     });
@@ -301,16 +339,18 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         await mockGroupedVulnTask(page, { taskId: 'task-ws', groups: [agent, human] });
         await page.goto('/project/TestProject?awaiting_review=false');
         await expect(page.locator('.vuln-card[data-group-id]')).toHaveCount(2);
+        await page.getByTestId('facet-flags').click();
         await page.getByTestId('filter-mcp-assessments').click();
-        await expect(page).toHaveURL(/mcp_assessments=true/);
+        await expect(page).toHaveURL(/flags=MCP_ASSESSMENTS/);
         await expect(page.locator('.vuln-card[data-group-id="CVE-MCP-ONLY"]')).toBeVisible();
         await expect(page.locator('.vuln-card[data-group-id="CVE-HUMAN-ONLY"]')).toHaveCount(0);
         await page.reload();
         await expect(page.getByTestId('filter-mcp-assessments')).toHaveAttribute('aria-pressed', 'true');
         await expect(page.locator('.vuln-card[data-group-id]')).toHaveCount(1);
-        await page.getByTestId('filter-awaiting-review').click();
+        await page.getByTestId('filter-preset-awaiting-review').click();
         await expect(page.locator('.vuln-card[data-group-id]')).toHaveCount(0);
-        await page.getByTestId('filter-awaiting-review').click();
+        await page.getByRole('button', { name: 'Remove Awaiting review' }).click();
+        await page.getByTestId('facet-flags').click();
         await page.getByTestId('filter-mcp-assessments').click();
         await expect(page.locator('.vuln-card[data-group-id]')).toHaveCount(2);
     });
@@ -586,6 +626,12 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         await expect(inspector.getByTestId('assessment-approval-reasons')).toHaveCount(0);
         // Incomplete: no Approve, and the card says why.
         await expect(inspector.getByTestId('assessment-approve-button')).toHaveCount(0);
+        const actions = inspector.getByTestId('assessment-actions');
+        const worst = (await actions.getByTestId('use-effective-assessment-summary').boundingBox())!;
+        const more = (await actions.getByTestId('assessment-more-button').boundingBox())!;
+        const gap = await actions.evaluate(el => parseFloat(getComputedStyle(el).columnGap));
+        expect(more.y).toBeCloseTo(worst.y, 0);
+        expect(more.x - worst.x - worst.width).toBeCloseTo(gap, 0);
         const why = inspector.getByTestId('approval-unavailable-reason');
         await expect(why).toBeVisible();
         const attention = inspector.getByTestId('assessment-attention');

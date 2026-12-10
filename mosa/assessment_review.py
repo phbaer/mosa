@@ -3,6 +3,7 @@
 import base64
 import binascii
 import json
+import os
 import re
 from typing import Any, Iterable
 from unicodedata import category
@@ -17,6 +18,15 @@ REQUEST_CHANGES_ORIGIN = "assessment-changes-requested"
 RESUBMIT_CHANGES_ORIGIN = "assessment-changes-resubmitted"
 WITHDRAW_CHANGES_ORIGIN = "assessment-changes-withdrawn"
 MAX_REVIEW_RATIONALE = 1000
+
+
+def flag_self_approved_assessments() -> bool:
+    return os.getenv("MOSA_FLAG_SELF_APPROVED_ASSESSMENTS", "true").strip().lower() in {"true", "1", "yes", "on"}
+
+
+def non_compliant_lifecycle() -> str:
+    value = os.getenv("MOSA_NON_COMPLIANT_LIFECYCLE", "incomplete").strip().upper()
+    return "OPEN" if value == "OPEN" else "INCOMPLETE"
 
 
 def normalize_changes_requests(values: Any) -> list[dict[str, Any]]:

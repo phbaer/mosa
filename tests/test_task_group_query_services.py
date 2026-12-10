@@ -135,6 +135,48 @@ def test_mcp_assessments_filter_has_independent_counts_and_cache_keys():
     assert [group["id"] for group in bulk] == [groups[0]["id"]]
 
 
+def test_non_compliant_filter_matches_team_and_global_flags_across_lifecycles():
+    groups = [_group(i) for i in range(3)]
+    for group, lifecycle, team in zip(groups, ["OPEN", "INCOMPLETE"], ["Core", "General"]):
+        group["list_metadata"]["lifecycle"] = lifecycle
+        group["non_compliant_assessment_teams"] = [team]
+    index = query_services.build_task_group_query_index(groups)
+    result = _query(index, non_compliant=True)
+    assert {item["id"] for item in result["items"]} == {group["id"] for group in groups[:2]}
+    assert result["counts"]["facets"]["non_compliant"] == 2
+    assert _query(index, non_compliant=True, lifecycle=["OPEN"])["filtered"] == 1
+    assert _query(index)["filtered"] == 3
+
+
+def test_component_sort_uses_first_name_across_pages():
+    groups = [_group(i) for i in range(3)]
+    for group, names in zip(groups, [["zlib", "Alpha"], ["beta"], ["ALPHA"]]):
+        group["list_metadata"]["component_names"] = names
+    index = query_services.build_task_group_query_index(groups)
+    for order, expected in [("asc", [0, 2, 1]), ("desc", [1, 2, 0])]:
+        for offset, position in enumerate(expected):
+            page = _query(index, sort_by="component", sort_order=order, offset=offset, limit=1)
+            assert [row["id"] for row in page["items"]] == [groups[position]["id"]]
+
+
+def test_card_flag_union_combines_with_status_and_excludes_own_filter_from_facets():
+    groups = [_group(i) for i in range(3)]
+    groups[0]["non_compliant_assessment_teams"] = ["Core"]
+    groups[1]["list_metadata"].update(lifecycle="INCOMPLETE", changes_requested_teams=["Infra"])
+    groups[2]["list_metadata"].update(lifecycle="OPEN", technical_state="NOT_SET", mcp_assessment_teams=["Core"])
+    queue = {groups[2]["id"].lower(): "running"}
+    index = query_services.build_task_group_query_index(groups)
+    result = _query(index, flags=["NON_COMPLIANT", "CHANGES_REQUESTED"], queue_states=queue)
+    assert {row["id"] for row in result["items"]} == {group["id"] for group in groups[:2]}
+    assert result["counts"]["facets"]["flags"]["MCP_ASSESSMENTS"] == 1
+    assert _query(index, flags=["MCP_ASSESSMENTS"])["filtered"] == 1
+    assert _query(index, flags=["MCP_ASSESSMENTS", "NON_COMPLIANT"])["filtered"] == 2
+    assert result["counts"]["facets"]["flags"]["ANALYSIS_RUNNING"] == 1
+    assert _query(index, flags=["ANALYSIS_RUNNING"], queue_states=queue)["filtered"] == 1
+    assert _query(index, flags=["ANALYSIS_RUNNING"])["filtered"] == 0
+    assert _query(index, flags=["CHANGES_REQUESTED"], lifecycle=["OPEN"])["filtered"] == 0
+
+
 def test_identical_concurrent_queries_share_one_computation(monkeypatch):
     groups = [_group(index) for index in range(100)]
     query_index = query_services.build_task_group_query_index(groups)
@@ -1045,3 +1087,21 @@ def test_reopened_filter_reason_facets_and_bulk_share_the_predicate():
     bulk = general_api_routes._filter_bulk_workflow_groups(
         index, general_api_routes.BulkWorkflowFilters(reopened=True, reopen_reason='team_removed'))
     assert [group['id'] for group in bulk] == [groups[1]['id']]
+
+
+def test_product_component_and_library_filters_combine_and_cache_separately():
+    groups = [_group(n) for n in range(3)]
+    groups[0]["list_metadata"]["product_components"] = ["Gateway Module"]
+    groups[1]["list_metadata"]["product_components"] = ["Worker"]
+    index = query_services.build_task_group_query_index(groups)
+    assert _query(index)["filtered"] == 3
+    result = _query(index, product_component="GATEWAY mod", component="library-0")
+    assert [item["id"] for item in result["items"]] == [groups[0]["id"]]
+    assert _query(index, product_component="Gateway", component="library-1")["filtered"] == 0
+    assert _query(index, product_component="Worker")["filtered"] == 1
+    assert _query(index, product_component="library")["filtered"] == 0
+    bulk = general_api_routes._filter_bulk_workflow_groups(
+        index, general_api_routes.BulkWorkflowFilters(product_component="gateway", component="library-0")
+    )
+    assert [group["id"] for group in bulk] == [groups[0]["id"]]
+    assert _query(index)["filtered"] == 3

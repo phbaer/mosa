@@ -6,10 +6,11 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+from .assessment_review import flag_self_approved_assessments, non_compliant_lifecycle
 from .ports import change_hint
 
 
-GROUPED_VULN_SUMMARY_INDEX_SCHEMA_VERSION = 20
+GROUPED_VULN_SUMMARY_INDEX_SCHEMA_VERSION = 23
 
 
 def get_grouped_vuln_summary_index_path() -> str:
@@ -55,6 +56,8 @@ def build_grouped_vuln_summary_cache_key(
         "versions": _version_fingerprints(versions),
         "team_mapping": team_mapping,
         "cache_revision": cache_revision,
+        "non_compliant_lifecycle": non_compliant_lifecycle(),
+        "flag_self_approved_assessments": flag_self_approved_assessments(),
     }
     return hashlib.sha256(_stable_json(payload).encode("utf-8")).hexdigest()
 

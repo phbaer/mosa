@@ -142,6 +142,14 @@ VULN_OPEN_PENDING_UUID = "d7777a7b-0346-4927-991c-7033580539fa"
 VULN_TEAM_PARTIAL_UUID = "d8888a7b-0346-4927-991c-7033580539fb"
 COMMONS_TEXT_UUID = "e253b708-3012-4277-8461-893bd5cd61e4"
 VULN_COMMONS_TEXT_UUID = "e1111a7b-0346-4927-991c-7033580539fc"
+ASSESSMENT_DEMO_UUIDS = (
+    "e103ca71-0381-41b8-8ee3-8d173a706001",
+    "e103ca71-0381-41b8-8ee3-8d173a706002",
+    "e103ca71-0381-41b8-8ee3-8d173a706003",
+    "e103ca71-0381-41b8-8ee3-8d173a706004",
+    "e103ca71-0381-41b8-8ee3-8d173a706005",
+    "e103ca71-0381-41b8-8ee3-8d173a706006",
+)
 mock_projects = [
     Project(
         name="Vulnerable Project",
@@ -226,18 +234,12 @@ def _runtime_analysis_path() -> Path:
 
 
 def load_mock_analysis():
-    runtime_path = _runtime_analysis_path()
-    if runtime_path.exists():
-        with open(runtime_path, "r", encoding="utf-8") as f:
-            payload = json.load(f)
-        return payload.get("mock_analysis", {})
-
-    seed_path = _seed_analysis_path()
-    if not seed_path.exists():
-        return {}
-    with open(seed_path, "r", encoding="utf-8") as f:
-        payload = json.load(f)
-    return payload.get("mock_analysis", {})
+    analysis = {}
+    for path in (_seed_analysis_path(), _runtime_analysis_path()):
+        if path.exists():
+            with path.open(encoding="utf-8") as source:
+                analysis.update(json.load(source).get("mock_analysis", {}))
+    return analysis
 
 
 def save_mock_analysis():
@@ -691,6 +693,9 @@ def get_findings(project_uuid: str):
 
     # Baseline realistic coverage per project type
     if project.name == "Vulnerable Project":
+        if project_uuid == PROJECT_UUID:
+            for vuln_uuid in ASSESSMENT_DEMO_UUIDS:
+                add_vuln(vuln_uuid, component_override=_component_for_vuln(VULN_UUID_1))
         base_set = [VULN_UUID_1, VULN_JACKSON_UUID, VULN_UUID_2]
         extra_by_version = {
             "1.0.0": [VULN_NETTY_UUID, VULN_PLAINTEXT_NOT_SET_UUID],

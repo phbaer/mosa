@@ -163,6 +163,7 @@ def test_reviewer_exports_a_chosen_change_then_the_rest(client, queued):
         "dropped": 0,
         "remaining": 1,
         "failed": [],
+        "deferred": [],
     }
     assert queued.update_analysis.await_count == 1
     assert "Decision 2" in queued.update_analysis.await_args.kwargs["details"]
@@ -180,6 +181,47 @@ def test_failed_exports_are_reported_with_their_error(client, queued):
     assert result["exported"] == 0 and result["remaining"] == 2
     assert {item["status"] for item in result["failed"]} == {"error"}
     assert "source rejected the write" in result["failed"][0]["error"]
+
+
+def test_manual_export_retries_immediately_despite_backoff(client, queued):
+    queued.update_analysis.side_effect = RuntimeError("old rejection")
+    failed = client.post("/api/export", json={}).json()
+    assert len(failed["failed"]) == 2
+    assert main.cache_manager.assessment_outbox.list_due() == []
+
+    queued.update_analysis.side_effect = None
+    queued.update_analysis.reset_mock()
+    retried = client.post("/api/export", json={}).json()
+
+    assert retried["exported"] == 2
+    assert retried["remaining"] == 0
+    assert retried["failed"] == retried["deferred"] == []
+    assert queued.update_analysis.await_count == 2
+
+
+def test_busy_project_is_deferred_without_reporting_an_old_failure(client, queued):
+    queued.update_analysis.side_effect = RuntimeError("old rejection")
+    client.post("/api/export", json={})
+    before = client.get("/api/export").json()["pending"]
+    selected = before[0]["update_id"]
+    queued.update_analysis.reset_mock()
+    queued.update_analysis.side_effect = None
+
+    with patch("mosa.dt_cache._ExchangeGate.read_pending", return_value=True):
+        result = client.post("/api/export", json={"update_ids": [selected]}).json()
+
+    assert result == {
+        "exported": 0, "dropped": 0, "remaining": 2,
+        "failed": [], "deferred": [selected],
+    }
+    queued.update_analysis.assert_not_awaited()
+    assert client.get("/api/export").json()["pending"] == before
+
+    result = client.post("/api/export", json={"update_ids": [selected]}).json()
+    assert result["exported"] == 1
+    assert result["failed"] == result["deferred"] == []
+    assert result["remaining"] == 1
+    queued.update_analysis.assert_awaited_once()
 
 
 def test_only_reviewers_export(client, queued, monkeypatch):

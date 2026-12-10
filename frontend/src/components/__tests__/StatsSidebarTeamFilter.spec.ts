@@ -160,7 +160,7 @@ describe('StatsSidebar team filter', () => {
         })
         await wrapper.setProps({ filters: lastUpdate() })
         expect(preset('awaiting-review').attributes('aria-pressed')).toBe('true')
-        expect(wrapper.get('[data-testid="filter-awaiting-review"]').attributes('aria-pressed')).toBe('true')
+        expect(wrapper.find('[data-testid="filter-awaiting-review"]').exists()).toBe(false)
 
         await preset('new-findings').trigger('click')
         expect(lastUpdate()).toMatchObject({ awaitingReviewOnly: false, newFindingsOnly: true })
@@ -169,7 +169,24 @@ describe('StatsSidebar team filter', () => {
         wrapper.unmount()
     })
 
-    it('counts the status and analysis chips from the facets, which respect Awaiting review', async () => {
+    it('summarizes collapsed selections and carries legacy flags into multi-select', async () => {
+        const wrapper = mountSidebar()
+        await wrapper.setProps({ filters: { ...filters(), analysisFilters: [], nonCompliantOnly: true } })
+        const flags = wrapper.get('[data-testid="facet-flags"]')
+        expect(flags.element.parentElement!.hasAttribute('open')).toBe(false)
+        expect(flags.text()).toContain('Non-compliant')
+        expect(wrapper.get('[data-testid="facet-analysis-state"]').text()).toContain('None')
+        await wrapper.get('[data-testid="filter-changes-requested"]').trigger('click')
+        const next = wrapper.emitted('update:filters')!.at(-1)![0] as FilterState
+        expect(next.flagFilters).toEqual(['NON_COMPLIANT', 'CHANGES_REQUESTED'])
+        await wrapper.setProps({ filters: next })
+        expect(flags.text()).toContain('2 selected')
+        await wrapper.setProps({ filters: { ...next, flagFilters: [] } })
+        expect(flags.text()).toContain('Any')
+        wrapper.unmount()
+    })
+
+    it('counts the status and analysis options from the facets, which respect Awaiting review', async () => {
         const options = ['OPEN', 'INCOMPLETE', 'READY_FOR_APPROVAL', 'ASSESSED']
             .map(value => ({ value, label: value, color: 'bg-blue-500' }))
         const wrapper = mountSidebar(resultCounts, options)
@@ -190,15 +207,6 @@ describe('StatsSidebar team filter', () => {
         expect(chip('ASSESSED')).toMatch(/ASSESSED\s*0/)
         expect(chip('NOT_AFFECTED')).toMatch(/NOT_AFFECTED\s*2/)
         expect(chip('NOT_SET')).toMatch(/NOT_SET\s*0/)
-        wrapper.unmount()
-    })
-
-    it('toggles awaiting review with its facet count', async () => {
-        const wrapper = mountSidebar({ ...resultCounts, awaiting_review: 4 })
-        const toggle = wrapper.get('[data-testid="filter-awaiting-review"]')
-        expect(toggle.text()).toMatch(/Awaiting review only\s*4/)
-        await toggle.trigger('click')
-        expect((wrapper.emitted('update:filters')?.at(-1)?.[0] as FilterState).awaitingReviewOnly).toBe(true)
         wrapper.unmount()
     })
 
@@ -314,8 +322,9 @@ describe('StatsSidebar team filter', () => {
         expect(chart.get('svg > title').text()).toContain('2 vulnerabilities')
         expect(chart.get('[data-testid="donut-slice"]').attributes('stroke-dasharray')).toBe('100 0')
         expect(wrapper.find('[data-testid="per-group-statistics"]').exists()).toBe(true)
+        const previousChart = chart.get('svg').element
         await wrapper.setProps({ countsUpdating: true })
-        expect(chart.find('svg').exists()).toBe(false)
+        expect(chart.get('svg').element).toBe(previousChart)
         expect(chart.get('select').attributes('disabled')).toBeDefined()
         wrapper.unmount()
     })

@@ -33,11 +33,11 @@ describe('DonutChart', () => {
         expect(wrapper.html()).not.toContain('NaN')
     })
 
-    it('refreshes proportions when filtered counts change and hides stale data while updating', async () => {
+    it('refreshes proportions when filtered counts change and preserves the chart while updating', async () => {
         const wrapper = mount(DonutChart, { props: { title: 'Filtered', segments } })
         await wrapper.setProps({ updating: true })
         expect(wrapper.attributes('aria-busy')).toBe('true')
-        expect(wrapper.find('svg').exists()).toBe(false)
+        expect(wrapper.find('svg').exists()).toBe(true)
         await wrapper.setProps({ updating: false, segments: [{ ...segments[0]!, value: 2 }] })
         expect(wrapper.get('svg > title').text()).toBe('Filtered: 2 vulnerabilities')
         expect(wrapper.get('[data-testid="donut-slice"]').attributes('stroke-dasharray')).toBe('100 0')

@@ -73,8 +73,8 @@ Assessments are **not** replaced by an import. Per finding:
 | Export discarded, previous value unknown (`cancelled`) | any | Dependency-Track's value replaces the local one |
 
 "Same value" compares the analysis state, the details text (ignoring
-surrounding whitespace), and the suppression flag. Dependency-Track's findings
-list carries the text of findings with a state only; for a finding that mosa
+surrounding whitespace and characters removed for export), and the suppression
+flag. Dependency-Track's findings list carries the text of findings with a state only; for a finding that mosa
 records with a text and no state, the analysis is read on its own, so that
 its text is compared too. A local change made while
 an import was already running is never touched by that import, and an
@@ -170,6 +170,19 @@ its assessment kept as inactive; the finding is marked gone with reason
 
 ### When exports fail
 
+Export removes characters outside Dependency-Track's printable-text rules from
+assessment details and comments. Unicode letters, accents, symbols and whitespace
+are preserved; invisible format characters such as `U+2060 WORD JOINER` are
+removed. The original assessment and history stay intact in mosa. Sync comparisons
+use the exported representation so the source's reply does not queue it again;
+strict conflict checks use it too, avoiding conflicts caused only by filtering.
+Already queued entries benefit on their next retry; no resave is needed.
+
+Verified 2026-12-07 against mocked HTTP exports and SQLite reconciliation tests
+(`tests/test_dt_client.py`, `tests/test_assessment_outbox_services.py`), including
+word joiners, Unicode preservation, bounded rejection details and export echoes.
+Not verified against the internal deployment.
+
 A failing export is shown in three places:
 
 - Reviewers get a warning in the header on every page, for example
@@ -179,6 +192,20 @@ A failing export is shown in three places:
   of attempts, and the error from Dependency-Track. An entry is marked
   **Stuck** after ten failed attempts or when its project is no longer in
   Dependency-Track's project list, with a hint what to do.
+
+HTTP export failures include up to 2,000 characters of Dependency-Track's response
+body alongside the status, when supplied, to expose validation errors.
+
+**Export** retries selected entries immediately, bypassing the automatic retry
+delay. A project currently being read from Dependency-Track is deferred to keep
+that read and assessment writes consistent. The result says **waiting for project
+synchronization**, and counts only newly attempted, rejected writes as failed.
+The queue retains the last recorded error and attempt count until a new attempt
+updates them. A deferred click does not increment the attempt count. Automatic
+exports continue to respect the retry delay. Manual export logs include the
+number of attempted writes and deferred entries.
+Verified 2026-12-08 with `tests/test_export.py` and the ExportQueuePanel unit tests,
+including a stored failure, a busy project and an immediate manual retry.
 
 Entries keep their product and version when the project has been deleted in
 Dependency-Track, together with the time it was last listed. mosa remembers
@@ -197,10 +224,11 @@ the reviewer role and a browser session.
 `POST /api/export/discard` takes `update_ids`. `GET /api/cache-status`
 reports `failed_exports` and `oldest_pending_at`.
 
-`GET /api/export` returns the same list; `POST /api/export` exports all due
+`GET /api/export` returns the same list; `POST /api/export` attempts all queued
 entries or those named in `update_ids` and reports how many were `exported`,
 how many were `dropped` because the finding no longer exists, and which
-failed. Exporting requires the reviewer role
+failed during this request. `deferred` lists IDs still waiting without a write
+attempt because their project is busy. Exporting requires the reviewer role
 and a browser session.
 
 Lines for `.env` (and `.env.dist` as the documented template):

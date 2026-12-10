@@ -11,6 +11,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .fixed_versions import slim_affected_components
+from .dt_text import export_text
 from .source_write_policy import require_source_writes
 
 
@@ -749,18 +750,28 @@ class DTClient:
             "vulnerability": vulnerability_uuid,
             "analysisState": state,
             "isSuppressed": suppressed,
-            "analysisDetails": details,
+            "analysisDetails": export_text(details),
             "analysisResponse": response or "NOT_SET",
         }
         if justification:
             payload["analysisJustification"] = justification
         if comment:
-            payload["comment"] = comment
+            payload["comment"] = export_text(comment)
 
         response = await self.client.put(
             f"{self.base_url}/api/v1/analysis", json=payload
         )
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            reason = export_text(response.text).strip()[:2000]
+            if reason:
+                raise httpx.HTTPStatusError(
+                    f"{exc}\nDependency-Track response: {reason}",
+                    request=exc.request,
+                    response=exc.response,
+                ) from exc
+            raise
         return response.json()
 
 

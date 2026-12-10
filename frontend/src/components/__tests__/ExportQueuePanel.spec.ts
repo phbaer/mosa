@@ -192,6 +192,23 @@ describe('ExportQueuePanel', () => {
         confirm.mockRestore()
     })
 
+    it('reports deferred exports without presenting a stored failure as a new failure', async () => {
+        vi.mocked(api.getExportQueue).mockResolvedValue(queue([
+            item({ status: 'error', last_error: 'Old HTTP 400', attempts: 356 }),
+        ]))
+        vi.mocked(api.exportAssessments).mockResolvedValue({
+            exported: 0, dropped: 0, remaining: 1, failed: [], deferred: ['u1'],
+        })
+        const wrapper = await mountPanel()
+
+        await wrapper.get('[data-testid="export-all"]').trigger('click')
+        await flushPromises()
+
+        expect(wrapper.get('[data-testid="export-notice"]').text()).toBe('0 exported, 1 waiting for project synchronization.')
+        expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+        expect(wrapper.get('[data-testid="export-failure"]').text()).toContain('Old HTTP 400')
+    })
+
     it('reports failures from the export and from loading', async () => {
         vi.mocked(api.getExportQueue).mockResolvedValue(queue([item({ status: 'error', last_error: 'timeout' })]))
         vi.mocked(api.exportAssessments).mockResolvedValue({

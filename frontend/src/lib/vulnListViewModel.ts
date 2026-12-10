@@ -1,3 +1,4 @@
+import { cardFlags } from './cardFlags'
 import type { FilterCounts, TeamCounts } from './group-classifier'
 import { STATE_PRIORITY } from './assessment-helpers'
 import { addTeamCounts } from './group-classifier'
@@ -43,10 +44,12 @@ export interface VulnListViewFilters {
     originalSeverityFilters?: string[]
     ssvcFilters?: string[]
     evidenceFilters?: string[]
+    flagFilters?: string[]
     smartSearch?: ParsedVulnSearchQuery | string
     teamFilters?: readonly string[]
     tagFilter?: string
     idFilter?: string
+    productComponentFilter?: string
     componentFilter?: string
     assigneeFilter?: string
     dependencyFilter: DependencyRelationship[]
@@ -65,6 +68,7 @@ export interface VulnListViewFilters {
     awaitingReviewOnly?: boolean
     changesRequestedOnly?: boolean
     mcpAssessmentsOnly?: boolean
+    nonCompliantOnly?: boolean
     cutoff: string
     cutoffMode: 'before' | 'after' | 'between'
     cutoffBasis?: 'published' | 'attributed'
@@ -157,6 +161,7 @@ export const deriveVulnListResultCounts = (
         original_severity: {},
         ssvc: {},
         evidence: {},
+        flags: {},
         total: items.length,
         lifecycle: {
             OPEN: 0,
@@ -177,6 +182,7 @@ export const deriveVulnListResultCounts = (
         awaiting_review: 0,
         changes_requested: 0,
         mcp_assessments: 0,
+        non_compliant: 0,
         ids: {},
         versions: {},
         tags: {},
@@ -212,6 +218,7 @@ export const deriveVulnListResultCounts = (
         incrementResultCount(counts.original_severity!, item.originalSeverity)
         incrementResultCount(counts.ssvc!, item.group.ssvc_summary?.status || 'UNASSESSED')
         incrementUniqueResultCounts(counts.evidence!, evidenceSources(item.group))
+        incrementUniqueResultCounts(counts.flags!, cardFlags(item))
         if (item.cvssVersionMismatch) counts.cvss_version_mismatch++
         if (item.notRescored) counts.not_rescored = (counts.not_rescored || 0) + 1
         if (item.reopened) counts.reopened = (counts.reopened || 0) + 1
@@ -219,6 +226,7 @@ export const deriveVulnListResultCounts = (
         if (item.isPending) counts.awaiting_review = (counts.awaiting_review || 0) + 1
         if (item.changesRequestedTeams?.length) counts.changes_requested = (counts.changes_requested || 0) + 1
         if (item.mcpAssessmentTeams?.length) counts.mcp_assessments = (counts.mcp_assessments || 0) + 1
+        if (item.group.non_compliant_assessment_teams?.length) counts.non_compliant = (counts.non_compliant || 0) + 1
 
         incrementUniqueResultCounts(counts.ids!, [item.id, ...(item.group.aliases || [])])
         incrementUniqueResultCounts(counts.versions, item.versions)
@@ -397,6 +405,13 @@ export const sortVulnListItems = (
                 comparison = (ANALYSIS_STATE_ORDER[a.technicalState] ?? 99) -
                     (ANALYSIS_STATE_ORDER[b.technicalState] ?? 99)
                 break
+            case 'component': {
+                const left = a.componentNamesLower[0] || ''
+                const right = b.componentNamesLower[0] || ''
+                if (left !== right) comparison = left < right ? -1 : 1
+                else if (a.id !== b.id) comparison = a.id < b.id ? -1 : 1
+                break
+            }
             case 'tags':
                 comparison = a.firstTag.localeCompare(b.firstTag)
                 break
@@ -556,11 +571,13 @@ export const deriveVulnListFilterModel = (
         originalSeverityFilters: filters.originalSeverityFilters,
         ssvcFilters: filters.ssvcFilters,
         evidenceFilters: filters.evidenceFilters,
+        flagFilters: filters.flagFilters,
         smartSearch: filters.smartSearch,
         teamAssessmentFilter: filters.teamAssessmentFilter,
         tagFilter: filters.tagFilter,
         teamFilters: filters.teamFilters,
         idFilter: filters.idFilter,
+        productComponentFilter: filters.productComponentFilter,
         componentFilter: filters.componentFilter,
         assigneeFilter: filters.assigneeFilter,
         dependencyFilter: filters.dependencyFilter,
@@ -578,6 +595,7 @@ export const deriveVulnListFilterModel = (
         awaitingReviewOnly: filters.awaitingReviewOnly,
         changesRequestedOnly: filters.changesRequestedOnly,
         mcpAssessmentsOnly: filters.mcpAssessmentsOnly,
+        nonCompliantOnly: filters.nonCompliantOnly,
         cutoff: filters.cutoff,
         cutoffMode: filters.cutoffMode,
         cutoffBasis: filters.cutoffBasis,
@@ -688,6 +706,7 @@ export const deriveVulnListFacetCounts = (
         ['original_severity', { originalSeverityFilters: [] }],
         ['ssvc', { ssvcFilters: [] }],
         ['evidence', { evidenceFilters: [] }],
+        ['flags', { flagFilters: [] }],
         ['dependency_relationship', { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'] }],
         ['tmrescore', { tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'] }],
         ['automatic_assessment', { automaticAssessmentFilter: ['WITH_AUTOMATIC_ASSESSMENT', 'WITHOUT_AUTOMATIC_ASSESSMENT'] }],
@@ -700,6 +719,7 @@ export const deriveVulnListFacetCounts = (
         ['awaiting_review', { awaitingReviewOnly: false }],
         ['changes_requested', { changesRequestedOnly: false }],
         ['mcp_assessments', { mcpAssessmentsOnly: false }],
+        ['non_compliant', { nonCompliantOnly: false }],
     ]
     const parsed = typeof filters.smartSearch === 'string' ? parseVulnSearchQuery(filters.smartSearch) : filters.smartSearch
     const searchOverrides: Partial<Record<keyof TaskVulnGroupListCounts, Partial<ParsedVulnSearchQuery>>> = {

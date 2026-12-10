@@ -1,3 +1,4 @@
+import { cardFlagLabel } from './cardFlags'
 import { REOPEN_REASON_LABELS } from './assessmentReopening'
 import { cutoffLabel, cutoffPurpose } from './cutoff'
 import type { AutomaticAssessmentFilter, DependencyRelationship, TMRescoreProposalFilter } from './vulnListIndex'
@@ -12,6 +13,7 @@ export type ActiveFilterChipKey =
     | 'originalSeverity'
     | 'ssvc'
     | 'evidence'
+    | 'flags'
     | 'lifecycle'
     | 'analysis'
     | 'inconsistencyReason'
@@ -19,6 +21,7 @@ export type ActiveFilterChipKey =
     | 'dependency'
     | 'id'
     | 'tag'
+    | 'productComponent'
     | 'component'
     | 'assignee'
     | 'versions'
@@ -33,6 +36,7 @@ export type ActiveFilterChipKey =
     | 'awaitingReview'
     | 'changesRequested'
     | 'mcpAssessments'
+    | 'nonCompliant'
     | 'cutoff'
 
 export interface ActiveFilterChip {
@@ -51,6 +55,7 @@ export interface BuildActiveFilterChipsInput {
     originalSeverityFilters?: readonly string[]
     ssvcFilters?: readonly string[]
     evidenceFilters?: readonly string[]
+    flagFilters?: readonly string[]
     lifecycleFilters: readonly string[]
     lifecycleOptions: readonly ProjectVulnFilterOption[]
     teamAssessmentFilter?: string
@@ -63,6 +68,7 @@ export interface BuildActiveFilterChipsInput {
     idFilter: string
     teamFilters?: readonly string[]
     tagFilter: string
+    productComponentFilter?: string
     componentFilter: string
     assigneeFilter: string
     versionFilters: readonly string[]
@@ -82,6 +88,7 @@ export interface BuildActiveFilterChipsInput {
     awaitingReviewOnly?: boolean
     changesRequestedOnly?: boolean
     mcpAssessmentsOnly?: boolean
+    nonCompliantOnly?: boolean
     cutoff: string
     cutoffMode: 'before' | 'after' | 'between'
     cutoffBasis?: 'published' | 'attributed'
@@ -96,10 +103,12 @@ export interface HasCustomProjectVulnFilterStateInput {
     originalSeverityFilters?: readonly string[]
     ssvcFilters?: readonly string[]
     evidenceFilters?: readonly string[]
+    flagFilters?: readonly string[]
     smartSearchInput: string
     idFilter: string
     teamFilters?: readonly string[]
     tagFilter: string
+    productComponentFilter?: string
     componentFilter: string
     assigneeFilter: string
     versionFilters: readonly string[]
@@ -111,6 +120,7 @@ export interface HasCustomProjectVulnFilterStateInput {
     awaitingReviewOnly?: boolean
     changesRequestedOnly?: boolean
     mcpAssessmentsOnly?: boolean
+    nonCompliantOnly?: boolean
     cutoff: string
     cutoffStart?: string
     cutoffEnd?: string
@@ -170,6 +180,7 @@ export function buildActiveFilterChips({
     originalSeverityFilters = [],
     ssvcFilters = [],
     evidenceFilters = [],
+    flagFilters = [],
     lifecycleFilters,
     lifecycleOptions,
     teamAssessmentFilter = 'ANY',
@@ -182,6 +193,7 @@ export function buildActiveFilterChips({
     idFilter,
     tagFilter,
     teamFilters = [],
+    productComponentFilter,
     componentFilter,
     assigneeFilter,
     versionFilters,
@@ -201,6 +213,7 @@ export function buildActiveFilterChips({
     awaitingReviewOnly,
     changesRequestedOnly,
     mcpAssessmentsOnly,
+    nonCompliantOnly,
     cutoff,
     cutoffMode,
     cutoffBasis = 'published',
@@ -211,6 +224,7 @@ export function buildActiveFilterChips({
     if (awaitingReviewOnly) chips.push({ key: 'awaitingReview', label: 'Awaiting review' })
     if (changesRequestedOnly) chips.push({ key: 'changesRequested', label: 'Changes requested' })
     if (mcpAssessmentsOnly) chips.push({ key: 'mcpAssessments', label: 'MCP assessments' })
+    if (nonCompliantOnly) chips.push({ key: 'nonCompliant', label: 'Non-compliant' })
     if (!hasAllOptionsSelected(lifecycleFilters, lifecycleOptions)) {
         chips.push({ key: 'lifecycle', label: `Status: ${summarizedSelection(lifecycleFilters, lifecycleOptions, 'All')}` })
     }
@@ -225,7 +239,8 @@ export function buildActiveFilterChips({
     }
     if (versionFilters.length) chips.push({ key: 'versions', label: `Versions: ${versionFilters.join(', ')}` })
     if (idFilter) chips.push({ key: 'id', label: `ID: ${idFilter}` })
-    if (componentFilter) chips.push({ key: 'component', label: `Component: ${componentFilter}` })
+    if (productComponentFilter) chips.push({ key: 'productComponent', label: `Product component: ${productComponentFilter}` })
+    if (componentFilter) chips.push({ key: 'component', label: `Affected component: ${componentFilter}` })
     if (assigneeFilter) chips.push({ key: 'assignee', label: `Assignee: ${assigneeFilter}` })
 
     if (inconsistencyReasonFilters.length > 0) {
@@ -241,6 +256,7 @@ export function buildActiveFilterChips({
     if (originalSeverityFilters.length) chips.push({ key: 'originalSeverity', label: `Original severity: ${originalSeverityFilters.join(', ')}` })
     if (ssvcFilters.length) chips.push({ key: 'ssvc', label: `SSVC: ${ssvcFilters.map(v => v.replaceAll('_', ' ')).join(', ')}` })
     if (evidenceFilters.length) chips.push({ key: 'evidence', label: `Evidence: ${evidenceFilters.map(evidenceLabel).join(', ')}` })
+    if (flagFilters.length) chips.push({ key: 'flags', label: `Flags: ${flagFilters.map(cardFlagLabel).join(', ')}` })
     if (!hasAllOptionsSelected(dependencyFilters, dependencyOptions)) {
         chips.push({ key: 'dependency', label: `Dependency: ${summarizedSelection(dependencyFilters, dependencyOptions, 'All')}` })
     }
@@ -281,10 +297,12 @@ export function hasCustomProjectVulnFilterState({
     originalSeverityFilters = [],
     ssvcFilters = [],
     evidenceFilters = [],
+    flagFilters = [],
     smartSearchInput,
     idFilter,
     tagFilter,
     teamFilters = [],
+    productComponentFilter,
     componentFilter,
     assigneeFilter,
     versionFilters,
@@ -296,6 +314,7 @@ export function hasCustomProjectVulnFilterState({
     awaitingReviewOnly,
     changesRequestedOnly,
     mcpAssessmentsOnly,
+    nonCompliantOnly,
     defaultAwaitingReviewOnly = false,
     cutoff,
     cutoffStart = '',
@@ -324,9 +343,11 @@ export function hasCustomProjectVulnFilterState({
         || originalSeverityFilters.length > 0
         || ssvcFilters.length > 0
         || evidenceFilters.length > 0
+        || flagFilters.length > 0
         || !!idFilter
         || teamFilters.length > 0
         || !!tagFilter
+        || !!productComponentFilter
         || !!componentFilter
         || !!assigneeFilter
         || versionFilters.length > 0
@@ -335,6 +356,7 @@ export function hasCustomProjectVulnFilterState({
         || newFindingsOnly
         || changesRequestedOnly
         || mcpAssessmentsOnly
+        || nonCompliantOnly
         || !!reopenReasonFilter
         || reopenedOnly
         || !!awaitingReviewOnly !== defaultAwaitingReviewOnly

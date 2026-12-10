@@ -140,6 +140,42 @@
     "bfa85f64-5717-4562-b3fc-2c963f66afb4:c253b708-3012-4277-8461-893bd5cd61e1:d9401347-1941-4c12-8700-1c0563821017": {
       "analysisState": "NOT_SET",
       "isSuppressed": false
+    },
+    "3fa85f64-5717-4562-b3fc-2c963f66afa6:c253b708-3012-4277-8461-893bd5cd61e1:e103ca71-0381-41b8-8ee3-8d173a706001": {
+      "analysisState": "NOT_AFFECTED",
+      "analysisJustification": "CODE_NOT_REACHABLE",
+      "isSuppressed": false,
+      "analysisDetails": "--- [Team: InventoryTeam] [State: NOT_AFFECTED] [Assessed By: alex] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] [Reviewed By: rita] [Reviewed At: 1796720400000] ---\nThe inventory module does not invoke the affected parser.\n\n--- [Team: PaymentTeam] [State: NOT_AFFECTED] [Assessed By: sam] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] [Reviewed By: rita] [Reviewed At: 1796720400000] ---\nPayment requests use a separate parser.\n\n--- [Team: General] [State: NOT_AFFECTED] [Assessed By: rita] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] [Reviewed By: rita] [Reviewed At: 1796720400000] ---\nThe affected parser is unreachable in this release."
+    },
+    "3fa85f64-5717-4562-b3fc-2c963f66afa6:c253b708-3012-4277-8461-893bd5cd61e1:e103ca71-0381-41b8-8ee3-8d173a706002": {
+      "analysisState": "NOT_AFFECTED",
+      "analysisJustification": "CODE_NOT_REACHABLE",
+      "isSuppressed": false,
+      "analysisDetails": "--- [Team: InventoryTeam] [State: NOT_AFFECTED] [Assessed By: rita] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] [Reviewed By: rita] [Reviewed At: 1796720400000] ---\nThe inventory module does not invoke the affected parser.\n\n--- [Team: PaymentTeam] [State: NOT_AFFECTED] [Assessed By: sam] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] [Reviewed By: rita] [Reviewed At: 1796720400000] ---\nPayment requests use a separate parser.\n\n--- [Team: General] [State: NOT_AFFECTED] [Assessed By: rita] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] [Reviewed By: rita] [Reviewed At: 1796720400000] ---\nThe affected parser is unreachable in this release."
+    },
+    "3fa85f64-5717-4562-b3fc-2c963f66afa6:c253b708-3012-4277-8461-893bd5cd61e1:e103ca71-0381-41b8-8ee3-8d173a706003": {
+      "analysisState": "NOT_AFFECTED",
+      "analysisJustification": "CODE_NOT_REACHABLE",
+      "isSuppressed": false,
+      "analysisDetails": "--- [Team: General] [State: NOT_AFFECTED] [Assessed By: rita] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] [Reviewed By: rita] [Reviewed At: 1796720400000] ---\nThe affected parser is unreachable in this release."
+    },
+    "3fa85f64-5717-4562-b3fc-2c963f66afa6:c253b708-3012-4277-8461-893bd5cd61e1:e103ca71-0381-41b8-8ee3-8d173a706004": {
+      "analysisState": "NOT_AFFECTED",
+      "analysisJustification": "CODE_NOT_REACHABLE",
+      "isSuppressed": false,
+      "analysisDetails": "--- [Team: InventoryTeam] [State: NOT_AFFECTED] [Assessed By: alex (via Codex)] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] ---\nThe inventory module does not invoke the affected parser.\n\n[Status: Pending Review]"
+    },
+    "3fa85f64-5717-4562-b3fc-2c963f66afa6:c253b708-3012-4277-8461-893bd5cd61e1:e103ca71-0381-41b8-8ee3-8d173a706005": {
+      "analysisState": "NOT_AFFECTED",
+      "analysisJustification": "CODE_NOT_REACHABLE",
+      "isSuppressed": false,
+      "analysisDetails": "--- [Team: InventoryTeam] [State: NOT_AFFECTED] [Assessed By: alex (via Codex)] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] ---\nThe inventory module does not invoke the affected parser.\n\n--- [Team: PaymentTeam] [State: NOT_AFFECTED] [Assessed By: sam] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] ---\nPayment requests use a separate parser.\n\n[Status: Pending Review]"
+    },
+    "3fa85f64-5717-4562-b3fc-2c963f66afa6:c253b708-3012-4277-8461-893bd5cd61e1:e103ca71-0381-41b8-8ee3-8d173a706006": {
+      "analysisState": "NOT_AFFECTED",
+      "analysisJustification": "CODE_NOT_REACHABLE",
+      "isSuppressed": false,
+      "analysisDetails": "--- [Team: InventoryTeam] [State: NOT_AFFECTED] [Assessed By: alex (via Codex)] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] [Reviewed By: rita] [Reviewed At: 1796720400000] ---\nThe inventory module does not invoke the affected parser.\n\n--- [Team: PaymentTeam] [State: NOT_AFFECTED] [Assessed By: sam] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] [Reviewed By: rita] [Reviewed At: 1796720400000] ---\nPayment requests use a separate parser.\n\n--- [Team: General] [State: NOT_AFFECTED] [Assessed By: rita] [Date: 1796634000000] [Justification: CODE_NOT_REACHABLE] [Reviewed By: rita] [Reviewed At: 1796720400000] ---\nThe affected parser is unreachable in this release."
     }
   }
 }

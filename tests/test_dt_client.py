@@ -1,4 +1,5 @@
 import asyncio
+import json
 import pytest
 from mosa.dt_client import (
     DTClient,
@@ -155,6 +156,44 @@ async def test_update_analysis(dt_client, respx_mock):
         suppressed=True,
     )
     assert res["status"] == "updated"
+
+
+@pytest.mark.asyncio
+async def test_update_analysis_removes_rejected_characters_from_wire_text(dt_client, respx_mock):
+    route = respx_mock.put("http://dt.example.com/api/v1/analysis").respond(json={})
+    # Preserve international text, combining marks, symbols and whitespace.
+    readable = "Résumé 中文 e\u0301 🛠️\n\r\t\u00a0\u0085\u2028"
+    rejected = "\u2060\u200b\ufeff\x00\x1c\x1f\x7f\ue000\ud800\u0378"
+    await dt_client.update_analysis(
+        "p1", "c1", "v1", "NOT_AFFECTED",
+        readable + rejected, comment=readable + rejected,
+    )
+    payload = json.loads(route.calls.last.request.content)
+    assert payload["analysisDetails"] == readable
+    assert payload["comment"] == readable
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [
+    "The comment may only contain printable characters",
+    '{"errors":[{"message":"Invalid analysis state"}]}',
+    "x" * 3000,
+    "",
+])
+async def test_update_analysis_reports_bounded_rejection_body(dt_client, respx_mock, body):
+    route = respx_mock.put("http://dt.example.com/api/v1/analysis").respond(
+        status_code=400, text=body,
+    )
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        await dt_client.update_analysis("p1", "c1", "v1", "NOT_AFFECTED", "Reviewed")
+    assert error.value.response.status_code == 400
+    assert error.value.response.text == body
+    assert error.value.request.url == route.calls.last.request.url
+    assert error.value.request.method == "PUT"
+    if body:
+        assert str(error.value).endswith("Dependency-Track response: " + body[:2000])
+    else:
+        assert "Dependency-Track response:" not in str(error.value)
 
 
 @pytest.mark.asyncio

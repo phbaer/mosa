@@ -538,6 +538,16 @@ describe('vulnListViewModel', () => {
         expect(sortVulnListItems(items, 'rescored', 'asc').map(item => item.id)).toEqual(['score', 'no-base-score', 'cvss'])
     })
 
+    it('sorts by the alphabetically first affected component, then by ID', () => {
+        const items = buildVulnListItems([
+            makeGroup({ id: 'B', list_metadata: { component_names: ['zlib', 'Alpha'] } }),
+            makeGroup({ id: 'A', list_metadata: { component_names: ['alpha'] } }),
+            makeGroup({ id: 'C', list_metadata: { component_names: ['beta'] } }),
+        ], {})
+        expect(sortVulnListItems(items, 'component', 'asc').map(item => item.id)).toEqual(['A', 'B', 'C'])
+        expect(sortVulnListItems(items, 'component', 'desc').map(item => item.id)).toEqual(['C', 'B', 'A'])
+    })
+
     it('sorts absent and legacy null tags before named teams, breaking ties by ID', () => {
         // Persisted records can contain null tags as well as an empty or missing list.
         const groups = [
@@ -708,6 +718,9 @@ it.each([true, false])('filters MCP assessments independently of pending approva
         human.affected_versions[0]!.components[0]!.analysis_details = '--- [Team: Team A] [State: NOT_AFFECTED] [Historical: yes] [Assessed By: rita (via Codex)] ---\nOld.\n--- [Team: Team B] [State: NOT_SET] [Assessed By: rita (via Codex)] ---\nDraft.'
     }
     const items = buildVulnListItems([agent, human], {})
+    const flagFilter = baseFilters({ flagFilters: ['MCP_ASSESSMENTS'] })
+    expect(deriveVulnListFilterModel(items, flagFilter).matchingItems.map(item => item.id)).toEqual(['agent'])
+    expect(deriveVulnListFacetCounts(items, flagFilter, deriveVulnListStaticStats(items)).flags?.MCP_ASSESSMENTS).toBe(1)
     const model = deriveVulnListFilterModel(items, baseFilters({ mcpAssessmentsOnly: true }))
     expect(model.matchingItems.map(item => item.id)).toEqual(['agent'])
     expect(deriveVulnListFacetCounts(items, baseFilters({ mcpAssessmentsOnly: true }), deriveVulnListStaticStats(items)).mcp_assessments).toBe(1)

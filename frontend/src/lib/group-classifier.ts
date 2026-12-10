@@ -5,7 +5,7 @@
 import type { GroupedVuln } from '../types'
 import { getGroupChangesRequestedTeams } from './assessmentChanges'
 import {
-    getGroupLifecycle,
+    getGroupAssessmentLifecycle,
     isPendingReview,
     getGroupTechnicalState,
     normalizeTags,
@@ -17,6 +17,7 @@ import {
 export interface GroupClassification {
     /** The lifecycle state returned by getGroupLifecycle (OPEN, ASSESSED, INCOMPLETE, etc.) */
     lifecycle: string
+    assessmentComplete: boolean
     /** Whether the group is pending review */
     isPending: boolean
     /** Whether all required assessments are documented and approval is pending */
@@ -39,7 +40,8 @@ export function classifyGroup(
     teamMapping: Record<string, any>
 ): GroupClassification {
     const tags = group.tags || []
-    const lifecycle = getGroupLifecycle(group, tags, teamMapping)
+    const assessmentLifecycle = getGroupAssessmentLifecycle(group, tags, teamMapping)
+    const lifecycle = group.non_compliant_lifecycle || assessmentLifecycle
     const isPending = isPendingReview(group)
     const isApprovalReady = isPending && lifecycle === 'NEEDS_APPROVAL'
     // Pending review is not done even when no individual team currently has
@@ -51,6 +53,7 @@ export function classifyGroup(
 
     return {
         lifecycle,
+        assessmentComplete: ['ASSESSED', 'ASSESSED_LEGACY'].includes(assessmentLifecycle),
         isPending,
         isApprovalReady,
         isOpen,

@@ -27,14 +27,15 @@ counts leave out their own category. The sidebar is described in the
 | Search (text, `id:`, `component:`, `team:`, `assignee:`, `version:`, `state:`, `has:`) | Toolbar | `q`; `id` (old links: `cve`), `component`, `assignee` |
 | Quick views | Sidebar, top | none: they set the status filters below |
 | Team, their assessment (Any, Not recorded, Recorded) | Sidebar | `teams` (old links: `tag`), `team_assessment` (role default) |
-| Awaiting review | Sidebar, Status | `awaiting_review` (role default: on for reviewers, off for analysts; old links: `lifecycle=NEEDS_APPROVAL`) |
-| Changes requested | Quick views; Sidebar, Status | `changes_requested=true` (off by default) |
-| MCP assessments only | Sidebar | `mcp_assessments=true` (off by default; independent of review status) |
+| Awaiting review | Sidebar → Quick views | `awaiting_review` (role default: on for reviewers, off for analysts; old links: `lifecycle=NEEDS_APPROVAL`) |
+| Changes requested | Quick views; Sidebar → Flags | `changes_requested=true` (off by default) |
+| Flags | Sidebar → Flags | Select any combination of MCP assessments, Non-compliant, Changes requested, Review needed, Needs mapping, Needs analysis, Result ready, Analysis queued, Analysis running and KEV. Repeated `flags` parameters match any selected flag. Older `non_compliant=true` and `changes_requested=true` links still work. |
+| MCP assessments | Sidebar → Flags | `flags=MCP_ASSESSMENTS` (older links with `mcp_assessments=true` also work) |
 | Status: Open, Incomplete (with Conflicting), Ready for approval, Assessed | Sidebar | `lifecycle` (role default; old values `CONFLICTING`, `INCONSISTENT`, `ASSESSED_LEGACY` are mapped, `NEEDS_APPROVAL` see Awaiting review) |
 | Analysis state | Sidebar | `analysis` (all) |
 | Project versions | Sidebar | `versions` (all) |
 | [Cutoff](#cutoff) | Sidebar | `cutoff` (`YYYY-MM-DD` or `<N>d`) with `cutoff_mode` (`before`, `after`), or inclusive `cutoff_start` + `cutoff_end` with `cutoff_mode=between`; `cutoff_basis` (`published`; or `attributed`); old links: `attributed_before_days`, `attribution_mode`, `age_days`, `attribution_age_days` |
-| Sort | Sidebar | `sort`, `order` (`rescored-severity`, `desc`) |
+| Sort | Sidebar | `sort`, `order` (defaults: `rescored-severity`, `desc`). Use `sort=component` for the alphabetically first affected component name. |
 | Conflict reason | More filters | `inconsistency_reason` (none) |
 | Reopened after approval, reopening reason | More filters | `reopened` (off), `reopen_reason` (any) |
 | New findings, not rescored, CVSS version mismatch | More filters | `new_findings`, `not_rescored`, `cvss_mismatch` (off) |
@@ -104,8 +105,8 @@ and not approved yet (`[Status: Pending Review]` in its text). That is:
   [Repair Assessments](#bulk-changes) whose sources disagreed.
 
 Reviewers start on Awaiting review; analysts start without it. It is a role
-default like the status default: an explicit choice (a quick view, the
-toggle, the chip, a link) wins and stays when the role changes, and Reset
+default like the status default: an explicit choice (a quick view, a
+chip, or a link) wins and stays when the role changes, and Reset
 returns to the role default. The URL carries `awaiting_review=true` while it
 is on and `awaiting_review=false` when a reviewer turned it off; a link
 without it that holds other filters (an older link) means off, so saved links
@@ -116,13 +117,12 @@ Awaiting review (AND) cannot express, and becomes Ready for approval among
 them. The search tokens `state:pending`, `state:pending_review` and
 `lifecycle:needs_approval` also mean Awaiting review.
 
-It is a toggle that combines with the status chips (AND): with Awaiting review
-on, the chips count the waiting vulnerabilities per status, and selecting Ready
-for approval narrows the list to what can be approved now. With teams
+The quick view includes all statuses. The Status menu counts the waiting
+vulnerabilities per status, and selecting **Ready for approval** narrows the list to what can be approved now. With teams
 selected it lists what waits in those teams' vulnerabilities. Approving one
 takes it off the list and selects the next (see
-[Stable list](screens.md#stable-list)). The **Awaiting review** quick view
-sets the toggle with every status. The toggle is the `awaiting_review=true`
+[Stable list](screens.md#stable-list)). Remove the **Awaiting review** chip to keep the selected statuses and include
+work outside the review queue. The filter uses the `awaiting_review=true`
 URL and API parameter and the `has:awaiting_review` (or `has:pending_review`)
 search token, and it narrows Bulk Changes candidates when the dialog's scope
 is the current list.
@@ -621,13 +621,13 @@ agree); see
 
 ### MCP assessments
 
-**MCP assessments only** selects vulnerabilities with at least one active,
+The **MCP assessments** flag selects vulnerabilities with at least one active,
 recorded team assessment attributed to an MCP agent. Historical and empty
 blocks do not count; approval alone does not remove the MCP origin. This
 filter is independent of **Awaiting review**: enable both to review pending
 agent submissions. Other team/version filters retain their existing meaning.
-Counts exclude this filter itself. The choice persists in copied URLs
-(`mcp_assessments=true`), saved views and current-list Bulk Changes.
+Flag counts exclude the current flag selection. The choice persists in copied URLs
+(`flags=MCP_ASSESSMENTS`), saved views and current-list Bulk Changes.
 
 ### Approving
 
@@ -642,6 +642,14 @@ Explicit approval records the reviewer and approval time for the current
 deciding blocks, separately from each original assessor/date. These appear in
 the assessment metadata, team overview and MCP reads. Older missing approval
 provenance stays unknown rather than being inferred from a generic save.
+
+By default, the card and each team tab show **Non-compliant** when the final
+approver authored that team's assessment. When there are no team assessments,
+the same rule applies to the Global tab. Approval still succeeds. A yellow flag
+marks affected team badges. The card corner shows a green check or yellow flag only
+when the assessment is complete across all findings and scopes. Flagged vulnerabilities appear under
+**Incomplete** by default. Administrators can select **Open** or disable flagging
+in the [configuration](configuration.md).
 
 Approve is offered only for a vulnerability that is
 [Ready for approval](assessment-model.md#approval); on any other pending
@@ -828,6 +836,7 @@ vulnerability the earlier apply changed.
 | Workflow | Candidates and action |
 | :--- | :--- |
 | Apply Automatic Assessments | Usable, unapplied analyser assessments; writes one assessment per owning team plus a global assessment with the worst verdict and its CVSS rescore |
+| Reopen non-compliant approvals | Select the vulnerabilities to reopen. Each flagged approval scope loses its Global assessment and suppression. Remaining team decisions return to review. A Global-only scope returns to Open. |
 | Repair Assessments | Every safe, rule-based repair in one operation; each vulnerability lists the repairs that apply |
 | Restore Team Assessments From Export | Team assessments that a Dependency-Track export, or Dependency-Track's audit trail of the findings in view, has and mosa has in no form; adds them as historical blocks and changes no state ([details](#restore-team-assessments-from-an-export)) |
 
@@ -1313,3 +1322,16 @@ their own filter category. Group details expose `reopening` entries; summary
 metadata exposes `reopened` and `reopen_reasons`. Reopening lookup reads the full
 current pending cycle, including its preceding non-pending revision, independently
 of History's 50-revision display window. Existing stored revisions are unchanged.
+
+
+### Product and affected components
+
+The filter sidebar separates **Product component** (the module explicitly mapped
+onto a team) from **Affected component** (the vulnerable library). Both accept
+case-insensitive name fragments; all space-separated words must match. Filters
+combine with the other categories and persist in URLs, saved views and filtered
+bulk actions. The query parameters are `product_component` and `component`.
+Cards list the owning product components alongside the affected library. These
+come from the same complete BOM ownership resolution as the team tags: a nearer
+mapped component supersedes its ancestor, and independent owners remain listed.
+Project ownership and the catch-all `*` do not invent a product component.

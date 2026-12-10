@@ -86,7 +86,7 @@ claude mcp add --transport http mosa https://mosa.example.com/mosa/mcp \
 | Tool | Scope | Purpose |
 | :--- | :--- | :--- |
 | `list_projects` | read | Projects and their versions |
-| `search_vulnerabilities` | read | Filter one project's vulnerabilities by text, lifecycle (`OPEN`, `INCOMPLETE`, `INCONSISTENT`, `READY_FOR_APPROVAL`, `ASSESSED`; the filter value `NEEDS_APPROVAL` is deprecated and means awaiting review; rows report Ready for approval as `NEEDS_APPROVAL`, see the [lifecycle decision table](assessment-model.md#lifecycle-decision-table)), team, severity, or analysis state, and with `awaiting_review` to those [awaiting review](review-workflows.md#awaiting-review) (each row's `pending_review`), and with either `cutoff` (`YYYY-MM-DD` or `<N>d`) plus `cutoff_mode` (`before`, `after`) or an inclusive `cutoff_start`/`cutoff_end` range with `cutoff_mode=between`, and `cutoff_basis` (`published`, the default, or `attributed`) to what was [published or first attributed](review-workflows.md#cutoff) on the selected date(s); with a cutoff the result names the `cutoff_basis` and counts in `date_unknown` the rows listed only because a finding has no date on it; at most 100 rows per call. `new_findings` counts the [findings added after the assessment](review-workflows.md#new-findings) |
+| `search_vulnerabilities` | read | Filter one project's vulnerabilities by text, product module (`product_component`), affected library (`component`), lifecycle (`OPEN`, `INCOMPLETE`, `INCONSISTENT`, `READY_FOR_APPROVAL`, `ASSESSED`; the filter value `NEEDS_APPROVAL` is deprecated and means awaiting review; rows report Ready for approval as `NEEDS_APPROVAL`, see the [lifecycle decision table](assessment-model.md#lifecycle-decision-table)), team, severity, or analysis state, and with `awaiting_review` to those [awaiting review](review-workflows.md#awaiting-review) (each row's `pending_review`), and with either `cutoff` (`YYYY-MM-DD` or `<N>d`) plus `cutoff_mode` (`before`, `after`) or an inclusive `cutoff_start`/`cutoff_end` range with `cutoff_mode=between`, and `cutoff_basis` (`published`, the default, or `attributed`) to what was [published or first attributed](review-workflows.md#cutoff) on the selected date(s); with a cutoff the result names the `cutoff_basis` and counts in `date_unknown` the rows listed only because a finding has no date on it; at most 100 rows per call. `new_findings` counts the [findings added after the assessment](review-workflows.md#new-findings) |
 | `get_vulnerability` | read | Description, scores, every finding with its revision and responsible teams (and `new_finding` when it was added after the assessment), dependency paths, exploitation evidence, and the current team assessments with the finding's [response](assessment-model.md#response). Agents cannot set the response; their saves keep it |
 | `get_sync_status` | read | Local changes waiting for export, how many exports keep failing, and the time of the last import |
 | `preview_assessment` | read | The assessment `save_assessment` would store, without saving, plus the revisions to pass on |
@@ -305,3 +305,13 @@ vulnerability, the evidence ID, and the finding UUIDs. The evidence text is
 never written to the audit log. **Settings → Access Tokens** lists recent
 entries: reviewers see all users, everyone else their own.
 `GET /api/settings/tokens/audit` returns the same data to a browser session.
+
+
+`search_vulnerabilities` accepts separate `product_component` and `component`
+filters: the former matches explicitly team-mapped owning modules, the latter
+matches vulnerable library names. Each requires all space-separated words as
+case-insensitive substrings; both combine with other filters. Search rows include
+`product_components` alongside `components`; full findings include their own
+`product_components`. Modules use the BOM ownership resolution, including nearer
+mapped components superseding ancestors and independent owners. Project and
+catch-all ownership have no mapped product component.

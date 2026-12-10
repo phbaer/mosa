@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { activeQueueStates } from '../lib/cardFlags'
 import { EVIDENCE_UPDATED_EVENT, evidenceSources, groupCves, type EvidenceUpdate } from '../lib/evidence'
 import { captureListAnchor, resolveListAnchor, type ListAnchor } from '../lib/listSelectionAnchor'
 import { ref, watch, computed, inject, provide, onMounted, onUnmounted, onActivated, nextTick, type ComponentPublicInstance } from 'vue'
@@ -576,6 +577,7 @@ const SORT_OPTIONS = [
     { value: 'score', label: 'Score' },
     { value: 'rescored', label: 'Rescored Score' },
     { value: 'analysis', label: 'Analysis' },
+    { value: 'component', label: 'Affected component name' },
     { value: 'tags', label: 'Tags' },
     { value: 'id', label: 'CVE ID' },
 ] as const
@@ -593,6 +595,7 @@ const {
     tagFilter,
     teamFilters,
     idFilter,
+    productComponentFilter,
     componentFilter,
     assigneeFilter,
     dependencyFilter,
@@ -605,6 +608,7 @@ const {
     awaitingReviewOnly,
     changesRequestedOnly,
     mcpAssessmentsOnly,
+    nonCompliantOnly,
     cutoff,
     cutoffMode,
     cutoffBasis,
@@ -616,6 +620,7 @@ const {
     originalSeverityFilters,
     ssvcFilters,
     evidenceFilters,
+    flagFilters,
     analysisFilters,
     filtersReady,
     sortBy,
@@ -733,12 +738,14 @@ const taskGroupListQuery = computed<TaskVulnGroupListQuery>(() => buildTaskVulnG
     originalSeverityFilters: originalSeverityFilters.value,
     ssvcFilters: ssvcFilters.value,
     evidenceFilters: evidenceFilters.value,
+    flagFilters: flagFilters.value,
     defaultLifecycleFilters: defaultLifecycleFilters.value,
     analysisFilters: analysisFilters.value,
     defaultAnalysisFilters,
     tagFilter: tagFilter.value,
     teamFilters: teamFilters.value,
     idFilter: idFilter.value,
+    productComponentFilter: productComponentFilter.value,
     componentFilter: componentFilter.value,
     assigneeFilter: assigneeFilter.value,
     dependencyFilters: selectedDependencyFilters.value,
@@ -751,6 +758,7 @@ const taskGroupListQuery = computed<TaskVulnGroupListQuery>(() => buildTaskVulnG
     awaitingReviewOnly: awaitingReviewOnly.value,
     changesRequestedOnly: changesRequestedOnly.value,
     mcpAssessmentsOnly: mcpAssessmentsOnly.value,
+    nonCompliantOnly: nonCompliantOnly.value,
     cutoff: cutoff.value,
     cutoffMode: cutoffMode.value,
     cutoffBasis: cutoffBasis.value,
@@ -799,6 +807,7 @@ const {
     versionsCompleted: taskListVersionsCompleted,
     versionsTotal: taskListVersionsTotal,
     windowLoading: taskListWindowLoading,
+    countsLoading: taskListCountsLoading,
     appendLoading: taskListAppendLoading,
     windowError: taskListWindowError,
     requestedQueryKey: requestedTaskGroupListQueryKey,
@@ -883,6 +892,7 @@ const listFilterOptions = computed(() => ({
     tagFilter: tagFilter.value,
     teamFilters: teamFilters.value,
     idFilter: idFilter.value,
+    productComponentFilter: productComponentFilter.value,
     componentFilter: componentFilter.value,
     assigneeFilter: assigneeFilter.value,
     dependencyFilter: selectedDependencyFilters.value,
@@ -895,6 +905,7 @@ const listFilterOptions = computed(() => ({
     originalSeverityFilters: originalSeverityFilters.value,
     ssvcFilters: ssvcFilters.value,
     evidenceFilters: evidenceFilters.value,
+    flagFilters: flagFilters.value,
     versionFilterList: versionFilterList.value,
     cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
     notRescoredOnly: notRescoredOnly.value,
@@ -904,6 +915,7 @@ const listFilterOptions = computed(() => ({
     awaitingReviewOnly: awaitingReviewOnly.value,
     changesRequestedOnly: changesRequestedOnly.value,
     mcpAssessmentsOnly: mcpAssessmentsOnly.value,
+    nonCompliantOnly: nonCompliantOnly.value,
     cutoff: cutoffMode.value === 'between' ? '' : cutoff.value,
     cutoffMode: cutoffMode.value === 'between' && !(cutoffStart.value && cutoffEnd.value) ? 'before' : cutoffMode.value,
     cutoffBasis: cutoffBasis.value,
@@ -1005,7 +1017,7 @@ const showLoadingStatus = computed(() =>
 const showTaskListStatus = computed(() =>
     isTaskWindowListActive.value
     && !loading.value
-    && (taskListPartial.value || taskListWindowLoading.value)
+    && taskListPartial.value
 )
 
 const taskListStatusMessage = computed(() => {
@@ -1079,7 +1091,7 @@ const visibleFacetCounts = computed(() => currentVulnTaskId.value && taskListCou
     : deriveVulnListFacetCounts(listItems.value, listFilterOptions.value, listStaticStats.value))
 
 const resultCountsUpdating = computed(() =>
-    !!currentVulnTaskId.value && taskListWindowLoading.value
+    !!currentVulnTaskId.value && (taskListWindowLoading.value || taskListCountsLoading.value)
 )
 
 const findListGroup = (groupId: string) =>
@@ -1147,6 +1159,10 @@ const refreshTaskWindowInPlace = async () => {
     await restoreSelectionAnchor(anchor)
 }
 
+watch(() => JSON.stringify([...activeQueueStates.value].sort()), () => {
+    if (isAnalysisViewActive.value && currentVulnTaskId.value) void refreshTaskWindowInPlace()
+})
+
 const refreshActiveTaskWindowAndDetails = async () => {
     const before = selectedGroupId.value
     await refreshTaskWindowInPlace()
@@ -1167,7 +1183,7 @@ function refreshEvidenceFilters(event?: Event) {
         const listed = listItems.value.filter(item => groupCves(item.group).join(',') === key)
         const changed = listed.some(item =>
             [...evidenceSources(item.group)].sort().join(',') !== [...update.sources].sort().join(','))
-        if (!changed && (listed.length || !evidenceFilters.value.length)) return
+        if (!changed && (listed.length || !evidenceFilters.value.length && !flagFilters.value.includes('KEV'))) return
     }
     void refreshTaskWindowInPlace()
 }
@@ -1390,6 +1406,21 @@ const {
     overscan: 8,
 })
 
+// Enable transitions for result changes only. Scrolling the virtual window
+// must mount and release its rows immediately.
+const animateResultChange = ref(false)
+watch(sortedItems, async () => {
+    animateResultChange.value = !loading.value && window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches === true
+    await nextTick()
+    animateResultChange.value = false
+})
+
+const prepareLeavingRow = (element: Element) => {
+    if (!animateResultChange.value || !(element instanceof HTMLElement)) return
+    element.style.top = `${element.offsetTop}px`
+    element.inert = true
+}
+
 const measureListRow = (item: (typeof sortedItems.value)[number], element: any) => {
     setListItemElement(item, element?.$el || null)
 }
@@ -1588,6 +1619,7 @@ const activeFilterChips = computed(() => buildActiveFilterChips({
     originalSeverityFilters: originalSeverityFilters.value,
     ssvcFilters: ssvcFilters.value,
     evidenceFilters: evidenceFilters.value,
+    flagFilters: flagFilters.value,
     analysisFilters: analysisFilters.value,
     analysisOptions: ANALYSIS_OPTIONS,
     dependencyFilters: selectedDependencyFilters.value,
@@ -1595,6 +1627,7 @@ const activeFilterChips = computed(() => buildActiveFilterChips({
     idFilter: idFilter.value,
     tagFilter: tagFilter.value,
     teamFilters: teamFilters.value,
+    productComponentFilter: productComponentFilter.value,
     componentFilter: componentFilter.value,
     assigneeFilter: assigneeFilter.value,
     versionFilters: versionFilterList.value,
@@ -1614,6 +1647,7 @@ const activeFilterChips = computed(() => buildActiveFilterChips({
     awaitingReviewOnly: awaitingReviewOnly.value,
     changesRequestedOnly: changesRequestedOnly.value,
     mcpAssessmentsOnly: mcpAssessmentsOnly.value,
+    nonCompliantOnly: nonCompliantOnly.value,
     cutoff: cutoff.value,
     cutoffMode: cutoffMode.value,
     cutoffBasis: cutoffBasis.value,
@@ -1625,6 +1659,7 @@ const removeActiveFilterChip = (key: ActiveFilterChipKey) => {
     if (key === 'originalSeverity') { originalSeverityFilters.value = []; return }
     if (key === 'ssvc') { ssvcFilters.value = []; return }
     if (key === 'evidence') { evidenceFilters.value = []; return }
+    if (key === 'flags') { flagFilters.value = []; return }
     switch (key) {
         case 'lifecycle':
             lifecycleFilters.value = allLifecycleFilterValues.value
@@ -1647,6 +1682,9 @@ const removeActiveFilterChip = (key: ActiveFilterChipKey) => {
         case 'tag':
             teamFilters.value = []
             teamAssessmentFilter.value = 'ANY'
+            break
+        case 'productComponent':
+            productComponentFilter.value = ''
             break
         case 'component':
             componentFilter.value = ''
@@ -1685,6 +1723,9 @@ const removeActiveFilterChip = (key: ActiveFilterChipKey) => {
         case 'mcpAssessments':
             mcpAssessmentsOnly.value = false
             break
+        case 'nonCompliant':
+            nonCompliantOnly.value = false
+            break
         case 'changesRequested':
             changesRequestedOnly.value = false
             break
@@ -1706,10 +1747,12 @@ const customFilterArgs = computed(() => ({
     originalSeverityFilters: originalSeverityFilters.value,
     ssvcFilters: ssvcFilters.value,
     evidenceFilters: evidenceFilters.value,
+    flagFilters: flagFilters.value,
     smartSearchInput: smartSearchInput.value,
     idFilter: idFilter.value,
     tagFilter: tagFilter.value,
     teamFilters: teamFilters.value,
+    productComponentFilter: productComponentFilter.value,
     componentFilter: componentFilter.value,
     assigneeFilter: assigneeFilter.value,
     versionFilters: versionFilterList.value,
@@ -1721,6 +1764,7 @@ const customFilterArgs = computed(() => ({
     awaitingReviewOnly: awaitingReviewOnly.value,
     changesRequestedOnly: changesRequestedOnly.value,
     mcpAssessmentsOnly: mcpAssessmentsOnly.value,
+    nonCompliantOnly: nonCompliantOnly.value,
     cutoff: cutoff.value,
     cutoffStart: cutoffStart.value,
     cutoffEnd: cutoffEnd.value,
@@ -1886,6 +1930,14 @@ watch(currentUserRole, (role) => {
               : ''
       ]"
   >
+    <div
+        v-if="resultCountsUpdating && !loading"
+        role="progressbar"
+        aria-label="Updating filtered results"
+        class="filter-progress pointer-events-none fixed inset-x-0 top-0 z-[101] h-[3px] overflow-hidden bg-blue-500/20"
+    >
+        <div class="h-full w-1/3 bg-[var(--mosa-action)]"></div>
+    </div>
     <!-- z-40: the toolbar's popups (Filter, Gone findings, CycloneDX,
          Archive) open over the cards below, whose sticky header bars are
          z-30; full-screen dialogs stay above at z-[60] and up. -->
@@ -2090,7 +2142,7 @@ watch(currentUserRole, (role) => {
                 </div>
             </div>
             <div class="flex min-w-0 items-end gap-2">
-              <div class="flex min-w-0 max-h-24 flex-1 flex-wrap gap-1.5 overflow-y-auto pr-1">
+              <div class="flex min-w-0 max-h-24 flex-1 flex-wrap gap-1.5 overflow-y-auto pr-1 *:leading-4">
                 <span class="inline-flex items-center gap-1.5 rounded-full border border-blue-400/20 bg-blue-500/10 px-3 py-1 text-micro font-medium uppercase tracking-tight text-blue-200">
                     {{ optionLabel(sortBy, SORT_OPTIONS) }} · {{ sortOrder.toUpperCase() }}
                 </span>
@@ -2142,8 +2194,7 @@ watch(currentUserRole, (role) => {
                   role="status"
                   aria-live="polite"
               >
-                  <div v-if="resultCountsUpdating" class="font-semibold text-blue-200">Updating results…</div>
-                  <div v-else>
+                  <div :aria-busy="resultCountsUpdating">
                       <Waves :size="13" class="mr-1 inline-block align-[-2px] text-[color:var(--mosa-action)]" aria-hidden="true" />
                       <span class="font-semibold text-white">{{ filteredGroupCount }}</span>
                       <span v-if="filteredGroupCount !== totalGroupCount"> of {{ totalGroupCount }}</span>
@@ -2251,6 +2302,7 @@ watch(currentUserRole, (role) => {
                         v-if="viewMode === 'analysis'"
                         :ref="setListScrollContainer"
                         data-testid="vuln-list-scroll"
+                        :aria-busy="taskListWindowLoading"
                         class="min-h-0 w-[calc(100%_+_1.5rem)] flex-1 overflow-y-auto pb-8 pr-6 [overflow-anchor:none]"
                         :style="{ paddingTop: showReviewBacklog ? 0 : `${projectToolbarOffset}px` }"
                     >
@@ -2271,52 +2323,51 @@ watch(currentUserRole, (role) => {
                                 <div class="h-full rounded-full bg-blue-300 transition-all duration-300" :style="{ width: `${taskListPartialProgress}%` }"></div>
                             </div>
                         </div>
-                        <template v-if="filteredGroupCount > 0">
-                            <div
-                                aria-hidden="true"
-                                class="shrink-0"
-                                :style="{ height: `${virtualPaddingTop}px` }"
-                            ></div>
-                            <div class="space-y-2">
-                                <VulnRowCompact
-                                    v-for="item in visibleListItems"
-                                    :key="item.id"
-                                    :ref="element => measureListRow(item, element)"
-                                    :item="item"
-                                    :backlog="showReviewBacklog"
-                                    :selected="selectedGroupId === item.id"
-                                    :reloading="reloadingGroupIds.has(item.id)"
-                                    :reload-error="groupReloadErrors[item.id]"
-                                    :data-group-id="item.id"
-                                    @select="selectGroupWithDraftGuard"
-                                    @reload="handleReloadGroup"
-                                    @update="handleTeamMappingUpdated"
-                                    @update:assessment="(data) => handleLocalAssessmentUpdate(item.group, data)"
-                                />
-                            </div>
-                            <div
-                                aria-hidden="true"
-                                class="shrink-0"
-                                :style="{ height: `${virtualPaddingBottom}px` }"
-                            ></div>
-                            <div v-if="taskListWindowError" class="py-3 text-center text-xs font-semibold text-red-300">
-                                {{ taskListWindowError }}
-                            </div>
-                            <div
-                                v-if="hasMoreTaskListGroups || taskListAppendLoading"
-                                class="flex justify-center py-4"
+                        <div
+                            aria-hidden="true"
+                            class="shrink-0"
+                            :style="{ height: `${virtualPaddingTop}px` }"
+                        ></div>
+                        <TransitionGroup tag="div" name="finding" :css="animateResultChange"
+                            class="relative flex flex-col gap-2" @before-leave="prepareLeavingRow">
+                            <VulnRowCompact
+                                v-for="item in visibleListItems"
+                                :key="item.id"
+                                :ref="element => measureListRow(item, element)"
+                                :item="item"
+                                :backlog="showReviewBacklog"
+                                :selected="selectedGroupId === item.id"
+                                :reloading="reloadingGroupIds.has(item.id)"
+                                :reload-error="groupReloadErrors[item.id]"
+                                :data-group-id="item.id"
+                                @select="selectGroupWithDraftGuard"
+                                @reload="handleReloadGroup"
+                                @update="handleTeamMappingUpdated"
+                                @update:assessment="(data) => handleLocalAssessmentUpdate(item.group, data)"
+                            />
+                        </TransitionGroup>
+                        <div
+                            aria-hidden="true"
+                            class="shrink-0"
+                            :style="{ height: `${virtualPaddingBottom}px` }"
+                        ></div>
+                        <div v-if="taskListWindowError" class="py-3 text-center text-xs font-semibold text-red-300">
+                            {{ taskListWindowError }}
+                        </div>
+                        <div
+                            v-if="hasMoreTaskListGroups || taskListAppendLoading"
+                            class="flex justify-center py-4"
+                        >
+                            <button
+                                type="button"
+                                class="inline-flex h-10 items-center gap-2 rounded-xl border border-gray-600/50 bg-slate-950/40 px-4 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/70 hover:text-gray-100 disabled:cursor-wait disabled:opacity-60"
+                                :disabled="taskListAppendLoading"
+                                @click="loadTaskGroupWindow({ reset: false })"
                             >
-                                <button
-                                    type="button"
-                                    class="inline-flex h-10 items-center gap-2 rounded-xl border border-gray-600/50 bg-slate-950/40 px-4 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/70 hover:text-gray-100 disabled:cursor-wait disabled:opacity-60"
-                                    :disabled="taskListAppendLoading"
-                                    @click="loadTaskGroupWindow({ reset: false })"
-                                >
-                                    <Loader2 v-if="taskListAppendLoading" :size="14" class="animate-spin" />
-                                    <span>{{ taskListAppendLoading ? 'Loading more' : `Load more (${loadedGroupCount}/${filteredGroupCount})` }}</span>
-                                </button>
-                            </div>
-                        </template>
+                                <Loader2 v-if="taskListAppendLoading" :size="14" class="animate-spin" />
+                                <span>{{ taskListAppendLoading ? 'Loading more' : `Load more (${loadedGroupCount}/${filteredGroupCount})` }}</span>
+                            </button>
+                        </div>
                         <div
                             v-if="showPreparingListStatus"
                             class="flex min-h-[20rem] w-full min-w-full flex-col items-center justify-center gap-3 py-16 text-center text-gray-400"
@@ -2420,6 +2471,7 @@ watch(currentUserRole, (role) => {
                 :activeTeamFilter="tagFilter"
                 :key="selectedGroup.id"
                 :scroll-tabs-only="true"
+                :component-scope-in-backlog="showReviewBacklog"
                 class="h-full min-h-0 w-full"
                 @close="closeSelectedGroupWithDraftGuard"
                 @update="handleTeamMappingUpdated"
@@ -2490,6 +2542,16 @@ watch(currentUserRole, (role) => {
 </template>
 
 <style scoped>
+.filter-progress { animation: filter-progress-appear 150ms step-end; }
+@keyframes filter-progress-appear { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+    .finding-enter-active, .finding-leave-active { transition: opacity 200ms ease-out; }
+    .finding-enter-from, .finding-leave-to { opacity: 0; }
+    .finding-leave-active { position: absolute; inset-inline: 0; pointer-events: none; }
+
+    .filter-progress > div { animation: filter-progress-slide 1.4s ease-in-out infinite; }
+    @keyframes filter-progress-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+}
 .project-view { --project-sidebar-width: clamp(16rem, 18vw, 20rem); }
 /* The two sidebars share one grid row and the same top inset. */
 .with-statistics-rail .project-findings {

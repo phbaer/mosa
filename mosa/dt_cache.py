@@ -3344,18 +3344,24 @@ class CacheManager:
         client: AssessmentSink,
         *,
         update_ids: Set[str] | None = None,
-    ) -> None:
+        manual: bool = False,
+    ) -> Set[str]:
         """Export due local assessments; ``update_ids`` limits it to a
-        chosen subset of the queue."""
+        chosen subset. Manual requests bypass retry delays. Return only IDs
+        whose source write was attempted; busy projects remain queued."""
         require_source_writes()
+        attempted: Set[str] = set()
         async with self._assessment_sync_lock:
-            pending = await asyncio.to_thread(self.assessment_outbox.list_due)
+            pending = await asyncio.to_thread(
+                self.assessment_outbox.list_pending if manual
+                else self.assessment_outbox.list_due
+            )
             if update_ids is not None:
                 pending = [
                     entry for entry in pending if str(entry.get("id")) in update_ids
                 ]
             if not pending:
-                return
+                return attempted
 
             next_index = 0
             saved_local = False
@@ -3389,6 +3395,11 @@ class CacheManager:
                             # next batch instead of holding this one up.
                             continue
                         async with gate.write():
+                            # A save may replace this entry while the gate is
+                            # acquired. Never export the superseded revision.
+                            if self.assessment_outbox.pending_revision(key) != revision:
+                                continue
+                            attempted.add(str(entry["id"]))
                             await client.update_analysis(
                                 **with_analysis_response(payload)
                             )
@@ -3487,6 +3498,7 @@ class CacheManager:
                 await self._notify_assessments_changed(
                     exported_keys, value_changed=False
                 )
+        return attempted
 
     def _save_local_analysis(
         self, payload: Dict[str, Any], *, exported: bool = False

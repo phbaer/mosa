@@ -91,11 +91,13 @@ const FILTER_QUERY_KEYS = new Set([
     'original_severity',
     'ssvc',
     'evidence',
+    'flags',
     'tag',
     'teams',
     'id',
     'cve',
     'component',
+    'product_component',
     'assignee',
     'dependency',
     'versions',
@@ -111,6 +113,7 @@ const FILTER_QUERY_KEYS = new Set([
     'new_findings',
     'changes_requested',
     'mcp_assessments',
+    'non_compliant',
     'reopen_reason',
     'reopened',
     'awaiting_review',
@@ -174,6 +177,7 @@ export function useProjectVulnFilters({
         set: (team: string) => { teamFilters.value = team ? [team] : [] },
     })
     const idFilter = ref('')
+    const productComponentFilter = ref('')
     const componentFilter = ref('')
     const assigneeFilter = ref('')
     const dependencyFilter = ref<DependencyRelationship[]>(['DIRECT', 'TRANSITIVE', 'UNKNOWN'])
@@ -190,6 +194,7 @@ export function useProjectVulnFilters({
     const newFindingsOnly = ref(false)
     const changesRequestedOnly = ref(false)
     const mcpAssessmentsOnly = ref(false)
+    const nonCompliantOnly = ref(false)
     const reopenReasonFilter = ref('')
     const reopenedOnly = ref(false)
     const awaitingReviewOnly = ref(false)
@@ -208,6 +213,7 @@ export function useProjectVulnFilters({
     const originalSeverityFilters = ref<string[]>([])
     const ssvcFilters = ref<string[]>([])
     const evidenceFilters = ref<string[]>([])
+    const flagFilters = ref<string[]>([])
     const filtersReady = ref(false)
     const sortBy = ref('rescored-severity')
     const sortOrder = ref<'asc' | 'desc'>('desc')
@@ -252,6 +258,7 @@ export function useProjectVulnFilters({
         originalSeverityFilters.value = []
         ssvcFilters.value = []
         evidenceFilters.value = []
+        flagFilters.value = []
         analysisFilters.value = [...DEFAULT_ANALYSIS_FILTERS]
         lifecycleFilters.value = currentUserRole.value === 'REVIEWER'
             ? [...DEFAULT_REVIEWER_LIFECYCLE_FILTERS]
@@ -261,6 +268,7 @@ export function useProjectVulnFilters({
         idFilter.value = ''
         tagFilter.value = ''
         smartSearchInput.value = ''
+        productComponentFilter.value = ''
         componentFilter.value = ''
         assigneeFilter.value = ''
         dependencyFilter.value = ['DIRECT', 'TRANSITIVE', 'UNKNOWN']
@@ -274,6 +282,7 @@ export function useProjectVulnFilters({
         newFindingsOnly.value = false
         changesRequestedOnly.value = false
         mcpAssessmentsOnly.value = false
+        nonCompliantOnly.value = false
         reopenReasonFilter.value = ''
         reopenedOnly.value = false
         awaitingReviewOnly.value = defaultAwaitingReviewOnly.value
@@ -303,6 +312,7 @@ export function useProjectVulnFilters({
         originalSeverityFilters.value = queryStringList(q.original_severity).flatMap(v => v.split(',')).map(v => v.trim().toUpperCase()).filter(Boolean)
         ssvcFilters.value = queryStringList(q.ssvc).flatMap(v => v.split(',')).map(v => v.trim().toUpperCase()).filter(Boolean)
         evidenceFilters.value = queryStringList(q.evidence).flatMap(v => v.split(',')).map(v => v.trim().toUpperCase()).filter(Boolean)
+        flagFilters.value = queryStringList(q.flags).flatMap(v => v.split(',')).map(v => v.trim().toUpperCase()).filter(Boolean)
         if (!hasFilterQueryParams(q)) {
             resetToBuiltInDefaults()
             flushSmartSearchFilter()
@@ -348,6 +358,7 @@ export function useProjectVulnFilters({
         if (q.id) idFilter.value = queryString(q.id)
         else if (q.cve) idFilter.value = queryString(q.cve)
 
+        if (q.product_component) productComponentFilter.value = queryString(q.product_component)
         if (q.component) componentFilter.value = queryString(q.component)
         if (q.assignee) assigneeFilter.value = queryString(q.assignee)
         if (q.dependency) {
@@ -377,6 +388,7 @@ export function useProjectVulnFilters({
         if (q.new_findings === 'true') newFindingsOnly.value = true
         if (q.changes_requested === 'true') changesRequestedOnly.value = true
         if (q.mcp_assessments === 'true') mcpAssessmentsOnly.value = true
+        nonCompliantOnly.value = q.non_compliant === 'true'
         reopenReasonFilter.value = ['assessment_changed', 'assessment_cleared', 'team_removed', 'changes_requested', 'resubmitted', 'unknown'].includes(queryString(q.reopen_reason)) ? queryString(q.reopen_reason) : ''
         if (q.reopened === 'true') reopenedOnly.value = true
         // Awaiting review is written whenever it is on, and as false when a
@@ -449,6 +461,7 @@ export function useProjectVulnFilters({
         else delete query.team_assessment
         setText('versions', versionFilterInput.value)
         setText('id', idFilter.value)
+        setText('product_component', productComponentFilter.value)
         setText('component', componentFilter.value)
         setText('assignee', assigneeFilter.value)
 
@@ -456,12 +469,14 @@ export function useProjectVulnFilters({
         setFlag('new_findings', newFindingsOnly.value)
         setFlag('changes_requested', changesRequestedOnly.value)
         setFlag('mcp_assessments', mcpAssessmentsOnly.value)
+        setFlag('non_compliant', nonCompliantOnly.value)
         if (reopenReasonFilter.value) query.reopen_reason = reopenReasonFilter.value
         else delete query.reopen_reason
         setFlag('reopened', reopenedOnly.value)
         setList('original_severity', originalSeverityFilters.value)
         setList('ssvc', ssvcFilters.value)
         setList('evidence', evidenceFilters.value)
+        setList('flags', flagFilters.value)
         setList('dependency', selectedDependencyFilters.value)
         setFlag('cvss_mismatch', cvssVersionMismatchOnly.value)
         setFlag('not_rescored', notRescoredOnly.value)
@@ -530,6 +545,7 @@ export function useProjectVulnFilters({
         originalSeverityFilters: originalSeverityFilters.value,
         ssvcFilters: ssvcFilters.value,
         evidenceFilters: evidenceFilters.value,
+        flagFilters: flagFilters.value,
         sortBy: sortBy.value,
         sortOrder: sortOrder.value,
         dependencyFilter: selectedDependencyFilters.value,
@@ -540,6 +556,7 @@ export function useProjectVulnFilters({
         idFilter: idFilter.value,
         tagFilter: tagFilter.value,
         teamFilters: teamFilters.value,
+        productComponentFilter: productComponentFilter.value,
         componentFilter: componentFilter.value,
         assigneeFilter: assigneeFilter.value,
         versionFilterInput: versionFilterInput.value,
@@ -552,6 +569,7 @@ export function useProjectVulnFilters({
         newFindingsOnly: newFindingsOnly.value,
         changesRequestedOnly: changesRequestedOnly.value,
         mcpAssessmentsOnly: mcpAssessmentsOnly.value,
+        nonCompliantOnly: nonCompliantOnly.value,
         reopenReasonFilter: reopenReasonFilter.value,
         reopenedOnly: reopenedOnly.value,
         awaitingReviewOnly: awaitingReviewOnly.value,
@@ -571,6 +589,7 @@ export function useProjectVulnFilters({
         originalSeverityFilters.value = newFilters.originalSeverityFilters || []
         ssvcFilters.value = newFilters.ssvcFilters || []
         evidenceFilters.value = newFilters.evidenceFilters || []
+        flagFilters.value = newFilters.flagFilters || []
         sortBy.value = newFilters.sortBy
         sortOrder.value = newFilters.sortOrder
         dependencyFilter.value = newFilters.dependencyFilter
@@ -584,6 +603,7 @@ export function useProjectVulnFilters({
             ? (newFilters.tagFilter ? [newFilters.tagFilter] : [])
             : [...(newFilters.teamFilters || teamFilters.value)]
         if (!teamFilters.value.length || !previousTeams.length) teamAssessmentFollowsRole = true
+        productComponentFilter.value = newFilters.productComponentFilter || ''
         componentFilter.value = newFilters.componentFilter
         assigneeFilter.value = newFilters.assigneeFilter
         versionFilterInput.value = newFilters.versionFilterInput
@@ -598,6 +618,7 @@ export function useProjectVulnFilters({
         newFindingsOnly.value = !!newFilters.newFindingsOnly
         changesRequestedOnly.value = !!newFilters.changesRequestedOnly
         mcpAssessmentsOnly.value = !!newFilters.mcpAssessmentsOnly
+        nonCompliantOnly.value = !!newFilters.nonCompliantOnly
         reopenReasonFilter.value = newFilters.reopenReasonFilter || ''
         reopenedOnly.value = !!newFilters.reopenedOnly
         awaitingReviewOnly.value = !!newFilters.awaitingReviewOnly
@@ -621,6 +642,7 @@ export function useProjectVulnFilters({
         originalSeverityFilters,
         ssvcFilters,
         evidenceFilters,
+        flagFilters,
         smartSearchInput,
         lifecycleFilters,
         teamAssessmentFilter,
@@ -629,6 +651,7 @@ export function useProjectVulnFilters({
         tagFilter,
         teamFilters,
         idFilter,
+        productComponentFilter,
         componentFilter,
         assigneeFilter,
         dependencyFilter,
@@ -642,6 +665,7 @@ export function useProjectVulnFilters({
         newFindingsOnly,
         changesRequestedOnly,
         mcpAssessmentsOnly,
+        nonCompliantOnly,
         reopenReasonFilter,
         reopenedOnly,
         awaitingReviewOnly,
@@ -752,6 +776,7 @@ export function useProjectVulnFilters({
         originalSeverityFilters,
         ssvcFilters,
         evidenceFilters,
+        flagFilters,
         appliedSmartSearchInput,
         flushSmartSearchFilter,
         parsedSmartSearch,
@@ -759,6 +784,7 @@ export function useProjectVulnFilters({
         tagFilter,
         teamFilters,
         idFilter,
+        productComponentFilter,
         componentFilter,
         assigneeFilter,
         dependencyFilter,
@@ -771,6 +797,7 @@ export function useProjectVulnFilters({
         newFindingsOnly,
         changesRequestedOnly,
         mcpAssessmentsOnly,
+        nonCompliantOnly,
         reopenReasonFilter,
         reopenedOnly,
         awaitingReviewOnly,

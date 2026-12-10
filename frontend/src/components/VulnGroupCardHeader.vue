@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue'
-import { ArrowDown, ArrowRight, ArrowUp, Bot, Bug, Check, CheckCircle, ChevronDown, ChevronUp, CircleHelp, CircleSlash2, Clock3, Flag, Info, Layers, Package, PencilLine, RotateCcw, ShieldCheck, Siren, Tag } from '@lucide/vue'
+import { ArrowDown, ArrowRight, ArrowUp, Bot, Boxes, Bug, Check, CheckCircle, ChevronDown, ChevronUp, CircleHelp, CircleSlash2, Clock3, Flag, Info, Layers, Package, PencilLine, RotateCcw, ShieldCheck, Siren, Tag } from '@lucide/vue'
 import type { GroupedVuln } from '../types'
 import { parseAttributionTimestamp, type AutomaticAssessmentStatus } from '../lib/vulnListIndex'
-import { getGroupGlobalDecision, getGroupInconsistencyReasons } from '../lib/assessment-helpers'
+import { getGroupGlobalDecision, getGroupMcpAssessmentTeams, getGroupInconsistencyReasons } from '../lib/assessment-helpers'
 import { inconsistencyReasonLabel } from '../lib/inconsistency'
 import { getGroupAssessmentSyncIssues } from '../lib/assessmentSyncIssues'
 import { evidenceLabel, evidenceSources } from '../lib/evidence'
 import { severityTextColour } from '../lib/vulnCardSeverity'
-import { lifecycleLabel as cardLifecycleLabel, lifecycleClass as cardLifecycleClass } from '../lib/vulnCardPresentation'
+import { analysisStateColour, workflowFlagClass, lifecycleLabel as cardLifecycleLabel, lifecycleClass as cardLifecycleClass } from '../lib/vulnCardPresentation'
 import VulnCardDates from './VulnCardDates.vue'
 import MosaDialogHeading from './MosaDialogHeading.vue'
 import { originalSeverityOf } from '../lib/vulnListIndex'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   group: GroupedVuln
   displayState: string
   technicalState: string
@@ -31,6 +31,7 @@ const props = defineProps<{
   workflowFlags?: string[]
   reserveCornerSpace?: boolean
   dialogHeading?: boolean
+  showComponentInfo?: boolean
   showExpandToggle?: boolean
   scoreTitle?: string
   hasUnsavedDraft?: boolean
@@ -45,7 +46,7 @@ const props = defineProps<{
   automaticAssessmentStatus?: AutomaticAssessmentStatus | null
   /** Why a pending vulnerability cannot be approved yet, for reviewers. */
   approvalUnavailableReason?: string
-}>()
+}>(), { showComponentInfo: true })
 
 const codeAssessmentStatus = computed<AutomaticAssessmentStatus | null>(() =>
   props.automaticAssessmentStatus || (props.hasAutomaticAssessment ? 'auto' : null)
@@ -121,31 +122,26 @@ const showAnalysisFlag = computed(() => !props.compact
   && !(props.workflowFlags || []).some(flag => ['Needs mapping', 'Result ready'].includes(flag)))
 const flags = computed(() => {
   const values = [...(props.workflowFlags || [])]
-  if (showReviewFlag.value && !values.includes('Review needed')) values.push('Review needed')
-  if (showAnalysisFlag.value && !values.includes('Needs analysis')) values.push('Needs analysis')
+  if (group.value.non_compliant_assessment_teams?.length) values.push('Non-compliant')
+  if (!props.workflowFlags && showReviewFlag.value && !values.includes('Review needed')) values.push('Review needed')
+  if (!props.workflowFlags && showAnalysisFlag.value && !values.includes('Needs analysis')) values.push('Needs analysis')
+  if (mcpTeams.value.size) values.push('MCP assessments')
   if (kev.value) values.push('KEV')
   return values.filter(Boolean)
 })
 const teamKey = (team: string) => team.trim().toLowerCase()
 const assessed = computed(() => new Set([...assessedTeams.value].map(teamKey)))
 const returned = computed(() => new Set((props.changesRequestedTeams || []).map(teamKey)))
-const mcpTeams = computed(() => new Set((group.value.list_metadata?.mcp_assessment_teams || []).map(teamKey)))
+const mcpTeams = computed(() => new Set((group.value.list_metadata?.mcp_assessment_teams ?? getGroupMcpAssessmentTeams(group.value)).map(teamKey)))
+const flaggedTeams = computed(() => new Set((group.value.non_compliant_assessment_teams || []).map(teamKey)))
 const teamStatus = (team: string) => returned.value.has(teamKey(team)) ? 'Changes requested'
+  : flaggedTeams.value.has(teamKey(team)) ? 'Non-compliant'
   : assessed.value.has(teamKey(team)) ? 'Assessment recorded' : 'Missing assessment'
 
 const lifecycleClass = computed(() => cardLifecycleClass(displayState.value))
 const lifecycleLabel = computed(() => cardLifecycleLabel(displayState.value))
 
-const analysisStateClass = computed(() => {
-  switch (technicalState.value) {
-    case 'EXPLOITABLE': return 'text-red-300'
-    case 'IN_TRIAGE': return 'text-amber-300'
-    case 'FALSE_POSITIVE': return 'text-teal-300'
-    case 'RESOLVED': return 'text-emerald-300'
-    case 'NOT_AFFECTED': return 'text-emerald-300'
-    default: return ''
-  }
-})
+const analysisStateClass = computed(() => analysisStateColour(technicalState.value))
 
 const analysisStateLabel = computed(() => {
   switch (technicalState.value) {
@@ -328,6 +324,8 @@ const showCompactDates = computed(() => props.compact && (publishedOnMs.value !=
 const versionTotal = computed(() => props.versionCount ?? group.value.affected_versions?.length ?? 0)
 const workflowTooltip = (label: string) => {
   switch (label) {
+    case 'MCP assessments': return 'Active team assessments submitted through MCP.'
+    case 'Non-compliant': return 'The final reviewer approved their own assessment.'
     case 'Review needed': return 'A recorded assessment still needs review. Team badges show which teams have assessed the findings.'
     case 'Changes requested': return `A reviewer requested changes${props.changesRequestedTeams?.length ? ` from ${props.changesRequestedTeams.join(', ')}` : ''}. Update and resubmit the affected team assessment.`
     case 'Ready for approval': return 'Required team assessments are complete. A reviewer can check and approve the Global assessment.'
@@ -342,11 +340,8 @@ const workflowTooltip = (label: string) => {
     default: return lifecycleTooltip.value
   }
 }
-const workflowFlagClass = (flag: string) => flag === 'Review needed'
-  ? 'text-violet-300'
-  : ['Analysis running', 'Analysis queued', 'Result ready'].includes(flag)
-    ? 'text-cyan-300'
-    : 'text-amber-300'
+const productComponents = computed(() => props.group.list_metadata?.product_components
+  ?? [...new Set((props.group.affected_versions || []).flatMap(v => (v.components || []).flatMap(c => c.product_components || [])))])
 
 const componentSummary = computed(() => {
   if (props.componentSummaryOverride !== undefined) return props.componentSummaryOverride
@@ -368,7 +363,7 @@ const componentSummary = computed(() => {
   <div class="vuln-header @container min-w-0 flex-1" :class="{ 'vuln-header--compact': compact, 'vuln-header--compacted': compacted, 'vuln-header--expanded': expanded && !compact, 'vuln-header--corner': reserveCornerSpace }">
     <div class="vuln-header-layout">
       <div class="vuln-header-identity min-w-0">
-        <MosaDialogHeading v-if="dialogHeading" :title="group.id" :subtitle="componentSummary" step="Vulnerability assessment" :icon="ShieldCheck">
+        <MosaDialogHeading v-if="dialogHeading" :title="group.id" step="Vulnerability assessment" :icon="ShieldCheck">
           <button type="button" data-testid="vuln-primary-id" title="Copy vulnerability ID"
             class="max-w-full text-left [overflow-wrap:anywhere] hover:underline" @click.stop="emit('copy-id')">{{ group.id }}</button>
         </MosaDialogHeading>
@@ -398,9 +393,14 @@ const componentSummary = computed(() => {
             <component v-if="showExpandToggle !== false" :is="expanded ? ChevronUp : ChevronDown" :size="14" class="text-gray-400" />
           </div>
         </div>
-        <div v-if="componentSummary && !dialogHeading" class="vuln-header-component inline-flex min-w-0 max-w-full items-center gap-1 text-xs" data-testid="component-summary" :title="componentSummary">
-          <Package :size="11" class="shrink-0 text-gray-400" aria-hidden="true" />
-          <span class="truncate">{{ componentSummary }}</span>
+        <div v-if="showComponentInfo !== false && (componentSummary || productComponents.length)" class="vuln-header-component flex min-w-0 flex-col items-start gap-0.5 text-xs" :class="{ 'vuln-header-component--dialog': dialogHeading }">
+          <div v-if="componentSummary" class="inline-flex min-w-0 max-w-full items-center gap-1 text-xs" data-testid="component-summary" :title="componentSummary">
+            <Package :size="12" class="shrink-0 text-gray-400" aria-hidden="true" />
+            <span class="truncate">{{ componentSummary }}</span>
+          </div>
+          <div v-if="productComponents.length" class="inline-flex min-w-0 max-w-full items-start gap-1 text-gray-400" data-testid="product-components" :title="`Product components: ${productComponents.join(', ')}`">
+            <Boxes :size="12" class="mt-px shrink-0 text-gray-400" role="img" aria-label="Product components" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ productComponents.join(', ') }}</span>
+          </div>
         </div>
         <h2 v-if="advisoryTitle && !compact" class="text-sm font-semibold text-gray-100 [overflow-wrap:anywhere]">{{ advisoryTitle }}</h2>
         <div class="vuln-header-summary mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-gray-300">
@@ -437,7 +437,7 @@ const componentSummary = computed(() => {
           <dd class="flex min-w-0 flex-wrap items-center gap-1">
             <span v-for="flag in flags" :key="flag" :data-testid="flag === 'KEV' ? 'evidence-badge' : 'workflow-state-badge'"
               class="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold"
-              :class="flag === 'KEV' ? 'text-amber-300' : workflowFlagClass(flag)"
+              :class="workflowFlagClass(flag)"
               :title="flag === 'KEV' ? `Listed in CISA KEV. ${evidenceSources(group).map(evidenceLabel).join('; ')}` : flag === 'Review needed' ? (approvalUnavailableReason || 'A reviewer decision is still needed; team coverage is shown separately.') : workflowTooltip(flag)">
               <Flag :size="10" aria-hidden="true" />
               {{ flag }}
@@ -472,12 +472,13 @@ const componentSummary = computed(() => {
           :key="team"
           data-testid="team-tag"
           class="inline-flex min-w-16 max-w-full items-center justify-start gap-1 rounded px-1.5 py-0.5 [overflow-wrap:anywhere]"
-          :class="returned.has(teamKey(team)) ? 'bg-red-500/10 text-red-300' : assessed.has(teamKey(team)) ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'"
+          :class="returned.has(teamKey(team)) ? 'bg-red-500/10 text-red-300' : !flaggedTeams.has(teamKey(team)) && assessed.has(teamKey(team)) ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'"
           :title="`${team}: ${teamStatus(team)}`"
           role="img"
           :aria-label="`${team}: ${teamStatus(team)}${mcpTeams.has(teamKey(team)) ? ', submitted via MCP' : ''}`"
         >
           <RotateCcw v-if="returned.has(teamKey(team))" :size="12" class="shrink-0" aria-hidden="true" />
+          <Flag v-else-if="flaggedTeams.has(teamKey(team))" :size="12" class="shrink-0" aria-hidden="true" />
           <CheckCircle v-else-if="assessed.has(teamKey(team))" :size="12" class="shrink-0" aria-hidden="true" />
           <span v-else class="size-2.5 shrink-0 rounded-full border border-current" aria-hidden="true"></span>
           <span>{{ team }}</span>
@@ -491,9 +492,10 @@ const componentSummary = computed(() => {
           v-for="team in normalizedTags"
           :key="team"
           class="inline-flex min-w-16 items-center justify-start gap-1 rounded px-1.5 py-0.5 whitespace-nowrap"
-          :class="returned.has(teamKey(team)) ? 'bg-red-500/10 text-red-300' : assessed.has(teamKey(team)) ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'"
+          :class="returned.has(teamKey(team)) ? 'bg-red-500/10 text-red-300' : !flaggedTeams.has(teamKey(team)) && assessed.has(teamKey(team)) ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'"
         >
           <RotateCcw v-if="returned.has(teamKey(team))" :size="10" aria-hidden="true" />
+          <Flag v-else-if="flaggedTeams.has(teamKey(team))" :size="10" class="shrink-0" aria-hidden="true" />
           <CheckCircle v-else-if="assessed.has(teamKey(team))" :size="10" aria-hidden="true" />
           <span v-else class="size-2 border border-current" aria-hidden="true"></span>
           <span>{{ team }}</span>
@@ -566,7 +568,9 @@ const componentSummary = computed(() => {
 .vuln-header--compact .vuln-header-primary-id { min-width: 0; }
 .vuln-header-identity > .vuln-header-titleline > button { line-height: 1.05; }
 .vuln-header-identity :deep(.mosa-dialog-heading__subtitle) { overflow-wrap: anywhere; }
-.vuln-header-component { position: relative; top: -4px; margin-top: -4px; margin-bottom: -4px; font-weight: 500; line-height: 1.1; color: var(--color-gray-200); }
+.vuln-header-component { margin-top: 2px; font-weight: 500; line-height: 1.25; color: var(--color-gray-200); }
+/* Align with the dialog title after its 2.5rem icon and 0.75rem gap. */
+.vuln-header-component--dialog { margin-left: 3.25rem; }
 .vuln-header--compact .vuln-header-summary { margin-top: 2px; }
 .vuln-header--compact .vuln-header-footer { grid-template-columns: minmax(0, 1fr) max-content; gap: 5px 10px; margin-top: 9px; }
 .vuln-header--compact .vuln-header-teams { width: auto; min-width: 0; gap: 3px; }

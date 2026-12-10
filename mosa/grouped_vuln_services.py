@@ -35,6 +35,7 @@ from .logic import (
     STATE_PRIORITY,
     _parse_assessment_blocks,
     global_decision,
+    assessment_compliance_fields,
     populate_group_dependency_chains,
     blocks_in_team_order,
     without_historical_blocks,
@@ -640,6 +641,7 @@ def refresh_new_finding_flags(group: Dict[str, Any]) -> int:
 def _build_group_list_metadata(
     group: Dict[str, Any],
     team_mapping: Dict[str, Any],
+    compliance_lifecycle: Optional[str] = None,
 ) -> Dict[str, Any]:
     affected_versions = group.get("affected_versions") or []
     components = [
@@ -680,6 +682,9 @@ def _build_group_list_metadata(
             inconsistency_reasons,
             team_mapping,
         )
+    assessment_complete = lifecycle in {"ASSESSED", "ASSESSED_LEGACY"}
+    if compliance_lifecycle:
+        lifecycle = compliance_lifecycle
     # Pending review is not done, even when all currently visible team blocks
     # are populated. Lifecycle filters still keep NEEDS_APPROVAL separate from
     # OPEN; team counters use assessed_teams independently of this flag.
@@ -719,6 +724,7 @@ def _build_group_list_metadata(
         "is_pending": summary["is_pending_review"],
         "is_approval_ready": is_approval_ready,
         "is_open": is_open,
+        "assessment_complete": assessment_complete,
         "is_assessed": lifecycle in {"ASSESSED", "ASSESSED_LEGACY"},
         "technical_state": summary["technical_state"],
         "assessed_teams": sorted(summary["assessed_teams"]),
@@ -727,6 +733,9 @@ def _build_group_list_metadata(
         ),
         "changes_requested_teams": sorted(
             _normalize_group_tags(list(summary["changes_requested_teams"]), team_mapping)
+        ),
+        "product_components": _unique_non_empty_strings(
+            [name for component in components for name in component.get("product_components", [])]
         ),
         "component_names": _unique_non_empty_strings(
             [component.get("component_name") for component in components]
@@ -857,6 +866,7 @@ def _summarize_component(component: Dict[str, Any]) -> Dict[str, Any]:
         "is_suppressed": component.get("is_suppressed", False),
         "is_direct_dependency": component.get("is_direct_dependency"),
         "tags": component.get("tags", []),
+        "product_components": component.get("product_components", []),
         "owner_mapping_keys": component.get("owner_mapping_keys", []),
         "assessment_restore": component.get("assessment_restore"),
         **({"is_new_finding": True} if component.get("is_new_finding") else {}),
@@ -908,7 +918,14 @@ def summarize_grouped_vulnerabilities(
                 "assessment_restore_status",
             ]
         }
-        summary["list_metadata"] = _build_group_list_metadata(group, team_mapping)
+        if "non_compliant_lifecycle" in group:
+            summary["non_compliant_lifecycle"] = group["non_compliant_lifecycle"]
+            summary["non_compliant_assessment_teams"] = group["non_compliant_assessment_teams"]
+        else:
+            summary.update(assessment_compliance_fields(group))
+        summary["list_metadata"] = _build_group_list_metadata(
+            group, team_mapping, summary["non_compliant_lifecycle"]
+        )
         summary["affected_versions"] = [
             {
                 "project_name": affected_version.get("project_name"),

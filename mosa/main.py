@@ -780,6 +780,7 @@ general_api_route_deps = build_general_api_route_deps(
     background_tasks=background_tasks,
     grouped_vuln_service_deps=grouped_vuln_service_deps,
     assessment_service_deps=assessment_service_deps,
+    active_analysis_items=lambda: analysis_queue.list_all(),
     code_analysis_result_store=code_analysis_result_store,
     code_evidence_store=code_evidence_store,
     dt_settings_cls=DTSettings,

@@ -64,6 +64,18 @@ def test_grouped_vuln_summary_cache_key_tracks_team_and_cache_revision():
     assert first != changed_revision
 
 
+def test_self_approval_policy_invalidates_persisted_card_summaries(monkeypatch):
+    args = dict(name="App", cve=None, versions=[], team_mapping={}, cache_revision=1)
+    monkeypatch.delenv("MOSA_FLAG_SELF_APPROVED_ASSESSMENTS", raising=False)
+    monkeypatch.delenv("MOSA_NON_COMPLIANT_LIFECYCLE", raising=False)
+    enabled_key = build_grouped_vuln_summary_cache_key(**args)
+    monkeypatch.setenv("MOSA_NON_COMPLIANT_LIFECYCLE", "open")
+    assert build_grouped_vuln_summary_cache_key(**args) != enabled_key
+    monkeypatch.delenv("MOSA_NON_COMPLIANT_LIFECYCLE")
+    monkeypatch.setenv("MOSA_FLAG_SELF_APPROVED_ASSESSMENTS", "false")
+    assert build_grouped_vuln_summary_cache_key(**args) != enabled_key
+
+
 def test_grouped_vuln_summary_index_default_sits_next_to_dt_cache(monkeypatch):
     monkeypatch.setenv("MOSA_DT_CACHE_PATH", "/tmp/mosa-cache/dt_cache")
 

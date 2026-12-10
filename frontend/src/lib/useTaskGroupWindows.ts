@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, type ComputedRef, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, toRaw, type ComputedRef, type Ref } from 'vue'
 import { getTaskVulnGroups } from './api'
 import type { TaskResponse, TaskVulnGroupListQuery, TaskVulnGroupListResponse } from './api'
 import type { GroupedVuln } from '../types'
@@ -20,6 +20,17 @@ export function nextGeneration(): number {
 const isSuperseded = (err: any) =>
     err?.response?.status === 409
     && /superseded/i.test(String(err?.response?.data?.detail || ''))
+
+// Group windows are JSON snapshots. Reuse identical rows so the list-item
+// cache and mounted cards keep their inputs across overlapping filter results.
+function reconcileWindow(previous: GroupedVuln[], incoming: GroupedVuln[]) {
+    const byId = new Map(previous.map(group => [group.id, group]))
+    const rows = incoming.map(group => {
+        const existing = byId.get(group.id)
+        return existing && JSON.stringify(toRaw(existing)) === JSON.stringify(group) ? existing : group
+    })
+    return rows.length === previous.length && rows.every((row, i) => row === previous[i]) ? previous : rows
+}
 
 interface UseTaskGroupWindowsOptions {
     currentTaskId: Ref<string | null>
@@ -51,9 +62,11 @@ export function useTaskGroupWindows({
     const versionsCompleted = ref<number | null>(null)
     const versionsTotal = ref<number | null>(null)
     const windowLoading = ref(false)
+    const countsLoading = ref(false)
     const appendLoading = ref(false)
     const windowError = ref('')
     const requestedQueryKey = ref<string | null>(null)
+    let appliedTaskId: string | null = null
     let requestId = 0
     let generation = 0
     let activeRequestController: AbortController | null = null
@@ -64,16 +77,17 @@ export function useTaskGroupWindows({
         activeRequestController = null
         activeCountsController?.abort()
         activeCountsController = null
+        countsLoading.value = false
     }
 
     const refreshCounts = async (
         taskId: string,
         querySnapshot: TaskVulnGroupListQuery,
-        activeRequestId: number,
     ) => {
         const requestController = new AbortController()
         activeCountsController?.abort()
         activeCountsController = requestController
+        countsLoading.value = true
         try {
             const countWindow = await getTaskVulnGroups(taskId, {
                 ...querySnapshot,
@@ -84,21 +98,22 @@ export function useTaskGroupWindows({
             }, {
                 signal: requestController.signal,
             })
-            if (activeRequestId !== requestId) return
+            if (requestController.signal.aborted) return
             total.value = countWindow.total
             filtered.value = countWindow.filtered
             counts.value = countWindow.counts || null
         } catch (err: any) {
             if (
-                activeRequestId !== requestId
-                || requestController.signal.aborted
+                requestController.signal.aborted
                 || err?.name === 'CanceledError'
                 || err?.code === 'ERR_CANCELED'
             ) return
+            counts.value = null
             console.error('Failed to refresh vulnerability filter counts:', err)
         } finally {
             if (activeCountsController === requestController) {
                 activeCountsController = null
+                countsLoading.value = false
             }
         }
     }
@@ -110,6 +125,7 @@ export function useTaskGroupWindows({
     )
 
     const clearWindowMetadata = () => {
+        appliedTaskId = null
         total.value = null
         filtered.value = null
         counts.value = null
@@ -186,17 +202,17 @@ export function useTaskGroupWindows({
             requestedQueryKey.value = JSON.stringify(querySnapshot)
             if (!keepPosition) windowLoading.value = true
             windowError.value = ''
-            if (shouldDeferCounts) counts.value = null
         } else {
-            if (appendLoading.value || !hasMoreGroups.value) return
+            if (windowLoading.value || appendLoading.value || !hasMoreGroups.value) return
             appendLoading.value = true
         }
 
-        cancelActiveRequest()
+        if (shouldReset) cancelActiveRequest()
+        else activeRequestController?.abort()
         const requestController = new AbortController()
         activeRequestController = requestController
         const activeRequestId = ++requestId
-        generation = nextGeneration()
+        if (shouldReset || options.retried || !generation) generation = nextGeneration()
         const pageQuery: TaskVulnGroupListQuery = {
             ...querySnapshot,
             limit: keepPosition ? Math.min(MAX_WINDOW_LIMIT, Math.max(limit, groups.value.length)) : limit,
@@ -225,7 +241,12 @@ export function useTaskGroupWindows({
             const processedGroups = await processGroups(window.items || [])
             if (activeRequestId !== requestId) return
 
-            groups.value = shouldReset ? processedGroups : [...groups.value, ...processedGroups]
+            const previous = groups.value
+            const rows = shouldReset && appliedTaskId === taskId
+                ? reconcileWindow(previous, processedGroups)
+                : processedGroups
+            groups.value = shouldReset ? rows : [...previous, ...rows]
+            appliedTaskId = taskId
             total.value = window.total
             filtered.value = window.filtered
             counts.value = window.counts || counts.value
@@ -236,9 +257,9 @@ export function useTaskGroupWindows({
             partialPublishInProgress.value = !!window.partial_publish_in_progress
             versionsCompleted.value = window.versions_completed ?? versionsCompleted.value
             versionsTotal.value = window.versions_total ?? versionsTotal.value
-            if (shouldReset && !keepPosition) onResetVisibleItems?.()
+            if (shouldReset && !keepPosition && rows !== previous) onResetVisibleItems?.()
             if (shouldDeferCounts) {
-                void refreshCounts(taskId, querySnapshot, activeRequestId)
+                void refreshCounts(taskId, querySnapshot)
             }
         } catch (err: any) {
             if (activeRequestId !== requestId) return
@@ -282,6 +303,7 @@ export function useTaskGroupWindows({
         versionsCompleted,
         versionsTotal,
         windowLoading,
+        countsLoading,
         appendLoading,
         windowError,
         requestedQueryKey,

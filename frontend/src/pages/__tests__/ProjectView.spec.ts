@@ -719,8 +719,8 @@ describe('ProjectView.vue', () => {
         expect(wrapper.text()).toContain('1 of 6 findings')
         const buttonText = (label: string) => wrapper.findAll('button')
             .find(button => button.text().trim().startsWith(label))?.text() || ''
-        expect(buttonText('Open')).toMatch(/Open\s+1/)
-        expect(buttonText('Assessed')).toMatch(/Assessed\s+0/)
+        expect(wrapper.get('[data-testid="filter-open"] .tabular-nums').text()).toBe('1')
+        expect(wrapper.get('[data-testid="filter-assessed"] .tabular-nums').text()).toBe('0')
         expect(buttonText('CVSS version mismatch')).toMatch(/CVSS version mismatch\s+0/)
         expect(buttonText('Direct')).toMatch(/Direct\s+1/)
         expect(buttonText('Transitive')).toMatch(/Transitive\s+0/)
@@ -729,6 +729,10 @@ describe('ProjectView.vue', () => {
             .find(button => button.text().trim() === 'Results')
         await resultsTab?.trigger('click')
         await wrapper.vm.$nextTick()
+
+        const statuses = wrapper.get('[data-testid="status-statistics"]')
+        expect(statuses.findAll('dt').map(label => label.text())).toEqual(['Open', 'Incomplete', 'Ready for approval', 'Assessed'])
+        expect(statuses.findAll('dd').map(count => count.text())).toEqual(['1', '0', '0', '0'])
 
         const hierarchy = wrapper.get('[data-testid="per-group-statistics"]')
         expect(hierarchy.get('[data-entry-kind="group"][data-entry-name="Engineering"]')

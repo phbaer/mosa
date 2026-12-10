@@ -1553,6 +1553,10 @@ const getGroupLifecycleFromSummary = (
 }
 
 export function getGroupLifecycle(group: GroupedVuln, requiredTeamsOrTags: Tags | undefined, teamMapping?: Record<string, string | string[]>): string {
+    return group.non_compliant_lifecycle || getGroupAssessmentLifecycle(group, requiredTeamsOrTags, teamMapping);
+}
+
+export function getGroupAssessmentLifecycle(group: GroupedVuln, requiredTeamsOrTags: Tags | undefined, teamMapping?: Record<string, string | string[]>): string {
     const view = getAssessmentScopes(group);
     if (view.hasOverrides) return getScopedAssessment(group, view, requiredTeamsOrTags, teamMapping).lifecycle;
     return getGroupLifecycleFromSummary(group, getGroupAssessmentSummary(group), requiredTeamsOrTags, teamMapping);

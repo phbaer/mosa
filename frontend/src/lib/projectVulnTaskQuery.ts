@@ -19,6 +19,7 @@ export interface BuildTaskVulnGroupListQueryInput {
     originalSeverityFilters?: readonly string[]
     ssvcFilters?: readonly string[]
     evidenceFilters?: readonly string[]
+    flagFilters?: readonly string[]
     parsedSearch: ParsedVulnSearchQuery
     filtersReady: boolean
     lifecycleFilters: readonly string[]
@@ -30,6 +31,7 @@ export interface BuildTaskVulnGroupListQueryInput {
     teamFilters?: readonly string[]
     tagFilter: string
     idFilter: string
+    productComponentFilter?: string
     componentFilter: string
     assigneeFilter: string
     dependencyFilters: readonly DependencyRelationship[]
@@ -42,6 +44,7 @@ export interface BuildTaskVulnGroupListQueryInput {
     awaitingReviewOnly?: boolean
     changesRequestedOnly?: boolean
     mcpAssessmentsOnly?: boolean
+    nonCompliantOnly?: boolean
     cutoff: string
     cutoffMode: 'before' | 'after' | 'between'
     cutoffBasis: 'published' | 'attributed'
@@ -116,6 +119,7 @@ export function buildTaskVulnGroupListQuery({
     originalSeverityFilters = [],
     ssvcFilters = [],
     evidenceFilters = [],
+    flagFilters = [],
     parsedSearch,
     filtersReady,
     lifecycleFilters,
@@ -127,6 +131,7 @@ export function buildTaskVulnGroupListQuery({
     tagFilter,
     teamFilters,
     idFilter,
+    productComponentFilter,
     componentFilter,
     assigneeFilter,
     dependencyFilters,
@@ -139,6 +144,7 @@ export function buildTaskVulnGroupListQuery({
     awaitingReviewOnly,
     changesRequestedOnly,
     mcpAssessmentsOnly,
+    nonCompliantOnly,
     cutoff,
     cutoffMode,
     cutoffBasis,
@@ -188,6 +194,7 @@ export function buildTaskVulnGroupListQuery({
         original_severity: [...originalSeverityFilters],
         ssvc: [...ssvcFilters],
         evidence: [...evidenceFilters],
+        flags: [...flagFilters],
         lifecycle: parsedSearch.teamTerms.length ? ['__NO_MATCH__'] : lifecycle,
         inconsistency_reason: [...inconsistencyReasonFilters],
         analysis,
@@ -196,6 +203,7 @@ export function buildTaskVulnGroupListQuery({
         teams: teamFilters ? [...teamFilters] : undefined,
         team_assessment: (teamFilters?.length || tagFilter) ? teamAssessmentFilter : 'ANY',
         id: joinSearchTerms([idFilter, ...parsedSearch.idTerms]),
+        product_component: productComponentFilter || undefined,
         component: joinSearchTerms([componentFilter, ...parsedSearch.componentTerms]),
         assignee: joinSearchTerms([assigneeFilter, ...parsedSearch.assigneeTerms]),
         dependency,
@@ -208,6 +216,7 @@ export function buildTaskVulnGroupListQuery({
         awaiting_review: awaitingReviewOnly || parsedSearch.awaitingReviewOnly,
         changes_requested: !!changesRequestedOnly,
         mcp_assessments: !!mcpAssessmentsOnly,
+        non_compliant: !!nonCompliantOnly,
         cutoff: cutoffMode === 'between' ? '' : cutoff || '',
         cutoff_start: cutoffMode === 'between' && cutoffStart && cutoffEnd ? cutoffStart : undefined,
         cutoff_end: cutoffMode === 'between' && cutoffStart && cutoffEnd ? cutoffEnd : undefined,

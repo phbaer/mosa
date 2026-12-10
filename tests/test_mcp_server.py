@@ -1091,3 +1091,36 @@ async def test_mcp_http_read_exposes_server_recorded_approval_identity_and_time(
                 assert block['assessed_by'].startswith('alice (via ')
                 assert isinstance(block['assessed_at_ms'], int)
     assert len(times) == 1
+
+
+async def test_search_filters_product_module_and_affected_library(service):
+    token = _token(["read"])
+    result = await service.search_vulnerabilities(
+        token, project="TestApp", product_component="LIBRARY-A", component="library-a",
+    )
+    assert result["matching"] == 1
+    assert result["items"][0]["product_components"] == ["library-a"]
+    assert result["items"][0]["components"] == ["library-a"]
+    none = await service.search_vulnerabilities(
+        token, project="TestApp", product_component="unmapped-module",
+    )
+    assert none["matching"] == 0
+    none = await service.search_vulnerabilities(
+        token, project="TestApp", product_component="library-a", component="other-library",
+    )
+    assert none["matching"] == 0
+
+
+async def test_search_filters_self_approved_assessments(service, project):
+    for finding in project["p1"] + project["p2"]:
+        finding["analysis"]["analysisDetails"] = (
+            "--- [Team: General] [State: IN_TRIAGE] [Assessed By: rita] [Reviewed By: rita] ---"
+        )
+    independent = _finding("3", details=EXISTING, state="IN_TRIAGE")
+    independent["vulnerability"].update(vulnId="MOSA-INDEPENDENT", uuid="independent")
+    project["p1"].append(independent)
+    result = await service.search_vulnerabilities(_token(["read"]), project="TestApp", non_compliant=True)
+    assert result["matching"] == 1
+    assert result["items"][0]["non_compliant_assessment_teams"] == ["General"]
+    flagged = await service.search_vulnerabilities(_token(["read"]), project="TestApp", flags=["NON_COMPLIANT", "KEV"])
+    assert flagged["items"] == result["items"]

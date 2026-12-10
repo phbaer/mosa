@@ -137,6 +137,7 @@ const runExport = async (item?: ExportQueueItem) => {
         if (result.dropped > 0) parts.push(t('exportQueue.droppedCount', { count: result.dropped }))
         const failed = result.failed
         if (failed.length > 0) parts.push(t('exportQueue.failedCount', { count: failed.length }))
+        if (result.deferred?.length) parts.push(t('exportQueue.deferredCount', { count: result.deferred.length }))
         notice.value = parts.join(', ') + '.'
         if (failed.length > 0 && failed[0]?.error) error.value = failed[0].error
         // Reload the queue but keep the outcome of this export on screen.

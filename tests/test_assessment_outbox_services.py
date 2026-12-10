@@ -298,6 +298,26 @@ def test_unchanged_source_leaves_a_synced_assessment_alone(tmp_path):
     assert store.get_overlay(KEY) == before
 
 
+@pytest.mark.parametrize("already_exported", [False, True])
+def test_sanitized_export_echo_keeps_original_local_text(tmp_path, already_exported):
+    store = _store(tmp_path)
+    original = "Not invoked at runtime\u2060\nRésumé 中文"
+    record = store.enqueue_many([_payload(details=original)])[0]
+    if already_exported:
+        assert store.mark_synced(KEY, record["revision"])
+
+    outcomes = store.reconcile_remote(
+        _remote(details="Not invoked at runtime\nRésumé 中文"), fetched_at=_later()
+    )
+
+    assert not outcomes.get("requeued")
+    assert store.pending_count() == 0
+    overlay = store.get_overlay(KEY)
+    assert overlay["sync_status"] == "synced"
+    assert overlay["analysisDetails"] == original
+    assert overlay["revision"] == record["revision"]
+
+
 def test_a_local_only_change_stays_queued(tmp_path):
     store = _store(tmp_path)
     store.enqueue_many([_payload()], bases={KEY: BASE})

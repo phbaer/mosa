@@ -152,6 +152,34 @@ test.describe('Assessment workspace', () => {
         await mockShell(page);
     });
 
+    test('keeps component scope in the backlog with a card fallback on phones', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        const group = {
+            ...workspaceGroup,
+            affected_versions: workspaceGroup.affected_versions.map(version => ({
+                ...version, components: version.components.map(entry => ({ ...entry, product_components: ['Gateway'] })),
+            })),
+        };
+        await mockGroupedVulnTask(page, { taskId: 'task-ws', groups: [group] });
+        await page.route('**/api/tasks/task-ws/groups/*', route => route.fulfill({ json: group }));
+        const inspector = await selectVulnerability(page);
+        const header = inspector.getByTestId('expanded-vulnerability-header');
+        const backlog = page.getByTestId('vuln-list-scroll').getByTestId('open-finding').filter({ hasText: group.id });
+        await expect(backlog).toBeVisible();
+        await expect(backlog).toContainText('Gateway');
+        await expect(backlog).toContainText('lib-a');
+        const scope = inspector.getByTestId('workspace-component-scope');
+        await expect(scope).toHaveCount(0);
+        await expect(header.getByTestId('component-summary')).toHaveCount(0);
+        await expect(header.getByTestId('product-components')).toHaveCount(0);
+        await page.setViewportSize({ width: 390, height: 900 });
+        await expect(scope).toBeVisible();
+        await expect(scope).toContainText('Gateway');
+        await expect(scope).toContainText('lib-a');
+        await expect(header.getByTestId('component-summary')).toHaveCount(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+
     test('shows disabled export during review and keeps source reads available', async ({ page }) => {
         await page.route('**/api/version', route => route.fulfill({
             json: { version: '1.0.0', build: 'test', export_mode: 'disabled' },

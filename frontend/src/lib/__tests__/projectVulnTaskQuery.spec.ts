@@ -61,6 +61,11 @@ const proposal = (overrides: Partial<TMRescoreProposal>): TMRescoreProposal => (
 })
 
 describe('projectVulnTaskQuery', () => {
+    it('passes separate module and library filters to server and bulk queries', () => {
+        expect(buildTaskVulnGroupListQuery(baseInput({ productComponentFilter: 'Gateway', componentFilter: 'openssl' }))).toMatchObject({
+            product_component: 'Gateway', component: 'openssl',
+        })
+    })
     it('passes evidence selections to server and bulk queries', () => {
         expect(buildTaskVulnGroupListQuery(baseInput({ evidenceFilters: ['KEV', 'CISA_SSVC'] }))).toMatchObject({ evidence: ['KEV', 'CISA_SSVC'] })
         expect(buildTaskVulnGroupListQuery(baseInput())).toMatchObject({ evidence: [] })

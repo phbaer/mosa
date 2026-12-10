@@ -170,6 +170,22 @@ describe('the team overview on the Global assessment of VulnGroupCard', () => {
 
     beforeEach(() => vi.clearAllMocks())
 
+    it.each([
+        { flagged: ['Security'], global: false, security: true },
+        { flagged: ['General'], global: true, security: false },
+        { flagged: [], global: false, security: false },
+    ])('flags only the affected tabs for $flagged', async ({ flagged, global, security }) => {
+        const wrapper = await mountCard()
+        await wrapper.setProps({ group: { ...wrapper.props('group'), non_compliant_assessment_teams: flagged } })
+        const tabs = wrapper.get('[data-testid="assessment-scope"]').findAll('button')
+        const flaggedTab = (name: string) => tabs.find(tab => tab.text().startsWith(name))!.text().includes('Non-compliant')
+        expect(flaggedTab('Global')).toBe(global)
+        expect(flaggedTab('Security')).toBe(security)
+        expect(flaggedTab('Runtime')).toBe(false)
+        expect(wrapper.findAll('[data-testid="workflow-state-badge"]').some(badge => badge.text() === 'Non-compliant')).toBe(flagged.length > 0)
+        wrapper.unmount()
+    })
+
     it('shows the overview only on the Global tab of a reviewer', async () => {
         const wrapper = await mountCard()
         const overview = wrapper.get('[data-testid="team-assessment-overview"]')

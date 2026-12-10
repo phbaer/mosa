@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { analysisStateColour, lifecycleClass, workflowFlagClass } from '../lib/vulnCardPresentation'
+import { CARD_FLAGS } from '../lib/cardFlags'
 import { ref, computed, useId, nextTick } from 'vue'
-import { ChevronDown, LayoutList } from '@lucide/vue'
+import { ArrowDown, ArrowUp, ChevronDown, LayoutList } from '@lucide/vue'
 import CustomSelect from './CustomSelect.vue'
 import { REOPEN_REASON_LABELS } from '../lib/assessmentReopening'
+import FacetFilter from './FacetFilter.vue'
 import TeamFilter from './TeamFilter.vue'
 import CutoffFilter from './CutoffFilter.vue'
 import DonutChart from './DonutChart.vue'
@@ -80,6 +83,19 @@ function togglePriorityFilter(key: 'originalSeverityFilters' | 'ssvcFilters' | '
     updateFilter(key, selected.includes(value) ? selected.filter(v => v !== value) : [...selected, value])
 }
 
+const selectedFlags = computed(() => [...new Set([
+    ...(props.filters.flagFilters || []),
+    ...(props.filters.mcpAssessmentsOnly ? ['MCP_ASSESSMENTS'] : []),
+    ...(props.filters.nonCompliantOnly ? ['NON_COMPLIANT'] : []),
+    ...(props.filters.changesRequestedOnly ? ['CHANGES_REQUESTED'] : []),
+])])
+function toggleFlag(value: string) {
+    const selected = selectedFlags.value
+    emit('update:filters', { ...props.filters, nonCompliantOnly: false, changesRequestedOnly: false, mcpAssessmentsOnly: false,
+        flagFilters: selected.includes(value) ? selected.filter(flag => flag !== value) : [...selected, value] })
+}
+
+const sortId = useId()
 const assessmentHelpId = useId()
 const activeTab = ref(props.initialTab ?? 'scope-search')
 
@@ -221,7 +237,9 @@ const toggleAnalysisFilter = (val: string) => {
     updateFilter('analysisFilters', current)
 }
 
-const countLabel = (count: number | undefined) => props.countsUpdating ? '…' : String(count || 0)
+const lifecycleCount = (counts: Record<string, number>, status: string) =>
+    (counts[status] ?? 0) + (status === 'INCOMPLETE' ? counts.INCONSISTENT ?? 0 : 0)
+const countLabel = (count: number | undefined) => String(count || 0)
 
 const teamAliasIndex = computed(() => {
     const canonicalByName = new Map<string, string>()
@@ -491,26 +509,28 @@ const cutoffCount = computed(() => facets.value.cutoff ?? props.resultCounts.tot
                     </section>
 
                     <section class="mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm space-y-3">
-                        <div class="grid gap-2 grid-cols-[1fr_auto]">
-                            <div class="flex flex-col gap-1">
-                                <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Sort by</label>
-                                <CustomSelect
-                                    :modelValue="props.filters.sortBy"
-                                    @update:modelValue="(value) => updateFilter('sortBy', value)"
-                                    :options="[...props.sortOptions]"
-                                />
-                            </div>
-                            <div class="flex flex-col gap-1">
-                                <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Order</label>
+                        <div class="min-w-0 space-y-1">
+                            <div class="flex items-center justify-between gap-2">
+                                <label :for="sortId" class="text-micro font-medium text-gray-500 uppercase tracking-widest">Sort by</label>
                                 <button
                                     type="button"
                                     @click="updateFilter('sortOrder', props.filters.sortOrder === 'asc' ? 'desc' : 'asc')"
-                                    class="bg-gray-950/30 border border-gray-600/50 rounded-xl px-2 h-10 text-sm hover:bg-gray-700/30 transition-colors font-medium text-blue-400 border-dashed"
+                                    class="inline-flex min-h-7 items-center gap-1 rounded px-1.5 text-xs font-medium text-blue-300 hover:bg-gray-700/40 focus-visible:outline focus-visible:outline-blue-400"
                                     :title="props.filters.sortOrder === 'asc' ? 'Ascending' : 'Descending'"
+                                    :aria-label="props.filters.sortOrder === 'asc' ? 'Sort ascending. Switch to descending' : 'Sort descending. Switch to ascending'"
                                 >
-                                    {{ props.filters.sortOrder === 'asc' ? 'ASC' : 'DESC' }}
+                                    <component :is="props.filters.sortOrder === 'asc' ? ArrowUp : ArrowDown" :size="13" aria-hidden="true" />
+                                    {{ props.filters.sortOrder === 'asc' ? 'Ascending' : 'Descending' }}
                                 </button>
                             </div>
+                            <CustomSelect
+                                :id="sortId"
+                                :modelValue="props.filters.sortBy"
+                                @update:modelValue="(value) => updateFilter('sortBy', value)"
+                                :options="[...props.sortOptions]"
+                                leading-check
+                                :menu-max-height="336"
+                            />
                         </div>
                         <div class="space-y-1.5">
                             <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Team</label>
@@ -537,72 +557,23 @@ const cutoffCount = computed(() => facets.value.cutoff ?? props.resultCounts.tot
                             <p :id="assessmentHelpId" class="text-micro text-gray-500">{{ hasTeamSelection ? 'Recorded includes pending approval. Not recorded: a selected responsible team has none.' : 'Select a team first.' }}</p>
                         </div>
 
-                        <div class="space-y-1.5">
-                            <button type="button" data-testid="filter-mcp-assessments"
-                                :aria-pressed="!!filters.mcpAssessmentsOnly"
-                                title="At least one active team assessment was submitted through MCP, including assessments already approved"
-                                @click="updateFilter('mcpAssessmentsOnly', !filters.mcpAssessmentsOnly)"
-                                class="flex min-h-9 w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold focus-visible:outline focus-visible:outline-blue-400"
-                                :class="filters.mcpAssessmentsOnly ? 'border-cyan-400/50 bg-cyan-500/20 text-white' : 'border-white/10 bg-white/3 text-gray-300 hover:bg-white/5'">
-                                <span>MCP assessments only</span>
-                                <span class="rounded-md bg-black/20 px-1.5 py-0.5 text-micro tabular-nums">{{ countLabel(facets.mcp_assessments) }}</span>
-                            </button>
-                            <label class="block text-micro font-medium text-gray-500 uppercase tracking-widest">Status</label>
-                            <button
-                                type="button" data-testid="filter-changes-requested"
-                                :aria-pressed="!!filters.changesRequestedOnly"
-                                title="A reviewer requested changes to at least one team assessment"
-                                @click="updateFilter('changesRequestedOnly', !filters.changesRequestedOnly)"
-                                class="flex min-h-9 w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold focus-visible:outline focus-visible:outline-blue-400"
-                                :class="filters.changesRequestedOnly ? 'border-amber-400/50 bg-amber-500/20 text-white' : 'border-white/10 bg-white/3 text-gray-300 hover:bg-white/5'"
-                            >
-                                <span>Changes requested only</span>
-                                <span class="rounded-md bg-black/20 px-1.5 py-0.5 text-[10px] tabular-nums">{{ countLabel(facets.changes_requested) }}</span>
-                            </button>
-                            <button
-                                type="button"
-                                data-testid="filter-awaiting-review"
-                                :aria-pressed="!!filters.awaitingReviewOnly"
-                                title="Submitted for review and not yet approved: Ready for approval, a team's submission while other teams are open, and proposals saved pending review"
-                                @click="updateFilter('awaitingReviewOnly', !filters.awaitingReviewOnly)"
-                                :class="chipClass(!!filters.awaitingReviewOnly, 'border-violet-400/50 bg-violet-500/20 text-white')"
-                            >
-                                <span>Awaiting review only</span>
-                                <span class="rounded-md bg-gray-950/20 px-1.5 py-0.5 text-micro tabular-nums">{{ countLabel(facets.awaiting_review) }}</span>
-                            </button>
-                            <div class="flex flex-wrap gap-1.5 items-center">
-                                <button
-                                    v-for="opt in props.lifecycleOptions"
-                                    :key="opt.value"
-                                    type="button"
-                                    @click="toggleLifecycleFilter(opt.value)"
-                                    :aria-pressed="props.filters.lifecycleFilters.includes(opt.value)"
-                                    :title="opt.description"
-                                    :class="chipClass(props.filters.lifecycleFilters.includes(opt.value), `${opt.color} text-white border-transparent`)"
-                                >
-                                    {{ opt.label }}
-                                    <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">
-                                        {{ countLabel(opt.value === 'INCOMPLETE' ? (facets.lifecycle.INCOMPLETE || 0) + (facets.lifecycle.INCONSISTENT || 0) : facets.lifecycle[opt.value]) }}
-                                    </span>
-                                </button>
-                            </div>
-                        </div>
+                        <FacetFilter label="Status" :selected="filters.lifecycleFilters"
+                            :options="lifecycleOptions.map(opt => ({ ...opt, markerClass: lifecycleClass(opt.value), count: lifecycleCount(facets.lifecycle, opt.value) }))"
+                            @toggle="toggleLifecycleFilter" />
+                        <FacetFilter label="Flags" empty-label="Any" :selected="selectedFlags"
+                            :options="Object.entries(CARD_FLAGS).map(([value, label]) => ({ value, label, markerClass: workflowFlagClass(label), count: facets.flags?.[value] || 0 }))"
+                            @toggle="toggleFlag" />
+                        <FacetFilter label="Analysis state" :selected="filters.analysisFilters"
+                            :options="analysisOptions.map(opt => ({ ...opt, markerClass: analysisStateColour(opt.value), count: facets.analysis[opt.value] || 0 }))"
+                            @toggle="toggleAnalysisFilter" />
 
                         <div class="space-y-1.5">
-                            <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Analysis state</label>
-                            <div class="flex flex-wrap gap-1.5 items-center">
-                                <button
-                                    v-for="opt in props.analysisOptions"
-                                    :key="opt.value"
-                                    type="button"
-                                    @click="toggleAnalysisFilter(opt.value)"
-                                    :aria-pressed="(props.filters.analysisFilters || []).includes(opt.value)"
-                                    :class="chipClass(props.filters.analysisFilters.includes(opt.value), `${opt.color} text-white border-transparent`)"
-                                >
-                                    {{ opt.label }}
-                                    <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.analysis[opt.value]) }}</span>
-                                </button>
-                            </div>
+                            <label class="block text-xs text-gray-400">Product component
+                                <input :value="props.filters.productComponentFilter || ''" type="search" placeholder="Team-mapped module name" class="mt-1 w-full rounded border border-gray-600 bg-gray-900 px-2 py-1 text-sm text-gray-200" @input="updateFilter('productComponentFilter', ($event.target as HTMLInputElement).value)" />
+                            </label>
+                            <label class="block text-xs text-gray-400">Affected component
+                                <input :value="props.filters.componentFilter" type="search" placeholder="Vulnerable library name" class="mt-1 w-full rounded border border-gray-600 bg-gray-900 px-2 py-1 text-sm text-gray-200" @input="updateFilter('componentFilter', ($event.target as HTMLInputElement).value)" />
+                            </label>
                         </div>
 
                         <div class="space-y-1.5" data-testid="version-filter">
@@ -665,8 +636,8 @@ const cutoffCount = computed(() => facets.value.cutoff ?? props.resultCounts.tot
                                 :basis="props.filters.cutoffBasis"
                                 :start-date="props.filters.cutoffStart"
                                 :end-date="props.filters.cutoffEnd"
-                                :count="props.countsUpdating ? undefined : cutoffCount"
-                                :unknown-count="props.countsUpdating ? undefined : props.resultCounts.cutoff_unknown"
+                                :count="cutoffCount"
+                                :unknown-count="props.resultCounts.cutoff_unknown"
                                 @update:basis="updateFilter('cutoffBasis', $event)"
                                 @update:selection="updateCutoffSelection"
                             />
@@ -887,6 +858,15 @@ const cutoffCount = computed(() => facets.value.cutoff ?? props.resultCounts.tot
                         </div>
                     </div>
 
+                    <section class="mosa-surface-shadow rounded-2xl border border-gray-600/30 bg-gray-700/20 p-3" :aria-busy="countsUpdating">
+                        <h3 class="mb-2 text-micro uppercase tracking-widest text-gray-500">Status</h3>
+                        <dl class="space-y-1 text-xs" data-testid="status-statistics">
+                            <div v-for="option in lifecycleOptions" :key="option.value" class="flex items-baseline justify-between gap-2">
+                                <dt :class="lifecycleClass(option.value)">{{ option.label }}</dt>
+                                <dd class="font-semibold tabular-nums">{{ lifecycleCount(resultCounts.lifecycle, option.value) }}</dd>
+                            </div>
+                        </dl>
+                    </section>
                     <div class="mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm">
                         <h3 class="text-micro uppercase tracking-widest text-gray-500 mb-3">Severity distribution</h3>
                         <DonutChart title="Filtered severity distribution" :segments="severitySegments" :updating="props.countsUpdating" compact />

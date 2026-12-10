@@ -171,6 +171,7 @@ has version overrides.
 
 | Rule | Condition | Lifecycle (API) |
 | :--- | :--- | :--- |
+| R0 | A non-compliant final approval flags the vulnerability | `INCOMPLETE` by default, or `OPEN` per [configuration](configuration.md) |
 | R1 | Any inconsistency reason | `INCONSISTENT` |
 | R1a | An outstanding [request for changes](#changes-requested) | `INCOMPLETE` |
 | R2 | Pending review, and no finding has a state | `OPEN` |
@@ -339,7 +340,7 @@ See [ADR 0016](adr/0016-team-assessment-changes-requested.md).
 | `NEEDS_APPROVAL` | Ready for approval | `READY_FOR_APPROVAL` | **Approve** ([Approving](review-workflows.md#approving)); when teams have no block of their own the card says "Approve the Global assessment to complete it" | Reviewer |
 | `ASSESSED` | Assessed | `ASSESSED` | Nothing to do | |
 | `ASSESSED_LEGACY` | Assessed, with a **Legacy** badge | `ASSESSED` (old links: `ASSESSED_LEGACY`) | Nothing to do; a structured save replaces it | |
-| (flag `is_pending`) | Awaiting review (row badge, quick view, toggle) | `awaiting_review=true`; the status value `NEEDS_APPROVAL` (deprecated) | [Approve](review-workflows.md#approving) when Ready for approval, or [clear the Global fields](import-export.md#clearing-an-assessment) while keeping team assessments | Reviewer |
+| (flag `is_pending`) | Awaiting review (row badge, quick view) | `awaiting_review=true`; the status value `NEEDS_APPROVAL` (deprecated) | [Approve](review-workflows.md#approving) when Ready for approval, or [clear the Global fields](import-export.md#clearing-an-assessment) while keeping team assessments | Reviewer |
 
 "Pending review" is the marker `[Status: Pending Review]` in the text, not a
 state. As a **lifecycle value** `NEEDS_APPROVAL` means Ready for approval.

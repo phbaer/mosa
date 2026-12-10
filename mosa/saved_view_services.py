@@ -58,7 +58,7 @@ _TEXT = "text"
 _FLAG = "flag"
 _TRUE_FALSE = "true_false"
 
-SORT_KEYS = ("rescored-severity", "severity", "score", "rescored", "analysis", "tags", "id")
+SORT_KEYS = ("rescored-severity", "severity", "score", "rescored", "analysis", "component", "tags", "id")
 
 # The parameters of the project filters (docs/review-workflows.md), and how
 # each is checked. Anything else is refused.
@@ -66,9 +66,11 @@ FILTER_PARAMETERS: dict[str, Any] = {
     "q": _TEXT,
     "id": _TEXT,
     "component": _TEXT,
+    "product_component": _TEXT,
     "assignee": _TEXT,
     "versions": _TEXT,
     "lifecycle": _LIST,
+    "flags": _LIST,
     "analysis": _LIST,
     "teams": _LIST,
     "inconsistency_reason": _LIST,
@@ -85,6 +87,7 @@ FILTER_PARAMETERS: dict[str, Any] = {
     "awaiting_review": _TRUE_FALSE,
     "changes_requested": _FLAG,
     "mcp_assessments": _FLAG,
+    "non_compliant": _FLAG,
     "new_findings": _FLAG,
     "not_rescored": _FLAG,
     "cvss_mismatch": _FLAG,

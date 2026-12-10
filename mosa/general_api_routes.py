@@ -71,6 +71,7 @@ from .bulk_workflows.assessment_restore import (
     build_assessment_restore_payloads as workflow_assessment_restore_payloads,
     build_assessment_restore_preview as workflow_assessment_restore_preview,
 )
+from .bulk_workflows.non_compliant_approvals import reopen_non_compliant_workflow
 from .bulk_workflows.assessment_repair import create_assessment_repair_workflow
 from .bulk_workflows.automatic_assessments import (
     automatic_assessment_filter_facets,
@@ -111,6 +112,7 @@ from .grouped_vuln_services import (
 from .logic import (
     RE_SCORE,
     RE_VECTOR,
+    assessment_compliance_fields,
     populate_group_dependency_chains,
     sanitize_rescored_vector,
     score_to_severity,
@@ -224,6 +226,7 @@ class BulkWorkflowFilters(BaseModel):
     original_severity: list[str] = Field(default_factory=list)
     ssvc: list[str] = Field(default_factory=list)
     evidence: list[str] = Field(default_factory=list)
+    flags: list[str] = Field(default_factory=list)
     q: str = ""
     lifecycle: list[str] = Field(default_factory=list)
     inconsistency_reason: list[str] = Field(default_factory=list)
@@ -233,6 +236,7 @@ class BulkWorkflowFilters(BaseModel):
     teams: list[str] = Field(default_factory=list)
     team_assessment: Literal["ANY", "MISSING", "DOCUMENTED"] = "ANY"
     id: str = ""
+    product_component: str = ""
     component: str = ""
     assignee: str = ""
     dependency: list[str] = Field(default_factory=list)
@@ -245,6 +249,7 @@ class BulkWorkflowFilters(BaseModel):
     awaiting_review: bool = False
     changes_requested: bool = False
     mcp_assessments: bool = False
+    non_compliant: bool = False
     cutoff: str = ""
     cutoff_mode: Literal["before", "after", "between"] = "before"
     # Empty: published, or attributed for the retired attribution-age filter.
@@ -343,6 +348,7 @@ class GeneralApiRouteDeps:
     code_analysis_result_store: Any = None
     # Agent code evidence (see code_evidence_services); None disables it.
     code_evidence_store: Any = None
+    active_analysis_items: Callable[[], list] = list
     # A user's read of a product renews its interest for the background sync
     # (``ProductInterest.touch``; ADR 0004, "Interest and leases").
     note_interest: Callable[[str, Optional[str]], None] = lambda *_args: None
@@ -757,6 +763,7 @@ def _prepare_grouped_task_replacements(
             by_identity,
         ):
             refresh_group_restore_metadata(candidate)
+            candidate.update(assessment_compliance_fields(candidate))
             candidates.append((position, candidate))
 
     if not candidates:
@@ -1254,6 +1261,7 @@ GROUP_QUERY_DEFAULTS: dict[str, Any] = {
     "original_severity": [],
     "ssvc": [],
     "evidence": [],
+    "flags": [],
     "analysis": [],
     "tag": "",
     "team": "",
@@ -1261,6 +1269,7 @@ GROUP_QUERY_DEFAULTS: dict[str, Any] = {
     "team_assessment": "ANY",
     "vuln_id": "",
     "component": "",
+    "product_component": "",
     "assignee": "",
     "dependency": [],
     "versions": [],
@@ -1272,6 +1281,7 @@ GROUP_QUERY_DEFAULTS: dict[str, Any] = {
     "awaiting_review": False,
     "changes_requested": False,
     "mcp_assessments": False,
+    "non_compliant": False,
     "cutoff": "",
     "cutoff_mode": "before",
     "cutoff_basis": "",
@@ -1448,12 +1458,14 @@ def _register_task_routes(
         original_severity: list[str] | None = Query(default=None),
         ssvc: list[str] | None = Query(default=None),
         evidence: list[str] | None = Query(default=None),
+        flags: list[str] | None = Query(default=None),
         analysis: list[str] | None = Query(default=None),
         tag: str = "",
         team: str = "",
         teams: list[str] | None = Query(default=None),
         team_assessment: str = Query("ANY", pattern="^(ANY|MISSING|DOCUMENTED)$"),
         vuln_id: str = Query("", alias="id"),
+        product_component: str = "",
         component: str = "",
         assignee: str = "",
         dependency: list[str] | None = Query(default=None),
@@ -1466,6 +1478,7 @@ def _register_task_routes(
         awaiting_review: bool = False,
         changes_requested: bool = False,
         mcp_assessments: bool = False,
+        non_compliant: bool = False,
         cutoff: str = "",
         cutoff_mode: str = Query("before", pattern="^(before|after|between)$"),
         cutoff_basis: str = Query("", pattern="^(|published|attributed)$"),
@@ -1513,6 +1526,7 @@ def _register_task_routes(
                     "original_severity": split_query_values(original_severity),
                     "ssvc": split_query_values(ssvc),
                     "evidence": split_query_values(evidence),
+                    "flags": split_query_values(flags),
                     "analysis": split_query_values(analysis),
                     "tag": tag,
                     "team": team,
@@ -1520,6 +1534,7 @@ def _register_task_routes(
                     "team_assessment": team_assessment,
                     "vuln_id": vuln_id,
                     "component": component,
+                    "product_component": product_component,
                     "assignee": assignee,
                     "dependency": split_query_values(dependency),
                     "versions": split_query_values(versions),
@@ -1531,6 +1546,7 @@ def _register_task_routes(
                     "awaiting_review": awaiting_review,
                     "changes_requested": changes_requested,
                     "mcp_assessments": mcp_assessments,
+                    "non_compliant": non_compliant,
                     "cutoff": cutoff,
                     "cutoff_mode": cutoff_mode,
                     "cutoff_basis": cutoff_basis,
@@ -1604,12 +1620,14 @@ def _register_task_routes(
         original_severity: list[str] | None = Query(default=None),
         ssvc: list[str] | None = Query(default=None),
         evidence: list[str] | None = Query(default=None),
+        flags: list[str] | None = Query(default=None),
         analysis: list[str] | None = Query(default=None),
         tag: str = "",
         team: str = "",
         teams: list[str] | None = Query(default=None),
         team_assessment: str = Query("ANY", pattern="^(ANY|MISSING|DOCUMENTED)$"),
         vuln_id: str = Query("", alias="id"),
+        product_component: str = "",
         component: str = "",
         assignee: str = "",
         dependency: list[str] | None = Query(default=None),
@@ -1622,6 +1640,7 @@ def _register_task_routes(
         awaiting_review: bool = False,
         changes_requested: bool = False,
         mcp_assessments: bool = False,
+        non_compliant: bool = False,
         cutoff: str = "",
         cutoff_mode: str = Query("before", pattern="^(before|after|between)$"),
         cutoff_basis: str = Query("", pattern="^(|published|attributed)$"),
@@ -1664,6 +1683,7 @@ def _register_task_routes(
                     "original_severity": split_query_values(original_severity),
                     "ssvc": split_query_values(ssvc),
                     "evidence": split_query_values(evidence),
+                    "flags": split_query_values(flags),
                     "analysis": split_query_values(analysis),
                     "tag": tag,
                     "team": team,
@@ -1671,6 +1691,7 @@ def _register_task_routes(
                     "team_assessment": team_assessment,
                     "vuln_id": vuln_id,
                     "component": component,
+                    "product_component": product_component,
                     "assignee": assignee,
                     "dependency": split_query_values(dependency),
                     "versions": split_query_values(versions),
@@ -1682,6 +1703,7 @@ def _register_task_routes(
                     "awaiting_review": awaiting_review,
                     "changes_requested": changes_requested,
                     "mcp_assessments": mcp_assessments,
+                    "non_compliant": non_compliant,
                     "cutoff": cutoff,
                     "cutoff_mode": cutoff_mode,
                     "cutoff_basis": cutoff_basis,
@@ -2192,6 +2214,17 @@ def _annotate_code_assessment_status(
         )
 
 
+def _project_queue_states(deps, project):
+    states = {}
+    for item in getattr(deps, "active_analysis_items", list)():
+        if item.project_name and item.project_name != project:
+            continue
+        key = item.vuln_id.lower()
+        if item.status in {"running", "queued"} and states.get(key) != "running":
+            states[key] = item.status
+    return states
+
+
 def _query_task_group_window(
     deps: GeneralApiRouteDeps,
     task: dict[str, Any],
@@ -2202,6 +2235,7 @@ def _query_task_group_window(
     group_index, context = _task_group_query_context(deps, task)
     assessment_records = context["assessment_records"]
     options = dict(query_options)
+    options["queue_states"] = _project_queue_states(deps, task.get("_project_name"))
     requested_assessment_ids = options.pop("automatic_assessment_ids", [])
     options["automatic_assessment_ids"] = _assessment_filter_ids(
         assessment_records,
@@ -2262,6 +2296,7 @@ def _filter_bulk_workflow_groups(
         original_severity=filters.original_severity,
         ssvc=filters.ssvc,
         evidence=filters.evidence,
+        flags=filters.flags,
         analysis=filters.analysis,
         tag=filters.tag,
         team=filters.team,
@@ -2269,6 +2304,7 @@ def _filter_bulk_workflow_groups(
         team_assessment=filters.team_assessment,
         vuln_id=filters.id,
         component=filters.component,
+        product_component=filters.product_component,
         assignee=filters.assignee,
         dependency=filters.dependency,
         versions=filters.versions,
@@ -2280,6 +2316,7 @@ def _filter_bulk_workflow_groups(
         awaiting_review=filters.awaiting_review,
         changes_requested=filters.changes_requested,
         mcp_assessments=filters.mcp_assessments,
+        non_compliant=filters.non_compliant,
         cutoff=filters.cutoff,
         cutoff_mode=filters.cutoff_mode,
         cutoff_basis=filters.cutoff_basis,
@@ -2347,10 +2384,16 @@ def _filter_bulk_workflow_task_groups(
     )
     load_team_mapping = getattr(deps, "load_team_mapping", None)
     team_mapping = load_team_mapping() if callable(load_team_mapping) else {}
-    filtered_summaries = _filter_bulk_workflow_groups(
-        summary_index, base_filters,
-        team_aliases=_team_alias_map(_team_document(deps, team_mapping)),
-    )
+    if filters.flags:
+        filtered_summaries = query_task_group_window(
+            deps, task, **base_filters.model_dump(exclude={"group_id", "id"}),
+            vuln_id=filters.id, limit=max(1, len(full_groups)), include_counts=False,
+        )["items"]
+    else:
+        filtered_summaries = _filter_bulk_workflow_groups(
+            summary_index, base_filters,
+            team_aliases=_team_alias_map(_team_document(deps, team_mapping)),
+        )
     if filters.group_id:
         filtered_summaries = [
             summary
@@ -2435,6 +2478,7 @@ def _bulk_workflow_registry(
         [
             create_automatic_assessment_workflow(),
             create_assessment_repair_workflow(load_rescore_rules_or_raise),
+            reopen_non_compliant_workflow,
             create_team_assessment_restore_workflow(),
         ]
     )
@@ -3620,8 +3664,23 @@ def _register_assessment_routes(
                 item for item in queue if chosen is None or item["update_id"] in chosen
             ]
 
-        await deps.cache_manager.flush_pending_updates(client, update_ids=requested)
+        selected_ids = {
+            item["update_id"] for item in considered(before, requested)
+        }
+        attempted = await deps.cache_manager.flush_pending_updates(
+            client, update_ids=selected_ids, manual=True
+        )
         after = await asyncio.to_thread(deps.cache_manager.list_export_queue)
+        deferred = [
+            item["update_id"] for item in after
+            if item["update_id"] in selected_ids
+            and item["update_id"] not in attempted
+        ]
+        deps.logger.info(
+            "Manual export: %d source write(s) attempted, %d deferred while "
+            "project synchronization is busy",
+            len(attempted), len(deferred),
+        )
         exported = dropped = 0
         for item in considered(before, requested):
             overlay = deps.cache_manager.get_assessment_overlay(
@@ -3648,8 +3707,9 @@ def _register_assessment_routes(
                     "error": item["last_error"],
                 }
                 for item in considered(after, requested)
-                if item["status"] == "error"
+                if item["update_id"] in attempted and item["status"] == "error"
             ],
+            "deferred": deferred,
         }
 
     @router.post("/export/discard")

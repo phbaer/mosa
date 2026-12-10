@@ -155,5 +155,65 @@
     "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
     "description": "Apache Commons Text StringSubstitutor interpolation vulnerability (Text4Shell).",
     "recommendation": "Upgrade commons-text to 1.10.0 or later."
+  },
+  {
+    "uuid": "e103ca71-0381-41b8-8ee3-8d173a706001",
+    "vulnId": "MOSA-DEMO-INDEPENDENT",
+    "source": "INTERNAL",
+    "title": "Independent review of both team decisions",
+    "severity": "MEDIUM",
+    "cvssV3BaseScore": 5.3,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+    "description": "Synthetic approval example for the local review workspace. Independent review of both team decisions."
+  },
+  {
+    "uuid": "e103ca71-0381-41b8-8ee3-8d173a706002",
+    "vulnId": "MOSA-DEMO-TEAM-SELF",
+    "source": "INTERNAL",
+    "title": "Final reviewer also assessed InventoryTeam",
+    "severity": "MEDIUM",
+    "cvssV3BaseScore": 5.3,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+    "description": "Synthetic approval example for the local review workspace. Final reviewer also assessed InventoryTeam."
+  },
+  {
+    "uuid": "e103ca71-0381-41b8-8ee3-8d173a706003",
+    "vulnId": "MOSA-DEMO-GLOBAL-SELF",
+    "source": "INTERNAL",
+    "title": "Final reviewer authored the sole Global assessment",
+    "severity": "MEDIUM",
+    "cvssV3BaseScore": 5.3,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+    "description": "Synthetic approval example for the local review workspace. Final reviewer authored the sole Global assessment."
+  },
+  {
+    "uuid": "e103ca71-0381-41b8-8ee3-8d173a706004",
+    "vulnId": "MOSA-DEMO-MCP-PARTIAL",
+    "source": "INTERNAL",
+    "title": "Inventory MCP assessment submitted; payment assessment outstanding",
+    "severity": "MEDIUM",
+    "cvssV3BaseScore": 5.3,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+    "description": "Local MCP assessment example. Inventory MCP assessment submitted; payment assessment outstanding."
+  },
+  {
+    "uuid": "e103ca71-0381-41b8-8ee3-8d173a706005",
+    "vulnId": "MOSA-DEMO-MCP-READY",
+    "source": "INTERNAL",
+    "title": "Both teams assessed; MCP submission ready for approval",
+    "severity": "MEDIUM",
+    "cvssV3BaseScore": 5.3,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+    "description": "Local MCP assessment example. Both teams assessed; MCP submission ready for approval."
+  },
+  {
+    "uuid": "e103ca71-0381-41b8-8ee3-8d173a706006",
+    "vulnId": "MOSA-DEMO-MCP-APPROVED",
+    "source": "INTERNAL",
+    "title": "MCP team assessment independently approved",
+    "severity": "MEDIUM",
+    "cvssV3BaseScore": 5.3,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+    "description": "Local MCP assessment example. MCP team assessment independently approved."
   }
 ]

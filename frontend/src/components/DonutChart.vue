@@ -30,8 +30,8 @@ const percent = (value: number) => `${total.value ? (value / total.value * 100).
 
 <template>
     <div :aria-busy="updating" class="space-y-3" data-testid="donut-chart">
-        <p v-if="updating" role="status" class="text-xs text-gray-400">{{ t('statistics.updatingChart') }}</p>
-        <div v-else class="flex items-center gap-5" :class="compact ? 'flex-col' : 'flex-col sm:flex-row'">
+        <p v-if="updating" role="status" class="sr-only">{{ t('statistics.updatingChart') }}</p>
+        <div class="flex items-center gap-5" :class="compact ? 'flex-col' : 'flex-col sm:flex-row'">
             <svg viewBox="0 0 120 120" role="img" :aria-labelledby="titleId" class="shrink-0" :class="compact ? 'w-32' : 'w-40 sm:w-44'">
                 <title :id="titleId">{{ t('statistics.chartTitle', { title, count: total }) }}</title>
                 <circle cx="60" cy="60" r="46" fill="none" stroke="var(--mosa-chart-track)" stroke-width="18" />
@@ -39,6 +39,7 @@ const percent = (value: number) => `${total.value ? (value / total.value * 100).
                     cx="60" cy="60" r="46" fill="none" :stroke="slice.color" stroke-width="18"
                     pathLength="100" :stroke-dasharray="`${slice.share} ${100 - slice.share}`"
                     :stroke-dashoffset="-slice.offset" transform="rotate(-90 60 60)"
+                    class="motion-safe:transition-[stroke-dasharray,stroke-dashoffset] motion-safe:duration-150"
                     data-testid="donut-slice">
                     <title>{{ slice.label }}: {{ slice.value }} ({{ percent(slice.value) }})</title>
                 </circle>

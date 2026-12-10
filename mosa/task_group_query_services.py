@@ -4,6 +4,8 @@ import json
 import os
 import threading
 from array import array
+from collections import Counter
+from functools import lru_cache
 from concurrent.futures import Future
 from typing import Any
 
@@ -260,6 +262,10 @@ def _group_list_fields(group: dict[str, Any]) -> dict[str, Any]:
     aliases = _string_list(group.get("aliases") or [])
     aliases_lower = [_lower(value) for value in aliases]
     assignees = _string_list(group.get("assignees") or [])
+    product_components = _string_list(metadata.get("product_components")) or _string_list([
+        name for component in _components_for_group(group)
+        for name in component.get("product_components", [])
+    ])
     component_names = _component_names_for_group(group)
     versions = _versions_for_group(group)
     versions_lower = [_lower(value) for value in versions]
@@ -319,6 +325,7 @@ def _group_list_fields(group: dict[str, Any]) -> dict[str, Any]:
         "tags": tags,
         "tags_lower": [_lower(value) for value in tags],
         "first_tag": tags[0] if tags else "",
+        "product_components_lower": [_lower(value) for value in product_components],
         "component_names": component_names,
         "component_names_lower": [_lower(value) for value in component_names],
         "assignees": assignees,
@@ -326,6 +333,7 @@ def _group_list_fields(group: dict[str, Any]) -> dict[str, Any]:
         "assessed_teams_lower": {
             _lower(value) for value in _string_list(assessed_teams)
         },
+        "non_compliant": bool(group.get("non_compliant_assessment_teams")),
         "mcp_assessment_teams_lower": {
             _lower(value) for value in _string_list(metadata.get("mcp_assessment_teams"))
         },
@@ -487,6 +495,33 @@ def _matches_tmrescore_proposal(
     )
 
 
+def _card_flags(fields, result_ids, queue_states, evidence_snapshot):
+    flags = set()
+    if fields["mcp_assessment_teams_lower"]:
+        flags.add("MCP_ASSESSMENTS")
+    if fields["non_compliant"]:
+        flags.add("NON_COMPLIANT")
+    if "KEV" in evidence_sources(fields, evidence_snapshot):
+        flags.add("KEV")
+    if fields["changes_requested_teams_lower"]:
+        flags.add("CHANGES_REQUESTED")
+    elif fields["lifecycle"] not in {"INCONSISTENT", "ASSESSED", "ASSESSED_LEGACY", "NEEDS_APPROVAL"}:
+        states = {queue_states.get(key) for key in fields["candidate_ids_lower"]}
+        if "running" in states:
+            flags.add("ANALYSIS_RUNNING")
+        elif "queued" in states:
+            flags.add("ANALYSIS_QUEUED")
+        elif fields["is_pending"] or fields["technical_state"] != "NOT_SET":
+            flags.add("REVIEW_NEEDED")
+        elif not any(tag != "automation" for tag in fields["tags_lower"]):
+            flags.add("NEEDS_MAPPING")
+        elif fields["candidate_ids_lower"] & result_ids:
+            flags.add("RESULT_READY")
+        else:
+            flags.add("NEEDS_ANALYSIS")
+    return flags
+
+
 def _matches_automatic_assessment(
     fields: dict[str, Any],
     filters: set[str],
@@ -555,6 +590,7 @@ def _matches_task_group_fields(
     team: str,
     vuln_id_terms: tuple[str, ...],
     component_terms: tuple[str, ...],
+    product_component_terms: tuple[str, ...] = (),
     assignee_terms: tuple[str, ...],
     dependency: set[str],
     versions: set[str],
@@ -566,6 +602,7 @@ def _matches_task_group_fields(
     awaiting_review: bool = False,
     changes_requested: bool = False,
     mcp_assessments: bool = False,
+    non_compliant: bool = False,
     cutoff_end_ms: int | None = None,
     cutoff_mode: str = CUTOFF_MODE_BEFORE,
     cutoff_basis: str = DEFAULT_CUTOFF_BASIS,
@@ -609,6 +646,10 @@ def _matches_task_group_fields(
         vuln_id_terms,
     ):
         return False
+    if product_component_terms and not _matches_all_terms(
+        fields["product_components_lower"], product_component_terms
+    ):
+        return False
     if component_terms and not _matches_all_terms(
         fields["component_names_lower"], component_terms
     ):
@@ -637,6 +678,8 @@ def _matches_task_group_fields(
     # submitted for review and not yet approved ([Status: Pending Review]),
     # whatever the lifecycle: Ready for approval, a team's submission while
     # other teams are still open (Incomplete), or a conflicting one.
+    if non_compliant and not fields["non_compliant"]:
+        return False
     if mcp_assessments and not fields["mcp_assessment_teams_lower"]:
         return False
     if changes_requested and not fields["changes_requested_teams_lower"]:
@@ -674,6 +717,8 @@ def _task_group_sort_key(row: dict[str, Any], sort_by: str) -> tuple[Any, str]:
     fields = row["fields"]
     if sort_by == "analysis":
         primary: Any = ANALYSIS_STATE_ORDER.get(fields["technical_state"], 99)
+    elif sort_by == "component":
+        primary = min(fields["component_names_lower"], default="")
     elif sort_by == "tags":
         primary = fields["first_tag"]
     elif sort_by == "severity":
@@ -906,6 +951,7 @@ def _build_counts(rows: list[dict[str, Any]]) -> dict[str, Any]:
     awaiting_review = 0
     changes_requested = 0
     mcp_assessments = 0
+    non_compliant = 0
     assessment_restore_counts = _empty_assessment_restore_counts()
     inconsistency_reason_counts = _empty_inconsistency_reason_counts()
 
@@ -935,6 +981,8 @@ def _build_counts(rows: list[dict[str, Any]]) -> dict[str, Any]:
             cvss_version_mismatch += 1
         if fields["not_rescored"]:
             not_rescored += 1
+        if fields["non_compliant"]:
+            non_compliant += 1
         if fields["mcp_assessment_teams_lower"]:
             mcp_assessments += 1
         if fields["changes_requested_teams_lower"]:
@@ -988,6 +1036,7 @@ def _build_counts(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "awaiting_review": awaiting_review,
         "changes_requested": changes_requested,
         "mcp_assessments": mcp_assessments,
+        "non_compliant": non_compliant,
         "ids": ids,
         "versions": versions,
         "tags": tags,
@@ -1331,6 +1380,7 @@ def _query_cache_key(
     team: str,
     vuln_id: str,
     component: str,
+    product_component: str = "",
     assignee: str,
     dependency: list[str],
     versions: list[str],
@@ -1342,6 +1392,7 @@ def _query_cache_key(
     awaiting_review: bool = False,
     changes_requested: bool = False,
     mcp_assessments: bool = False,
+    non_compliant: bool = False,
     cutoff_end_ms: int | None = None,
     cutoff_mode: str = CUTOFF_MODE_BEFORE,
     cutoff_basis: str = DEFAULT_CUTOFF_BASIS,
@@ -1384,6 +1435,7 @@ def _query_cache_key(
         _lower(team),
         _lower(vuln_id),
         _lower(component),
+        _lower(product_component),
         _lower(assignee),
         _normalized_upper_tuple(dependency),
         _normalized_lower_tuple(versions),
@@ -1395,6 +1447,7 @@ def _query_cache_key(
         bool(awaiting_review),
         bool(changes_requested),
         bool(mcp_assessments),
+        bool(non_compliant),
         cutoff_end_ms,
         cutoff_mode if cutoff_end_ms is not None or cutoff_range_start_ms is not None else None,
         cutoff_basis if cutoff_end_ms is not None or cutoff_range_start_ms is not None else None,
@@ -1588,6 +1641,7 @@ def query_task_groups(
     tag: str,
     vuln_id: str,
     component: str,
+    product_component: str = "",
     assignee: str,
     dependency: list[str],
     versions: list[str],
@@ -1599,6 +1653,7 @@ def query_task_groups(
     awaiting_review: bool = False,
     changes_requested: bool = False,
     mcp_assessments: bool = False,
+    non_compliant: bool = False,
     cutoff: str = "",
     cutoff_mode: str = CUTOFF_MODE_BEFORE,
     # Empty: published (attributed for the retired parameters).
@@ -1627,6 +1682,8 @@ def query_task_groups(
     original_severity: list[str] | None = None,
     ssvc: list[str] | None = None,
     evidence: list[str] | None = None,
+    flags: list[str] | None = None,
+    queue_states: dict[str, str] | None = None,
     team: str = "",
     teams: list[str] | None = None,
     team_assessment: str = "ANY",
@@ -1662,6 +1719,14 @@ def query_task_groups(
     rows = index["rows"]
     evidence_snapshot = get_ssvc_enrichment_service().filter_snapshot()
     evidence_set = _normalized_upper_set(evidence or [])
+    flag_set = _normalized_upper_set(flags or [])
+    result_ids = _normalized_lower_set(automatic_assessment_ids or [])
+    queue_states = queue_states or {}
+
+    @lru_cache(maxsize=None)
+    def flags_for(index):
+        return _card_flags(rows[index]["fields"], result_ids, queue_states, evidence_snapshot)
+
     cache_key = _query_cache_key(
         q=q,
         lifecycle=lifecycle,
@@ -1673,6 +1738,7 @@ def query_task_groups(
         team=team,
         vuln_id=vuln_id,
         component=component,
+        product_component=product_component,
         assignee=assignee,
         dependency=dependency,
         versions=versions,
@@ -1684,6 +1750,7 @@ def query_task_groups(
         awaiting_review=awaiting_review,
         changes_requested=changes_requested,
         mcp_assessments=mcp_assessments,
+        non_compliant=non_compliant,
         cutoff_end_ms=end_ms,
         cutoff_mode=normalized_mode,
         cutoff_basis=basis,
@@ -1705,6 +1772,7 @@ def query_task_groups(
     )
     selected_teams = _normalized_lower_set([*(teams or []), *([team] if team else [])])
     team_assessment = str(team_assessment or "ANY").upper() if selected_teams else "ANY"
+    cache_key += (tuple(sorted(flag_set)), tuple(sorted(queue_states.items())))
     cache_key += (tuple(sorted(evidence_set)), evidence_snapshot["revision"], team_assessment, tuple(sorted(selected_teams)))
     while True:
         cached, pending, owns_reservation = _reserve_query_cache_entry(
@@ -1735,6 +1803,7 @@ def query_task_groups(
             tag_terms = tuple(_lower(tag).split())
             team_filter = _lower(team)
             vuln_id_terms = tuple(_lower(vuln_id).split())
+            product_component_terms = tuple(_lower(product_component).split())
             component_terms = tuple(_lower(component).split())
             assignee_terms = tuple(_lower(assignee).split())
             dependency_set = _normalized_upper_set(dependency)
@@ -1772,11 +1841,13 @@ def query_task_groups(
                 or analysis_set
                 or original_severity_set
                 or ssvc_set
+                or flag_set
                 or evidence_set
                 or tag_terms
                 or selected_teams
                 or team_assessment != "ANY"
                 or vuln_id_terms
+                or product_component_terms
                 or component_terms
                 or assignee_terms
                 or dependency_set
@@ -1789,6 +1860,7 @@ def query_task_groups(
                 or awaiting_review
                 or changes_requested
                 or mcp_assessments
+                or non_compliant
                 or end_ms is not None
                 or range_start_ms is not None
                 or tmrescore_set
@@ -1810,6 +1882,7 @@ def query_task_groups(
                 team=team_filter,
                 vuln_id_terms=vuln_id_terms,
                 component_terms=component_terms,
+                product_component_terms=product_component_terms,
                 assignee_terms=assignee_terms,
                 dependency=dependency_set,
                 versions=version_set,
@@ -1821,6 +1894,7 @@ def query_task_groups(
                 awaiting_review=awaiting_review,
                 changes_requested=changes_requested,
                 mcp_assessments=mcp_assessments,
+                non_compliant=non_compliant,
                 cutoff_end_ms=end_ms,
                 cutoff_mode=normalized_mode,
                 cutoff_basis=basis,
@@ -1859,6 +1933,7 @@ def query_task_groups(
                     row_index
                     for row_index in candidate_indices
                     if (not evidence_set or evidence_set.intersection(evidence_sources(rows[row_index]["fields"], evidence_snapshot)))
+                    and (not flag_set or flag_set.intersection(flags_for(row_index)))
                     and _matches_task_group_fields(rows[row_index]["fields"], **match_options)
                 ]
                 matching_indices.sort(
@@ -1930,6 +2005,12 @@ def query_task_groups(
                         if status:
                             coverage_counts[status] += 1
                     target["team_assessment"] = coverage_counts
+                def flag_counts(indices):
+                    return dict(Counter(flag for i in indices for flag in flags_for(i)))
+
+                all_counts["flags"] = flag_counts(range(len(rows)))
+                if filtered_counts is not all_counts:
+                    filtered_counts["flags"] = flag_counts(filtered_indices)
                 all_counts["evidence"] = evidence_counts(rows, evidence_snapshot)
                 if filtered_counts is not all_counts:
                     filtered_counts["evidence"] = evidence_counts(filtered_rows, evidence_snapshot)
@@ -1954,7 +2035,9 @@ def query_task_groups(
                     "awaiting_review": ("awaiting_review", False),
                     "changes_requested": ("changes_requested", False),
                     "mcp_assessments": ("mcp_assessments", False),
+                    "non_compliant": ("non_compliant", False),
                     "cutoff": ("cutoff_end_ms", None),
+                    "flags": (None, None),
                     "evidence": (None, None),
                 }
                 for facet, (option, unrestricted) in facet_definitions.items():
@@ -1963,16 +2046,23 @@ def query_task_groups(
                             continue
                     elif option and match_options[option] == unrestricted:
                         continue
+                    if facet == "flags" and not flag_set:
+                        continue
                     if facet == "evidence" and not evidence_set:
                         continue
                     options = {**match_options, **({option: unrestricted} if option else {})}
                     if facet == "cutoff":
                         options.update(cutoff_end_ms=None, cutoff_range_start_ms=None, cutoff_range_end_ms=None)
-                    facet_rows = [
-                        row for row in (rows[i] for i in candidate_indices)
-                        if (facet == "evidence" or not evidence_set or evidence_set.intersection(evidence_sources(row["fields"], evidence_snapshot)))
-                        and _matches_task_group_fields(row["fields"], **options)
+                    facet_indices = [
+                        i for i in candidate_indices
+                        if (facet == "evidence" or not evidence_set or evidence_set.intersection(evidence_sources(rows[i]["fields"], evidence_snapshot)))
+                        and (facet == "flags" or not flag_set or flag_set.intersection(flags_for(i)))
+                        and _matches_task_group_fields(rows[i]["fields"], **options)
                     ]
+                    if facet == "flags":
+                        facet_counts[facet] = flag_counts(facet_indices)
+                        continue
+                    facet_rows = [rows[i] for i in facet_indices]
                     if facet == "team_assessment":
                         facet_counts[facet] = {
                             status: sum(_team_assessment_status(row["fields"], selected_teams, normalized_team_aliases) == status for row in facet_rows)

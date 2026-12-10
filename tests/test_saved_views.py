@@ -40,6 +40,7 @@ def as_user(client, tmp_path, monkeypatch):
 
 
 def test_canonical_query_sorts_parameters_and_list_values():
+    assert canonical_query("product_component=Gateway&component=openssl") == "component=openssl&product_component=Gateway"
     assert canonical_query("mcp_assessments=true") == "mcp_assessments=true"
     assert canonical_query("mcp_assessments=false") == ""
     assert canonical_query("changes_requested=true") == "changes_requested=true"

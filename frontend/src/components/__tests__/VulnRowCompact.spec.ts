@@ -34,6 +34,15 @@ const group: GroupedVuln = {
 }
 
 describe('VulnRowCompact', () => {
+    it('shows affected libraries and owning modules together in the review backlog', () => {
+        const item = buildVulnListItem({ ...group, list_metadata: { product_components: ['Gateway'] } }, {})
+        const wrapper = mount(VulnRowCompact, { props: { item, backlog: true } })
+        expect(wrapper.text()).toContain(group.id)
+        expect(wrapper.get('[data-testid="component-summary"]').text()).toBe('library-a')
+        expect(wrapper.get('[data-testid="product-components"]').text()).toBe('Gateway')
+        expect(wrapper.find('[aria-label="Product components"]').exists()).toBe(true)
+        wrapper.unmount()
+    })
     beforeEach(() => {
         analysisQueueStore.items.value = []
     })
@@ -150,6 +159,17 @@ describe('VulnRowCompact', () => {
         expect(wrapper.find('[data-testid="workflow-state-badge"]').exists()).toBe(false)
         expect(wrapper.get('[data-testid="assessed-corner"]').attributes('aria-hidden')).toBe('true')
         expect(wrapper.get('[data-testid="analysis-progress"]').text()).toContain('library-a')
+        await wrapper.setProps({ item: buildVulnListItem({
+            ...item.group, non_compliant_assessment_teams: ['Security'], non_compliant_lifecycle: 'OPEN',
+        }, {}) })
+        expect(wrapper.get('[data-testid="lifecycle-badge"]').text()).toBe('Open')
+        expect(wrapper.find('[data-testid="non-compliant-corner"]').exists()).toBe(false)
+        await wrapper.setProps({ item: buildVulnListItem({
+            ...item.group, non_compliant_assessment_teams: ['Security'], non_compliant_lifecycle: 'OPEN',
+            list_metadata: { lifecycle: 'OPEN', assessment_complete: true },
+        }, {}) })
+        expect(wrapper.get('[data-testid="non-compliant-corner"] svg').classes()).toContain('lucide-flag')
+        expect(wrapper.find('[data-testid="assessed-corner"]').exists()).toBe(false)
 
         await wrapper.setProps({ item: buildVulnListItem({
             ...item.group, list_metadata: { lifecycle: 'NEEDS_APPROVAL', is_pending: true },

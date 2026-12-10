@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, useAttrs, useId } from 'vue'
-import { ChevronDown } from '@lucide/vue'
+import { Check, ChevronDown } from '@lucide/vue'
 
 defineOptions({
     inheritAttrs: false,
@@ -18,6 +18,8 @@ const props = withDefaults(defineProps<{
     options: SelectOption[]
     placeholder?: string
     size?: 'sm' | 'md'
+    leadingCheck?: boolean
+    menuMaxHeight?: number
     searchable?: boolean
     searchPlaceholder?: string
 }>(), {
@@ -52,7 +54,6 @@ const searchInputRef = ref<HTMLInputElement | null>(null)
 const overlayHost = () => triggerRef.value?.closest('dialog[open]') ?? document.body
 const menuStyle = ref<Record<string, string>>({})
 const VIEWPORT_MARGIN = 8
-const MENU_MAX_HEIGHT = 208
 const MENU_Z_INDEX = '11000'
 
 const updateMenuPosition = () => {
@@ -67,9 +68,9 @@ const updateMenuPosition = () => {
     const viewportHeight = viewport?.height ?? window.innerHeight
     const availableBelow = Math.max(0, topEdge + viewportHeight - rect.bottom - VIEWPORT_MARGIN)
     const availableAbove = Math.max(0, rect.top - topEdge - VIEWPORT_MARGIN)
-    const placeAbove = availableBelow < 140 && availableAbove > availableBelow
+    const placeAbove = availableBelow < (props.menuMaxHeight ?? 140) && availableAbove > availableBelow
     opensAbove.value = placeAbove
-    const maxHeight = Math.min(MENU_MAX_HEIGHT, placeAbove ? availableAbove : availableBelow)
+    const maxHeight = Math.min(props.menuMaxHeight ?? 208, placeAbove ? availableAbove : availableBelow)
     const width = Math.min(rect.width, viewportWidth - VIEWPORT_MARGIN * 2)
     const left = Math.min(Math.max(leftEdge + VIEWPORT_MARGIN, rect.left), leftEdge + viewportWidth - width - VIEWPORT_MARGIN)
 
@@ -290,16 +291,17 @@ watch(isOpen, async (opened, _, onCleanup) => {
                 <slot name="menu">
                     <input v-if="showFilter" ref="searchInputRef" v-model="searchQuery" type="search"
                         :aria-label="searchPlaceholder" :placeholder="searchPlaceholder" class="select-filter" @keydown="navigate" />
-                    <div class="select-options" @keydown="navigate">
+                    <div class="select-options" :class="{ 'leading-check': leadingCheck }" @keydown="navigate">
                         <button v-for="(opt, index) in filteredOptions" :id="optionId(index)" :key="opt.value"
                             type="button" class="select-option" :class="[size === 'sm' ? 'text-xs' : 'text-sm', { active: index === active }]"
                             :title="opt.description" @pointermove="active = index" @focus="active = index"
                             @mousedown.prevent @click="selectOption(opt.value)">
+                            <Check v-if="leadingCheck" :size="14" aria-hidden="true" :class="{ invisible: modelValue !== opt.value }" />
                             <span class="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
                                 {{ opt.label }}
                                 <span v-if="opt.suffix" class="block text-xs">{{ opt.suffix }}</span>
                             </span>
-                            <span v-if="modelValue === opt.value" aria-hidden="true">✓</span>
+                            <span v-if="!leadingCheck && modelValue === opt.value" aria-hidden="true">✓</span>
                         </button>
                         <div v-if="filteredOptions.length === 0" class="px-3 py-2 text-sm text-gray-400">No matches</div>
                     </div>
@@ -355,6 +357,7 @@ watch(isOpen, async (opened, _, onCleanup) => {
     color: var(--mosa-text);
     cursor: pointer;
 }
+.leading-check .select-option { grid-template-columns: 14px minmax(0, 1fr); }
 .select-option.active {
     outline: none;
     background: var(--mosa-action);

@@ -383,6 +383,7 @@ export interface TaskVulnGroupListQuery {
     original_severity?: string[];
     ssvc?: string[];
     evidence?: string[];
+    flags?: string[];
     q?: string;
     lifecycle?: string[];
     inconsistency_reason?: string[];
@@ -392,6 +393,7 @@ export interface TaskVulnGroupListQuery {
     teams?: string[];
     team_assessment?: string;
     id?: string;
+    product_component?: string;
     component?: string;
     assignee?: string;
     dependency?: string[];
@@ -404,6 +406,7 @@ export interface TaskVulnGroupListQuery {
     awaiting_review?: boolean;
     changes_requested?: boolean;
     mcp_assessments?: boolean;
+    non_compliant?: boolean;
     cutoff?: string;
     cutoff_mode?: 'before' | 'after' | 'between';
     cutoff_start?: string;
@@ -552,6 +555,7 @@ export interface TaskVulnGroupListCounts {
     original_severity?: Record<string, number>;
     ssvc?: Record<string, number>;
     evidence?: Record<string, number>;
+    flags?: Record<string, number>;
     total: number;
     lifecycle: Record<string, number>;
     inconsistency_reason?: Record<string, number>;
@@ -570,6 +574,7 @@ export interface TaskVulnGroupListCounts {
     awaiting_review?: number;
     changes_requested?: number;
     mcp_assessments?: number;
+    non_compliant?: number;
     ids?: Record<string, number>;
     versions: Record<string, number>;
     tags: Record<string, number>;
@@ -2690,6 +2695,8 @@ export interface ExportResult {
     dropped: number;
     remaining: number;
     failed: Array<{ update_id: string; status: string; error: string | null }>;
+    /** Still queued without a source write; project synchronization is busy. */
+    deferred?: string[];
 }
 
 /** Local assessments that have not reached Dependency-Track yet. */

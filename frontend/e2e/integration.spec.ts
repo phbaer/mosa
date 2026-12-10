@@ -300,6 +300,7 @@ test.describe('Project navigation with mocked backend', () => {
         await expect(page.locator('.vuln-card').filter({ hasText: 'CVE-2025-INCONSISTENT' }).getByTestId('lifecycle-badge')).toHaveText('Conflicting');
         // Only Ready for approval.
         const sidebar = page.getByTestId('stats-sidebar');
+        await page.getByTestId('facet-status').click();
         await sidebar.getByRole('button', { name: /^Ready for approval\s/i }).click();
         await sidebar.getByRole('button', { name: /^Open\s/ }).click();
         await sidebar.getByRole('button', { name: /^Incomplete\s/ }).click();

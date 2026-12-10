@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from .finding_keys import finding_key
 from .assessment_review import (
     changes_requests,
+    flag_self_approved_assessments,
+    non_compliant_lifecycle,
     strip_changes_requests,
     with_changes_requests,
 )
@@ -21,6 +23,7 @@ from .assessment_model import (
     version_override,
     with_version_override,
 )
+from .assessment_scopes import Scope, assessment_scopes
 from .assessment_restore_services import (
     build_missing_rescoring_vector_restore_candidate,
     refresh_group_restore_metadata,
@@ -748,6 +751,25 @@ class BOMAnalysisCache:
         )
         return tags
 
+    def get_product_components(
+        self, component_uuid: str, component_name: str,
+        component_purl: Optional[str] = None,
+    ) -> List[str]:
+        """BOM component names that determine ownership; excludes project/catch-all fallbacks."""
+        target_ref = self.get_target_ref(component_uuid, component_name, component_purl)
+        if not target_ref:
+            match = find_team_mapping_match(
+                self.mapping, ComponentIdentity(name=component_name or "", purl=component_purl),
+                project=self.project_name,
+            )
+            return [component_name] if match and component_name else []
+        self._get_tags_for_ref(target_ref)
+        return sorted({
+            self._get_component_name(ref)
+            for ref in self.owner_refs_cache.get(target_ref, ())
+            if self._get_component_name(ref)
+        })
+
     def get_owner_mapping_keys(
         self,
         component_uuid: str,
@@ -1317,6 +1339,10 @@ def group_vulnerabilities(
                 or analysis.get("suppressed", False),
                 "is_direct_dependency": None,
                 "tags": tags,
+                "product_components": (
+                    processor.get_product_components(comp_uuid, comp_name, comp_purl)
+                    if processor and hasattr(processor, "get_product_components") else []
+                ),
                 "owner_mapping_keys": (
                     processor.get_owner_mapping_keys(comp_uuid, comp_name, comp_purl)
                     if processor and hasattr(processor, "get_owner_mapping_keys") else []
@@ -1402,6 +1428,7 @@ def group_vulnerabilities(
         g["aliases"] = sorted(list(g.get("aliases", [])))
         refresh_group_restore_metadata(g)
         g["ssvc_summary"] = summarize_ssvc_group(g)
+        g.update(assessment_compliance_fields(g))
         result.append(g)
 
     # Sort final result: Severity (asc rank), then Score (desc), then ID (asc)
@@ -1774,6 +1801,22 @@ def clear_global_assessment(details: str) -> str:
     )
 
 
+def reopen_global_assessment(details: str) -> tuple[str, str]:
+    """Clear Global and withdraw the approval from the remaining active teams."""
+    kept = clear_global_assessment(details)
+    for start, end, _, historical in reversed(_team_block_spans(kept)):
+        if historical:
+            continue
+        header_end = kept.find("---", start + 3, end)
+        if header_end >= 0:
+            header = re.sub(r"\s*\[Reviewed (?:By|At):[^\]]*\]", "", kept[start:header_end])
+            kept = kept[:start] + header + kept[header_end:]
+    state = calculate_aggregated_state(kept)
+    if state != "NOT_SET":
+        kept += "\n\n[Status: Pending Review]"
+    return state, kept
+
+
 def remove_assessment_blocks(details: str, team: Optional[str] = None) -> str:
     """Remove one team's block from stored assessment text, or everything.
 
@@ -2083,6 +2126,62 @@ def keep_team_records(stored: str, new: str, *, saved_team: Optional[str]) -> st
     result = insert_assessment_blocks(result, general, first=True)
     result = insert_assessment_blocks(result, kept)
     return result
+
+
+def non_compliant_approval_scopes(group: Dict[str, Any]) -> list[tuple[Scope, set[str]]]:
+    """Current approved decisions authored by their reviewer, per approval scope."""
+    if not flag_self_approved_assessments():
+        return []
+
+    def details(instance: dict[str, Any]) -> str:
+        return instance.get("analysis_details") or instance.get("analysisDetails") or ""
+
+    if not any("[Reviewed By:" in details(instance)
+               for version in group.get("affected_versions") or []
+               for instance in version.get("components") or []):
+        return []
+
+    result = []
+    for scope in assessment_scopes(group).scopes:
+        flagged: set[str] = set()
+        if scope.pending:
+            continue
+        global_reviewers = set()
+        decisions = []
+        for text in {details(instance) for instance in scope.instances}:
+            blocks = [block for block in parse_assessment_blocks(text)[1]
+                      if not block.get("historical") and _decides(block.get("state"))]
+            final_reviewer = next((b["reviewer"] for b in blocks if b["team"] == "General" and b["reviewer"]), None)
+            if final_reviewer:
+                global_reviewers.add(final_reviewer)
+            for block in blocks:
+                author = re.sub(r" \(via [A-Za-z0-9 ._-]+\)$", "", str(block.get("user") or ""))
+                decisions.append((block["team"], author, final_reviewer or block.get("reviewer")))
+
+        # Older records may only stamp the Global block, even when the team
+        # decision it approved is on another finding in the same scope.
+        shared_reviewer = next(iter(global_reviewers)) if len(global_reviewers) == 1 else None
+        has_teams = any(team != "General" for team, _, _ in decisions)
+        for team, author, reviewer in decisions:
+            if team == "General" and has_teams:
+                continue
+            if author and author != "unknown" and author == (reviewer or shared_reviewer):
+                flagged.add(team)
+        if flagged:
+            result.append((scope, flagged))
+    return result
+
+
+def non_compliant_assessment_teams(group: Dict[str, Any]) -> list[str]:
+    return sorted({team for _, teams in non_compliant_approval_scopes(group) for team in teams})
+
+
+def assessment_compliance_fields(group: Dict[str, Any]) -> dict[str, Any]:
+    teams = non_compliant_assessment_teams(group)
+    return {
+        "non_compliant_assessment_teams": teams,
+        "non_compliant_lifecycle": non_compliant_lifecycle() if teams else None,
+    }
 
 
 def with_review_provenance(stored: str, details: str, *, reviewer: str | None = None,
