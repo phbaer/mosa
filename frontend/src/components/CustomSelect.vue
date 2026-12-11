@@ -14,7 +14,9 @@ export interface SelectOption {
 }
 
 const props = withDefaults(defineProps<{
-    modelValue: string
+    modelValue?: string
+    checkedValues?: readonly string[]
+    emptyResultsLabel?: string
     options: SelectOption[]
     placeholder?: string
     size?: 'sm' | 'md'
@@ -31,6 +33,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
     'update:modelValue': [value: string]
+    toggleOption: [value: string]
 }>()
 
 const attrs = useAttrs()
@@ -112,12 +115,17 @@ const open = () => {
 }
 
 const selectOption = (value: string) => {
+    if (props.checkedValues) {
+        emit('toggleOption', value)
+        return
+    }
     emit('update:modelValue', value)
     close()
     anchorButton.value?.focus({ preventScroll: true })
 }
 
 const currentLabel = computed(() => {
+    if (props.checkedValues) return props.placeholder
     return props.options.find(o => o.value === props.modelValue)?.label ?? props.placeholder
 })
 
@@ -141,7 +149,7 @@ const revealActive = () => {
 }
 
 const resetActive = () => {
-    const index = filteredOptions.value.findIndex(o => o.value === props.modelValue)
+    const index = filteredOptions.value.findIndex(o => props.checkedValues ? props.checkedValues.includes(o.value) : o.value === props.modelValue)
     active.value = filteredOptions.value.length ? Math.max(0, index) : -1
     nextTick(revealActive)
 }
@@ -191,7 +199,12 @@ const navigate = (event: KeyboardEvent) => {
     }
 }
 
-watch(filteredOptions, () => { if (isOpen.value) resetActive() })
+watch(filteredOptions, (options, previous) => {
+    if (!isOpen.value) return
+    const focusedValue = previous[active.value]?.value
+    if (props.checkedValues && options[active.value]?.value === focusedValue && focusedValue !== undefined) return
+    resetActive()
+})
 watch(showFilter, visible => {
     if (!visible) {
         searchQuery.value = ''
@@ -274,7 +287,7 @@ watch(isOpen, async (opened, _, onCleanup) => {
                     btnClass,
                 ]"
             >
-                <span class="min-w-0 text-left whitespace-normal [overflow-wrap:anywhere]">{{ currentLabel }}</span>
+                <span class="min-w-0 text-left" :class="checkedValues ? 'truncate' : 'whitespace-normal [overflow-wrap:anywhere]'">{{ currentLabel }}</span>
                 <ChevronDown :size="14" class="text-gray-400 ml-2 shrink-0 transition-transform" :class="isOpen && 'rotate-180'" />
             </button>
         </slot>
@@ -293,17 +306,19 @@ watch(isOpen, async (opened, _, onCleanup) => {
                         :aria-label="searchPlaceholder" :placeholder="searchPlaceholder" class="select-filter" @keydown="navigate" />
                     <div class="select-options" :class="{ 'leading-check': leadingCheck }" @keydown="navigate">
                         <button v-for="(opt, index) in filteredOptions" :id="optionId(index)" :key="opt.value"
-                            type="button" class="select-option" :class="[size === 'sm' ? 'text-xs' : 'text-sm', { active: index === active }]"
+                            type="button" class="select-option"
+                            :role="checkedValues ? 'checkbox' : undefined"
+                            :aria-checked="checkedValues ? checkedValues.includes(opt.value) : undefined" :class="[size === 'sm' ? 'text-xs' : 'text-sm', { active: index === active }]"
                             :title="opt.description" @pointermove="active = index" @focus="active = index"
                             @mousedown.prevent @click="selectOption(opt.value)">
-                            <Check v-if="leadingCheck" :size="14" aria-hidden="true" :class="{ invisible: modelValue !== opt.value }" />
+                            <Check v-if="leadingCheck" :size="14" aria-hidden="true" :class="{ invisible: checkedValues ? !checkedValues.includes(opt.value) : modelValue !== opt.value }" />
                             <span class="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
                                 {{ opt.label }}
                                 <span v-if="opt.suffix" class="block text-xs">{{ opt.suffix }}</span>
                             </span>
                             <span v-if="!leadingCheck && modelValue === opt.value" aria-hidden="true">✓</span>
                         </button>
-                        <div v-if="filteredOptions.length === 0" class="px-3 py-2 text-sm text-gray-400">No matches</div>
+                        <div v-if="filteredOptions.length === 0" class="px-3 py-2 text-sm text-gray-400">{{ emptyResultsLabel || 'No matches' }}</div>
                     </div>
                 </slot>
             </div>

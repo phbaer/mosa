@@ -374,7 +374,7 @@ def score_to_severity(score: float) -> str:
     return "INFO"
 
 
-def load_user_roles(path: str = None) -> Dict[str, str]:
+def load_user_roles(path: str = None) -> Optional[Dict[str, Any]]:
     if path is None:
         path = get_user_roles_path()
 
@@ -406,20 +406,24 @@ def load_rescore_rules(path: str = None) -> Optional[Dict[str, Any]]:
         return None
 
 
-def get_user_role(username: str, roles_map: Dict[str, str] = None) -> str:
-    """
-    Returns 'REVIEWER' or 'ANALYST'.
-    If roles_map is None (no config file), everyone is REVIEWER.
-    If roles_map matches username, return that.
-    Otherwise (config exists but user not in it), return 'ANALYST'.
-    """
+def get_user_profile(username: str, roles_map: dict | None = None) -> dict:
     if roles_map is None:
         roles_map = load_user_roles()
+    entry = roles_map.get(username) if isinstance(roles_map, dict) else None
+    if isinstance(entry, str):
+        entry = {"role": entry}
+    if not isinstance(entry, dict):
+        entry = {}
+    teams = entry.get("teams", [])
+    return {
+        "role": "REVIEWER" if str(entry.get("role")).upper() == "REVIEWER" else "ANALYST",
+        "sysadmin": entry.get("sysadmin") is True or username == os.getenv("MOSA_BOOTSTRAP_SYSADMIN"),
+        "teams": [team for team in teams if isinstance(team, str)] if isinstance(teams, list) else [],
+    }
 
-    if roles_map is None:
-        return "REVIEWER"
 
-    return roles_map.get(username, "ANALYST").upper()
+def get_user_role(username: str, roles_map: dict | None = None) -> str:
+    return get_user_profile(username, roles_map)["role"]
 
 
 def build_parent_map(bom: Dict[str, Any]) -> Dict[str, List[str]]:

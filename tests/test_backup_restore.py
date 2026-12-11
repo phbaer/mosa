@@ -151,6 +151,8 @@ def test_a_restore_ends_restored_sessions_and_revives_no_revoked_one(
     # alice logged out twice before the dump (version 2): a cookie issued at
     # 0, 1 or 2 is not valid on the restored instance.
     assert tokens.session_version("alice") == 3
+    assert tokens.personal_profile("alice")["backlog_teams"] == ["Core"]
+    assert tokens.signed_in_users()[0]["email"] == "alice@example.test"
     # The gone findings and the last read are back as they were.
     from mosa.assessment_outbox_services import get_assessment_outbox_path
     from mosa.finding_lifecycle_services import FindingLifecycleStore

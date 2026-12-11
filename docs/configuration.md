@@ -57,7 +57,8 @@ means the integration or override is disabled.
 | `MOSA_GROUP_DETAIL_MAX_PENDING` | Detail hydration jobs admitted before async backpressure | `8` |
 | `TEAM_MAPPING_PATH` | Team mapping, organised by team ([format](assessment-model.md#team-mapping-and-analyser-guidance)) | `data/team_mapping.json` |
 | `TEAM_GROUPS_PATH` | Nested team-group definitions | `data/team_groups.json` |
-| `USER_ROLES_PATH` | User-to-role mapping | `data/user_roles.json` |
+| `MOSA_BOOTSTRAP_SYSADMIN` | Operator-designated system administrator (exact OIDC subject) | unset |
+| `USER_ROLES_PATH` | User directory keyed by OIDC subject | `data/user_roles.json` |
 | `RESCORE_RULES_PATH` | CVSS transition rules | `data/rescore_rules.json` |
 
 The settings screen and its upload routes validate a new version of these
@@ -177,3 +178,43 @@ Retired in ADR 0004 step 5: `MOSA_DT_PROJECT_LIST_TTL_SECONDS` (a stored project
 The analyser runs independently of mosa. Configure its repositories, model
 backend, credentials, and concurrency in its own deployment; mosa's Compose
 file and `.env.dist` configure only the HTTP integration above.
+
+### User management
+
+Set `MOSA_BOOTSTRAP_SYSADMIN` to the first administrator’s OIDC subject and restart mosa.
+This operator grant stays active until the variable is removed. Under **Settings → User Roles**,
+add identities by subject, assign teams, and grant reviewer and system administrator independently.
+Reviewers approve assessments. Administrators manage users, team mappings, team groups,
+rescore rules, analysis guidance and other users’ browser sessions.
+Team assignments preselect the project filter when opening a project without an explicit
+filter or saved default. Users can change or clear it and can access other teams.
+
+Under **My profile**, a signed-in user can copy their ID, see their email and roles, and upload or remove a picture. PNG, JPEG and WebP uploads up to 5 MiB are cropped to a 96 × 96 image. Personal backlog teams override assigned teams when opening a project without explicit filters or a saved default. Saving an empty selection opens all teams. **Reset to assigned teams** follows current and future administrator assignments. Personal preferences and pictures are included in instance backups.
+
+The browser session reads its own profile with `GET /auth/profile`. Use `PUT /auth/profile/teams` with `{"teams":["Core"]}` to choose defaults or `{"teams":null}` to reset. For pictures, `PUT /auth/profile/picture` accepts a 96 × 96 grid of RGBA bytes in row order as `application/octet-stream`. A `DELETE /auth/profile/picture` request restores the initials. These endpoints use the signed-in subject.
+
+Existing string entries retain their review role. A missing file or unlisted user defaults
+to analyst. Installations that relied on a missing file for review rights should configure
+their reviewers before upgrading. An example directory:
+
+```json
+{
+  "operator-subject": {"sysadmin": true},
+  "reviewer-subject": {"role": "REVIEWER", "teams": ["Inventory"]},
+  "legacy-subject": "ANALYST"
+}
+```
+
+Administrators can also read or replace the directory through
+`GET /api/settings/roles` and `PUT /api/settings/roles`. Pass the GET response’s
+`ETag` as `If-Match` on PUT to detect concurrent edits. A stale revision
+returns HTTP 412 and preserves the newer assignments. The settings editor uses
+this check automatically.
+
+Each successful SSO login registers the subject automatically in **User Roles**.
+Administrators can find a person by subject or email and assign permissions or teams.
+A later login refreshes the last sign-in time and the email supplied by the
+identity provider. When the provider omits email, mosa retains the last known
+address. Email is contact information. Permissions remain keyed by subject.
+The administrator-only browser-session endpoint `GET /api/settings/sso-users`
+lists identities with first and last login timestamps.

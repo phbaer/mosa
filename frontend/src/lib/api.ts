@@ -1425,13 +1425,48 @@ export const checkSession = async () => {
     }
 };
 
-export const getUserInfo = async (): Promise<{ username: string; role?: string }> => {
+interface AccountIdentity {
+    username: string
+    role?: string
+    sysadmin?: boolean
+    teams?: string[]
+    backlog_teams?: string[] | null
+    picture_png?: string | null
+}
+export interface AccountProfile extends AccountIdentity {
+    available_teams: string[]
+    email: string | null
+}
+const profileUrl = AUTH_BASE + '/profile'
+export const getAccountProfile = async (): Promise<AccountProfile> =>
+    (await axios.get(profileUrl, { withCredentials: true })).data
+export const setBacklogTeams = async (teams: string[] | null) =>
+    axios.put(profileUrl + '/teams', { teams }, { withCredentials: true })
+export const setAccountPicture = async (pixels: ArrayBuffer): Promise<string> =>
+    (await axios.put(profileUrl + '/picture', pixels, { withCredentials: true, headers: { 'Content-Type': 'application/octet-stream' } })).data.picture_png
+export const deleteAccountPicture = async () =>
+    axios.delete(profileUrl + '/picture', { withCredentials: true })
+
+export const getUserInfo = async (): Promise<AccountIdentity> => {
     const res = await axios.get(AUTH_BASE + '/me', { withCredentials: true });
     return res.data;
 };
 
-export const getRoles = async (): Promise<Record<string, string>> => {
+export interface SignInIdentity {
+    username: string
+    email: string | null
+    first_login_at: string
+    last_login_at: string
+}
+export const getSignInDirectory = async (signal?: AbortSignal): Promise<{ users: SignInIdentity[]; bootstrap_sysadmin: string | null }> =>
+    (await api.get('/settings/sso-users', { signal })).data
+
+export interface UserProfile { role?: string; teams?: string[]; sysadmin?: boolean }
+export type UserDirectory = Record<string, string | UserProfile>
+
+export const getRoles = async (onRevision?: (revision: string) => void): Promise<UserDirectory | null> => {
     const res = await api.get('/settings/roles');
+    if (res.headers.etag) onRevision?.(res.headers.etag);
     return res.data;
 };
 
@@ -1525,10 +1560,23 @@ export const previewTeamMapping = async (
     return res.data;
 };
 
-export const updateRoles = async (roles: Record<string, string>): Promise<{ status: string; message: string }> => {
-    const res = await api.put('/settings/roles', roles);
+export const updateRoles = async (roles: UserDirectory, revision?: string): Promise<{ status: string; message: string }> => {
+    const res = await api.put('/settings/roles', roles, { headers: revision ? { 'If-Match': revision } : {} });
     return res.data;
 };
+
+export interface RescoreMetricRules {
+    metric_order: string[]
+    base_metrics: string[]
+    undefined_values: string[]
+    relationships: { base: string; modified?: string; requirement?: string }[]
+}
+export type RescoreCatalog = Record<string, {
+    metrics: Record<string, { name: string; values: Record<string, string> }>
+    defaults: RescoreMetricRules
+}>
+export const getRescoreCatalog = async (): Promise<RescoreCatalog> =>
+    (await api.get('/settings/rescore-rules/catalog')).data
 
 export const getRescoreRules = async (): Promise<any> => {
     const res = await api.get('/settings/rescore-rules');

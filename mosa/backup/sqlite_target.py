@@ -520,6 +520,19 @@ class SqliteDumpTarget:
             ),
         )
 
+    def _write_account_profile(self, record: dict[str, Any]) -> None:
+        teams = record["backlog_teams"]
+        self._db(ACCESS_TOKEN_MIGRATION_NAMESPACE).execute(
+            "INSERT INTO account_profiles (username, backlog_teams_json, picture_png) VALUES (?, ?, ?)",
+            (record["username"], json.dumps(teams) if teams is not None else None, record["picture_png"]),
+        )
+
+    def _write_sso_user(self, record: dict[str, Any]) -> None:
+        self._db(ACCESS_TOKEN_MIGRATION_NAMESPACE).execute(
+            "INSERT INTO sso_users (username, email, first_login_at, last_login_at) "
+            "VALUES (:username, :email, :first_login_at, :last_login_at)", record,
+        )
+
     def _write_session_version(self, record: dict[str, Any]) -> None:
         record = as_restored("session_version", record)
         self._db(ACCESS_TOKEN_MIGRATION_NAMESPACE).execute(

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mosa:dump:1:account_profile",
+  "title": "Personal account preferences",
+  "type": "object",
+  "properties": {
+    "username": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "backlog_teams": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "picture_png": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 52000,
+      "pattern": "^[A-Za-z0-9+/]+=*$"
+    }
+  },
+  "required": [
+    "username",
+    "backlog_teams",
+    "picture_png"
+  ],
+  "additionalProperties": false
+}

@@ -7,7 +7,8 @@ const routes = [
     { path: '/login', component: () => import('./pages/Login.vue') },
     { path: '/', component: () => import('./pages/Dashboard.vue') },
     // Open to every user for their own access tokens; the page keeps the
-    // workspace configuration tabs reviewer-only.
+    // workspace configuration tabs restricted to system administrators.
+    { path: '/profile', component: () => import('./pages/Profile.vue') },
     { path: '/settings', component: () => import('./pages/Settings.vue') },
     { path: '/code-analysis', component: () => import('./pages/CodeAnalysisDashboard.vue') },
     { path: '/project/:name', component: () => import('./pages/ProjectView.vue') },

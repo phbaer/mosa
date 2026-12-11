@@ -164,10 +164,7 @@ export interface CompiledVulnListFilters {
     inconsistencyReasonFilterSet: Set<InconsistencyReason>
     teamFiltersLower: string[]
     tagFilterLower: string
-    idFilterLower: string
     productComponentFilterLower: string
-    componentFilterLower: string
-    assigneeFilterLower: string
     versionFilterSet: Set<string>
     versionSearchTerms: readonly string[]
     cvssVersionMismatchOnly: boolean
@@ -422,8 +419,8 @@ const emptyParsedSearch = (raw = ''): ParsedVulnSearchQuery => ({
     awaitingReviewOnly: false,
 })
 
-const tokenizeSearchQuery = (query: string): string[] => {
-    const tokens: string[] = []
+const tokenizeSearchQuery = (query: string) => {
+    const tokens: { value: string; raw: string }[] = []
     const regex = /([A-Za-z_][\w-]*):"([^"]*)"|([A-Za-z_][\w-]*):'([^']*)'|"([^"]+)"|'([^']+)'|(\S+)/g
     let match: RegExpExecArray | null
     while ((match = regex.exec(query)) !== null) {
@@ -432,7 +429,7 @@ const tokenizeSearchQuery = (query: string): string[] => {
             : match[3]
                 ? `${match[3]}:${match[4]}`
                 : match[5] || match[6] || match[7] || ''
-        if (token.trim()) tokens.push(token.trim())
+        if (token.trim()) tokens.push({ value: token.trim(), raw: match[0] })
     }
     return tokens
 }
@@ -504,7 +501,7 @@ export function parseVulnSearchQuery(query: string): ParsedVulnSearchQuery {
     const parsed = emptyParsedSearch(trimmed)
     if (!trimmed) return parsed
 
-    for (const rawToken of tokenizeSearchQuery(trimmed)) {
+    for (const { value: rawToken, raw } of tokenizeSearchQuery(trimmed)) {
         const separatorIndex = rawToken.indexOf(':')
         const key = separatorIndex > 0 ? rawToken.slice(0, separatorIndex).toLowerCase() : ''
         const rawValue = separatorIndex > 0 ? rawToken.slice(separatorIndex + 1).trim() : rawToken
@@ -513,7 +510,7 @@ export function parseVulnSearchQuery(query: string): ParsedVulnSearchQuery {
         if (!value) continue
 
         const addChip = (field: SmartSearchField, label: string, storedValue = value) => {
-            parsed.chips.push({ field, value: storedValue, label, raw: rawToken })
+            parsed.chips.push({ field, value: storedValue, label, raw })
         }
 
         switch (key) {
@@ -634,6 +631,11 @@ export function parseVulnSearchQuery(query: string): ParsedVulnSearchQuery {
                 }
                 break
             default:
+                if (!key && /^cve-\d{4}-\d{4,}$/.test(value)) {
+                    pushUnique(parsed.idTerms, value)
+                    addChip('id', rawValue)
+                    break
+                }
                 pushUnique(parsed.textTerms, value)
                 addChip('text', rawValue)
         }
@@ -980,21 +982,8 @@ export function buildVulnListItems(
     return groups.map(group => buildVulnListItem(group, teamMapping, proposals, automaticAssessmentIds))
 }
 
-const everyTermMatches = (terms: readonly string[], values: readonly string[]) => {
-    return terms.every(term => values.some(value => value.includes(term)))
-}
-
-const everyTermMatchesValue = (terms: readonly string[], value: string) => {
-    return terms.every(term => value.includes(term))
-}
-
-const everyTermMatchesPrimaryOrAliases = (
-    terms: readonly string[],
-    primary: string,
-    aliases: readonly string[],
-) => {
-    return terms.every(term => primary.includes(term) || aliases.some(alias => alias.includes(term)))
-}
+const matchesAnyTerm = (terms: readonly string[], values: readonly string[]) =>
+    !terms.length || terms.some(term => values.some(value => value.includes(term)))
 
 export function matchesCutoffFilter(
     item: VulnListItem,
@@ -1030,9 +1019,15 @@ export function compileVulnListFilters(
     )
     const parsedSearch = typeof filters.smartSearch === 'string' ? parseVulnSearchQuery(filters.smartSearch) : filters.smartSearch
 
+    const search = parsedSearch || emptyParsedSearch('')
     return {
         teamAssessmentFilter: filters.teamAssessmentFilter,
-        smartSearch: filters.smartSearch,
+        smartSearch: {
+            ...search,
+            idTerms: [...search.idTerms, lower(filters.idFilter)].filter(Boolean),
+            componentTerms: [...search.componentTerms, lower(filters.componentFilter)].filter(Boolean),
+            assigneeTerms: [...search.assigneeTerms, lower(filters.assigneeFilter)].filter(Boolean),
+        },
         originalSeverityFilterSet: new Set((filters.originalSeverityFilters || []).map(v => v.toUpperCase())),
         ssvcFilterSet: new Set((filters.ssvcFilters || []).map(v => v.toUpperCase())),
         evidenceFilterSet: new Set((filters.evidenceFilters || []).map(v => v.toUpperCase())),
@@ -1052,10 +1047,7 @@ export function compileVulnListFilters(
         inconsistencyReasonFilterSet,
         teamFiltersLower: (filters.teamFilters || (filters.tagFilter ? [filters.tagFilter] : [])).map(lower),
         tagFilterLower: lower(filters.tagFilter),
-        idFilterLower: lower(filters.idFilter),
         productComponentFilterLower: lower(filters.productComponentFilter),
-        componentFilterLower: lower(filters.componentFilter),
-        assigneeFilterLower: lower(filters.assigneeFilter),
         versionFilterSet: new Set((filters.versionFilterList || []).map(lower)),
         versionSearchTerms: parsedSearch?.versionTerms || [],
         cvssVersionMismatchOnly: !!filters.cvssVersionMismatchOnly,
@@ -1160,24 +1152,25 @@ export function matchesSmartSearch(
     teamAssessmentFilter?: string,
 ): boolean {
     const parsed = typeof search === 'string' ? parseVulnSearchQuery(search) : search
-    if (!parsed || parsed.chips.length === 0) return true
+    if (!parsed) return true
 
-    if (!everyTermMatchesValue(parsed.textTerms, item.searchableTextLower)) {
+    if (parsed.textTerms.length && !parsed.textTerms.some(term => item.searchableTextLower.includes(term))) {
         return false
     }
-    if (!everyTermMatchesPrimaryOrAliases(parsed.idTerms, item.idLower, item.aliasesLower)) {
+    if (parsed.idTerms.length && !parsed.idTerms.some(term =>
+        item.idLower.includes(term) || item.aliasesLower.some(alias => alias.includes(term)))) {
         return false
     }
-    if (!everyTermMatches(parsed.componentTerms, item.componentNamesLower)) {
+    if (!matchesAnyTerm(parsed.componentTerms, item.componentNamesLower)) {
         return false
     }
-    if (!everyTermMatches(parsed.teamTerms, item.tagsLower)) {
+    if (!matchesAnyTerm(parsed.teamTerms, item.tagsLower)) {
         return false
     }
-    if (!everyTermMatches(parsed.assigneeTerms, item.assigneesLower)) {
+    if (!matchesAnyTerm(parsed.assigneeTerms, item.assigneesLower)) {
         return false
     }
-    if (!everyTermMatches(parsed.versionTerms, item.versionsLower)) {
+    if (!matchesAnyTerm(parsed.versionTerms, item.versionsLower)) {
         return false
     }
     if (parsed.lifecycleTerms.length > 0 && !matchesCompiledLifecycleFilter(item, compileVulnStateFilters({
@@ -1256,29 +1249,7 @@ export function matchesCompiledListFilters(
         return false
     }
 
-    if (
-        filters.idFilterLower
-        && !item.idLower.includes(filters.idFilterLower)
-        && !item.aliasesLower.some(alias => alias.includes(filters.idFilterLower))
-    ) {
-        return false
-    }
-
     if (filters.productComponentFilterLower && !filters.productComponentFilterLower.split(/\s+/).every(term => item.productComponentsLower.some(name => name.includes(term)))) return false
-
-    if (
-        filters.componentFilterLower
-        && !filters.componentFilterLower.split(/\s+/).every(term => item.componentNamesLower.some(component => component.includes(term)))
-    ) {
-        return false
-    }
-
-    if (
-        filters.assigneeFilterLower
-        && !item.assigneesLower.some(assignee => assignee.includes(filters.assigneeFilterLower))
-    ) {
-        return false
-    }
 
     if (filters.versionFilterSet.size > 0 && !item.versionsLower.some(version => filters.versionFilterSet.has(version))) {
         return false

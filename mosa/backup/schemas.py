@@ -16,7 +16,7 @@ from referencing import Registry, Resource
 FORMAT = "mosa.dump"
 FORMAT_VERSION = 1
 # The highest minor version this reader knows.
-FORMAT_MINOR = 2
+FORMAT_MINOR = 4
 FEATURE_CREDENTIALS = "credentials"
 FEATURE_EVIDENCE_MATERIAL = "evidence-supporting-material"
 KNOWN_FEATURES = frozenset({FEATURE_CREDENTIALS, FEATURE_EVIDENCE_MATERIAL})
@@ -42,6 +42,8 @@ ENTITY_ORDER: tuple[str, ...] = (
     "code_evidence_application",
     "finding_presence",
     "finding_read",
+    "account_profile",
+    "sso_user",
     "session_version",
     "saved_view",
     "saved_view_default",
@@ -54,7 +56,7 @@ ENTITY_SCHEMA_VERSIONS: dict[str, int] = {name: 1 for name in ENTITY_ORDER}
 
 # Entities added within dump version 1: a dump of an older minor version
 # does not list them and holds none.
-OPTIONAL_ENTITIES: frozenset[str] = frozenset({"saved_view", "saved_view_default"})
+OPTIONAL_ENTITIES: frozenset[str] = frozenset({"saved_view", "saved_view_default", "sso_user", "account_profile"})
 
 SCHEMA_DIR = Path(__file__).resolve().parent.parent / "resources" / "dump-schemas" / "1"
 SCHEMA_ID_PREFIX = "urn:mosa:dump:1:"

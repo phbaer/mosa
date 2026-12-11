@@ -365,6 +365,27 @@ test.describe('Saved views and the first-seen cutoff', () => {
 
     });
 
+    test('assigned teams preselect a fresh project and yield to explicit filters', async ({ page }) => {
+        await mockViews(page);
+        await page.route('**/auth/me', route => route.fulfill({
+            json: { username: 'reviewer', role: 'REVIEWER', teams: ['Core', 'Platform'] },
+        }));
+        await page.goto('/project/TestProject');
+        await expect.poll(() => new URL(page.url()).searchParams.getAll('teams')).toEqual(['Core', 'Platform']);
+        await page.goto('/project/TestProject?teams=Another');
+        await expect(page.getByTestId('stats-sidebar')).toBeVisible();
+        expect(new URL(page.url()).searchParams.getAll('teams')).toEqual(['Another']);
+    });
+
+    test('personal backlog teams override assigned teams on a fresh project', async ({ page }) => {
+        await mockViews(page);
+        await page.route('**/auth/me', route => route.fulfill({
+            json: { username: 'reviewer', role: 'REVIEWER', teams: ['Core'], backlog_teams: ['Platform'] },
+        }));
+        await page.goto('/project/TestProject');
+        await expect.poll(() => new URL(page.url()).searchParams.getAll('teams')).toEqual(['Platform']);
+    });
+
     test('a project opened without filters shows the default view', async ({ page }) => {
         await mockViews(page, { defaultQuery: 'awaiting_review=false&cutoff=2026-03-01&cutoff_basis=attributed' });
         await page.goto('/project/TestProject');

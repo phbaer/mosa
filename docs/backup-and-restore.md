@@ -296,7 +296,7 @@ Schema: `mosa/resources/dump-schemas/1/manifest.schema.json`
 | :--- | :--- |
 | `format` | `"mosa.dump"` |
 | `format_version` | `1`; a reader accepts only its major version |
-| `format_minor` | `2` (evidence supporting material); `1` added saved views |
+| `format_minor` | `4` adds account profiles, `3` added SSO users, `2` added evidence supporting material, and `1` added saved views |
 | `required_features` | Features a reader must know. Known: `"credentials"` (the dump holds access-token digests) |
 | `dump_id` | A UUIDv4 |
 | `created_at` | RFC 3339, UTC |
@@ -360,6 +360,8 @@ Entities are written in this order, each sorted as listed:
 | `finding_presence` | `finding_presence` (namespace `finding_lifecycle`, in the assessment records' file) | finding key | `key, vuln_id, component_name, component_version, component_purl, component_identity, first_seen_at, status` (`reported`, `gone`), `gone_at, last_seen_at, gone_reason` (`replaced`, `component_removed`, `no_longer_matched`, `undetermined`, `missing_at_export` or null), `successor_component_uuid, carry_over` (`carried`, `conflict`, `own_assessment`, `undetermined` or null), `returned_at`; optional `acknowledged_by, acknowledged_at`, present only for an acknowledged gone finding; optional `gone_cause` ("CPE changed from … to …"), present only when the stored BOMs told why; optional `predates_tracking` (`true`), present only for a finding followed from an assessment record older than finding tracking, whose `first_seen_at` is then empty. mosa's record of findings the source stopped reporting; it cannot be read from the source again. These optional fields were added within dump version 1 and the schema allows no other fields, so a release from before them refuses to restore a dump that has them: restore such a dump with this release or later |
 | `finding_read` | `finding_reads` | `project_uuid` | `project_uuid, read_at, went` (counts by reason; `went_raw` when not a JSON object), `returned, carried_over, not_carried` |
 | `session_version` | `session_versions` (in the access-token file) | `username` | `username, version, revoked_at`. Not a credential, so it is in every dump; it keeps logouts and revocations effective after a restore. A restore writes each version one higher: every restored user signs in again, and no session revoked before or after the dump comes back. Users without a version keep any session signed with the same key; to end every session after a restore, rotate `MOSA_SESSION_SECRET_KEY` |
+| `account_profile` | `account_profiles` | OIDC subject | Personal backlog team defaults and normalized profile picture |
+| `sso_user` | `sso_users` | OIDC subject | Contact email and first and last sign-in timestamps |
 | `saved_view` | `saved_views` (namespace `saved_views`, in the main database) | `code` | `code, scope` (`personal`, `global`), `name`, `project` (null for any project), `query` (the canonical filter query), `owner, created_at, updated_at, updated_by`. Saved views; the code is the short link ([ADR 0015](adr/0015-saved-views-cutoff-and-short-links.md)). Added in format minor 1 |
 | `saved_view_default` | `saved_view_defaults` (namespace `saved_views`) | `subject_kind, subject, project` | `subject_kind` (`user`, `role`), `subject` (user name or role), `project` (`""` for all projects), `code, updated_at, updated_by`. Default views of users and roles. Added in format minor 1 |
 | `tmrescore_proposal` | `tmrescore_proposals.json` | `project_name` | `project_name, snapshot` (an object), as stored |
@@ -370,8 +372,8 @@ Entities are written in this order, each sorted as listed:
 `config/` holds the five settings files of `mosa/settings_files.py` byte for
 byte: `team_mapping`, `team_groups`, `user_roles`, `rescore_rules`,
 `auto_analysis_guidance`. A file that does not exist is recorded as absent,
-and a restore leaves it absent: without `user_roles.json` every user is a
-reviewer. Export refuses a file that is not JSON; the semantic rules of each
+and a restore leaves it absent: without `user_roles.json` the default assessment role is
+analyst. Export refuses a file that is not JSON; the semantic rules of each
 file only produce warnings on restore, because the source instance ran with
 these files.
 

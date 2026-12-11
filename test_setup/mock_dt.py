@@ -61,6 +61,7 @@ def create_mock_oidc_id_token(
             "sub": username,
             "aud": audience,
             "preferred_username": username,
+            "email": f"{username}@example.test",
             "name": username.capitalize(),
             "nonce": nonce,
             "exp": now + 3600,
@@ -1422,24 +1423,20 @@ def authorize(
                         <input type="hidden" name="nonce" value="{nonce}">
                         <input type="hidden" name="code_challenge" value="{code_challenge}">
                         <input type="hidden" name="code_challenge_method" value="{code_challenge_method}">
-                        <input type="hidden" name="username" value="analyst">
-                        <button type="submit" class="role">
-                            <span class="role-title">Continue as analyst</span>
-                            <span class="role-detail">Use the analyst view</span>
-                        </button>
-                    </form>
-                    <form action="/auth/authorize" method="POST">
-                        <input type="hidden" name="redirect_uri" value="{redirect_uri}">
-                        <input type="hidden" name="state" value="{state or ""}">
-                        <input type="hidden" name="client_id" value="{client_id}">
-                        <input type="hidden" name="nonce" value="{nonce}">
-                        <input type="hidden" name="code_challenge" value="{code_challenge}">
-                        <input type="hidden" name="code_challenge_method" value="{code_challenge_method}">
-                        <input type="hidden" name="username" value="reviewer">
-                        <button type="submit" class="role">
-                            <span class="role-title">Continue as reviewer</span>
-                            <span class="role-detail">Use the reviewer view</span>
-                        </button>
+                        <div class="roles">
+                            <button type="submit" class="role" name="username" value="analyst">
+                                <span class="role-title">Continue as analyst</span>
+                                <span class="role-detail">Use the analyst view</span>
+                            </button>
+                            <button type="submit" class="role" name="username" value="reviewer">
+                                <span class="role-title">Continue as reviewer</span>
+                                <span class="role-detail">Review assessments</span>
+                            </button>
+                            <button type="submit" class="role" name="username" value="sysadmin">
+                                <span class="role-title">Continue as system administrator</span>
+                                <span class="role-detail">Manage users and workspace settings</span>
+                            </button>
+                        </div>
                     </form>
                 </div>
                 <p class="footer">Local mock sign-in · no real identity provider</p>

@@ -39,7 +39,7 @@ def test_roles_upload_accepts_a_role_map(client, tmp_path):
     target = tmp_path / "user_roles.json"
     content = json.dumps({"alice": "REVIEWER", "bob": "ANALYST"}).encode()
     with (
-        patch("mosa.main.get_user_role", return_value="REVIEWER"),
+        patch("mosa.main.get_user_profile", return_value={"sysadmin": True}),
         patch("mosa.main.get_user_roles_path", return_value=str(target)),
     ):
         response = _upload(client, "roles", content)
@@ -60,7 +60,7 @@ def test_roles_upload_rejects_what_is_not_a_role_map(client, tmp_path, content, 
     target = tmp_path / "user_roles.json"
     target.write_bytes(b'{"keep": "REVIEWER"}')
     with (
-        patch("mosa.main.get_user_role", return_value="REVIEWER"),
+        patch("mosa.main.get_user_profile", return_value={"sysadmin": True}),
         patch("mosa.main.get_user_roles_path", return_value=str(target)),
     ):
         response = _upload(client, "roles", content)
@@ -74,7 +74,7 @@ def test_rescore_rules_upload_accepts_valid_rules(client, tmp_path):
     target = tmp_path / "rescore_rules.json"
     content = json.dumps(VALID_RESCORE_RULES).encode()
     with (
-        patch("mosa.main.get_user_role", return_value="REVIEWER"),
+        patch("mosa.main.get_user_profile", return_value={"sysadmin": True}),
         patch("mosa.main.get_rescore_rules_path", return_value=str(target)),
     ):
         response = _upload(client, "rescore-rules", content)
@@ -94,7 +94,7 @@ def test_rescore_rules_upload_accepts_valid_rules(client, tmp_path):
 def test_rescore_rules_upload_validates_the_rules(client, tmp_path, content, message):
     target = tmp_path / "rescore_rules.json"
     with (
-        patch("mosa.main.get_user_role", return_value="REVIEWER"),
+        patch("mosa.main.get_user_profile", return_value={"sysadmin": True}),
         patch("mosa.main.get_rescore_rules_path", return_value=str(target)),
     ):
         response = _upload(client, "rescore-rules", content)

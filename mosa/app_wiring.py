@@ -504,7 +504,7 @@ def build_app_info_route_deps(
 
 def build_settings_route_deps(
     *,
-    get_user_role: Callable[[str], str],
+    is_sysadmin: Callable[[str], bool],
     load_team_mapping: Callable[[], dict[str, Any]],
     load_team_groups: Callable[[], dict[str, Any]],
     load_auto_analysis_guidance: Callable[[], dict[str, Any]],
@@ -522,7 +522,7 @@ def build_settings_route_deps(
     mapping_preview: Callable[..., Any] | None = None,
 ) -> SettingsRouteDeps:
     return SettingsRouteDeps(
-        get_user_role=get_user_role,
+        is_sysadmin=is_sysadmin,
         load_team_mapping=load_team_mapping,
         load_team_groups=load_team_groups,
         load_auto_analysis_guidance=load_auto_analysis_guidance,

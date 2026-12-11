@@ -84,6 +84,28 @@ def _query(index: dict, **overrides) -> dict:
     return query_services.query_task_groups(index, **options)
 
 
+def test_id_alternatives_match_ids_or_aliases_with_other_filters():
+    groups = [_group(i) for i in range(3)]
+    groups[1]["aliases"] = ["GHSA-second"]
+    index = query_services.build_task_group_query_index(groups)
+    ids = "CVE-2026-0000 ghsa-second"
+    result = _query(index, vuln_id=ids)
+    assert [item["id"] for item in result["items"]] == [group["id"] for group in groups[:2]]
+    assert result["counts"]["filtered"]["total"] == 2
+    assert _query(index, vuln_id=ids, component="library-1")["filtered"] == 1
+
+
+def test_repeated_search_values_are_alternatives_and_preserve_phrases():
+    groups = [_group(i) for i in range(3)]
+    groups[0]["assignees"] = ["Alice Smith"]
+    groups[1]["assignees"] = ["Bob"]
+    groups[2]["assignees"] = ["Alice Jones"]
+    index = query_services.build_task_group_query_index(groups)
+    result = _query(index, q="absent finding", component="library-0 library-2",
+                    assignee='"alice smith" bob')
+    assert [item["id"] for item in result["items"]] == [groups[0]["id"]]
+
+
 def test_analysis_sort_keeps_unassessed_work_ahead_and_false_positive_last():
     expected = ["EXPLOITABLE", "IN_TRIAGE", "NOT_SET", "RESOLVED", "NOT_AFFECTED", "FALSE_POSITIVE"]
     groups = []

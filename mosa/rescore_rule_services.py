@@ -1,7 +1,7 @@
 import re
 from typing import Any, Iterable
 
-from cvss import CVSS2, CVSS3, CVSS4
+from cvss import CVSS2, CVSS3, CVSS4, constants2, constants3, constants4
 
 
 _RE_SCORE = re.compile(r"\[Rescored:\s*([\d.]+)\]")
@@ -10,6 +10,35 @@ _RE_VECTOR = re.compile(r"\[Rescored Vector:\s*([^\]]+)\]")
 
 class RescoreRuleError(ValueError):
     """A rescore rule or vector cannot be applied safely."""
+
+
+def rescore_editor_catalog() -> dict:
+    versions = {}
+    for version, spec in (("4.0", constants4), ("3.1", constants3), ("3.0", constants3), ("2.0", constants2)):
+        names = spec.METRICS_ABBREVIATIONS
+        base = spec.METRICS_MANDATORY
+        relationships = []
+        for key in base:
+            relationship = {"base": key}
+            if "M" + key in names:
+                relationship["modified"] = "M" + key
+            if key in ("C", "I", "A", "VC", "VI", "VA"):
+                relationship["requirement"] = key[-1] + "R"
+            if len(relationship) > 1:
+                relationships.append(relationship)
+        versions[version] = {
+            "metrics": {
+                key: {"name": name, "values": spec.METRICS_VALUE_NAMES[key]}
+                for key, name in names.items()
+            },
+            "defaults": {
+                "undefined_values": ["ND" if version == "2.0" else "X"],
+                "base_metrics": base,
+                "metric_order": list(names),
+                "relationships": relationships,
+            },
+        }
+    return versions
 
 
 def validate_rescore_rule_config(config: dict[str, Any] | None) -> list[str]:

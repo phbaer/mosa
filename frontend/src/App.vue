@@ -30,12 +30,14 @@ import { ChartNoAxesCombined, ChevronDown, CircleUserRound, CodeXml, FolderKanba
 import { setThemePreference, themePreference, type MosaThemePreference } from './lib/theme'
 import { backgroundImageEnabled, setBackgroundImageEnabled } from './lib/backgroundImage'
 import { useI18n } from 'vue-i18n'
+import AccountAvatar from './components/AccountAvatar.vue'
 import LocaleSelector from './components/LocaleSelector.vue'
 
 const version = ref('')
 const build = ref('')
 const backendRuntime = ref<PythonRuntimeStatus | null>(null)
-const user = ref({ username: '', role: '' })
+const emptyUser = () => ({ username: '', role: '', sysadmin: false, teams: [] as string[], backlog_teams: null as string[] | null, picture_png: null as string | null })
+const user = ref(emptyUser())
 const realRole = ref('')
 const isAnalystView = ref(false)
 const bootStatus = ref<'loading' | 'ready' | 'unavailable'>('loading')
@@ -197,13 +199,17 @@ const loadCurrentUser = async () => {
         const u = await getUserInfo()
         user.value = { 
             username: u.username, 
-            role: u.role || 'ANALYST' 
+            role: u.role || 'ANALYST',
+            sysadmin: u.sysadmin === true,
+            teams: u.teams || [],
+            backlog_teams: u.backlog_teams ?? null,
+            picture_png: u.picture_png ?? null,
         }
         realRole.value = u.role || 'ANALYST'
         resetAuthExpiredNotification()
     } catch (e) {
         if (isAuthFailure(e)) {
-            user.value = { username: '', role: '' }
+            user.value = emptyUser()
             realRole.value = ''
             if (route.path !== '/login') {
                 await router.replace('/login')
@@ -213,6 +219,8 @@ const loadCurrentUser = async () => {
         throw e
     }
 }
+
+provide('reloadCurrentUser', loadCurrentUser)
 
 const bootstrapApp = async () => {
     bootStatus.value = 'loading'
@@ -245,7 +253,7 @@ const bootstrapApp = async () => {
 
 const handleAuthExpired = () => {
     eventStream.stop('auth')
-    user.value = { username: '', role: '' }
+    user.value = emptyUser()
     realRole.value = ''
     rememberAuthReturnPath(route.fullPath)
     if (route.path !== '/login') {
@@ -568,7 +576,7 @@ const reloadForUpdate = () => {
                         data-testid="app-menu-toggle"
                         @click="toggleAppMenu"
                     >
-                        <CircleUserRound :size="17" class="text-[var(--mosa-action)]" aria-hidden="true" />
+                        <AccountAvatar :subject="user.username" :picture="user.picture_png" class="size-6 text-xs" />
                         <span class="hidden max-w-36 truncate sm:inline">{{ user.username || 'Account' }}</span>
                         <ChevronDown :size="14" class="text-gray-400 transition-transform" :class="appMenuOpen && 'rotate-180'" aria-hidden="true" />
                     </button>
@@ -597,10 +605,10 @@ const reloadForUpdate = () => {
                     >
                         <div class="border-b border-gray-700/70 px-3 py-3">
                             <div class="flex items-center gap-3">
-                                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--mosa-action)]/15 text-[var(--mosa-action)]"><CircleUserRound :size="21" aria-hidden="true" /></span>
+                                <AccountAvatar :subject="user.username" :picture="user.picture_png" class="size-10" />
                                 <div class="min-w-0">
                                     <div class="truncate text-sm font-bold text-[var(--mosa-strong-text)]">{{ user.username || t('nav.signedOut') }}</div>
-                                    <div class="mt-0.5 text-xs text-gray-400">{{ isAnalystView ? t('nav.analystView') : t(user.role === 'REVIEWER' ? 'nav.reviewerRole' : 'nav.analystRole') }}</div>
+                                    <div class="mt-0.5 text-xs text-gray-400">{{ isAnalystView ? t('nav.analystView') : t(user.role === 'REVIEWER' ? 'nav.reviewerRole' : 'nav.analystRole') }}<span v-if="user.sysadmin"> · {{ t('settings.panels.sysadmin') }}</span></div>
                                 </div>
                             </div>
                             <div v-if="realRole === 'REVIEWER'" class="mt-3 flex items-center justify-between rounded-xl px-3 py-2">
@@ -655,6 +663,7 @@ const reloadForUpdate = () => {
                             <button type="button" class="menu-item" data-testid="menu-statistics" @click="goTo('/statistics')"><ChartNoAxesCombined :size="16" aria-hidden="true" />{{ t('nav.statistics') }}</button>
                             <button v-if="showProjectHeaderButtons" type="button" class="menu-item" data-testid="menu-project-statistics" @click="appMenuOpen = false; toggleProjectView()"><ChartNoAxesCombined v-if="projectHeaderState.viewMode.value === 'analysis'" :size="16" aria-hidden="true" /><Waves v-else :size="16" aria-hidden="true" />{{ projectHeaderState.viewMode.value === 'analysis' ? t('nav.projectStatistics') : t('nav.findings') }}</button>
                             <button v-if="showProjectHeaderButtons && projectHeaderState.isReviewer.value" type="button" class="menu-item text-amber-300" :title="t('nav.bulkChangesTitle')" data-testid="menu-bulk-changes" @click="appMenuOpen = false; projectHeaderState.bulkWorkflowHandler.value?.()"><Workflow :size="16" aria-hidden="true" />{{ t('nav.bulkChanges') }}</button>
+                            <button type="button" class="menu-item" data-testid="menu-profile" @click="goTo('/profile')"><CircleUserRound :size="16" aria-hidden="true" />{{ t('profile.title') }}</button>
                             <button type="button" class="menu-item" data-testid="menu-settings" @click="goTo('/settings')"><Settings2 :size="16" aria-hidden="true" />{{ t('nav.settings') }}</button>
                             <div class="my-2 border-t border-gray-700/70"></div>
                             <button type="button" class="menu-item" data-testid="menu-about" @click="openAbout()"><Info :size="16" aria-hidden="true" />{{ t('nav.about') }}</button>

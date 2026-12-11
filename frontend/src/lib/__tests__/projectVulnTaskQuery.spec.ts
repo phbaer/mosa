@@ -61,6 +61,12 @@ const proposal = (overrides: Partial<TMRescoreProposal>): TMRescoreProposal => (
 })
 
 describe('projectVulnTaskQuery', () => {
+    it('keeps each quoted alternative together in server queries', () => {
+        const parsedSearch = parseVulnSearchQuery('component:"Spring Core" component:openssl "memory leak" timeout')
+        expect(buildTaskVulnGroupListQuery(baseInput({ parsedSearch }))).toMatchObject({
+            component: '"spring core" openssl', q: '"memory leak" timeout',
+        })
+    })
     it('passes separate module and library filters to server and bulk queries', () => {
         expect(buildTaskVulnGroupListQuery(baseInput({ productComponentFilter: 'Gateway', componentFilter: 'openssl' }))).toMatchObject({
             product_component: 'Gateway', component: 'openssl',

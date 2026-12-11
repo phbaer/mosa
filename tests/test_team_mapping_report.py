@@ -381,16 +381,16 @@ def report_route():
     main.app.dependency_overrides = {}
 
 
-def test_everyone_reads_the_report_and_only_reviewers_rebuild(client, report_route, monkeypatch):
+def test_everyone_reads_the_report_and_only_sysadmins_rebuild(client, report_route, monkeypatch):
     main, calls = report_route
     main.app.dependency_overrides[main.get_current_user] = lambda: "analyst"
-    monkeypatch.setattr("mosa.main.get_user_role", lambda user: "ANALYST")
+    monkeypatch.setattr("mosa.main.get_user_profile", lambda user: {"sysadmin": False})
     response = client.get("/api/settings/mapping/report")
     assert response.status_code == 200
     assert response.json()["status"] == "ready"
     assert client.get("/api/settings/mapping/report?refresh=true").status_code == 403
 
-    monkeypatch.setattr("mosa.main.get_user_role", lambda user: "REVIEWER")
+    monkeypatch.setattr("mosa.main.get_user_profile", lambda user: {"sysadmin": True})
     assert client.get("/api/settings/mapping/report?refresh=true").status_code == 200
     assert calls == [False, True]
 
@@ -572,7 +572,7 @@ def test_tree_and_preview_routes(client, monkeypatch):
     monkeypatch.setattr(main.mapping_report_service, "preview", fake_preview)
     main.app.dependency_overrides[main.get_current_user] = lambda: "someone"
     try:
-        monkeypatch.setattr("mosa.main.get_user_role", lambda user: "ANALYST")
+        monkeypatch.setattr("mosa.main.get_user_profile", lambda user: {"sysadmin": False})
         assert client.get("/api/settings/mapping/tree?project_uuid=v1&ref=a").json() == {
             "project_uuid": "v1",
             "ref": "a",
@@ -582,7 +582,7 @@ def test_tree_and_preview_routes(client, monkeypatch):
         assert client.post("/api/settings/mapping/preview", json=body).status_code == 403
         draft_body = {"project_uuid": "v1", "ref": "a", **body}
         assert client.post("/api/settings/mapping/tree", json=draft_body).status_code == 403
-        monkeypatch.setattr("mosa.main.get_user_role", lambda user: "REVIEWER")
+        monkeypatch.setattr("mosa.main.get_user_profile", lambda user: {"sysadmin": True})
         assert client.post("/api/settings/mapping/preview", json=body).json() == {"changed": 1}
         # The team format reaches the engine as selectors.
         assert seen["args"] == ({"project::P": "Core"}, None)

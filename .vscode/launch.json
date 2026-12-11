@@ -30,6 +30,7 @@
                 "MOSA_DT_API_URL": "http://127.0.0.1:8081",
                 "MOSA_DT_API_KEY": "mock_key",
                 "MOSA_OIDC_AUTHORITY": "http://127.0.0.1:8081",
+                "MOSA_BOOTSTRAP_SYSADMIN": "sysadmin",
                 "MOSA_OIDC_CLIENT_ID": "mock_id",
                 "MOSA_OIDC_CLIENT_SECRET": "mock_secret",
                 "MOSA_OIDC_REDIRECT_URI": "http://localhost:5173/auth/callback",

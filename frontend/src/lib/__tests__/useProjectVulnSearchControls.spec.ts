@@ -2,7 +2,6 @@ import { computed, effectScope, ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
     buildProjectVulnSearchCompletionOptions,
-    formatSearchChipRaw,
     quoteSearchValue,
     useProjectVulnSearchControls,
 } from '../useProjectVulnSearchControls'
@@ -152,7 +151,5 @@ describe('useProjectVulnSearchControls', () => {
     it('quotes only values that need quoting', () => {
         expect(quoteSearchValue('single')).toBe('single')
         expect(quoteSearchValue('two words')).toBe('"two words"')
-        expect(formatSearchChipRaw('component:Spring Core')).toBe('component:"Spring Core"')
-        expect(formatSearchChipRaw('plain text')).toBe('"plain text"')
     })
 })

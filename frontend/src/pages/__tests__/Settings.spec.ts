@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import Settings from '../Settings.vue'
+import MembershipPicker from '../../components/MembershipPicker.vue'
 import * as api from '../../lib/api'
 import { ref, computed } from 'vue'
 
@@ -9,6 +10,7 @@ vi.mock('../../lib/api', () => ({
     getProjectArchiveSnapshotDownloadUrl: vi.fn(),
     getProjectArchiveTaskDownloadUrl: vi.fn(),
     getRoles: vi.fn(),
+    getSignInDirectory: vi.fn().mockResolvedValue({ users: [], bootstrap_sysadmin: null }),
     getAutoAnalysisGuidance: vi.fn(),
     getTeamGroups: vi.fn(),
     listProjectArchiveSnapshots: vi.fn(),
@@ -25,6 +27,7 @@ vi.mock('../../lib/api', () => ({
     getTeamMappingReport: vi.fn(() => Promise.resolve({ status: 'ready', stale: false, built_at: null, error: null, report: null })),
     getTeamMappingTree: vi.fn(),
     previewTeamMapping: vi.fn(),
+    getRescoreCatalog: vi.fn().mockResolvedValue({}),
     getRescoreRules: vi.fn(),
     getPerformanceStatus: vi.fn(),
     uploadRescoreRules: vi.fn(),
@@ -33,7 +36,7 @@ vi.mock('../../lib/api', () => ({
 }))
 
 describe('Settings.vue', () => {
-    const mockUser = ref({ role: 'REVIEWER' })
+    const mockUser = ref({ role: 'REVIEWER', sysadmin: true })
 
     beforeEach(() => {
         vi.clearAllMocks()
@@ -183,6 +186,60 @@ describe('Settings.vue', () => {
         expect(api.getTeamMappingTeams).toHaveBeenCalled()
     })
 
+    it('shows a signed-in account without an email by its immutable subject', async () => {
+        vi.mocked(api.getSignInDirectory).mockResolvedValueOnce({ bootstrap_sysadmin: null, users: [
+            { username: 'no-mail', email: null, first_login_at: '2026-01-01', last_login_at: '2026-01-02' },
+        ] })
+        const wrapper = mount(Settings, { global: {
+            provide: { user: mockUser, realRole: computed(() => mockUser.value.role) },
+            stubs: { 'router-link': true, TeamMappingEditor: true },
+        } })
+        try {
+            await wrapper.findAll('[role="tab"]').find(tab => tab.text() === 'User Roles')!.trigger('click')
+            await flushPromises()
+            const card = wrapper.findAll('.user-card').find(row => row.text().includes('no-mail'))!
+            expect(card.get('.user-card-identity').text()).toContain('no-mail')
+            expect(card.get('[title="SSO manages the user ID and email."]').text()).toContain('SSO')
+            const pending = wrapper.findAll('.user-card').find(row => row.find('.user-subject-display').exists())!
+            expect(pending.find('[title="SSO manages the user ID and email."]').exists()).toBe(false)
+            expect(card.find('[title="Email"]').exists()).toBe(false)
+            expect(card.get('time').attributes('datetime')).toBe('2026-01-02')
+        } finally { wrapper.unmount() }
+    })
+
+    it('merges new SSO sign-ins without resetting filters or unsaved grants', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+        const wrapper = mount(Settings, { global: {
+            provide: { user: mockUser, realRole: computed(() => mockUser.value.role) },
+            stubs: { 'router-link': true, TeamMappingEditor: true },
+        } })
+        try {
+            const tab = (name: string) => wrapper.findAll('[role="tab"]').find(el => el.text() === name)!
+            await tab('User Roles').trigger('click')
+            await flushPromises()
+            await wrapper.get('section[aria-label="Preconfigured users"] button[aria-label="System administrator"]').trigger('click')
+            const search = wrapper.get('input[type="search"]')
+            await search.setValue('example.org')
+            const identity = { username: 'new-user', email: 'new@example.org', first_login_at: '2026-01-01', last_login_at: '2026-01-02' }
+            vi.mocked(api.getSignInDirectory).mockResolvedValueOnce({ users: [identity], bootstrap_sysadmin: null })
+            await vi.advanceTimersByTimeAsync(15_000)
+            await flushPromises()
+            expect(wrapper.text()).toContain(identity.email)
+            expect((search.element as HTMLInputElement).value).toBe('example.org')
+            await search.setValue('')
+            expect(wrapper.findAll('.user-card')).toHaveLength(2)
+            expect(wrapper.get('section[aria-label="Preconfigured users"] button[aria-label="System administrator"]').attributes('aria-pressed')).toBe('true')
+            expect(api.getRoles).toHaveBeenCalledTimes(1)
+            await tab('Team Groups').trigger('click')
+            const requests = vi.mocked(api.getSignInDirectory).mock.calls.length
+            await vi.advanceTimersByTimeAsync(30_000)
+            expect(api.getSignInDirectory).toHaveBeenCalledTimes(requests)
+        } finally {
+            wrapper.unmount()
+            vi.useRealTimers()
+        }
+    })
+
     it('asks before leaving Team Mapping with unsaved changes', async () => {
         const DirtyEditor = {
             emits: ['dirty-change'],
@@ -235,7 +292,7 @@ describe('Settings.vue', () => {
         await wrapper.get('[data-testid="team-groups-json"]').setValue(JSON.stringify({ All: { teams: [], groups: [] } }))
         await flushPromises()
 
-        const options = wrapper.findAll('[data-testid^="team-group-teams-"] option').map(option => option.text())
+        const options = wrapper.findComponent(MembershipPicker).props('options')
         expect(options).toEqual(['Core', 'Events', 'Newcomers', 'Unknown'])
         expect(options).not.toContain('DE-Core')
     })
@@ -278,9 +335,8 @@ describe('Settings.vue', () => {
         await flushPromises()
 
         expect(wrapper.get('[data-testid="team-group-editor"]').text()).toContain('Core-MUC')
-        const directTeamOptions = wrapper.findAll(
-            '[data-testid^="team-group-teams-"] option',
-        ).map(option => option.text())
+        const directTeamOptions = wrapper.findAllComponents(MembershipPicker)
+            .filter(picker => picker.props('label') === 'Direct teams').flatMap(picker => picker.props('options'))
         expect(directTeamOptions).toContain('Core-MUC')
         expect(directTeamOptions).toContain('3rd Party')
         expect(directTeamOptions).not.toContain('Core Legacy')

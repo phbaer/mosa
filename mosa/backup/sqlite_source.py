@@ -603,6 +603,17 @@ class SqliteDumpSource:
                 "not_carried": int(row["not_carried"]),
             }
 
+    def _account_profile(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
+        if "account_profiles" in _tables(connection):
+            for row in connection.execute("SELECT * FROM account_profiles ORDER BY username"):
+                yield {"username": row["username"], "picture_png": row["picture_png"],
+                       "backlog_teams": json.loads(row["backlog_teams_json"]) if row["backlog_teams_json"] else None}
+
+    def _sso_user(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
+        if "sso_users" in _tables(connection):
+            for row in connection.execute("SELECT * FROM sso_users ORDER BY username"):
+                yield dict(row)
+
     def _session_version(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
         if "session_versions" not in _tables(connection):
             return

@@ -755,7 +755,7 @@ stored BOMs and findings of the versions active in the source
 sync state lists none), by `mosa/team_mapping_report.py`. A request never
 waits: `status` is `building` (with the previous report, `stale` when its
 inputs changed), `ready` or `failed`. The report is rebuilt when the mapping
-or a version's stored BOM or findings change; `?refresh=true` (reviewers)
+or a version's stored BOM or findings change; `?refresh=true` (system administrators)
 rebuilds it now. It holds:
 
 - totals and, per project, its versions, findings, findings on `*` and the
@@ -777,12 +777,12 @@ version's BOM tree (the root, or the children of `ref`) with every node's
 owner (team and why: its own entry, inherited from the mapped components
 above it, the project's entry, or `*`) and its findings; components no
 dependency links to are listed under the root (flat BOMs).
-`POST /api/settings/mapping/tree` (reviewers) takes `project_uuid`, an
+`POST /api/settings/mapping/tree` (system administrators) takes `project_uuid`, an
 optional `ref` and a draft `mapping` in either format and returns the same
 level as the draft would own it; a node whose owner differs under the saved
 mapping carries that one as `saved_owner`. The editor uses it to show unsaved
 changes in the tree.
-`POST /api/settings/mapping/preview` (reviewers) takes a draft mapping in
+`POST /api/settings/mapping/preview` (system administrators) takes a draft mapping in
 either format, optionally `projects`, and returns how many findings would
 change owner, from which team to which, by project. Both use the slim
 version models the report keeps in memory.

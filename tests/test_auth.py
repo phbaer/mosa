@@ -465,7 +465,7 @@ def test_callback_reports_an_unreadable_session_store_as_unavailable(client):
     oidc_client = fake_oidc_client(token={"userinfo": {"sub": "alice"}})
     with patch("mosa.auth.get_oidc_client", return_value=oidc_client), patch.object(
         auth.access_token_store,
-        "session_version",
+        "record_sign_in",
         side_effect=sqlite3.OperationalError("locked"),
     ):
         response = client.get("/auth/callback?code=code&state=state", follow_redirects=False)
@@ -477,7 +477,7 @@ def test_revoking_reports_an_unwritable_session_store_as_unavailable(client):
     import sqlite3
 
     reviewer = _login(client, "rita").cookies["session_token"]
-    with patch("mosa.auth.get_user_role", return_value="REVIEWER"), patch.object(
+    with patch("mosa.auth.get_user_profile", return_value={"sysadmin": True}), patch.object(
         auth.access_token_store,
         "revoke_sessions",
         side_effect=sqlite3.OperationalError("locked"),
@@ -494,11 +494,11 @@ def _revoke(client, token, username, **kwargs):
     )
 
 
-def test_reviewer_revokes_another_users_sessions(client):
+def test_sysadmin_revokes_another_users_sessions(client):
     alice = _login(client, "alice").cookies["session_token"]
     reviewer = _login(client, "rita").cookies["session_token"]
 
-    with patch("mosa.auth.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.auth.get_user_profile", return_value={"sysadmin": True}):
         response = _revoke(client, reviewer, "  alice ")
 
     assert response.status_code == 200
@@ -512,12 +512,12 @@ def test_analyst_cannot_revoke_another_users_sessions(client):
     bob = _login(client, "bob").cookies["session_token"]
     analyst = _login(client, "ann").cookies["session_token"]
 
-    with patch("mosa.auth.get_user_role", return_value="ANALYST"):
+    with patch("mosa.auth.get_user_profile", return_value={"sysadmin": False}):
         response = _revoke(client, analyst, "bob")
 
     assert response.status_code == 403
     assert response.json()["detail"] == (
-        "Only reviewers can revoke another user's sessions"
+        "Only system administrators can revoke another user's sessions"
     )
     assert _me(client, bob).status_code == 200
 
@@ -530,7 +530,7 @@ def test_analyst_revokes_own_sessions_and_the_cookie_is_cleared(client):
         auth.session_config, "ann", 0, now=time.time() - 7 * 3600
     )
 
-    with patch("mosa.auth.get_user_role", return_value="ANALYST"):
+    with patch("mosa.auth.get_user_profile", return_value={"sysadmin": False}):
         response = _revoke(client, analyst, "ann")
 
     assert response.status_code == 200
@@ -625,3 +625,63 @@ def test_session_version_lookup_failure_is_503_not_401(client):
         response = _me(client, token)
     assert response.status_code == 503
     assert response.json()["detail"] == "Session check unavailable"
+
+
+def test_sso_directory_tracks_email_by_subject(client, monkeypatch):
+    monkeypatch.setenv("MOSA_BOOTSTRAP_SYSADMIN", "directory-admin")
+    def login(subject, email=None):
+        claims = {"sub": subject}
+        if email:
+            claims["email"] = email
+        with patch("mosa.auth.get_oidc_client", return_value=fake_oidc_client(token={"userinfo": claims})):
+            assert client.get("/auth/callback", follow_redirects=False).status_code == 307
+
+    login("alice", "old@example.test")
+    assert client.get("/api/settings/sso-users").status_code == 403
+    login("alice", "new@example.test")
+    login("alice")
+    login("directory-admin")
+    response = client.get("/api/settings/sso-users")
+    assert response.status_code == 200
+    users = response.json()["users"]
+    assert [row["username"] for row in users] == ["alice", "directory-admin"]
+    assert users[0]["email"] == "new@example.test"
+    assert users[0]["first_login_at"] < users[0]["last_login_at"]
+    assert users[1]["email"] is None
+
+
+@pytest.mark.parametrize("subject,expected", [("alice", "alice@example.test"), ("other", None)])
+def test_email_from_userinfo_requires_the_same_subject(client, subject, expected):
+    oidc = fake_oidc_client(token={"userinfo": {"sub": "alice"}, "access_token": "mock"})
+    oidc.server_metadata = {"userinfo_endpoint": "https://idp.example.test/userinfo"}
+    oidc.userinfo = AsyncMock(return_value={"sub": subject, "email": "alice@example.test"})
+    with patch("mosa.auth.get_oidc_client", return_value=oidc):
+        assert client.get("/auth/callback", follow_redirects=False).status_code == 307
+    assert auth.access_token_store.signed_in_users()[0]["email"] == expected
+
+
+def test_personal_profile_is_session_scoped_and_roles_stay_admin_managed(client, monkeypatch):
+    subject = "personal-profile-test"
+    client.cookies.set("session_token", issue_session_token(auth.session_config, subject, 0))
+    monkeypatch.setattr(auth, "_profile_team_names", lambda: ["Core", "Inventory"])
+    monkeypatch.setattr(auth, "get_user_profile", lambda user: {"role": "ANALYST", "sysadmin": False, "teams": ["Inventory"]})
+    auth.access_token_store.record_sign_in(subject, "profile@example.test")
+    assert client.get("/auth/profile").json()["email"] == "profile@example.test"
+    assert client.put("/auth/profile/teams", json={"teams": ["Core"], "sysadmin": True}).status_code == 422
+    assert client.put("/auth/profile/teams", json={"teams": ["Unknown"]}).status_code == 422
+    assert client.put("/auth/profile/teams", json={"teams": ["Core"]}).status_code == 200
+    assert client.get("/auth/me").json()["teams"] == ["Inventory"]
+    assert client.get("/auth/me").json()["backlog_teams"] == ["Core"]
+    assert client.put("/auth/profile/picture", content=b"bad").status_code == 422
+    picture = client.put("/auth/profile/picture", content=b"\xff" * (96 * 96 * 4)).json()["picture_png"]
+    assert picture.startswith("iVBOR")
+    client.cookies.set("session_token", issue_session_token(auth.session_config, "other-account", 0))
+    assert client.get("/auth/profile").json()["picture_png"] is None
+    client.cookies.set("session_token", issue_session_token(auth.session_config, subject, 0))
+    assert client.put("/auth/profile/teams", json={"teams": []}).status_code == 200
+    assert client.get("/auth/me").json()["backlog_teams"] == []
+    assert client.put("/auth/profile/teams", json={"teams": None}).status_code == 200
+    assert client.get("/auth/profile").json()["backlog_teams"] is None
+    assert client.get("/auth/profile").json()["picture_png"] == picture
+    assert client.delete("/auth/profile/picture").status_code == 200
+    assert client.get("/auth/profile").json()["picture_png"] is None

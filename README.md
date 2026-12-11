@@ -15,6 +15,11 @@ a clearer, more approachable way to handle software vulnerability reviews.
 Dropdown lists open against their field and wrap long labels. Searchable selectors show a filter
 for six or more options. Use the arrow keys and Enter to choose, or Escape to close.
 
+The backlog search matches any listed CVE, component, team, assignee, or version within
+its field. Different fields combine. For example, `component:openssl component:curl team:Core`
+finds either library for Core. Bare CVE IDs also work as alternatives. Use quotes to
+keep a phrase together, as in `assignee:"Alice Smith"`.
+
 Filtered statistics show counts for Open, Incomplete, Ready for approval, and Assessed even when the Status dropdown is closed.
 
 See the [screen guide](docs/screens.md) for more screenshots and walkthroughs.
@@ -37,6 +42,7 @@ shadows. Nested panels have darker translucent fills and lighter shadows; see th
 a browser-persisted, off-by-default toggle for the ecosystem
 background image. The interface supports English (UK), German, French and Spanish;
 it starts with a supported browser language and saves manual choices in the browser.
+**My profile** shows your SSO identity and roles, lets you upload a picture, and lets you choose personal backlog team defaults.
 The menu contains user controls, application navigation, and
 **About mosa**. Its two tabs show release notes and the product overview,
 including optional release highlight posts with screenshots above the
@@ -56,6 +62,7 @@ Dependency diagrams use consistently sized components in a bounded, scrollable v
 [Main repository](https://git.baer.one/phbaer/dtvp/) ·
 [GitHub mirror](https://github.com/phbaer/dtvp/)
 
+- [User management](docs/configuration.md#user-management) with automatic SSO registration, a live user directory grouped into OIDC-managed and preconfigured users and filterable by role, team, and sign-in status, independent reviewer and system administrator permissions and optional team defaults for the review backlog. [Settings](docs/screens.md#settings) includes searchable team group cards, compact team and group multi-select dropdowns and a CVSS rule editor with named metrics and values.
 - Team and global assessments, CVSS rescoring, the analysis response, SSVC prioritization, and exploitation evidence.
 - Bulk assessment repair, audit-backed recovery, and project archive import/export.
 - An assessment cleanup for inconsistent vulnerabilities: keep one version of
@@ -118,6 +125,7 @@ pm2 start ecosystem.config.js --update-env
 | Optional mock tmrescore | http://localhost:8090/ui |
 | Optional mock code analysis | http://localhost:8095 |
 
+In the local mock stack, choose **Continue as system administrator** to manage users in Settings.
 Open `/login`, choose **Sign in with SSO**, then **Continue as reviewer** on the
 mock Dependency-Track page. Inspect services with `pm2 list` or `pm2 logs`.
 In **Vulnerable Project**, search for `MOSA-DEMO` with lifecycle filters cleared to
@@ -153,7 +161,7 @@ serves mosa under `/mosa` by default; `MOSA_HTTP_PORT` controls the host port.
 Frontend scripts, styles, images, and fonts load from that same context path.
 Persistent data lives in `./data`; run one mosa process per data directory,
 which an instance lock enforces. Sign-ins expire after at most 12 hours without use
-and one week in total, logout ends all of a user's sessions, and reviewers can
+and one week in total, logout ends all of a user's sessions, and system administrators can
 revoke a user's sessions; see [Deployment](docs/deployment.md).
 Set the Dependency-Track API URL/key, public frontend URL, OIDC settings, and a
 strong `MOSA_SESSION_SECRET_KEY`. Compose serves mosa under `/mosa` by default;

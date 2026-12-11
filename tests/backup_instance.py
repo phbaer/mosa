@@ -252,6 +252,8 @@ def populate(instance: Instance) -> dict:
     tokens.record_audit(token=token, agent="claude", action="list", outcome="ok", target={"project": "Imaging"})
     tokens.record_audit(token=token, agent="claude", action="save", outcome="denied", detail="read only")
     # Logout and revocation raise a user's session version.
+    tokens.record_sign_in("alice", "alice@example.test")
+    tokens.set_backlog_teams("alice", ["Core"])
     tokens.revoke_sessions("alice")
     tokens.revoke_sessions("alice")
 

@@ -13,21 +13,30 @@ def override_auth():
     main.app.dependency_overrides = {}
 
 
-def test_roles_missing_file_defaults_reviewer(client):
-    # Mock os.path.exists to return False
-    with patch("os.path.exists", return_value=False):
-        # get_roles should return None/null
-        # And get_user_role should return REVIEWER
+def test_missing_directory_grants_no_privileges(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("USER_ROLES_PATH", str(tmp_path / "missing"))
+    assert client.get("/api/settings/roles").status_code == 403
+    assert client.get("/auth/me").json() == {
+        "username": "testuser", "role": "ANALYST", "teams": [], "sysadmin": False,
+    }
 
-        # We can test via get_roles endpoint
-        resp = client.get("/api/settings/roles")
-        assert resp.status_code == 200
-        assert resp.json() is None
 
-        # If file missing, current user (testuser) should be REVIEWER
-        # We can verify this via /auth/me
-        resp = client.get("/auth/me")
-        assert resp.json()["role"] == "REVIEWER"
+def test_admin_can_assign_independent_permissions(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("USER_ROLES_PATH", str(tmp_path / "roles.json"))
+    monkeypatch.setenv("MOSA_BOOTSTRAP_SYSADMIN", "testuser")
+    directory = {
+        "manager": {"sysadmin": True, "teams": ["Inventory"]},
+        "reviewer": "REVIEWER",
+    }
+    assert client.put("/api/settings/roles", json=directory).json()["status"] == "success"
+    main.app.dependency_overrides[main.get_current_user] = lambda: "manager"
+    assert client.get("/api/settings/roles").json() == directory
+    assert client.get("/auth/me").json() == {
+        "username": "manager", "sysadmin": True, "role": "ANALYST", "teams": ["Inventory"],
+    }
+    main.app.dependency_overrides[main.get_current_user] = lambda: "reviewer"
+    assert client.get("/auth/me").json()["role"] == "REVIEWER"
+    assert client.put("/api/settings/roles", json={}).status_code == 403
 
 
 def test_roles_empty_file_defaults_analyst(client):
@@ -49,3 +58,13 @@ def test_roles_corrupted_file_defaults_empty(client):
                 # get_user_role returns ANALYST
                 resp = client.get("/auth/me")
                 assert resp.json()["role"] == "ANALYST"
+
+
+def test_stale_user_edits_are_rejected(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("USER_ROLES_PATH", str(tmp_path / "roles.json"))
+    monkeypatch.setenv("MOSA_BOOTSTRAP_SYSADMIN", "testuser")
+    endpoint = "/api/settings/roles"
+    revision = client.get(endpoint).headers["etag"]
+    assert client.put(endpoint, json={"alice": "REVIEWER"}, headers={"If-Match": revision}).json()["status"] == "success"
+    assert client.put(endpoint, json={}, headers={"If-Match": revision}).status_code == 412
+    assert client.get(endpoint).json() == {"alice": "REVIEWER"}

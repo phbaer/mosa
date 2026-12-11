@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, inject, watch } from 'vue'
+import { computed, ref, inject, nextTick, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Archive, Download, RefreshCw, Upload, X } from '@lucide/vue'
+import { Archive, BadgeCheck, Clock3, Mail, Pencil, UserRound, FolderTree, UsersRound, Download, LockKeyhole, RefreshCw, ShieldUser, Upload, UserRoundSearch, X } from '@lucide/vue'
 import {
     applyProjectArchiveImport,
     getProjectArchiveSnapshotDownloadUrl,
     getProjectArchiveTaskDownloadUrl,
     getPerformanceStatus,
     getRoles,
+    getSignInDirectory,
     getAutoAnalysisGuidance,
     getTeamGroups,
     listProjectArchiveSnapshots,
@@ -25,7 +26,9 @@ import {
     getTeamMappingTeams,
     getRescoreRules,
 } from '../lib/api'
-import type { TeamGroupConfig } from '../lib/api'
+import type { TeamGroupConfig, UserDirectory, UserProfile, SignInIdentity } from '../lib/api'
+import MembershipPicker from '../components/MembershipPicker.vue'
+import RescoreRuleEditor from '../components/RescoreRuleEditor.vue'
 import AccessTokensPanel from '../components/AccessTokensPanel.vue'
 import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
 import ExportQueuePanel from '../components/ExportQueuePanel.vue'
@@ -41,8 +44,11 @@ import type {
 } from '../types'
 
 const user = inject<any>('user', { role: 'ANALYST' })
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const signInTime = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }))
 const realRole = inject<any>('realRole', ref('ANALYST'))
+const reloadCurrentUser = inject<() => Promise<void>>('reloadCurrentUser')
+const isAdmin = computed(() => (user?.value ?? user)?.sysadmin === true)
 const route = useRoute()
 // The header's export warning links straight to the queue.
 const activeTab = ref(route?.query?.tab === 'export' ? 'export' : 'mapping')
@@ -63,9 +69,13 @@ const settingsTabClass = (selected: boolean) => [
     'inline-flex items-center gap-2 whitespace-nowrap px-4 py-2.5 text-xs font-semibold uppercase tracking-wider border-b-2 transition-colors',
     selected ? 'border-blue-400 text-white' : 'border-transparent text-slate-400 hover:text-gray-100',
 ]
-// Access tokens are the only setting every user manages for themselves; the
-// other tabs configure the workspace and stay reviewer-only.
-const showTokens = computed(() => activeTab.value === 'tokens' || realRole?.value !== 'REVIEWER')
+// Access tokens are available to everyone, including users arriving via an obsolete tab link.
+const reviewTabs = new Set(['export', 'archives', 'runtime'])
+const showTokens = computed(() => {
+    if (activeTab.value === 'tokens') return true
+    if (reviewTabs.has(activeTab.value)) return realRole.value !== 'REVIEWER'
+    return !isAdmin.value
+})
 
 // Runtime diagnostics state
 const runtimeStatus = ref<BackendPerformanceStatus | null>(null)
@@ -112,11 +122,19 @@ let nextTeamGroupRowId = 1
 let lastTeamGroupsJsonFromRows = ''
 let skipNextTeamGroupRowsSync = false
 const teamGroupRows = ref<TeamGroupRow[]>([])
+const groupSearch = ref('')
+const membershipKinds = ['teams', 'groups'] as const
+const visibleGroups = computed(() => {
+    const query = groupSearch.value.trim().toLowerCase()
+    return teamGroupRows.value.filter(row =>
+        [row.name, ...row.teams, ...row.groups].some(name => name.toLowerCase().includes(query)))
+})
 const teamGroupsJson = ref('')
 const teamGroupsRawJsonError = ref('')
 const teamGroupsMessage = ref('')
 const teamGroupsError = ref('')
 const savingTeamGroups = ref(false)
+const groupsLoaded = ref(false)
 
 const createTeamGroupRow = (
     values: Omit<TeamGroupRow, 'id'>,
@@ -151,7 +169,7 @@ const uniqueTrimmed = (values: string[]): string[] => {
 }
 
 const rowsToTeamGroups = (): TeamGroupConfig => {
-    const groups: TeamGroupConfig = {}
+    const groups: TeamGroupConfig = Object.create(null)
     teamGroupRows.value.forEach((row) => {
         const name = row.name.trim()
         if (!name) return
@@ -170,6 +188,7 @@ const updateTeamGroupsJsonFromRows = () => {
 }
 
 const addTeamGroupRow = () => {
+    groupSearch.value = ''
     teamGroupRows.value.push(createTeamGroupRow({
         name: '',
         teams: [],
@@ -205,8 +224,59 @@ const rolesFileInput = ref<HTMLInputElement | null>(null)
 const uploadingRoles = ref(false)
 const rolesMessage = ref('')
 const rolesError = ref('')
-const currentRoles = ref<Record<string, string> | null>(null)
-const rolesJson = ref('')
+type UserRow = { id: number; username: string; profile: UserProfile; identity?: SignInIdentity; configured?: boolean }
+let nextUserRowId = 0
+const userRows = ref<UserRow[]>([])
+const userSearch = ref('')
+const bootstrapSubject = ref<string | null>(null)
+const roleFilter = ref('')
+const teamFilter = ref<string | null>('')
+const signInFilter = ref('')
+const userTeamOptions = computed(() => {
+    const teams = new Set(userRows.value.flatMap(row => row.profile.teams || []))
+    if (teamFilter.value) teams.add(teamFilter.value)
+    return [...teams].sort((a, b) => a.localeCompare(b))
+})
+const filteringUsers = computed(() => Boolean(userSearch.value || roleFilter.value || teamFilter.value !== '' || signInFilter.value))
+function clearUserFilters() {
+    userSearch.value = ''
+    roleFilter.value = ''
+    teamFilter.value = ''
+    signInFilter.value = ''
+}
+const visibleUsers = computed(() => {
+    const query = userSearch.value.trim().toLowerCase()
+    return userRows.value.filter(row => {
+        if (roleFilter.value === 'sysadmin') {
+            if (!row.profile.sysadmin && row.username !== bootstrapSubject.value) return false
+        } else if (roleFilter.value && row.profile.role !== roleFilter.value) return false
+        const teams = row.profile.teams || []
+        if (teamFilter.value === null && teams.length) return false
+        if (teamFilter.value && !teams.includes(teamFilter.value)) return false
+        if (signInFilter.value && Boolean(row.identity) !== (signInFilter.value === 'signed-in')) return false
+        return [row.username, row.identity?.email].some(value => value?.toLowerCase().includes(query))
+    })
+})
+const userSections = computed(() => [
+    { label: 'settings.panels.oidcUsers', rows: visibleUsers.value.filter(row => row.identity) },
+    { label: 'settings.panels.preconfiguredUsers', rows: visibleUsers.value.filter(row => !row.identity) },
+].filter(section => section.rows.length))
+const usersLoaded = ref(false)
+const directoryRevision = ref<string>()
+const editingSubjectId = ref<number | null>(null)
+async function editSubject(id: number) {
+    editingSubjectId.value = id
+    await nextTick()
+    document.getElementById(`user-subject-${id}`)?.focus()
+}
+const addUser = () => {
+    clearUserFilters()
+    const id = nextUserRowId++
+    userRows.value.push({
+        id, username: '', profile: { role: 'ANALYST', sysadmin: false, teams: [] },
+    })
+    void editSubject(id)
+}
 const savingRoles = ref(false)
 
 // Rescore Rules state
@@ -274,14 +344,15 @@ watch(teamGroupsJson, (value) => {
 })
 
 const loadTeamGroups = async () => {
-    if (realRole?.value !== 'REVIEWER') return
+    if (!isAdmin.value) return
     try {
         const config = await getTeamGroups()
         teamGroupRows.value = teamGroupsToRows(config)
         lastTeamGroupsJsonFromRows = JSON.stringify(config, null, 2)
         teamGroupsJson.value = lastTeamGroupsJsonFromRows
-    } catch (e) {
-        console.error('Failed to load team groups', e)
+        groupsLoaded.value = true
+    } catch (error: any) {
+        teamGroupsError.value = error.message
     }
 }
 
@@ -290,6 +361,8 @@ const saveTeamGroups = async () => {
     teamGroupsMessage.value = ''
     teamGroupsError.value = ''
     try {
+        const names = teamGroupRows.value.map(row => row.name.trim().toLowerCase())
+        if (names.includes('') || new Set(names).size !== names.length) throw new Error(t('settings.panels.uniqueGroup'))
         const parsed = JSON.parse(teamGroupsJson.value)
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
             throw new Error(t('settings.panels.teamGroupsJsonObject'))
@@ -305,28 +378,92 @@ const saveTeamGroups = async () => {
     }
 }
 
-const loadRoles = async () => {
-    if (realRole?.value !== 'REVIEWER') return
+const loadRoles = async (signal?: AbortSignal) => {
+    if (!isAdmin.value) return
+    usersLoaded.value = false
+    let revision: string | undefined
     try {
-        currentRoles.value = await getRoles()
-        rolesJson.value = JSON.stringify(currentRoles.value, null, 2)
-    } catch (e) {
-        console.error("Failed to load roles", e)
+        const [assignments, directory] = await Promise.all([
+            getRoles(value => { revision = value }),
+            getSignInDirectory(signal),
+        ])
+        if (signal?.aborted) return
+        rolesError.value = ''
+        directoryRevision.value = revision
+        bootstrapSubject.value = directory.bootstrap_sysadmin
+        const identities = new Map(directory.users.map(identity => [identity.username, identity]))
+        const subjects = new Set([...Object.keys(assignments || {}), ...identities.keys()])
+        userRows.value = [...subjects].sort((a, b) => a.localeCompare(b)).map(username => {
+            const entry = assignments && Object.hasOwn(assignments, username) ? assignments[username] : undefined
+            const profile = typeof entry === 'string' ? { role: entry } : entry
+            return { id: nextUserRowId++, username, configured: entry !== undefined, identity: identities.get(username), profile: {
+                role: profile?.role?.toUpperCase() || 'ANALYST',
+                sysadmin: profile?.sysadmin === true, teams: [...(profile?.teams || [])],
+            } }
+        })
+        usersLoaded.value = true
+    } catch (error: any) {
+        if (!signal?.aborted) rolesError.value = error.message
     }
 }
 
+// Live sign-ins update identity metadata only. Role and team edits, including
+// the revision used to detect conflicting saves, belong to the open form.
+watch(() => activeTab.value === 'roles' && isAdmin.value, (open, _, onCleanup) => {
+    if (!open) return
+    const controller = new AbortController()
+    let pending = false
+    const refresh = async () => {
+        if (document.hidden || pending || savingRoles.value || uploadingRoles.value) return
+        pending = true
+        try {
+            if (!usersLoaded.value) {
+                await loadRoles(controller.signal)
+                return
+            }
+            const rows = userRows.value
+            const directory = await getSignInDirectory(controller.signal)
+            if (controller.signal.aborted || rows !== userRows.value || !usersLoaded.value) return
+            const bySubject = new Map(rows.map(row => [row.username, row]))
+            for (const identity of directory.users) {
+                const row = bySubject.get(identity.username)
+                if (row) {
+                    if (row.identity?.last_login_at !== identity.last_login_at || row.identity?.email !== identity.email) {
+                        row.identity = identity
+                    }
+                } else {
+                    rows.push({ id: nextUserRowId++, username: identity.username, identity,
+                        profile: { role: 'ANALYST', sysadmin: false, teams: [] } })
+                }
+            }
+        } catch {
+            // Keep the editable directory on a transient failure and retry on the next refresh.
+        } finally {
+            pending = false
+        }
+    }
+    void refresh()
+    const timer = window.setInterval(refresh, 15_000)
+    document.addEventListener('visibilitychange', refresh)
+    onCleanup(() => {
+        controller.abort()
+        window.clearInterval(timer)
+        document.removeEventListener('visibilitychange', refresh)
+    })
+})
+
 const loadRescoreRules = async () => {
-    if (realRole?.value !== 'REVIEWER') return
+    if (!isAdmin.value) return
     try {
         currentRescoreRules.value = await getRescoreRules()
         rescoreJson.value = JSON.stringify(currentRescoreRules.value, null, 2)
-    } catch (e) {
-        console.error("Failed to load rescore rules", e)
+    } catch (error: any) {
+        rescoreError.value = error.message
     }
 }
 
 const loadAutoGuidance = async () => {
-    if (realRole?.value !== 'REVIEWER') return
+    if (!isAdmin.value) return
     try {
         currentAutoGuidance.value = await getAutoAnalysisGuidance()
         autoGuidanceJson.value = JSON.stringify(currentAutoGuidance.value, null, 2)
@@ -350,12 +487,13 @@ const handleRolesUpload = async () => {
         if (res.status === 'success') {
             rolesMessage.value = t('settings.panels.rolesSaved')
             if (rolesFileInput.value) rolesFileInput.value.value = ''
+            await reloadCurrentUser?.()
             await loadRoles()
         } else {
              throw new Error(res.message)
         }
     } catch (err: any) {
-        rolesError.value = err.message
+        rolesError.value = err.response?.data?.detail || err.message
     } finally {
         uploadingRoles.value = false
     }
@@ -367,23 +505,28 @@ const saveRoles = async () => {
     rolesError.value = ''
 
     try {
-        let parsed = {}
-        try {
-            parsed = JSON.parse(rolesJson.value)
-        } catch (e) {
-            throw new Error(t('settings.panels.invalidJson'))
+        const parsed: UserDirectory = Object.create(null)
+        const seen = new Set<string>()
+        for (const { username, profile, identity, configured } of userRows.value) {
+            if (!username.trim() || seen.has(username.trim())) {
+                throw new Error(t('settings.panels.uniqueUser'))
+            }
+            seen.add(username.trim())
+            if (identity && !configured && profile.role === 'ANALYST' && !profile.sysadmin && !profile.teams?.length) continue
+            parsed[username.trim()] = profile
         }
 
-        const res = await updateRoles(parsed)
+        const res = await updateRoles(parsed, directoryRevision.value)
 
         if (res.status === 'success') {
             rolesMessage.value = res.message || t('settings.panels.rolesSaved')
+            await reloadCurrentUser?.()
             await loadRoles()
         } else {
             throw new Error(res.message)
         }
     } catch (err: any) {
-        rolesError.value = err.message
+        rolesError.value = err.response?.data?.detail || err.message
     } finally {
         savingRoles.value = false
     }
@@ -580,40 +723,25 @@ const applyArchive = async (mode: 'create_missing' | 'update') => {
 const archivePreview = () => archiveImportTask.value?.result as ProjectArchivePreview | null
 const archiveApplyResult = () => archiveImportTask.value?.result as ProjectArchiveApplyResult | null
 
-onMounted(() => {
-    // Load data once we know the real permission of the user
-    if (realRole?.value === 'REVIEWER') {
+watch(isAdmin, (admin) => {
+    if (admin) {
         loadMapping()
-        loadTeamGroups()
-        loadRoles()
-        loadRescoreRules()
         loadAutoGuidance()
-        loadArchiveSnapshots()
     }
-})
+}, { immediate: true })
 
-// In case user info loads after the component mounts, reload when role becomes REVIEWER
 watch(realRole, (role) => {
-    if (role === 'REVIEWER') {
-        loadMapping()
-        loadTeamGroups()
-        loadRoles()
-        loadRescoreRules()
-        loadAutoGuidance()
-        loadArchiveSnapshots()
-    }
-})
+    if (role === 'REVIEWER') loadArchiveSnapshots()
+}, { immediate: true })
 
 // Reload roles if user role changes or tab becomes active
 watch(() => activeTab.value, (newTab) => {
-    if (newTab === 'roles' && realRole?.value === 'REVIEWER') {
-        loadRoles()
-    } else if (newTab === 'team-groups' && realRole?.value === 'REVIEWER') {
+    if (newTab === 'team-groups' && isAdmin.value) {
         loadMapping()
-        loadTeamGroups()
-    } else if (newTab === 'rescore' && realRole?.value === 'REVIEWER') {
-        loadRescoreRules()
-    } else if (newTab === 'config' && realRole?.value === 'REVIEWER') {
+        if (!groupsLoaded.value) loadTeamGroups()
+    } else if (newTab === 'rescore' && isAdmin.value) {
+        if (!currentRescoreRules.value) loadRescoreRules()
+    } else if (newTab === 'config' && isAdmin.value) {
         loadAutoGuidance()
     } else if (newTab === 'archives' && realRole?.value === 'REVIEWER') {
         loadArchiveSnapshots()
@@ -637,7 +765,7 @@ watch(() => activeTab.value, (newTab) => {
         <button 
             type="button"
             role="tab"
-            v-if="realRole === 'REVIEWER'"
+            v-if="isAdmin"
             :aria-selected="activeTab === 'mapping'"
             @click="selectTab('mapping')"
             :class="settingsTabClass(activeTab === 'mapping')"
@@ -647,7 +775,7 @@ watch(() => activeTab.value, (newTab) => {
         <button
             type="button"
             role="tab"
-            v-if="user?.role === 'REVIEWER'"
+            v-if="isAdmin"
             :aria-selected="activeTab === 'team-groups'"
             @click="selectTab('team-groups')"
             :class="settingsTabClass(activeTab === 'team-groups')"
@@ -657,7 +785,7 @@ watch(() => activeTab.value, (newTab) => {
         <button 
             type="button"
             role="tab"
-            v-if="user?.role === 'REVIEWER'"
+            v-if="isAdmin"
             :aria-selected="activeTab === 'roles'"
             @click="selectTab('roles')"
             :class="settingsTabClass(activeTab === 'roles')"
@@ -667,7 +795,7 @@ watch(() => activeTab.value, (newTab) => {
         <button 
             type="button"
             role="tab"
-            v-if="user?.role === 'REVIEWER'"
+            v-if="isAdmin"
             :aria-selected="activeTab === 'rescore'"
             @click="selectTab('rescore')"
             :class="settingsTabClass(activeTab === 'rescore')"
@@ -677,7 +805,7 @@ watch(() => activeTab.value, (newTab) => {
         <button
             type="button"
             role="tab"
-            v-if="user?.role === 'REVIEWER'"
+            v-if="isAdmin"
             :aria-selected="activeTab === 'config'"
             @click="selectTab('config')"
             :class="settingsTabClass(activeTab === 'config')"
@@ -866,102 +994,60 @@ watch(() => activeTab.value, (newTab) => {
         </template>
     </div>
 
-    <div v-if="activeTab === 'mapping' && realRole === 'REVIEWER'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
+    <div v-if="activeTab === 'mapping' && isAdmin" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
         <TeamMappingEditor @saved="loadMapping" @dirty-change="mappingDirty = $event" />
     </div>
 
     <div
-        v-if="activeTab === 'team-groups' && user?.role === 'REVIEWER'"
+        v-if="activeTab === 'team-groups' && isAdmin"
         class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg"
     >
         <h3 class="text-xl font-bold mb-2 text-gray-200">{{ t('settings.panels.groupsTitle') }}</h3>
         <p class="text-gray-400 mb-6 text-xs">{{ t('settings.panels.groupsDescription', { group: 'Core-MUC', team: 'Core-MUC', thirdParty: '3rd Party' }) }}</p>
 
-        <div class="space-y-4 mb-6" data-testid="team-group-editor">
-            <div
-                v-for="(row, index) in teamGroupRows"
-                :key="row.id"
-                class="grid gap-3 rounded-lg border border-gray-700 bg-gray-900/40 p-4 lg:grid-cols-[1fr_1.2fr_1.2fr_auto]"
-            >
-                <div>
-                    <label class="mb-1 block text-xs text-gray-400">{{ t('settings.panels.groupName') }}</label>
-                    <input
-                        v-model="row.name"
-                        :data-testid="`team-group-name-${row.id}`"
-                        placeholder="Core-MUC"
-                        class="w-full rounded border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-gray-100"
-                    />
-                </div>
-                <div>
-                    <label class="mb-1 block text-xs text-gray-400">{{ t('settings.panels.directTeams') }}</label>
-                    <select
-                        v-model="row.teams"
-                        multiple
-                        :data-testid="`team-group-teams-${row.id}`"
-                        class="h-28 w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-100"
-                    >
-                        <option v-for="team in canonicalTeams" :key="team" :value="team">
-                            {{ team }}
-                        </option>
-                    </select>
-                    <p class="mt-1 text-micro text-gray-500">{{ t('settings.panels.multiSelectHelp') }}</p>
-                </div>
-                <div>
-                    <label class="mb-1 block text-xs text-gray-400">{{ t('settings.panels.nestedGroups') }}</label>
-                    <select
-                        v-model="row.groups"
-                        multiple
-                        :data-testid="`team-group-groups-${row.id}`"
-                        class="h-28 w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-100"
-                    >
-                        <option
-                            v-for="group in nestedGroupOptions(row)"
-                            :key="group"
-                            :value="group"
-                        >
-                            {{ group }}
-                        </option>
-                    </select>
-                    <p class="mt-1 text-micro text-gray-500">{{ t('settings.panels.nestedGroupsHelp') }}</p>
-                </div>
-                <button
-                    type="button"
-                    @click="removeTeamGroupRow(index)"
-                    class="flex h-10 min-w-[2.5rem] items-center justify-center self-start rounded bg-red-600 text-white transition-colors hover:bg-red-700"
-                    :title="t('settings.panels.removeTeamGroup')"
-                >
-                    <X :size="14" />
+        <div class="mb-4 space-y-3" data-testid="team-group-editor">
+            <div class="user-filters">
+                <input type="search" v-model="groupSearch" :aria-label="t('settings.panels.searchGroups')" :placeholder="t('settings.panels.searchGroups')" />
+                <button v-if="groupSearch" type="button" class="text-sm underline" @click="groupSearch = ''">{{ t('common.reset') }}</button>
+                <button type="button" @click="addTeamGroupRow" class="rounded bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700">
+                    {{ t('settings.panels.addTeamGroup') }}
                 </button>
             </div>
-            <button
-                type="button"
-                @click="addTeamGroupRow"
-                class="rounded bg-blue-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-700"
-            >
-                {{ t('settings.panels.addTeamGroup') }}
-            </button>
+            <p v-if="groupSearch && !visibleGroups.length" role="status" class="text-sm text-gray-400">{{ t('settings.panels.noGroupsMatch') }}</p>
+            <div class="directory-grid">
+                <article v-for="row in visibleGroups" :key="row.id" class="min-w-0 space-y-2 rounded-lg border border-gray-700 bg-gray-900/40 p-3">
+                    <div class="flex items-center gap-2">
+                        <label :for="row.id" class="sr-only">{{ t('settings.panels.groupName') }}</label>
+                        <input v-model="row.name" :id="row.id" :data-testid="`team-group-name-${row.id}`"
+                            :placeholder="t('settings.panels.groupName')" class="min-w-0 flex-1 rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm font-semibold" />
+                        <button type="button" @click="removeTeamGroupRow(teamGroupRows.indexOf(row))"
+                            class="rounded p-2 text-red-300 hover:bg-red-900/30" :title="t('settings.panels.removeTeamGroup')">
+                            <X :size="14" />
+                        </button>
+                    </div>
+                    <div class="grid grid-cols-[auto_fit-content(40%)_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
+                        <template v-for="kind in membershipKinds" :key="kind">
+                            <component :is="kind === 'teams' ? UsersRound : FolderTree" :size="16" aria-hidden="true"
+                                :class="kind === 'teams' ? 'text-blue-400' : 'text-purple-400'" />
+                            <span class="text-xs text-gray-400">{{ t(kind === 'teams' ? 'settings.panels.directTeams' : 'settings.panels.nestedGroups') }}</span>
+                            <MembershipPicker v-model="row[kind]" hide-label :options="kind === 'teams' ? canonicalTeams : nestedGroupOptions(row)"
+                                :label="t(kind === 'teams' ? 'settings.panels.directTeams' : 'settings.panels.nestedGroups')"
+                                :data-testid="`team-group-${kind}-${row.id}`" />
+                        </template>
+                    </div>
+                </article>
+            </div>
         </div>
 
-        <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">{{ t('settings.panels.rawJsonEditor') }}</h4>
-        <p class="text-gray-400 mb-2 text-xs">{{ t('settings.panels.groupsJsonHelp') }}</p>
-        <div class="relative">
-            <textarea
-                v-model="teamGroupsJson"
-                data-testid="team-groups-json"
-                class="w-full h-64 bg-gray-900 p-4 rounded border border-gray-700 font-mono text-blue-300 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                spellcheck="false"
-            ></textarea>
-            <div class="absolute bottom-4 right-4 flex gap-2">
-                <button
-                    @click="saveTeamGroups"
-                    :disabled="savingTeamGroups || Boolean(teamGroupsRawJsonError)"
-                    data-testid="save-team-groups"
-                    class="bg-green-600 hover:bg-green-700 text-white font-bold py-1 px-4 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
-                >
-                    {{ t(savingTeamGroups ? 'settings.panels.saving' : 'settings.panels.saveChanges') }}
-                </button>
-            </div>
-        </div>
+        <details class="my-4 rounded-lg border border-gray-700 p-3">
+            <summary class="cursor-pointer text-sm">{{ t('settings.panels.rawJsonEditor') }}</summary>
+            <textarea v-model="teamGroupsJson" data-testid="team-groups-json" :aria-label="t('settings.panels.rawJsonEditor')" spellcheck="false"
+                class="mt-3 h-56 w-full rounded bg-gray-900 p-3 font-mono text-xs" />
+        </details>
+        <button @click="saveTeamGroups" :disabled="!groupsLoaded || savingTeamGroups || Boolean(teamGroupsRawJsonError)"
+            data-testid="save-team-groups" class="rounded bg-green-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+            {{ t(savingTeamGroups ? 'settings.panels.saving' : 'settings.panels.saveChanges') }}
+        </button>
         <div
             v-if="teamGroupsRawJsonError"
             class="mt-2 p-3 bg-red-900/30 border border-red-800 text-red-400 rounded text-xs"
@@ -983,35 +1069,107 @@ watch(() => activeTab.value, (newTab) => {
     </div>
 
     <!-- User Roles Tab -->
-    <div v-if="activeTab === 'roles' && user?.role === 'REVIEWER'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
+    <div v-if="activeTab === 'roles' && isAdmin" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
         <h3 class="text-xl font-bold mb-4 text-gray-200">{{ t('settings.panels.userRolesTitle') }}</h3>
         
-        <div class="mb-6">
-             <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">{{ t('settings.panels.editor') }}</h4>
-             <p class="text-gray-400 mb-2 text-xs">
-                {{ t('settings.panels.jsonUploadHelp') }} <code>REVIEWER</code>, <code>ANALYST</code>.
-            </p>
-             <div class="relative">
-                <textarea 
-                    v-model="rolesJson"
-                    class="w-full h-64 bg-gray-900 p-4 rounded border border-gray-700 font-mono text-blue-300 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                    spellcheck="false"
-                ></textarea>
-                <div class="absolute bottom-4 right-4 flex gap-2">
-                    <button 
-                        @click="saveRoles"
-                        :disabled="savingRoles"
-                        class="bg-green-600 hover:bg-green-700 text-white font-bold py-1 px-4 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
-                    >
-                        {{ t(savingRoles ? 'settings.panels.saving' : 'settings.panels.saveChanges') }}
-                    </button>
+        <p class="mb-4 text-sm text-gray-400">{{ t('settings.panels.userHelp') }}</p>
+        <form v-if="usersLoaded" class="mb-6 space-y-3" @submit.prevent="saveRoles">
+            <div v-if="userRows.length || filteringUsers" class="user-filters">
+                <input type="search" v-model="userSearch" :placeholder="t('settings.panels.searchUsers')" :aria-label="t('settings.panels.searchUsers')" @keydown.enter.prevent />
+                <select v-model="roleFilter" :aria-label="t('settings.panels.allRoles')">
+                    <option value="">{{ t('settings.panels.allRoles') }}</option>
+                    <option value="ANALYST">{{ t('nav.analystRole') }}</option>
+                    <option value="REVIEWER">{{ t('settings.panels.reviewRole') }}</option>
+                    <option value="sysadmin">{{ t('settings.panels.sysadmin') }}</option>
+                </select>
+                <select v-model="teamFilter" :aria-label="t('settings.panels.allTeams')">
+                    <option value="">{{ t('settings.panels.allTeams') }}</option>
+                    <option :value="null">{{ t('settings.panels.noTeam') }}</option>
+                    <option v-for="team in userTeamOptions" :key="team">{{ team }}</option>
+                </select>
+                <select v-model="signInFilter" :aria-label="t('settings.panels.signInStatus')">
+                    <option value="">{{ t('settings.panels.signInStatus') }}</option>
+                    <option value="signed-in">{{ t('settings.panels.hasSignedIn') }}</option>
+                    <option value="pending">{{ t('settings.panels.neverSignedIn') }}</option>
+                </select>
+                <button v-if="filteringUsers" type="button" class="text-sm underline" @click="clearUserFilters">{{ t('common.reset') }}</button>
+            </div>
+            <p v-if="filteringUsers && !visibleUsers.length" role="status" class="text-sm text-gray-400">{{ t('settings.panels.noUsersMatch') }}</p>
+            <section v-for="section in userSections" :key="section.label" :aria-label="t(section.label)">
+                <h4 class="mb-2 text-sm font-semibold">{{ t(section.label) }} <span class="font-normal text-gray-400">({{ section.rows.length }})</span></h4>
+                <div class="directory-grid">
+                    <fieldset v-for="row in section.rows" :key="row.id" class="user-card relative min-w-0 rounded-lg border border-gray-700 bg-gray-900/40 p-3">
+                        <div class="user-role-controls" role="group" :aria-label="t('settings.userRoles')">
+                            <button type="button" class="role-icon role-analyst" :aria-label="t('nav.analystRole')" :title="t('nav.analystRole')"
+                                :aria-pressed="row.profile.role !== 'REVIEWER'" @click="row.profile.role = 'ANALYST'">
+                                <UserRoundSearch aria-hidden="true" :size="17" />
+                            </button>
+                            <button type="button" class="role-icon role-reviewer" :aria-label="t('settings.panels.reviewRole')" :title="t('settings.panels.reviewRole')"
+                                :aria-pressed="row.profile.role === 'REVIEWER'" @click="row.profile.role = row.profile.role === 'REVIEWER' ? 'ANALYST' : 'REVIEWER'">
+                                <BadgeCheck aria-hidden="true" :size="17" />
+                            </button>
+                            <button type="button" class="role-icon role-admin" :aria-label="t('settings.panels.sysadmin')"
+                                :title="row.username === bootstrapSubject ? t('settings.panels.sysadmin') + ' (' + t('settings.panels.operatorGrant') + ')' : t('settings.panels.sysadmin')"
+                                :disabled="row.username === bootstrapSubject" :aria-pressed="row.profile.sysadmin || row.username === bootstrapSubject"
+                                @click="row.profile.sysadmin = !row.profile.sysadmin">
+                                <ShieldUser aria-hidden="true" :size="17" />
+                                <LockKeyhole v-if="row.username === bootstrapSubject" class="role-lock" aria-hidden="true" :size="10" />
+                            </button>
+                        </div>
+                        <div class="user-card-fields">
+                            <div class="user-card-field user-card-identity">
+                                <span :title="t('settings.panels.userId')"><UserRound :size="16" aria-hidden="true" /></span>
+                                <div class="flex min-w-0 items-center gap-1">
+                                    <template v-if="row.identity">
+                                        <div class="min-w-0 truncate font-semibold" :title="row.username">
+                                            <span class="sr-only">{{ t('settings.panels.userId') }} · </span><span>{{ row.username }}</span>
+                                        </div>
+                                        <span class="sso-badge ml-auto inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs font-medium"
+                                            :title="t('settings.panels.ssoManagedIdentity')">
+                                            <LockKeyhole :size="12" aria-hidden="true" /><span aria-hidden="true">SSO</span>
+                                            <span class="sr-only">{{ t('settings.panels.ssoManagedIdentity') }}</span>
+                                        </span>
+                                    </template>
+                                    <template v-else>
+                                        <input v-if="editingSubjectId === row.id || !row.username" :id="`user-subject-${row.id}`" v-model="row.username"
+                                            :aria-label="t('settings.panels.userId')" :placeholder="t('settings.panels.userId')" required
+                                            class="user-subject-input" @focus="editingSubjectId = row.id" @blur="editingSubjectId = null"
+                                            @keydown.enter.prevent="($event.target as HTMLInputElement).blur()" />
+                                        <button v-else type="button" class="user-subject-display" :aria-label="t('settings.panels.editSubject', { name: row.username })"
+                                            :title="t('settings.panels.editSubject', { name: row.username })" @click="editSubject(row.id)">
+                                            <span class="truncate">{{ row.username }}</span><Pencil :size="12" aria-hidden="true" class="shrink-0 text-gray-400" />
+                                        </button>
+                                        <button type="button" class="ml-auto shrink-0 rounded p-1 text-red-300" :aria-label="t('settings.panels.removeUser') + ' ' + row.username"
+                                            :title="t('settings.panels.removeUser')" @click="userRows = userRows.filter(candidate => candidate.id !== row.id)"><X :size="14" /></button>
+                                    </template>
+                                </div>
+                            </div>
+                            <div v-if="row.identity?.email" class="user-card-field text-xs text-gray-400">
+                                <span :title="t('profile.email')"><Mail :size="15" aria-hidden="true" /></span>
+                                <div class="truncate" :title="row.identity.email"><span class="sr-only">{{ t('profile.email') }} · </span><span>{{ row.identity.email }}</span></div>
+                            </div>
+                            <div class="user-card-field row-start-3">
+                                <span :title="t('settings.panels.assignedTeams')"><UsersRound :size="16" aria-hidden="true" /></span>
+                                <MembershipPicker v-model="row.profile.teams" hide-label :options="canonicalTeams" :label="t('settings.panels.assignedTeams')" />
+                            </div>
+                            <div class="user-card-field user-card-signin text-xs text-gray-400" :title="t('settings.panels.lastLogin')">
+                                <Clock3 :size="15" aria-hidden="true" />
+                                <span><span class="sr-only">{{ t('settings.panels.lastLogin') }} · </span>
+                                    <time v-if="row.identity" :datetime="row.identity.last_login_at">{{ signInTime.format(new Date(row.identity.last_login_at)) }}</time>
+                                    <template v-else>{{ t('settings.panels.neverSignedIn') }}</template>
+                                </span>
+                            </div>
+                        </div>
+                    </fieldset>
                 </div>
-             </div>
-        </div>
-        
-        <div class="space-y-4 pt-6 border-t border-gray-700">
-            <div>
-                <label class="block text-sm font-semibold text-gray-300 mb-2">{{ t('settings.panels.uploadRolesFile') }}</label>
+            </section>
+            <button type="button" class="mr-4 rounded border px-3 py-1" @click="addUser">{{ t('settings.panels.addUser') }}</button>
+            <button :disabled="savingRoles" class="rounded bg-green-700 px-3 py-1">{{ t('settings.panels.saveChanges') }}</button>
+        </form>
+
+        <details class="my-4 rounded-lg border border-gray-700 p-3">
+            <summary class="cursor-pointer text-sm">{{ t('settings.panels.uploadRolesFile') }}</summary>
+            <div class="my-3">
                 <input 
                     ref="rolesFileInput"
                     type="file" 
@@ -1034,6 +1192,8 @@ watch(() => activeTab.value, (newTab) => {
                 {{ t(uploadingRoles ? 'settings.panels.uploading' : 'settings.panels.uploadRoles') }}
             </button>
             
+        </details>
+        <div role="status">
             <div v-if="rolesMessage" class="p-3 bg-green-900/30 border border-green-800 text-green-400 rounded">
                 {{ rolesMessage }}
             </div>
@@ -1045,35 +1205,21 @@ watch(() => activeTab.value, (newTab) => {
     </div>
 
     <!-- Rescore Rules Tab -->
-    <div v-if="activeTab === 'rescore' && user?.role === 'REVIEWER'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
+    <div v-if="activeTab === 'rescore' && isAdmin" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
         <h3 class="text-xl font-bold mb-4 text-gray-200">{{ t('settings.panels.rescoreTitle') }}</h3>
         
-        <div class="mb-6">
-             <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">{{ t('settings.panels.editor') }}</h4>
-             <p class="text-gray-400 mb-2 text-xs">
-                {{ t('settings.panels.rescoreDescription') }}
-             </p>
-             <div class="relative">
-                <textarea 
-                    v-model="rescoreJson"
-                    class="w-full h-64 bg-gray-900 p-4 rounded border border-gray-700 font-mono text-blue-300 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                    spellcheck="false"
-                ></textarea>
-                <div class="absolute bottom-4 right-4 flex gap-2">
-                    <button 
-                        @click="saveRescoreRules"
-                        :disabled="savingRescore"
-                        class="bg-green-600 hover:bg-green-700 text-white font-bold py-1 px-4 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
-                    >
-                        {{ t(savingRescore ? 'settings.panels.saving' : 'settings.panels.saveChanges') }}
-                    </button>
-                </div>
-             </div>
-        </div>
-        
-        <div class="space-y-4 pt-6 border-t border-gray-700">
-            <div>
-                <label class="block text-sm font-semibold text-gray-300 mb-2">{{ t('settings.panels.uploadRescoreFile') }}</label>
+        <RescoreRuleEditor v-model="rescoreJson" />
+        <details class="my-4 rounded-lg border border-gray-700 p-3">
+            <summary class="cursor-pointer text-sm">{{ t('settings.panels.rawJsonEditor') }}</summary>
+            <textarea v-model="rescoreJson" :aria-label="t('settings.panels.rawJsonEditor')" spellcheck="false"
+                class="mt-3 h-56 w-full rounded bg-gray-900 p-3 font-mono text-xs" />
+        </details>
+        <button @click="saveRescoreRules" :disabled="savingRescore || !rescoreJson" class="rounded bg-green-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+            {{ t(savingRescore ? 'settings.panels.saving' : 'settings.panels.saveChanges') }}
+        </button>
+        <details class="my-4 rounded-lg border border-gray-700 p-3">
+            <summary class="cursor-pointer text-sm">{{ t('settings.panels.uploadRescoreFile') }}</summary>
+            <div class="my-3">
                 <input 
                     ref="rescoreFileInput"
                     type="file" 
@@ -1096,6 +1242,8 @@ watch(() => activeTab.value, (newTab) => {
                 {{ t(uploadingRescore ? 'settings.panels.uploading' : 'settings.panels.uploadRules') }}
             </button>
             
+        </details>
+        <div role="status">
             <div v-if="rescoreMessage" class="p-3 bg-green-900/30 border border-green-800 text-green-400 rounded">
                 {{ rescoreMessage }}
             </div>
@@ -1107,7 +1255,7 @@ watch(() => activeTab.value, (newTab) => {
     </div>
 
     <!-- Config Tab -->
-    <div v-if="activeTab === 'config' && user?.role === 'REVIEWER'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
+    <div v-if="activeTab === 'config' && isAdmin" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
         <h3 class="text-xl font-bold mb-4 text-gray-200">{{ t('settings.panels.configTitle') }}</h3>
 
         <section class="space-y-4">
@@ -1358,3 +1506,46 @@ watch(() => activeTab.value, (newTab) => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.directory-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
+    grid-auto-rows: 1fr;
+    gap: .625rem;
+}
+.sso-badge {
+    color: var(--mosa-action);
+    background-color: color-mix(in srgb, currentColor 10%, transparent);
+    border-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+.user-card { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; gap: .5rem .75rem; }
+.user-card-fields { display: grid; min-width: 0; grid-template-rows: minmax(1.75rem, auto) minmax(1rem, auto) auto 1fr; gap: .375rem; }
+.user-card-field { display: grid; grid-template-columns: 1rem minmax(0, 1fr); align-items: center; gap: .5rem; }
+.user-card-field > :first-child { color: var(--mosa-muted); }
+.user-card-signin { grid-row: 4; align-self: end; padding-top: .25rem; }
+.user-subject-input, .user-subject-display { min-width: 0; flex: 1; font-weight: 600; }
+.user-subject-input { width: 100%; padding: .25rem 0; background: transparent; border-bottom: 1px solid var(--mosa-action); }
+.user-subject-display { display: flex; align-items: center; gap: .375rem; text-align: start; }
+.user-subject-display:hover { color: var(--mosa-action); }
+.user-role-controls { border-right: 1px solid var(--mosa-glass-border); padding-right: .5rem; display: flex; flex-direction: column; align-items: start; gap: .25rem; }
+.role-analyst { --role-color: light-dark(#235985, #93c5fd); }
+.role-reviewer { --role-color: light-dark(#176346, #86dfba); }
+.role-admin { --role-color: light-dark(#71389a, #d8b4fe); }
+.role-icon { position: relative; display: grid; place-items: center; width: 1.8rem; height: 1.8rem; border-radius: .375rem; color: var(--mosa-muted); border: 1px solid transparent; }
+.role-icon:hover, .role-icon:focus-visible { outline: 1px solid currentColor; }
+.role-icon[aria-pressed="true"] { color: var(--role-color); background: color-mix(in srgb, currentColor 14%, transparent); border-color: currentColor; }
+.role-icon:disabled { cursor: default; }
+.role-lock { position: absolute; bottom: 0; right: 0; background: var(--mosa-surface); }
+.user-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.user-filters input, .user-filters select {
+    min-width: 0;
+    max-width: 100%;
+    padding: .375rem .625rem;
+    font-size: .875rem;
+    border: 1px solid var(--mosa-border, #64748b);
+    border-radius: .375rem;
+    background: var(--mosa-surface);
+}
+.user-filters input { width: min(100%, 18rem); }
+</style>

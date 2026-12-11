@@ -25,6 +25,7 @@ module.exports = {
                 MOSA_FRONTEND_URL: "http://localhost:5173",
                 MOSA_TMRESCORE_URL: "http://127.0.0.1:8090",
                 MOSA_CODE_ANALYSIS_URL: "http://127.0.0.1:8095",
+                MOSA_BOOTSTRAP_SYSADMIN: "sysadmin",
                 MOSA_ACCESS_TOKENS_ENABLED: "true",
                 // For the local mock stack only. mosa refuses to start without
                 // a session signing key of at least 32 bytes, and accepts this

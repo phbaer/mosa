@@ -46,15 +46,29 @@ def _object(message: str) -> Validator:
 
 
 def validate_user_roles_config(config: Any) -> list[str]:
-    """A role map: an object whose keys (user names) and values (roles) are
-    strings."""
     if not isinstance(config, dict):
         return ["User roles must be a JSON object"]
-    return [
-        f"Role of {key!r} must be a string"
-        for key, value in config.items()
-        if not isinstance(key, str) or not isinstance(value, str)
-    ]
+    errors = []
+    for key, entry in config.items():
+        if not isinstance(key, str) or not key or key.strip() != key:
+            errors.append("Enter a non-empty user identifier without surrounding whitespace")
+        if isinstance(entry, str):
+            entry = {"role": entry}
+        if not isinstance(entry, dict):
+            errors.append(f"Role of {key!r} must be a string or a user profile")
+            continue
+        if entry.keys() - {"role", "sysadmin", "teams"}:
+            errors.append(f"Unknown user profile field for {key!r}")
+        if str(entry.get("role", "ANALYST")).upper() not in ("ANALYST", "REVIEWER"):
+            errors.append(f"Invalid assessment role for {key!r}")
+        if not isinstance(entry.get("sysadmin", False), bool):
+            errors.append(f"sysadmin for {key!r} must be a boolean")
+        teams = entry.get("teams", [])
+        if not isinstance(teams, list) or not all(
+            isinstance(team, str) and team and team.strip() == team for team in teams
+        ):
+            errors.append(f"teams for {key!r} must be a list of team names")
+    return errors
 
 
 def _team_mapping(parsed: Any, _context: Mapping[str, Any]) -> list[str]:

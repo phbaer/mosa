@@ -77,7 +77,8 @@ export const uniqueStrings = (values: Array<string | null | undefined>) => {
     return result
 }
 
-const joinSearchTerms = (values: Array<string | null | undefined>) => uniqueStrings(values).join(' ')
+const joinSearchTerms = (values: Array<string | null | undefined>) => uniqueStrings(values)
+    .map(term => /[\s"]/.test(term) ? JSON.stringify(term) : term).join(' ')
 
 const intersectIfRestricted = <T extends string>(
     base: readonly T[],
@@ -190,7 +191,7 @@ export function buildTaskVulnGroupListQuery({
     )
 
     return {
-        q: parsedSearch.textTerms.join(' '),
+        q: joinSearchTerms(parsedSearch.textTerms),
         original_severity: [...originalSeverityFilters],
         ssvc: [...ssvcFilters],
         evidence: [...evidenceFilters],

@@ -347,3 +347,17 @@ def test_replace_rescoring_tags_updates_in_place_without_losing_details():
 
     zero_score = replace_rescoring_tags("Details", vector="new", score=0.0)
     assert "[Rescored: 0.0]" in zero_score
+
+
+def test_editor_catalog_supplies_version_specific_values_and_valid_defaults(rules):
+    from mosa.rescore_rule_services import rescore_editor_catalog
+
+    catalog = rescore_editor_catalog()
+    defaults = {version: value["defaults"] for version, value in catalog.items()}
+    assert validate_rescore_rule_config({"metric_rules": defaults, "transitions": []}) == []
+    for transition in rules["transitions"]:
+        for version, actions in transition["actions"].items():
+            for metric, code in actions.items():
+                assert code in catalog[version]["metrics"][metric]["values"]
+    assert "P" in catalog["4.0"]["metrics"]["MUI"]["values"]
+    assert "P" not in catalog["3.1"]["metrics"]["MUI"]["values"]

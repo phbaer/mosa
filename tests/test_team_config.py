@@ -111,7 +111,7 @@ def reviewer(tmp_path):
     main.app.dependency_overrides[main.get_current_user] = lambda: "reviewer"
     with patch("mosa.main.get_team_mapping_path", return_value=str(target)), patch(
         "mosa.logic.get_team_mapping_path", return_value=str(target)
-    ), patch("mosa.main.get_user_role", return_value="REVIEWER"):
+    ), patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
         yield target
     main.app.dependency_overrides = {}
 

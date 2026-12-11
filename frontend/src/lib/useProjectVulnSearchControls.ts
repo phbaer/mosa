@@ -40,16 +40,6 @@ export const quoteSearchValue = (value: string) => {
     return `"${value.replace(/"/g, '\\"')}"`
 }
 
-export const formatSearchChipRaw = (raw: string) => {
-    const separatorIndex = raw.indexOf(':')
-    if (separatorIndex > 0) {
-        const prefix = raw.slice(0, separatorIndex)
-        const value = raw.slice(separatorIndex + 1)
-        return /\s/.test(value) ? `${prefix}:${quoteSearchValue(value)}` : raw
-    }
-    return raw.includes(' ') ? quoteSearchValue(raw) : raw
-}
-
 export const buildProjectVulnSearchCompletionOptions = ({
     facets,
     lifecycleOptions,
@@ -271,7 +261,7 @@ export function useProjectVulnSearchControls({
     const removeSmartSearchChip = (indexToRemove: number) => {
         smartSearchInput.value = smartSearchChips.value
             .filter((_, index) => index !== indexToRemove)
-            .map(chip => formatSearchChipRaw(chip.raw))
+            .map(chip => chip.raw)
             .join(' ')
         flushSmartSearchFilter()
     }

@@ -187,6 +187,20 @@ test.describe('Project filters', () => {
         await mockShell(page);
     });
 
+    test('the search filter menu blurs the findings behind the toolbar', async ({ page }) => {
+        await page.goto('/project/TestProject');
+        const toolbar = page.getByTestId('project-toolbar');
+        await toolbar.getByTitle('Insert search filter').click();
+        const popup = toolbar.locator('[data-connected-dropdown-panel]').filter({ hasText: 'team:' });
+        await expect(popup).toBeVisible();
+        const backdrop = (element: Element) => {
+            const style = getComputedStyle(element);
+            return style.getPropertyValue('backdrop-filter') || style.getPropertyValue('-webkit-backdrop-filter');
+        };
+        expect(await popup.evaluate(backdrop)).toMatch(/blur\([1-9]/);
+        expect(await toolbar.evaluate(backdrop)).toBe('none');
+    });
+
     test('reviewers start on Awaiting review, which lists every submission not yet approved', async ({ page }) => {
         await page.goto('/project/TestProject');
         const sidebar = page.getByTestId('stats-sidebar');

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import threading
 from array import array
 from collections import Counter
@@ -464,10 +465,22 @@ def _cutoff_status(
     )
 
 
-def _matches_all_terms(values: list[str], terms: tuple[str, ...]) -> bool:
-    if not terms:
-        return True
-    return all(any(term in value for value in values) for term in terms)
+def _search_terms(value: str) -> tuple[str, ...]:
+    # The search bar quotes multi-word values as JSON strings.
+    terms = []
+    for token in re.findall(r'"(?:\\.|[^"\\])*"|\S+', value or ""):
+        if token.startswith('"') and token.endswith('"'):
+            try:
+                token = json.loads(token)
+            except ValueError:
+                pass
+        if token:
+            terms.append(token.lower())
+    return tuple(terms)
+
+
+def _matches_any_term(values: list[str], terms: tuple[str, ...]) -> bool:
+    return any(term in value for term in terms for value in values)
 
 
 def _matches_versions(values: set[str], filters: set[str]) -> bool:
@@ -620,7 +633,7 @@ def _matches_task_group_fields(
     selected_teams: set[str] | None = None,
     team_assessment: str = "ANY",
 ) -> bool:
-    if q_terms and not all(term in fields["searchable_text"] for term in q_terms):
+    if q_terms and not any(term in fields["searchable_text"] for term in q_terms):
         return False
     scope = selected_teams or ({team} if team else set())
     if scope and team_assessment != "ANY" and _team_assessment_status(
@@ -637,24 +650,25 @@ def _matches_task_group_fields(
         return False
     if ssvc and fields["ssvc"] not in ssvc:
         return False
-    if tag_terms and not _matches_all_terms(fields["tags_lower"], tag_terms):
+    if tag_terms and not _matches_any_term(fields["tags_lower"], tag_terms):
         return False
     if scope and not _selected_group_teams(fields, scope, team_aliases or {}):
         return False
-    if vuln_id_terms and not _matches_all_terms(
-        [fields["id_lower"], *fields["aliases_lower"]],
-        vuln_id_terms,
+    if vuln_id_terms and not any(
+        term in fields["id_lower"] or any(term in alias for alias in fields["aliases_lower"])
+        for term in vuln_id_terms
     ):
         return False
-    if product_component_terms and not _matches_all_terms(
-        fields["product_components_lower"], product_component_terms
+    if product_component_terms and not all(
+        any(term in value for value in fields["product_components_lower"])
+        for term in product_component_terms
     ):
         return False
-    if component_terms and not _matches_all_terms(
+    if component_terms and not _matches_any_term(
         fields["component_names_lower"], component_terms
     ):
         return False
-    if assignee_terms and not _matches_all_terms(
+    if assignee_terms and not _matches_any_term(
         fields["assignees_lower"], assignee_terms
     ):
         return False
@@ -1792,7 +1806,7 @@ def query_task_groups(
         counts = cached["counts"]
     else:
         try:
-            q_terms = tuple(_lower(q).split())
+            q_terms = _search_terms(q)
             lifecycle_set = _normalized_upper_set(lifecycle)
             inconsistency_reason_set = _normalized_upper_set(
                 inconsistency_reason or []
@@ -1800,12 +1814,12 @@ def query_task_groups(
             analysis_set = _normalized_upper_set(analysis)
             original_severity_set = _normalized_upper_set(original_severity or [])
             ssvc_set = _normalized_upper_set(ssvc or [])
-            tag_terms = tuple(_lower(tag).split())
+            tag_terms = _search_terms(tag)
             team_filter = _lower(team)
-            vuln_id_terms = tuple(_lower(vuln_id).split())
+            vuln_id_terms = _search_terms(vuln_id)
             product_component_terms = tuple(_lower(product_component).split())
-            component_terms = tuple(_lower(component).split())
-            assignee_terms = tuple(_lower(assignee).split())
+            component_terms = _search_terms(component)
+            assignee_terms = _search_terms(assignee)
             dependency_set = _normalized_upper_set(dependency)
             version_set = _normalized_lower_set(versions)
             tmrescore_set = _normalized_upper_set(tmrescore)

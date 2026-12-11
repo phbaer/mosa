@@ -1,11 +1,15 @@
 import asyncio
+import hashlib
 import json
 import os
 from dataclasses import dataclass
 from typing import Annotated, Any, Awaitable, Callable, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile
 
+from .access_token_services import access_token_store
+from .auth import get_session_user
+from .rescore_rule_services import rescore_editor_catalog
 from .settings_files import write_settings_file as default_write_settings_file
 from .team_config import (
     is_team_format,
@@ -17,7 +21,7 @@ from .team_config import (
 
 @dataclass(frozen=True)
 class SettingsRouteDeps:
-    get_user_role: Callable[[str], str]
+    is_sysadmin: Callable[[str], bool]
     load_team_mapping: Callable[[], dict[str, Any]]
     load_team_groups: Callable[[], dict[str, Any]]
     load_auto_analysis_guidance: Callable[[], dict[str, Any]]
@@ -41,8 +45,8 @@ class SettingsRouteDeps:
     mapping_preview: Optional[Callable[..., Awaitable[dict[str, Any]]]] = None
 
 
-def _require_reviewer(deps: SettingsRouteDeps, user: str, detail: str) -> None:
-    if deps.get_user_role(user) != "REVIEWER":
+def _require_sysadmin(deps: SettingsRouteDeps, user: str, detail: str) -> None:
+    if not deps.is_sysadmin(user):
         raise HTTPException(status_code=403, detail=detail)
 
 
@@ -100,7 +104,7 @@ def _register_mapping_routes(
     @router.get("/settings/mapping", responses=forbidden_response)
     async def get_team_mapping(user: CurrentUser):
         # Component ownership is part of the analyst review context.  Keep the
-        # mutating endpoints below reviewer-only, but let every authenticated
+        # mutating endpoints below administrator-only, but let every authenticated
         # user resolve team-owned components consistently with the backend
         # filters.
         _ = user
@@ -115,11 +119,11 @@ def _register_mapping_routes(
         component, findings owned per entry, and the component inventory.
         Built in the background: ``status`` is ``building`` (with the last
         report, ``stale`` when its inputs changed), ``ready`` or ``failed``.
-        Everyone reads it; ``refresh`` (build again) is reviewer-only."""
+        Everyone reads it; ``refresh`` (build again) is administrator-only."""
         if deps.mapping_report is None:
             raise HTTPException(status_code=503, detail="The mapping report is not available")
         if refresh:
-            _require_reviewer(deps, user, "Only reviewers can rebuild the mapping report")
+            _require_sysadmin(deps, user, "Only system administrators can rebuild the mapping report")
         return await deps.mapping_report(refresh=refresh)
 
     @router.get("/settings/mapping/tree", responses=forbidden_response)
@@ -148,9 +152,9 @@ def _register_mapping_routes(
     ):
         """One level of a version's BOM tree as ``mapping`` (either format,
         not saved yet) would own it; a node whose owner differs under the
-        saved mapping carries that as ``saved_owner``. Reviewer-only, like
+        saved mapping carries that as ``saved_owner``. Administrator-only, like
         the preview."""
-        _require_reviewer(deps, user, "Only reviewers can preview team mapping changes")
+        _require_sysadmin(deps, user, "Only system administrators can preview team mapping changes")
         if deps.mapping_tree is None:
             raise HTTPException(status_code=503, detail="The mapping tree is not available")
         mapping = body.get("mapping")
@@ -177,8 +181,8 @@ def _register_mapping_routes(
     ):
         """Findings that would change owner if ``mapping`` (either format)
         replaced the saved one; ``projects`` limits it to these projects.
-        Reviewer-only, like saving."""
-        _require_reviewer(deps, user, "Only reviewers can preview team mapping changes")
+        Administrator-only, like saving."""
+        _require_sysadmin(deps, user, "Only system administrators can preview team mapping changes")
         if deps.mapping_preview is None:
             raise HTTPException(status_code=503, detail="The mapping preview is not available")
         mapping = body.get("mapping")
@@ -197,7 +201,7 @@ def _register_mapping_routes(
         *,
         user: CurrentUser,
     ):
-        _require_reviewer(deps, user, "Only reviewers can modify team mapping")
+        _require_sysadmin(deps, user, "Only system administrators can modify team mapping")
         target_path = deps.get_team_mapping_path()
         try:
             content = await file.read()
@@ -223,7 +227,7 @@ def _register_mapping_routes(
         *,
         user: CurrentUser,
     ):
-        _require_reviewer(deps, user, "Only reviewers can modify team mapping")
+        _require_sysadmin(deps, user, "Only system administrators can modify team mapping")
         target_path = deps.get_team_mapping_path()
         payload, errors = _team_mapping_payload(mapping)
         if errors:
@@ -262,7 +266,7 @@ def _register_team_group_routes(
 
     @router.get("/settings/team-groups", responses=forbidden_response)
     async def get_team_groups(user: CurrentUser):
-        _require_reviewer(deps, user, "Only reviewers can view team groups")
+        _require_sysadmin(deps, user, "Only system administrators can view team groups")
         return deps.load_team_groups()
 
     @router.put("/settings/team-groups", responses=forbidden_response)
@@ -271,7 +275,7 @@ def _register_team_group_routes(
         *,
         user: CurrentUser,
     ):
-        _require_reviewer(deps, user, "Only reviewers can modify team groups")
+        _require_sysadmin(deps, user, "Only system administrators can modify team groups")
         target_path = deps.get_team_groups_path()
         return await _write(
             deps,
@@ -294,10 +298,18 @@ def _register_role_routes(
 ) -> None:
     CurrentUser = Annotated[str, Depends(current_user_dependency)]
 
+    edit_lock = asyncio.Lock()
+
+    def revision(directory: Any) -> str:
+        data = json.dumps(directory, sort_keys=True).encode()
+        return '"' + hashlib.sha256(data).hexdigest() + '"'
+
     @router.get("/settings/roles", responses=forbidden_response)
-    async def get_roles(user: CurrentUser):
-        _require_reviewer(deps, user, "Only reviewers can view roles")
-        return deps.load_user_roles()
+    async def get_roles(user: CurrentUser, response: Response):
+        _require_sysadmin(deps, user, "Only system administrators can view roles")
+        directory = deps.load_user_roles()
+        response.headers["ETag"] = revision(directory)
+        return directory
 
     @router.post("/settings/roles", responses=forbidden_response)
     async def upload_roles(
@@ -305,35 +317,47 @@ def _register_role_routes(
         *,
         user: CurrentUser,
     ):
-        _require_reviewer(deps, user, "Only reviewers can modify roles")
+        _require_sysadmin(deps, user, "Only system administrators can modify roles")
         target_path = deps.get_user_roles_path()
         try:
             content = await file.read()
         except Exception as exc:
             return {"status": "error", "message": str(exc)}
-        return await _write(
-            deps,
-            "user_roles",
-            target_path,
-            f"User roles updated at {target_path}",
-            content=content,
-        )
+        async with edit_lock:
+            _require_sysadmin(deps, user, "Only system administrators can modify roles")
+            return await _write(
+                deps,
+                "user_roles",
+                target_path,
+                f"User roles updated at {target_path}",
+                content=content,
+            )
 
     @router.put("/settings/roles", responses=forbidden_response)
     async def update_roles(
-        roles: dict[str, str],
+        roles: dict[str, Any],
+        if_match: Annotated[str | None, Header()] = None,
         *,
         user: CurrentUser,
     ):
-        _require_reviewer(deps, user, "Only reviewers can modify roles")
-        target_path = deps.get_user_roles_path()
-        return await _write(
-            deps,
-            "user_roles",
-            target_path,
-            f"User roles updated at {target_path}",
-            payload=roles,
-        )
+        async with edit_lock:
+            _require_sysadmin(deps, user, "Only system administrators can modify roles")
+            if if_match is not None and if_match != revision(deps.load_user_roles()):
+                raise HTTPException(412, "User assignments changed. Reload before saving.")
+            target_path = deps.get_user_roles_path()
+            return await _write(
+                deps,
+                "user_roles",
+                target_path,
+                f"User roles updated at {target_path}",
+                payload=roles,
+            )
+
+    @router.get("/settings/sso-users", responses=forbidden_response)
+    async def get_sso_users(user: Annotated[str, Depends(get_session_user)]):
+        _require_sysadmin(deps, user, "Only system administrators can view sign-in identities")
+        users = await asyncio.to_thread(access_token_store.signed_in_users)
+        return {"users": users, "bootstrap_sysadmin": os.getenv("MOSA_BOOTSTRAP_SYSADMIN") or None}
 
     @router.get("/known-users")
     async def get_known_users(user: CurrentUser):
@@ -353,10 +377,10 @@ def _register_auto_analysis_guidance_routes(
 
     @router.get("/settings/auto-analysis-guidance", responses=forbidden_response)
     async def get_auto_analysis_guidance(user: CurrentUser):
-        _require_reviewer(
+        _require_sysadmin(
             deps,
             user,
-            "Only reviewers can view auto-analysis guidance",
+            "Only system administrators can view auto-analysis guidance",
         )
         return deps.load_auto_analysis_guidance()
 
@@ -366,10 +390,10 @@ def _register_auto_analysis_guidance_routes(
         *,
         user: CurrentUser,
     ):
-        _require_reviewer(
+        _require_sysadmin(
             deps,
             user,
-            "Only reviewers can modify auto-analysis guidance",
+            "Only system administrators can modify auto-analysis guidance",
         )
         target_path = deps.get_auto_analysis_guidance_path()
         try:
@@ -394,10 +418,10 @@ def _register_auto_analysis_guidance_routes(
         *,
         user: CurrentUser,
     ):
-        _require_reviewer(
+        _require_sysadmin(
             deps,
             user,
-            "Only reviewers can modify auto-analysis guidance",
+            "Only system administrators can modify auto-analysis guidance",
         )
         target_path = deps.get_auto_analysis_guidance_path()
         return await _write(
@@ -417,6 +441,10 @@ def _register_rescore_rule_routes(
 ) -> None:
     CurrentUser = Annotated[str, Depends(current_user_dependency)]
 
+    @router.get("/settings/rescore-rules/catalog")
+    async def get_rescore_editor_catalog(user: CurrentUser):
+        return rescore_editor_catalog()
+
     @router.get("/settings/rescore-rules")
     async def get_rescore_rules(user: CurrentUser):
         rules = deps.load_rescore_rules()
@@ -430,7 +458,7 @@ def _register_rescore_rule_routes(
         *,
         user: CurrentUser,
     ):
-        _require_reviewer(deps, user, "Only reviewers can modify rescore rules")
+        _require_sysadmin(deps, user, "Only system administrators can modify rescore rules")
         target_path = deps.get_rescore_rules_path()
         try:
             content = await file.read()
@@ -450,7 +478,7 @@ def _register_rescore_rule_routes(
         *,
         user: CurrentUser,
     ):
-        _require_reviewer(deps, user, "Only reviewers can modify rescore rules")
+        _require_sysadmin(deps, user, "Only system administrators can modify rescore rules")
         target_path = deps.get_rescore_rules_path()
         return await _write(
             deps,

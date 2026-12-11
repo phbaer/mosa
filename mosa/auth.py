@@ -1,4 +1,7 @@
 import asyncio
+import base64
+import struct
+import zlib
 import logging
 import sqlite3
 from functools import lru_cache
@@ -20,7 +23,8 @@ from .access_token_services import (
     access_tokens_enabled,
     looks_like_access_token,
 )
-from .logic import get_user_role
+from .logic import get_user_profile, load_team_mapping_document
+from .team_config import team_config_from_document
 from .session_services import (
     SESSION_COOKIE,
     decode_session_token,
@@ -152,10 +156,28 @@ async def login(request: Request):
     )
 
 
+async def _sign_in_email(client, token: dict, claims: dict) -> str | None:
+    email = claims.get("email")
+    subject = claims.get("sub")
+    if not email and subject and token.get("access_token") and client.server_metadata.get("userinfo_endpoint"):
+        try:
+            info = await client.userinfo(token=token)
+        except Exception:
+            # Email is optional. Do not log provider responses or tokens.
+            logger.info("OIDC email unavailable from UserInfo")
+        else:
+            if info.get("sub") == subject:
+                email = info.get("email")
+    if isinstance(email, str):
+        return email.strip() or None
+    return None
+
+
 @router.get("/callback")
 async def callback(request: Request):
     try:
-        token = await get_oidc_client().authorize_access_token(request)
+        client = get_oidc_client()
+        token = await client.authorize_access_token(request)
     except MismatchingStateError as exc:
         logger.info("OIDC callback rejected due to invalid state")
         raise HTTPException(status_code=400, detail="Invalid OIDC login state") from exc
@@ -185,11 +207,12 @@ async def callback(request: Request):
         )
 
     try:
-        version = await asyncio.to_thread(access_token_store.session_version, username)
+        email = await _sign_in_email(client, token, claims)
+        version = await asyncio.to_thread(access_token_store.record_sign_in, username, email)
     except sqlite3.Error as exc:
-        logger.exception("Session version lookup failed at sign-in")
+        logger.exception("Identity or session store unavailable at sign-in")
         raise HTTPException(
-            status_code=503, detail="Sign-in unavailable: the session store cannot be read"
+            status_code=503, detail="Sign-in unavailable: the identity and session store is unavailable"
         ) from exc
     session_token = issue_session_token(session_config, username, version)
 
@@ -417,8 +440,70 @@ async def get_current_user(request: Request):
 
 
 @router.get("/me")
-async def get_user_info(user: str = Depends(get_current_user)):
-    return {"username": user, "role": get_user_role(user)}
+async def get_user_info(request: Request, user: str = Depends(get_current_user)):
+    info = {"username": user, **get_user_profile(user)}
+    if not getattr(request.state, "access_token", None):
+        preferences = await asyncio.to_thread(access_token_store.personal_profile, user)
+        for key in ("backlog_teams", "picture_png"):
+            if preferences[key] is not None:
+                info[key] = preferences[key]
+    return info
+
+
+def _profile_team_names() -> list[str]:
+    return sorted(team.name for team in team_config_from_document(load_team_mapping_document()).teams)
+
+
+@router.get("/profile")
+def read_profile(user: str = Depends(get_session_user)):
+    return {"username": user, **get_user_profile(user), **access_token_store.personal_profile(user),
+            "available_teams": _profile_team_names()}
+
+
+class BacklogTeamPreferences(BaseModel, extra="forbid"):
+    teams: list[str] | None = Field(max_length=1024)
+
+
+@router.put("/profile/teams")
+def save_profile_teams(body: BacklogTeamPreferences, user: str = Depends(get_session_user)):
+    teams = body.teams
+    if teams is not None:
+        if set(teams).difference(_profile_team_names()):
+            raise HTTPException(422, "Select existing teams")
+        teams = list(dict.fromkeys(teams))
+    access_token_store.set_backlog_teams(user, teams)
+    return {"backlog_teams": teams}
+
+
+@router.put("/profile/picture")
+async def save_profile_picture(request: Request, user: str = Depends(get_session_user)):
+    # The browser crops and resamples the upload. Encode the bounded pixel grid
+    # here so source files, metadata and active image formats never enter storage.
+    side = 96
+    expected = side * side * 4
+    pixels = bytearray()
+    async for chunk in request.stream():
+        if len(pixels) + len(chunk) > expected:
+            raise HTTPException(413, "Picture exceeds 96 × 96 pixels")
+        pixels.extend(chunk)
+    if len(pixels) != expected:
+        raise HTTPException(422, "Expected a 96 × 96 RGBA picture")
+
+    def png_chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    scanlines = b"".join(b"\0" + pixels[i:i + side * 4] for i in range(0, expected, side * 4))
+    header = struct.pack(">IIBBBBB", side, side, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + png_chunk(b"IDAT", zlib.compress(scanlines)) + png_chunk(b"IEND", b"")
+    picture = base64.b64encode(png).decode("ascii")
+    await asyncio.to_thread(access_token_store.set_profile_picture, user, picture)
+    return {"picture_png": picture}
+
+
+@router.delete("/profile/picture")
+def remove_profile_picture(user: str = Depends(get_session_user)):
+    access_token_store.set_profile_picture(user, None)
+    return {"picture_png": None}
 
 
 class SessionRevokeRequest(BaseModel):
@@ -438,16 +523,16 @@ async def revoke_sessions(
 ):
     """End every browser session of a user.
 
-    Anyone may end their own sessions; reviewers may end anyone's. The
+    Anyone may end their own sessions; system administrators may end anyone's. The
     username is the identity mosa stores (the OIDC ``sub``, else
     ``preferred_username`` or ``email``), as in user_roles.json. Unknown
     names are accepted so a session can be revoked before it is used.
     """
     target = body.username
-    if target != user and get_user_role(user) != "REVIEWER":
+    if target != user and not get_user_profile(user)["sysadmin"]:
         raise HTTPException(
             status_code=403,
-            detail="Only reviewers can revoke another user's sessions",
+            detail="Only system administrators can revoke another user's sessions",
         )
     try:
         await asyncio.to_thread(access_token_store.revoke_sessions, target)

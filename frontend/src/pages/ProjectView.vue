@@ -656,7 +656,15 @@ const {
     resolveDefaultQuery: async () => {
         const name = routeProjectName()
         if (!name) return null
-        return (await listSavedViews(name)).defaults.effective.query ?? null
+        const listing = await listSavedViews(name).catch(() => null)
+        const saved = listing?.defaults?.effective?.query
+        if (saved != null) return saved
+        const account = user?.value ?? user
+        const teams: string[] = account?.backlog_teams ?? account?.teams ?? []
+        if (!teams.length) return null
+        const query = new URLSearchParams()
+        for (const team of teams) query.append('teams', team)
+        return query.toString()
     },
 })
 const currentViewQuery = computed(() => savedViewQuery())
@@ -1947,7 +1955,7 @@ watch(currentUserRole, (role) => {
         :class="{ invisible: detailOpen }"
         :ref="setProjectToolbarElement"
         data-testid="project-toolbar"
-        class="mosa-project-toolbar absolute inset-x-0 top-0 z-40 rounded-2xl p-2 mosa-surface-shadow"
+        class="mosa-project-toolbar absolute inset-x-0 top-0 z-40 rounded-2xl p-2"
         @keydown.esc="showSearchTokenMenu = false"
     >
         <div class="mosa-project-toolbar-surface absolute inset-0 z-0 rounded-2xl" aria-hidden="true"></div>

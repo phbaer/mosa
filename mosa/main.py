@@ -136,6 +136,7 @@ from .logic import (
     get_team_groups_path,
     get_team_mapping_path,
     get_user_role,
+    get_user_profile,
     get_user_roles_path,
     group_vulnerabilities,
     load_auto_analysis_guidance,
@@ -881,7 +882,7 @@ mapping_report_service = create_mapping_report_service(
 api_router.include_router(
     create_settings_router(
         build_settings_route_deps(
-            get_user_role=lambda user: get_user_role(user),
+            is_sysadmin=lambda user: get_user_profile(user)["sysadmin"],
             load_team_mapping=lambda: load_team_mapping(),
             load_team_groups=lambda: load_team_groups(),
             load_auto_analysis_guidance=lambda: load_auto_analysis_guidance(),

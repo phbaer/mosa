@@ -73,8 +73,9 @@ export async function mockTeamMappingApi(page: Page, saved: unknown[], { catchAl
         headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
         body: 'id: e2e:1\nevent: hello\ndata: {"boot_id":"e2e","seq":1}\n\n',
     }));
-    await page.route('**/auth/me', route => route.fulfill(json({ username: 'rita', role: 'REVIEWER' })));
+    await page.route('**/auth/me', route => route.fulfill(json({ username: 'rita', role: 'REVIEWER', sysadmin: true })));
     await page.route('**/api/version', route => route.fulfill(json({ version: '1.0.0', build: 'test' })));
+    await page.route('**/api/settings/sso-users', route => route.fulfill(json({ users: [], bootstrap_sysadmin: null })));
     await page.route('**/api/settings/roles', route => route.fulfill(json({ rita: 'REVIEWER' })));
     await page.route('**/api/settings/rescore-rules', route => route.fulfill(json({ transitions: [] })));
     await page.route('**/api/project-archives**', route => route.fulfill(json([])));

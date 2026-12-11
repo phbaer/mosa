@@ -667,6 +667,12 @@ describe('vulnListIndex', () => {
             'CVE-2026-4242': makeProposal({ vuln_id: 'CVE-2026-4242' }),
         })
 
+        expect(matchesSmartSearch(item, 'CVE-2026-1111 CVE-2026-4242 component:core')).toBe(true)
+        expect(matchesSmartSearch(item, 'cve:CVE-2026-1111 alias:GHSA-smart component:netty')).toBe(false)
+        expect(matchesSmartSearch(item, 'cve:CVE-2026-1111 alias:GHSA-smart')).toBe(true)
+        expect(matchesSmartSearch(item, 'component:netty component:core team:other team:platform assignee:bob assignee:alice version:1 version:2.5')).toBe(true)
+        expect(matchesSmartSearch(item, 'unrelated log4j component:netty')).toBe(false)
+        expect(matchesSmartSearch(item, 'unrelated log4j')).toBe(true)
         expect(matchesSmartSearch(item, 'log4j')).toBe(true)
         expect(matchesSmartSearch(item, 'id:GHSA-smart')).toBe(true)
         expect(matchesSmartSearch(item, 'component:core team:platform assignee:alice version:2.5')).toBe(true)

@@ -79,6 +79,8 @@ ENTITIES: dict[str, EntitySpec] = {
         EntitySpec("code_evidence_application", CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE, "code_evidence_applications", GROUP_RECORD, lambda r: (r["evidence_id"], r["finding_uuid"], r.get("team", ""), r.get("assessment_revision", -1))),
         EntitySpec("finding_presence", FINDING_LIFECYCLE_MIGRATION_NAMESPACE, "finding_presence", GROUP_RECORD, _key),
         EntitySpec("finding_read", FINDING_LIFECYCLE_MIGRATION_NAMESPACE, "finding_reads", GROUP_RECORD, lambda r: r["project_uuid"]),
+        EntitySpec("account_profile", ACCESS_TOKEN_MIGRATION_NAMESPACE, "account_profiles", GROUP_RECORD, lambda r: r["username"]),
+        EntitySpec("sso_user", ACCESS_TOKEN_MIGRATION_NAMESPACE, "sso_users", GROUP_RECORD, lambda r: r["username"]),
         EntitySpec("session_version", ACCESS_TOKEN_MIGRATION_NAMESPACE, "session_versions", GROUP_RECORD, lambda r: r["username"]),
         EntitySpec("saved_view", SAVED_VIEWS_MIGRATION_NAMESPACE, "saved_views", GROUP_RECORD, lambda r: r["code"]),
         EntitySpec("saved_view_default", SAVED_VIEWS_MIGRATION_NAMESPACE, "saved_view_defaults", GROUP_RECORD, lambda r: (r["subject_kind"], r["subject"], r["project"])),
@@ -386,6 +388,12 @@ COLUMN_MAP: dict[str, dict[str, str]] = {
         "carried_over": field("finding_read", "carried_over"),
         "not_carried": field("finding_read", "not_carried"),
     },
+    "account_profiles": {
+        "username": field("account_profile", "username"),
+        "picture_png": field("account_profile", "picture_png"),
+        "backlog_teams_json": field("account_profile", "backlog_teams"),
+    },
+    "sso_users": {column: field("sso_user", column) for column in ("username", "email", "first_login_at", "last_login_at")},
     "session_versions": {
         column: field("session_version", column)
         for column in ("username", "version", "revoked_at")

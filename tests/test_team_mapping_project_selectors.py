@@ -92,7 +92,7 @@ def test_put_mapping_with_an_invalid_key_is_refused(client, tmp_path):
     target = tmp_path / "mapping.json"
     try:
         with patch("mosa.main.get_team_mapping_path", return_value=str(target)), patch(
-            "mosa.main.get_user_role", return_value="REVIEWER"
+            "mosa.main.get_user_profile", return_value={"sysadmin": True}
         ):
             response = client.put("/api/settings/mapping", json={"nope::core": "A"})
     finally:

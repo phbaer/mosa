@@ -96,10 +96,10 @@ Deployment rules:
   sessions of that user on every device. Back up that database like the main
   one: losing it restores every revoked session. When the version cannot be
   written, logout answers `503` and keeps the cookie instead of pretending to
-  sign out. A reviewer ends another user's sessions with
+  sign out. A system administrator ends another user's sessions with
   `POST <context path>/auth/sessions/revoke` and the body
   `{"username": "<user>"}` from a signed-in browser session; any user may
-  revoke their own. There is no button for it yet; signed in as a reviewer,
+  revoke their own. There is no button for it yet; signed in as a system administrator,
   run this in the browser's developer console on a mosa page:
 
   ```js

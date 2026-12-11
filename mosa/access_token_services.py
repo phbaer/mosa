@@ -312,14 +312,67 @@ class AccessTokenStore:
                 )
             return self._record(row)
 
+    def record_sign_in(self, username: str, email: str | None) -> int:
+        """Record a validated interactive login and read its revocation version."""
+        with self._lock, closing(self._connect()) as connection, connection:
+            now = _iso(datetime.now(UTC))
+            connection.execute(
+                """
+                INSERT INTO sso_users (username, email, first_login_at, last_login_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(username) DO UPDATE SET
+                    email = COALESCE(excluded.email, sso_users.email),
+                    last_login_at = excluded.last_login_at
+                """,
+                (username, email, now, now),
+            )
+            return self._session_version(connection, username)
+
+    def personal_profile(self, username: str) -> dict:
+        with self._lock, closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT backlog_teams_json, picture_png FROM account_profiles WHERE username = ?", (username,)
+            ).fetchone()
+            identity = connection.execute("SELECT email FROM sso_users WHERE username = ?", (username,)).fetchone()
+        return {
+            "email": identity["email"] if identity else None,
+            "backlog_teams": json.loads(row["backlog_teams_json"]) if row and row["backlog_teams_json"] else None,
+            "picture_png": row["picture_png"] if row else None,
+        }
+
+    def set_backlog_teams(self, username: str, teams: list[str] | None) -> None:
+        with self._lock, closing(self._connect()) as connection, connection:
+            connection.execute(
+                "INSERT INTO account_profiles (username, backlog_teams_json) VALUES (?, ?) "
+                "ON CONFLICT(username) DO UPDATE SET backlog_teams_json = excluded.backlog_teams_json",
+                (username, json.dumps(teams) if teams is not None else None),
+            )
+
+    def set_profile_picture(self, username: str, picture: str | None) -> None:
+        with self._lock, closing(self._connect()) as connection, connection:
+            connection.execute(
+                "INSERT INTO account_profiles (username, picture_png) VALUES (?, ?) "
+                "ON CONFLICT(username) DO UPDATE SET picture_png = excluded.picture_png",
+                (username, picture),
+            )
+
+    def signed_in_users(self) -> list[dict]:
+        with self._lock, closing(self._connect()) as connection:
+            return [dict(row) for row in connection.execute(
+                "SELECT username, email, first_login_at, last_login_at FROM sso_users ORDER BY username"
+            )]
+
+    @staticmethod
+    def _session_version(connection: sqlite3.Connection, username: str) -> int:
+        row = connection.execute(
+            "SELECT version FROM session_versions WHERE username = ?", (username,)
+        ).fetchone()
+        return int(row["version"]) if row else 0
+
     def session_version(self, username: str) -> int:
         """The user's current browser session version; 0 until first revoked."""
         with self._lock, closing(self._connect()) as connection:
-            row = connection.execute(
-                "SELECT version FROM session_versions WHERE username = ?",
-                (username,),
-            ).fetchone()
-        return int(row["version"]) if row is not None else 0
+            return self._session_version(connection, username)
 
     def revoke_sessions(self, username: str, *, now: datetime | None = None) -> int:
         """End every browser session of the user and return the new version."""

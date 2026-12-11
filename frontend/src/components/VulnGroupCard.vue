@@ -3613,7 +3613,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
         <div
             data-vuln-card-sticky-nav
             class="detail-nav sticky top-0 z-30 shrink-0 border-b border-gray-700/80 bg-transparent px-4 shadow-lg"
-            :class="[isWorkspace || fixedCardHeader ? 'shrink-0' : '', fixedCardHeader ? 'mb-0' : 'mb-5']"
+            :class="[inModal && '-mx-4', fixedCardHeader ? 'mb-0' : 'mb-5']"
         >
             <div class="detail-toolbar -mx-4 flex flex-wrap items-stretch gap-x-2 px-4">
                 <div class="flex min-w-0 grow items-stretch" role="tablist" aria-label="Vulnerability detail sections">

@@ -132,8 +132,8 @@ const heading = computed(() => props.picked.length === 1
       </li>
     </ul>
 
-    <div class="flex flex-wrap items-end gap-3">
-      <div class="w-64">
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="w-60 max-w-full">
         <TeamCombobox v-model="team" :teams="teams" :label="t('teamMapping.team')" testid="assign-team" />
       </div>
       <button

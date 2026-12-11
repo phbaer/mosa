@@ -445,7 +445,7 @@ def test_upload_mapping(client, tmp_path):
     target = tmp_path / "test_mapping.json"
 
     # We mock get_team_mapping_path to avoid overwriting real data/temp files
-    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
         with patch("mosa.main.get_team_mapping_path", return_value=str(target)):
             response = client.post("/api/settings/mapping", files=files)
 
@@ -467,7 +467,7 @@ def test_upload_mapping_failure(client, tmp_path):
     target = settings_dir / "test_mapping.json"
 
     # The write fails after validation; nothing is left behind.
-    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
         with patch("mosa.main.get_team_mapping_path", return_value=str(target)):
             with patch("os.replace", side_effect=OSError("Disk full")):
                 response = client.post("/api/settings/mapping", files=files)
@@ -484,7 +484,7 @@ def test_upload_mapping_rejects_invalid_json(client, tmp_path):
 
     files = {"file": ("mapping.json", b"invalid", "application/json")}
     target = tmp_path / "test_mapping.json"
-    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
         with patch("mosa.main.get_team_mapping_path", return_value=str(target)):
             response = client.post("/api/settings/mapping", files=files)
     assert response.json() == {"status": "error", "message": "Invalid JSON"}
@@ -494,7 +494,7 @@ def test_upload_mapping_rejects_invalid_json(client, tmp_path):
 def test_get_team_mapping(client):
     from unittest.mock import patch
 
-    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
         with patch("mosa.main.load_team_mapping", return_value={"test": "team"}):
             response = client.get("/api/settings/mapping")
             assert response.status_code == 200
@@ -504,7 +504,7 @@ def test_get_team_mapping(client):
 def test_get_team_mapping_allowed_for_analyst(client):
     from unittest.mock import patch
 
-    with patch("mosa.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": False}):
         with patch("mosa.main.load_team_mapping", return_value={"lib": "Platform"}):
             response = client.get("/api/settings/mapping")
             assert response.status_code == 200
@@ -515,7 +515,7 @@ def test_get_auto_analysis_guidance(client):
     from unittest.mock import patch
 
     guidance = {"components": {"keycloak-extension": "Prefer runtime evidence."}}
-    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
         with patch("mosa.main.load_auto_analysis_guidance", return_value=guidance):
             response = client.get("/api/settings/auto-analysis-guidance")
             assert response.status_code == 200
@@ -525,10 +525,10 @@ def test_get_auto_analysis_guidance(client):
 def test_get_auto_analysis_guidance_forbidden_for_analyst(client):
     from unittest.mock import patch
 
-    with patch("mosa.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": False}):
         response = client.get("/api/settings/auto-analysis-guidance")
         assert response.status_code == 403
-        assert "Only reviewers" in response.json()["detail"]
+        assert "Only system administrators" in response.json()["detail"]
 
 
 def test_upload_mapping_forbidden_for_analyst(client):
@@ -537,10 +537,10 @@ def test_upload_mapping_forbidden_for_analyst(client):
     mapping_content = b'{"comp": "team"}'
     files = {"file": ("mapping.json", mapping_content, "application/json")}
 
-    with patch("mosa.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": False}):
         response = client.post("/api/settings/mapping", files=files)
         assert response.status_code == 403
-        assert "Only reviewers" in response.json()["detail"]
+        assert "Only system administrators" in response.json()["detail"]
 
 
 def test_serve_index_no_frontend_url():

@@ -46,8 +46,7 @@ reference.
 
 ## Create A Token
 
-Open **Settings → Access Tokens**. Every user can open this tab; the other
-Settings tabs remain reviewer-only.
+Open **Settings → Access Tokens**. Every signed-in user can manage personal tokens. See [Settings](screens.md#settings) for other permissions.
 
 1. Name the token after the client that will use it. The name appears next to
    your user name on every assessment written with it.
@@ -106,7 +105,7 @@ draft preserves any outstanding request.
 
 The resource `mosa://assessment-rules` returns the valid states and
 `analysis_justifications` (including `NOT_SET`), the team
-mapping, and the CVSS rescoring rules in force. Team groups are reviewer-only
+mapping, and the CVSS rescoring rules in force. Team groups are administrator-only
 in the REST API and are not included.
 
 A vulnerability is addressed by project name and its ID or an alias. The first

@@ -17,15 +17,7 @@ const model = defineModel<string>({ required: true })
 
 const id = useId()
 const open = ref(false)
-const inputElement = ref<HTMLInputElement | null>(null)
-const menuExtendsRight = ref(false)
-const menuStyle = ref<Record<string, string>>({})
-const openMenu = () => {
-    open.value = true
-    const width = inputElement.value?.getBoundingClientRect().width || 0
-    menuExtendsRight.value = width < 256
-    menuStyle.value = { '--mosa-dropdown-trigger-width': `${width}px` }
-}
+const openMenu = () => { open.value = true }
 const active = ref(0)
 const text = ref(model.value)
 watch(model, (value) => {
@@ -131,58 +123,57 @@ const isNew = computed(() => Boolean(model.value.trim())
 </script>
 
 <template>
-  <div class="relative">
-    <label :for="`${id}-input`" class="mb-1 block text-xs text-gray-300">{{ label }}</label>
-    <div class="relative">
-      <input
-        ref="inputElement"
-        :id="`${id}-input`"
-        :value="text"
-        role="combobox"
-        type="text"
-        autocomplete="off"
-        :data-testid="testid"
-        :aria-expanded="open"
-        :aria-controls="`${id}-listbox`"
-        :data-connected-dropdown-trigger="open ? 'below' : undefined"
-        aria-autocomplete="list"
-        :aria-activedescendant="open && options[active] ? options[active].id : undefined"
-        :placeholder="t('teamMapping.chooseCreateTeam')"
-        class="w-full rounded border border-gray-600 bg-gray-900 py-1 pl-2 pr-7 text-xs text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
-        @input="onInput"
-        @click="openMenu"
-        @blur="open = false"
-        @keydown="onKeydown"
-      />
-      <ChevronDown :size="14" class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+  <div>
+    <div class="flex min-w-0 items-center gap-2">
+      <label :for="`${id}-input`" class="shrink-0 text-xs text-gray-300">{{ label }}</label>
+      <div class="relative min-w-0 flex-1">
+        <input
+          :id="`${id}-input`"
+          :value="text"
+          role="combobox"
+          type="text"
+          autocomplete="off"
+          :data-testid="testid"
+          :aria-expanded="open"
+          :aria-controls="`${id}-listbox`"
+          :data-connected-dropdown-trigger="open ? 'below' : undefined"
+          aria-autocomplete="list"
+          :aria-activedescendant="open && options[active] ? options[active].id : undefined"
+          :placeholder="t('teamMapping.chooseCreateTeam')"
+          class="w-full rounded border border-gray-600 bg-gray-900 py-1 pl-2 pr-7 text-xs text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          @input="onInput"
+          @click="openMenu"
+          @blur="open = false"
+          @keydown="onKeydown"
+        />
+        <ChevronDown :size="14" class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+        <ul
+          v-show="open && options.length"
+          :id="`${id}-listbox`"
+          ref="listbox"
+          role="listbox"
+          :aria-label="label"
+          data-connected-dropdown-panel="below"
+          class="mosa-dropdown-surface absolute left-0 top-full z-40 max-h-60 w-full overflow-y-auto rounded border border-gray-600 bg-gray-900 py-1 text-xs shadow-xl"
+        >
+          <li
+            v-for="(option, index) in options"
+            :id="option.id"
+            :key="option.id"
+            role="option"
+            :aria-selected="index === active"
+            :data-testid="option.create ? 'team-option-new' : `team-option-${option.value}`"
+            :class="['flex cursor-pointer items-center gap-2 px-2 py-1', index === active ? 'bg-blue-700 text-white' : 'text-gray-200 hover:bg-gray-700']"
+            @mousedown.prevent="choose(option)"
+            @mousemove="active = index"
+          >
+            <Plus v-if="option.create" :size="12" aria-hidden="true" />
+            <span class="font-medium">{{ option.label }}</span>
+            <span :class="['ml-auto truncate', index === active ? 'text-blue-100' : 'text-gray-400']">{{ option.hint }}</span>
+          </li>
+        </ul>
+      </div>
     </div>
-    <ul
-      v-show="open && options.length"
-      :id="`${id}-listbox`"
-      ref="listbox"
-      role="listbox"
-      :aria-label="label"
-      data-connected-dropdown-panel="below"
-      :data-connected-dropdown-extend="menuExtendsRight ? 'right' : undefined"
-      :style="menuStyle"
-      class="mosa-dropdown-surface absolute left-0 top-full z-40 max-h-60 w-full min-w-[16rem] overflow-y-auto rounded border border-gray-600 bg-gray-900 py-1 text-xs shadow-xl"
-    >
-      <li
-        v-for="(option, index) in options"
-        :id="option.id"
-        :key="option.id"
-        role="option"
-        :aria-selected="index === active"
-        :data-testid="option.create ? 'team-option-new' : `team-option-${option.value}`"
-        :class="['flex cursor-pointer items-center gap-2 px-2 py-1', index === active ? 'bg-blue-700 text-white' : 'text-gray-200 hover:bg-gray-700']"
-        @mousedown.prevent="choose(option)"
-        @mousemove="active = index"
-      >
-        <Plus v-if="option.create" :size="12" aria-hidden="true" />
-        <span class="font-medium">{{ option.label }}</span>
-        <span :class="['ml-auto truncate', index === active ? 'text-blue-100' : 'text-gray-400']">{{ option.hint }}</span>
-      </li>
-    </ul>
     <p v-if="isNew" class="mt-1 text-xs text-amber-200">{{ t('teamMapping.newTeamCreated', { name: model.trim() }) }}</p>
   </div>
 </template>

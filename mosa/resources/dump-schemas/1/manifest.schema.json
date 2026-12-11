@@ -1059,6 +1059,106 @@
           ],
           "additionalProperties": false
         },
+        "account_profile": {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "type": "string",
+              "pattern": "^mosa\\.dump\\.account_profile/[0-9]+$"
+            },
+            "records": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^records/[a-z_]+/[a-z_]+-[0-9]{4,}\\.jsonl$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "records": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "records"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "schema",
+            "records",
+            "parts"
+          ],
+          "additionalProperties": false
+        },
+        "sso_user": {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "type": "string",
+              "pattern": "^mosa\\.dump\\.sso_user/[0-9]+$"
+            },
+            "records": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^records/[a-z_]+/[a-z_]+-[0-9]{4,}\\.jsonl$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "records": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "records"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "schema",
+            "records",
+            "parts"
+          ],
+          "additionalProperties": false
+        },
         "session_version": {
           "type": "object",
           "properties": {

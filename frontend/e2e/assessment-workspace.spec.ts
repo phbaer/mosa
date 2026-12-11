@@ -306,9 +306,16 @@ test.describe('Assessment workspace', () => {
             await page.setViewportSize({ width, height: 560 });
             const inspector = await selectVulnerability(page);
             const nav = inspector.locator('[data-vuln-card-sticky-nav]');
+            const edges = await nav.evaluate(bar => {
+                const header = bar.closest('.vuln-card')!.querySelector('header')!.getBoundingClientRect();
+                const tabs = bar.getBoundingClientRect();
+                return [tabs.left - header.left, tabs.right - header.right];
+            });
+            for (const offset of edges) expect(Math.abs(offset)).toBeLessThanOrEqual(1);
             const lastParagraph = inspector.getByTestId('vuln-description').getByText(/Paragraph 12 of the advisory/);
             await lastParagraph.scrollIntoViewIfNeeded();
-            await expect(nav).toBeInViewport({ ratio: 1 });
+            // WebKit rounds the full-width edge at fractional CSS pixels.
+            await expect(nav).toBeInViewport({ ratio: 0.9999 });
 
             await nav.getByRole('tab', { name: /Assessment/ }).click();
             const team = inspector.getByTestId('review-team-tab').filter({ hasText: 'Security' });

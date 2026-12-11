@@ -19,7 +19,7 @@ def test_update_team_mapping(client, tmp_path):
     target = tmp_path / "test_mapping_update.json"
 
     with patch("mosa.main.get_team_mapping_path", return_value=str(target)):
-        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
             response = client.put("/api/settings/mapping", json=new_mapping)
 
             assert response.status_code == 200
@@ -38,7 +38,7 @@ def test_update_team_mapping_failure(client, tmp_path):
     target = settings_dir / "test_mapping_update.json"
 
     with patch("mosa.main.get_team_mapping_path", return_value=str(target)):
-        with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+        with patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
             with patch("os.replace", side_effect=OSError("Write error")):
                 response = client.put("/api/settings/mapping", json=new_mapping)
 
@@ -50,7 +50,7 @@ def test_update_team_mapping_failure(client, tmp_path):
     assert list(settings_dir.iterdir()) == []
 
 
-def test_update_team_groups_reviewer(client, tmp_path):
+def test_update_team_groups_sysadmin(client, tmp_path):
     groups = {
         "Core-MUC": {
             "teams": ["Core-MUC", "3rd Party"],
@@ -64,7 +64,7 @@ def test_update_team_groups_reviewer(client, tmp_path):
     target = tmp_path / "test_team_groups.json"
 
     with (
-        patch("mosa.main.get_user_role", return_value="REVIEWER"),
+        patch("mosa.main.get_user_profile", return_value={"sysadmin": True}),
         patch("mosa.main.load_team_mapping", return_value=team_mapping),
         patch("mosa.main.load_team_mapping_document", return_value=team_mapping),
         patch("mosa.main.get_team_groups_path", return_value=str(target)),
@@ -86,7 +86,7 @@ def test_update_team_groups_rejects_unknown_team(client, tmp_path):
     target = tmp_path / "test_team_groups.json"
 
     with (
-        patch("mosa.main.get_user_role", return_value="REVIEWER"),
+        patch("mosa.main.get_user_profile", return_value={"sysadmin": True}),
         patch(
             "mosa.main.load_team_mapping",
             return_value={"core": "Core-MUC"},
@@ -102,22 +102,22 @@ def test_update_team_groups_rejects_unknown_team(client, tmp_path):
 
 
 def test_update_team_groups_analyst_forbidden(client):
-    with patch("mosa.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": False}):
         response = client.put(
             "/api/settings/team-groups",
             json={"Core-MUC": {"teams": ["Core-MUC"], "groups": []}},
         )
 
     assert response.status_code == 403
-    assert "Only reviewers" in response.json()["detail"]
+    assert "Only system administrators" in response.json()["detail"]
 
 
-def test_update_roles_reviewer(client, tmp_path):
+def test_update_roles_sysadmin(client, tmp_path):
     new_roles = {"alice": "REVIEWER", "bob": "ANALYST"}
     target = tmp_path / "test_roles_update.json"
 
     # Mock user role to be REVIEWER
-    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
         with patch("mosa.main.get_user_roles_path", return_value=str(target)):
             response = client.put("/api/settings/roles", json=new_roles)
 
@@ -131,18 +131,18 @@ def test_update_roles_analyst_forbidden(client):
     new_roles = {"alice": "REVIEWER"}
 
     # Mock user role to be ANALYST (default for 'testuser' if not mapped, but we force it)
-    with patch("mosa.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": False}):
         response = client.put("/api/settings/roles", json=new_roles)
 
         assert response.status_code == 403
-        assert "Only reviewers" in response.json()["detail"]
+        assert "Only system administrators" in response.json()["detail"]
 
 
-def test_update_auto_analysis_guidance_reviewer(client, tmp_path):
+def test_update_auto_analysis_guidance_sysadmin(client, tmp_path):
     guidance = {"components": {"keycloak-extension": "Check upstream Keycloak too."}}
     target = tmp_path / "test_auto_guidance.json"
 
-    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
         with patch(
             "mosa.main.get_auto_analysis_guidance_path",
             return_value=str(target),
@@ -158,21 +158,21 @@ def test_update_auto_analysis_guidance_reviewer(client, tmp_path):
 
 
 def test_update_auto_analysis_guidance_analyst_forbidden(client):
-    with patch("mosa.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": False}):
         response = client.put(
             "/api/settings/auto-analysis-guidance",
             json={"components": {}},
         )
 
         assert response.status_code == 403
-        assert "Only reviewers" in response.json()["detail"]
+        assert "Only system administrators" in response.json()["detail"]
 
 
 def test_update_team_mapping_analyst_forbidden(client):
     new_mapping = {"comp1": "team1"}
 
-    with patch("mosa.main.get_user_role", return_value="ANALYST"):
+    with patch("mosa.main.get_user_profile", return_value={"sysadmin": False}):
         response = client.put("/api/settings/mapping", json=new_mapping)
 
         assert response.status_code == 403
-        assert "Only reviewers" in response.json()["detail"]
+        assert "Only system administrators" in response.json()["detail"]
