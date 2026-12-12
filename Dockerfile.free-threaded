@@ -1,5 +1,5 @@
 # Sole published mosa image: CPython free-threaded with fail-closed validation.
-ARG PYTHON_VERSION=3.14t
+ARG PYTHON_VERSION=3.15t
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:alpine
 
 FROM node:lts-alpine AS frontend-build
@@ -48,7 +48,7 @@ COPY mosa ./mosa
 COPY start.sh CHANGELOG.md CHANGELOG.jso[n] ./
 COPY sbom/mosa-frontend-cyclonedx.json /app/sbom/mosa-frontend-cyclonedx.json
 COPY sbom/mosa-backend-cyclonedx.json /app/sbom/mosa-backend-cyclonedx.json
-RUN chmod +x start.sh
+RUN chmod +x start.sh && touch /etc/mosa-production
 
 # Load the native dependencies that mosa uses and prove that none of them has
 # re-enabled the GIL before publishing the image.
@@ -56,7 +56,7 @@ RUN MOSA_REQUIRE_FREE_THREADED=true /app/.venv/bin/python -c \
     "import _cffi_backend, cryptography.hazmat.bindings._rust, pydantic_core; from mosa.python_runtime_services import validate_python_runtime; validate_python_runtime()"
 
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
-RUN cp ./frontend/dist/index.html ./frontend/dist/index.html.template
+RUN cp ./frontend/dist/index.html ./frontend/dist/index.html.template && /app/.venv/bin/python -c "import uuid; print(uuid.uuid4())" > /app/.mosa-image-id
 
 EXPOSE 8000
 

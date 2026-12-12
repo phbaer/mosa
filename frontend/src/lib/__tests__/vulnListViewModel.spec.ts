@@ -58,10 +58,6 @@ const baseFilters = (overrides: Partial<VulnListViewFilters> = {}): VulnListView
     componentFilter: '',
     assigneeFilter: '',
     dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'],
-    tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'],
-    automaticAssessmentFilter: ['WITH_AUTOMATIC_ASSESSMENT', 'WITHOUT_AUTOMATIC_ASSESSMENT'],
-    automaticAssessmentOutcomeFilter: ['AFFECTED', 'PROBABLY_AFFECTED', 'NOT_AFFECTED', 'INCONCLUSIVE'],
-    automaticAssessmentRescoreFilter: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'NO_RESCORE', 'UNSCORED'],
     inconsistencyReasonFilter: [],
     versionFilterList: [],
     cvssVersionMismatchOnly: false,
@@ -173,8 +169,6 @@ describe('vulnListViewModel', () => {
         expect(counts.dependency_relationship.direct).toBe(0)
         const all = deriveVulnListFacetCounts(items, baseFilters(), deriveVulnListStaticStats(items))
         expect(all.dependency_relationship.direct).toBe(3)
-        expect(all.tmrescore?.WITHOUT_PROPOSAL).toBe(3)
-        expect(all.automatic_assessment?.WITHOUT_AUTOMATIC_ASSESSMENT).toBe(3)
         const searchCounts = deriveVulnListFacetCounts(items, { ...filters, smartSearch: 'state:incomplete' }, deriveVulnListStaticStats(items))
         expect(searchCounts.lifecycle.OPEN).toBe(1)
     })
@@ -238,31 +232,6 @@ describe('vulnListViewModel', () => {
         vi.useRealTimers()
     })
 
-    it('filters automatic outcomes and proposed rescore states with AND semantics', () => {
-        const items = buildVulnListItems([
-            makeGroup({
-                id: 'CVE-AFFECTED-LOW',
-                code_assessment_status: 'auto',
-                automatic_assessment_outcome: 'AFFECTED',
-                automatic_assessment_rescore: 'LOW',
-            }),
-            makeGroup({
-                id: 'CVE-PROBABLE-HIGH',
-                code_assessment_status: 'auto',
-                automatic_assessment_outcome: 'PROBABLY_AFFECTED',
-                automatic_assessment_rescore: 'HIGH',
-            }),
-            makeGroup({ id: 'CVE-NO-AUTO' }),
-        ], {}, {})
-
-        const model = deriveVulnListViewModel(items, baseFilters({
-            automaticAssessmentOutcomeFilter: ['AFFECTED', 'PROBABLY_AFFECTED'],
-            automaticAssessmentRescoreFilter: ['LOW'],
-        }))
-
-        expect(model.sortedItems.map(item => item.id)).toEqual(['CVE-AFFECTED-LOW'])
-    })
-
     it('counts ambiguous restoration gaps for the restore preview entry point', () => {
         const items = buildVulnListItems([
             makeGroup({
@@ -278,7 +247,7 @@ describe('vulnListViewModel', () => {
                     inconsistency_reasons: ['MISSING_RESCORING_VECTOR'],
                 },
             }),
-        ], {}, {})
+        ], {})
 
         const stats = deriveVulnListStaticStats(items)
         expect(stats.assessmentRestoreCount).toBe(1)
@@ -301,7 +270,7 @@ describe('vulnListViewModel', () => {
                     inconsistency_reasons: ['ASSESSMENT_DETAILS_MISMATCH'],
                 },
             }),
-        ], {}, {})
+        ], {})
 
         const view = deriveVulnListViewModel(items, baseFilters({
             inconsistencyReasonFilter: ['ASSESSMENT_DETAILS_MISMATCH'],
@@ -380,7 +349,7 @@ describe('vulnListViewModel', () => {
             assessedTransitive,
             incompleteSummary,
             pendingSummary,
-        ], {}, {})
+        ], {})
 
         const view = deriveVulnListViewModel(items, baseFilters({
             idFilter: '2026-000',
@@ -421,7 +390,7 @@ describe('vulnListViewModel', () => {
             makeGroup({ id: 'CVE-SCOPE-GLOBAL', tags: ['Platform'],
                 list_metadata: { lifecycle: 'ASSESSED', is_open: false, assessed_teams: [] } }),
             makeGroup({ id: 'CVE-OTHER', tags: ['Runtime'] }),
-        ], { component: ['Security', 'Sec'] }, {})
+        ], { component: ['Security', 'Sec'] })
         const view = deriveVulnListViewModel(items, baseFilters({ idFilter: 'CVE-SCOPE' }))
         const expected = {
             Security: { open: 0, assessed: 2 },
@@ -462,7 +431,7 @@ describe('vulnListViewModel', () => {
                     },
                 ],
             }),
-        ], {}, {})
+        ], {})
 
         const view = deriveVulnListViewModel(items, baseFilters({
             dependencyFilter: ['DIRECT'],
@@ -479,7 +448,7 @@ describe('vulnListViewModel', () => {
         const items = buildVulnListItems([
             makeGroup({ id: 'CVE-2026-0001', tags: ['team-a'], cvss_score: 3 }),
             makeGroup({ id: 'CVE-2026-0002', tags: ['team-b'], cvss_score: 9 }),
-        ], {}, {})
+        ], {})
 
         const staticStats = deriveVulnListStaticStats(items)
         const filterModel = deriveVulnListFilterModel(items, baseFilters({
@@ -511,7 +480,7 @@ describe('vulnListViewModel', () => {
             makeGroup({ id: 'CVE-2026-0002', cvss_score: 9.8 }),
             makeGroup({ id: 'CVE-2026-0003', cvss_score: 5 }),
             makeGroup({ id: 'CVE-2026-0004', cvss_score: undefined }),
-        ], {}, {})
+        ], {})
 
         expect(items.find(item => item.id === 'CVE-2026-0002')?.baseSeverityRank).toBe(0)
         expect(sortVulnListItems(items, 'severity', 'desc').map(item => item.id)).toEqual([
@@ -569,7 +538,7 @@ describe('vulnListViewModel', () => {
         const items = buildVulnListItems([
             makeGroup({ id: 'CVE-2026-0001', cvss_score: 3 }),
             makeGroup({ id: 'CVE-2026-0002', cvss_score: 9 }),
-        ], {}, {})
+        ], {})
         const sortedItems = sortVulnListItems(items, 'score', 'desc')
 
         const lookup = deriveVulnListGroupLookup(sortedItems)
@@ -603,7 +572,7 @@ describe('vulnListViewModel', () => {
                 assessed_teams: ['team-b'],
             },
         })
-        const items = buildVulnListItems([firstGroup, secondGroup], {}, {})
+        const items = buildVulnListItems([firstGroup, secondGroup], {})
 
         const index = deriveVulnListBaseIndex(items)
 
@@ -653,7 +622,7 @@ describe('vulnListViewModel', () => {
             ],
         })
 
-        const items = buildVulnListItems([oldItem, recentItem], {}, {})
+        const items = buildVulnListItems([oldItem, recentItem], {})
         const view = deriveVulnListViewModel(items, baseFilters({
             cutoff: '28d',
             cutoffMode: 'before',
@@ -691,7 +660,7 @@ describe('vulnListViewModel', () => {
                     }],
                 }],
             }),
-        ], {}, {})
+        ], {})
         const view = deriveVulnListViewModel(items, baseFilters({ tagFilter: 'team-a' }))
 
         const counts = deriveVulnListResultCounts(view.matchingItems)

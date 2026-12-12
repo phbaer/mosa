@@ -9,22 +9,20 @@ def test_compose_nginx_uses_configured_mosa_context_path():
     template = (ROOT / "nginx.conf.template").read_text()
 
     assert "MOSA_CONTEXT_PATH: ${MOSA_CONTEXT_PATH:-/mosa}" in compose
-    assert '"${MOSA_HTTP_PORT:-80}:80"' in compose
+    assert '"127.0.0.1:${MOSA_HTTP_PORT:-80}:80"' in compose
     assert "./nginx.conf:" not in compose
     assert "./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro" in compose
     assert "location ${MOSA_CONTEXT_PATH}/" in template
     assert "location /mosa/" not in template
 
 
-def test_compose_uses_dependency_track_internal_api_port():
+def test_compose_connects_to_external_dependency_track():
     compose = (ROOT / "compose.yml").read_text()
     template = (ROOT / "nginx.conf.template").read_text()
-
-    assert "MOSA_DT_API_URL: ${MOSA_DT_API_URL:-http://dtrack-apiserver:8080}" in compose
-    assert "server dtrack-apiserver:8080;" in template
-    assert "proxy_pass http://dependency_track_api/api/;" in template
-    assert "dtrack-apiserver:8081" not in compose
-    assert "dtrack-apiserver:8081" not in template
+    assert "${MOSA_DT_API_URL:-${DEPENDENCY_TRACK_URL:-}}" in compose
+    assert "dependencytrack/" not in compose
+    assert "postgres-data" not in compose
+    assert "dependency_track_" not in template
 
 
 def test_nginx_reuses_upstreams_compresses_json_and_preserves_event_streaming():

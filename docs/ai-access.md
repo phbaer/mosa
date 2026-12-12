@@ -92,16 +92,17 @@ claude mcp add --transport http mosa https://mosa.example.com/mosa/mcp \
 | `save_assessment` | write | Record one team's assessment for every finding of a vulnerability |
 | `add_code_evidence` | write | Record what the agent found in the code (Markdown) for a vulnerability, some of its components, or some of its findings. Changes no assessment; see [Code Evidence](#code-evidence) |
 | `add_code_evidence_attachment` | write | Upload an immutable supporting file version to evidence authored by the token owner; see [Supporting files](#supporting-files) |
-| `list_code_evidence` | read | The code evidence of a vulnerability, newest first: entries agents added (`kind: "agent"`) and code-analyser runs (`kind: "analyzer"`, report cut to 8,000 characters with `report_truncated`); at most 50 items per call. Like the evidence list in the UI it leaves out benchmark-derived records |
+| `list_code_evidence` | read | Agent evidence for a vulnerability, newest first, up to 50 entries per call |
 
-`get_vulnerability` also returns `code_evidence: {"agent": n, "analyzer": m}`,
-the number of active agent entries and analyser runs (without benchmark-derived
-records) for the vulnerability.
+`get_vulnerability` also returns `code_evidence: {"agent": n}`,
+the number of active agent entries for the vulnerability.
 
 Each assessment variant can include `changes_requested` with the
 [outstanding team feedback](assessment-model.md#changes-requested). A
 reviewer requests or withdraws changes in the browser. An ordinary MCP
 draft preserves any outstanding request.
+
+Use `resources/list` to discover two read-only Markdown skills. Read `mosa://skills/vulnerability-triage` for release and reachability checks, or `mosa://skills/assessment-evidence` for recording evidence and preparing a team draft.
 
 The resource `mosa://assessment-rules` returns the valid states and
 `analysis_justifications` (including `NOT_SET`), the team
@@ -148,8 +149,8 @@ justification and attachments. A merged PR is not a deployment: verify
 
 ## Code Evidence
 
-`add_code_evidence` stores evidence beside the code-analyser results (see
-[Analysis integrations](analysis-integrations.md#agent-code-evidence)). It is
+`add_code_evidence` stores evidence for a vulnerability (see
+[Code evidence](analysis-integrations.md#agent-code-evidence)). It is
 **never an assessment**: adding it changes no assessment, revision, export
 queue entry, or SSVC record. A person opens it on the **Code Evidence** tab
 and chooses **Use in assessment draft**, which offers an editable standalone rationale and separately selects supporting

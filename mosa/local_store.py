@@ -554,28 +554,26 @@ class LocalStore:
         keys: Iterable[tuple[str, str, str]],
     ) -> dict[tuple[str, str, str], dict[str, Any]]:
         """Readable labels for findings, from the stored lookup columns."""
-        wanted = set(keys)
-        described: dict[tuple[str, str, str], dict[str, Any]] = {}
-        connection = self._connection()
-        for project_uuid in sorted({key[0] for key in wanted}):
-            rows = connection.execute(
-                """
-                SELECT component_uuid, vulnerability_uuid, vuln_id,
-                       component_name, component_version
-                FROM source_findings
-                WHERE project_uuid = ?
-                """,
-                (project_uuid,),
-            )
-            for component_uuid, vulnerability_uuid, vuln_id, name, version in rows:
-                key = (project_uuid, component_uuid, vulnerability_uuid)
-                if key in wanted:
-                    described[key] = {
-                        "vuln_id": vuln_id,
-                        "component_name": name,
-                        "component_version": version,
-                    }
-        return described
+        wanted = list(dict.fromkeys(keys))
+        if not wanted:
+            return {}
+        # Drive indexed lookups from the requested identities. One bound JSON
+        # array also handles queues larger than SQLite's host parameter limit.
+        rows = self._connection().execute(
+            """
+            SELECT f.project_uuid, f.component_uuid, f.vulnerability_uuid,
+                   f.vuln_id, f.component_name, f.component_version
+            FROM json_each(?) AS k CROSS JOIN source_findings AS f
+            WHERE f.project_uuid = json_extract(k.value, '$[0]')
+              AND f.component_uuid = json_extract(k.value, '$[1]')
+              AND f.vulnerability_uuid = json_extract(k.value, '$[2]')
+            """,
+            (json.dumps(wanted),),
+        )
+        return {
+            (project, component, vuln): {"vuln_id": label, "component_name": name, "component_version": version}
+            for project, component, vuln, label, name, version in rows
+        }
 
     def stored_findings(self) -> Iterable[tuple[str, dict[str, Any], str]]:
         """Every stored finding as ``(project UUID, finding, read at)``, with

@@ -44,7 +44,6 @@ describe('Settings.vue', () => {
         vi.mocked(api.getTeamGroups).mockResolvedValue({})
         vi.mocked(api.getRoles).mockResolvedValue({ 'user': 'REVIEWER' })
         vi.mocked(api.getRescoreRules).mockResolvedValue({ transitions: [] })
-        vi.mocked(api.getAutoAnalysisGuidance).mockResolvedValue({ components: {} })
         vi.mocked(api.listProjectArchiveSnapshots).mockResolvedValue([])
         vi.mocked(api.getPerformanceStatus).mockResolvedValue({
             python: {
@@ -68,13 +67,6 @@ describe('Settings.vue', () => {
                 accepted_total: 4, completed_total: 4, failed_total: 0,
                 max_outstanding: 1, queue_time_ms_total: 0,
                 execution_time_ms_total: 80,
-            },
-            group_postprocessing: {
-                workers: 1, max_pending: 2, capacity: 3,
-                outstanding: 0, active: 0, queued: 0, waiting: 0,
-                accepted_total: 2, completed_total: 2, failed_total: 0,
-                max_outstanding: 1, queue_time_ms_total: 0,
-                execution_time_ms_total: 30,
             },
             group_details: {
                 workers: 2, max_pending: 8, capacity: 10,
@@ -447,46 +439,4 @@ describe('Settings.vue', () => {
         expect(api.updateRescoreRules).toHaveBeenCalled()
     })
 
-    it('loads and saves automatic assessment guidance from the Config tab', async () => {
-        vi.mocked(api.getAutoAnalysisGuidance).mockResolvedValue({
-            components: {
-                'keycloak-extension': 'Prefer runtime evidence.',
-            },
-        })
-        vi.mocked(api.updateAutoAnalysisGuidance).mockResolvedValue({
-            status: 'success',
-            message: 'Saved',
-        })
-
-        const wrapper = mount(Settings, {
-            global: {
-                provide: {
-                    user: mockUser,
-                    realRole: computed(() => mockUser.value.role)
-                },
-                stubs: ['router-link']
-            }
-        })
-
-        await flushPromises()
-
-        const tabs = wrapper.findAll('button')
-        const configTab = tabs.find(t => t.text().includes('Config'))
-        expect(configTab).toBeDefined()
-        await configTab?.trigger('click')
-        await flushPromises()
-
-        const textarea = wrapper.find('textarea')
-        expect(textarea.element.value).toContain('Prefer runtime evidence')
-
-        await textarea.setValue('{"components":{"keycloak-extension":"Check upstream Keycloak too."}}')
-        const saveButton = wrapper.find('button.bg-green-600')
-        await saveButton.trigger('click')
-
-        expect(api.updateAutoAnalysisGuidance).toHaveBeenCalledWith({
-            components: {
-                'keycloak-extension': 'Check upstream Keycloak too.',
-            },
-        })
-    })
 })

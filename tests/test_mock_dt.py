@@ -204,3 +204,50 @@ def test_mock_findings_have_dependency_tracks_real_shape():
         assert finding["matrix"] == (
             f"{project_uuid}:{finding['component']['uuid']}:{finding['vulnerability']['uuid']}"
         )
+
+
+@pytest.mark.parametrize("major, export_format", [("4", "1.4"), ("5", "1.5")])
+def test_dependency_track_contract(analysis_client, monkeypatch, major, export_format):
+    monkeypatch.setattr(mock_dt, "DT_MAJOR", major)
+    client = analysis_client
+    client.headers["X-Api-Key"] = "test"
+    project = mock_dt.PROJECT_UUID
+    path = f"/api/v1/finding/project/{project}"
+    assert client.get("/api/version").json()["version"].startswith(major + ".")
+    projects = client.get("/api/v1/project", params={"pageSize": 1, "pageNumber": 2})
+    assert projects.json()[0]["uuid"] == mock_dt.mock_projects[1].uuid
+    assert int(projects.headers["X-Total-Count"]) == len(mock_dt.mock_projects)
+    page = client.get(path, params={"pageSize": 1, "pageNumber": 2})
+    total = int(page.headers["X-Total-Count"])
+    assert total > 1
+    assert len(page.json()) == (total if major == "4" else 1)
+    if major == "5":
+        assert page.headers["X-Total-Count-Type"] == "EXACT"
+    exported = client.get(path + "/export").json()
+    assert exported["version"] == export_format
+    assert len(exported["findings"]) == total
+    token = client.post(path + "/analyze").json()["token"]
+    expected = {"processing": False}
+    if major == "5":
+        expected["status"] = "COMPLETED"
+    assert client.get(f"/api/v1/event/token/{token}").json() == expected
+    assert client.get("/api/v1/finding/project/missing").status_code == 404
+
+
+@pytest.mark.parametrize("major", ["4", "5"])
+async def test_client_reads_all_mock_project_findings(monkeypatch, major):
+    import httpx
+    from mosa.dt_client import DTClient
+
+    monkeypatch.setattr(mock_dt, "DT_MAJOR", major)
+    project = mock_dt.PROJECT_UUID
+    finding = mock_dt.get_findings(project)[0]
+    rows = [{**finding, "component": {**finding["component"], "uuid": str(i)}} for i in range(105)]
+    monkeypatch.setattr(mock_dt, "get_findings", lambda project_uuid: rows)
+    async with DTClient("http://mock", api_key="test") as client:
+        await client.client.aclose()
+        client.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=mock_dt.app), headers=client.headers)
+        assert len(await client.get_vulnerabilities(project, analysis_details=False)) == len(rows)
+        assert await client.finding_exists(project, "104", finding["vulnerability"]["uuid"])
+        portfolio = await client.portfolio_findings(page_size=100)
+        assert len(portfolio[project]) == len(rows)

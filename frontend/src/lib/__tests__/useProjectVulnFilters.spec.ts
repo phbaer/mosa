@@ -226,10 +226,6 @@ describe('useProjectVulnFilters', () => {
         expect(filters.assigneeFilter.value).toBe('alice')
         expect(filters.selectedDependencyFilters.value).toEqual(['DIRECT', 'UNKNOWN'])
         expect(filters.versionFilterList.value).toEqual(['1.0.0', '2.0.0'])
-        expect(filters.selectedTMRescoreProposalFilters.value).toEqual(['WITH_PROPOSAL'])
-        expect(filters.selectedAutomaticAssessmentFilters.value).toEqual(['WITH_AUTOMATIC_ASSESSMENT'])
-        expect(filters.selectedAutomaticAssessmentOutcomeFilters.value).toEqual(['AFFECTED', 'PROBABLY_AFFECTED'])
-        expect(filters.selectedAutomaticAssessmentRescoreFilters.value).toEqual(['LOW'])
         expect(filters.cvssVersionMismatchOnly.value).toBe(true)
         expect(filters.notRescoredOnly.value).toBe(true)
         expect(filters.filterUrl.value).toContain('not_rescored=true')
@@ -448,7 +444,6 @@ describe('useProjectVulnFilters', () => {
         await nextTick()
         expect(filters.teamFilters.value).toEqual(['Platform'])
         expect(filters.idFilter.value).toBe('CVE-2026-1')
-        expect(filters.selectedAutomaticAssessmentFilters.value).toEqual(['WITH_AUTOMATIC_ASSESSMENT'])
         expect(filters.cutoff.value).toBe('30d')
         expect(filters.lifecycleFilters.value).toEqual(['READY_FOR_APPROVAL', 'INCOMPLETE'])
         // An old link with other filters and no awaiting_review: off, also for reviewers.

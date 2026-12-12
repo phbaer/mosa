@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { GroupedVuln } from '../types'
-import type { AutomaticAssessmentStatus } from '../lib/vulnListIndex'
 import SourceWriteNotice from './SourceWriteNotice.vue'
 import VulnGroupCard from './VulnGroupCard.vue'
 
@@ -11,8 +10,6 @@ defineOptions({ inheritAttrs: false })
 
 const props = defineProps<{
     group: GroupedVuln
-    hasAutomaticAssessment?: boolean
-    automaticAssessmentStatus?: AutomaticAssessmentStatus | null
     activeTeamFilter?: string
     /** The host keeps the vulnerability list visible beside this inspector. */
     listVisible?: boolean
@@ -193,8 +190,6 @@ defineExpose({
                     :inModal="true"
                     :listVisible="listVisible"
                     :componentScopeInBacklog="componentScopeInBacklog && !workspaceActive"
-                    :hasAutomaticAssessment="hasAutomaticAssessment"
-                    :automaticAssessmentStatus="automaticAssessmentStatus"
                     :activeTeamFilter="activeTeamFilter"
                     :workspace="workspaceActive"
                     :workspaceAvailable="workspaceAvailable"

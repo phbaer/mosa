@@ -24,7 +24,7 @@ def build_mock_oidc_client():
         client_id="mock_id",
         client_secret="mock_secret",
         server_metadata_url=(
-            "http://mock-oidc/.well-known/openid-configuration"
+            "https://mock-oidc/.well-known/openid-configuration"
         ),
         client_kwargs={
             "scope": "openid profile email",
@@ -111,10 +111,11 @@ def test_login_delegates_to_authlib(client):
 
 def test_authlib_oidc_login_round_trip_uses_pkce_and_validates_id_token(client):
     oidc_client = build_mock_oidc_client()
-    redirect_uri = "http://testserver/auth/callback"
+    redirect_uri = "https://testserver/auth/callback"
     with (
         patch.object(auth_settings, "OIDC_REDIRECT_URI", redirect_uri),
-        patch.object(auth_settings, "FRONTEND_URL", "http://testserver"),
+        patch.object(auth_settings, "FRONTEND_URL", "https://testserver"),
+        patch.object(auth.production_security, "PACKAGED", True),
         patch("mosa.auth.get_oidc_client", return_value=oidc_client),
     ):
         login_response = client.get("/auth/login", follow_redirects=False)
@@ -128,7 +129,7 @@ def test_authlib_oidc_login_round_trip_uses_pkce_and_validates_id_token(client):
         assert authorization_params["nonce"][0]
         assert authorization_params["state"][0]
 
-        provider = client.__class__(mock_dt.app, base_url="http://mock-oidc")
+        provider = client.__class__(mock_dt.app, base_url="https://mock-oidc")
         provider_response = provider.post(
             "/auth/authorize",
             data={
@@ -150,6 +151,7 @@ def test_authlib_oidc_login_round_trip_uses_pkce_and_validates_id_token(client):
         )
 
     assert callback_response.status_code == 307
+    assert "Secure" in _session_cookie_headers(callback_response)[0]
     session_cookie = callback_response.cookies.get("session_token")
     assert session_cookie is not None
     session = jwt.decode(
@@ -207,6 +209,88 @@ def test_callback_rejects_authlib_validation_errors(client, error, detail):
 
     assert response.status_code == 400
     assert response.json()["detail"] == detail
+
+
+def test_token_connection_failure_logs_safe_diagnostics(client, caplog):
+    import errno
+    import socket
+
+    endpoint = "https://idp.example:8443/private-token-path?key=private-query"
+    request = httpx2.Request("POST", endpoint, headers={"Authorization": "Bearer private-token"})
+    error = httpx2.ConnectError("private-error-description", request=request)
+    error.__cause__ = ExceptionGroup("private-network-message", [
+        ConnectionRefusedError(errno.ECONNREFUSED, "private-address"),
+        socket.gaierror(socket.EAI_NONAME, "private-dns-message"),
+    ])
+    oidc = fake_oidc_client(error=error)
+    oidc.server_metadata = {"token_endpoint": endpoint}
+    with patch("mosa.auth.get_oidc_client", return_value=oidc):
+        response = client.get("/auth/callback?code=private-code&state=private-state")
+    assert response.status_code == 503
+    ref = response.json()["detail"].split()[-1].rstrip(".")
+    [record] = [r for r in caplog.records if r.name == "mosa.auth" and "OIDC request failed" in r.message]
+    assert f"ref={ref} stage=token_endpoint host=idp.example port=8443 error=ConnectError" in record.message
+    assert "cause=ECONNREFUSED,dns upstream_status=-" in record.message
+    assert "private-" not in record.message + response.text
+    assert record.exc_info is None
+    oidc.authorize_access_token.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("bypass", "expected"), [
+    ("", "env_route=proxy proxy_source=https_proxy"),
+    ("other.example", "no_proxy=unmatched"),
+    (".example", "env_route=direct no_proxy=matched bypass_rule=*.example"),
+    ("*", "env_route=direct no_proxy=matched bypass_rule=*"),
+])
+def test_oidc_failure_reports_effective_proxy_route(client, monkeypatch, caplog, bypass, expected):
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://unused.example:8080")
+    monkeypatch.setenv("https_proxy", "http://private-user:private-password@proxy.example:3128/private-path?q=private-query")
+    monkeypatch.setenv("NO_PROXY", bypass)
+    request = httpx2.Request("POST", "https://idp.example/token")
+    proxied = bypass in ("", "other.example")
+    error = (httpx2.ProxyError("407 private-reason", request=request) if proxied else
+             httpx2.ConnectTimeout("private-error", request=request))
+    oidc = fake_oidc_client(error=error)
+    oidc.server_metadata = {"token_endpoint": str(request.url)}
+    with patch("mosa.auth.get_oidc_client", return_value=oidc):
+        response = client.get("/auth/callback")
+    assert response.status_code == 503
+    [message] = [r.message for r in caplog.records if "OIDC request failed" in r.message]
+    assert expected in message and "method=POST scheme=https" in message
+    if proxied:
+        assert "proxy_scheme=http proxy_host=proxy.example proxy_port=3128 proxy_auth_configured=true" in message
+        assert "proxy_status=407" in message
+    else:
+        assert "proxy_host=" not in message
+    assert "private-" not in message + response.text
+    assert "proxy.example" not in response.text
+
+
+def test_oidc_proxy_context_uses_all_proxy_fallback(monkeypatch):
+    for name in ("https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ALL_PROXY", "http://fallback.example")
+    context = auth._oidc_proxy_context(httpx2.URL("https://idp.example/token"))
+    assert "proxy_source=ALL_PROXY" in context
+    assert "proxy_host=fallback.example proxy_port=80" in context
+
+
+def test_discovery_failure_records_http_status(client, monkeypatch, caplog):
+    request = httpx2.Request("GET", "https://discovery.example/config")
+    error = httpx2.HTTPStatusError("sensitive provider response", request=request,
+                                   response=httpx2.Response(504))
+    oidc = fake_oidc_client()
+    oidc.load_server_metadata = AsyncMock(side_effect=error)
+    monkeypatch.setattr(auth.production_security, "PACKAGED", True)
+    with patch("mosa.auth.get_oidc_client", return_value=oidc):
+        response = client.get("/auth/login")
+    assert response.status_code == 502
+    assert "stage=discovery host=discovery.example port=443" in caplog.text
+    assert "upstream_status=504" in caplog.text
+    assert "sensitive provider response" not in caplog.text + response.text
 
 
 @pytest.mark.parametrize(
@@ -643,6 +727,7 @@ def test_sso_directory_tracks_email_by_subject(client, monkeypatch):
     login("directory-admin")
     response = client.get("/api/settings/sso-users")
     assert response.status_code == 200
+    assert response.json()["connected_users"] == []
     users = response.json()["users"]
     assert [row["username"] for row in users] == ["alice", "directory-admin"]
     assert users[0]["email"] == "new@example.test"
@@ -685,3 +770,43 @@ def test_personal_profile_is_session_scoped_and_roles_stay_admin_managed(client,
     assert client.get("/auth/profile").json()["picture_png"] == picture
     assert client.delete("/auth/profile/picture").status_code == 200
     assert client.get("/auth/profile").json()["picture_png"] is None
+
+
+def test_assessment_emails_are_opt_in_and_session_only(client, monkeypatch, tmp_path):
+    from mosa.access_token_services import TOKEN_PREFIX
+
+    monkeypatch.setenv("USER_ROLES_PATH", str(tmp_path / "roles.json"))
+    url = "/auth/assessment-emails"
+    payload = {"usernames": ["reader", "reader (via triage)", "no-address", "missing-user"]}
+    monkeypatch.delenv("MOSA_SHOW_ASSESSMENT_EMAILS", raising=False)
+    auth.access_token_store.record_sign_in("reader", "reader@example.test")
+    auth.access_token_store.record_sign_in("no-address", None)
+    client.cookies.set("session_token", issue_session_token(auth.session_config, "reader", 0))
+    assert client.post(url, json=payload).status_code == 403
+    assert "show_assessment_emails" not in client.get("/auth/me").json()
+    monkeypatch.setenv("MOSA_SHOW_ASSESSMENT_EMAILS", "true")
+    assert client.get("/auth/me").json()["show_assessment_emails"] is True
+    assert client.post(url, json=payload).json() == {
+        "reader": "reader@example.test", "reader (via triage)": "reader@example.test",
+    }
+    assert client.post(url, json=payload, headers={"Authorization": f"Bearer {TOKEN_PREFIX}test"}).status_code == 403
+    client.cookies.clear()
+    assert client.post(url, json=payload).status_code == 401
+
+
+def test_sysadmin_can_set_display_and_export_independently(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("USER_ROLES_PATH", str(tmp_path / "roles.json"))
+    monkeypatch.setenv("MOSA_BOOTSTRAP_SYSADMIN", "policy-admin")
+    url = "/api/settings/assessment-emails"
+    payload = {"display": False, "export": True, "export_agent_label": False}
+    client.cookies.set("session_token", issue_session_token(auth.session_config, "reader", 0))
+    assert client.put(url, json=payload).status_code == 403
+    client.cookies.set("session_token", issue_session_token(auth.session_config, "policy-admin", 0))
+    assert client.put(url, json={"export": "true"}).status_code == 422
+    assert client.put(url, json=payload).json() == payload
+    loaded = client.get(url)
+    assert loaded.json() == payload
+    assert client.put(url, json=payload, headers={"If-Match": '"stale"'}).status_code == 412
+    assert "show_assessment_emails" not in client.get("/auth/me").json()
+    assert client.put(url, json={"display": True, "export": False}).status_code == 200
+    assert client.get("/auth/me").json()["show_assessment_emails"] is True

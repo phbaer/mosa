@@ -1,0 +1,363 @@
+rule	severity	target	description
+AA01	Medium	Container build	Authentication Abuse/ByPass
+AA01	Medium	Offline restore and online backup	Authentication Abuse/ByPass
+AA01	Medium	Optional archive Git publisher	Authentication Abuse/ByPass
+AA01	Medium	Published nginx listener	Authentication Abuse/ByPass
+AA02	Medium	Container build	Principal Spoof
+AA02	Medium	Offline restore and online backup	Principal Spoof
+AA02	Medium	Optional archive Git publisher	Principal Spoof
+AA02	Medium	Published nginx listener	Principal Spoof
+AA03	High	Published nginx listener	Exploitation of Trusted Credentials
+AA03	High	mosa API, MCP and workers	Exploitation of Trusted Credentials
+AA04	High	Published nginx listener	Exploiting Trust in Client
+AC01	Medium	Assessments, evidence, identities and settings	Privilege Abuse
+AC01	Medium	Build checkout	Privilege Abuse
+AC01	Medium	Container build	Privilege Abuse
+AC01	Medium	Dumps and expanded project archives	Privilege Abuse
+AC01	Medium	Offline restore and online backup	Privilege Abuse
+AC01	Medium	Optional archive Git publisher	Privilege Abuse
+AC01	Medium	Published nginx listener	Privilege Abuse
+AC01	Medium	mosa API, MCP and workers	Privilege Abuse
+AC05	Medium	Alter live files through misconfigured writable share	Content Spoofing
+AC05	Medium	Disclose unencrypted dump through public file share	Content Spoofing
+AC05	Medium	Discover identity provider and exchange authorization code	Content Spoofing
+AC05	Medium	Display portfolio, identity and sysadmin-only connected users	Content Spoofing
+AC05	Medium	Forward requests to application	Content Spoofing
+AC05	Medium	MCP token, team drafts and evidence attachments	Content Spoofing
+AC05	Medium	Persist assessments, tokens, evidence or remove eligible retired file	Content Spoofing
+AC05	Medium	Publish built image	Content Spoofing
+AC05	Medium	Publish encrypted archive commit to configured remote	Content Spoofing
+AC05	Medium	Queue sysadmin restore in private supervisor control database	Content Spoofing
+AC05	Medium	Reach directly published API and MCP listener	Content Spoofing
+AC05	Medium	Reach public proxy	Content Spoofing
+AC05	Medium	Read archive for reviewer preview or import	Content Spoofing
+AC05	Medium	Read assessment, identity and configuration data	Content Spoofing
+AC05	Medium	Read dump for offline validation	Content Spoofing
+AC05	Medium	Read expanded archive tree	Content Spoofing
+AC05	Medium	Read findings or export assessments with optional participant email and MCP agent labels using API key	Content Spoofing
+AC05	Medium	Reject unauthenticated access to protected routes	Content Spoofing
+AC05	Medium	Restore verified instance records	Content Spoofing
+AC05	Medium	Retrieve KEV catalog or CVE enrichment	Content Spoofing
+AC05	Medium	Return MCP results	Content Spoofing
+AC05	Medium	Select dump and invoke restore or export	Content Spoofing
+AC05	Medium	Serve UI, findings, attachments and event streams	Content Spoofing
+AC05	Medium	Session cookie, reviews, settings and cleanup requests	Content Spoofing
+AC05	Medium	Sign in and authorize browser session	Content Spoofing
+AC05	Medium	Snapshot database and configuration	Content Spoofing
+AC05	Medium	Stop worker and restart after offline replacement	Content Spoofing
+AC05	Medium	Supply allowlisted build inputs	Content Spoofing
+AC05	Medium	Supply dedicated deploy key, host pins and public encryption recipient	Content Spoofing
+AC05	Medium	Write portable dump or private pre-update cold backup	Content Spoofing
+AC05	Medium	Write scheduled backup or project archive	Content Spoofing
+AC06	Very High	Published nginx listener	Using Malicious Files
+AC06	Very High	mosa API, MCP and workers	Using Malicious Files
+AC07	Medium	Published nginx listener	Exploiting Incorrectly Configured Access Control Security Levels
+AC07	Medium	mosa API, MCP and workers	Exploiting Incorrectly Configured Access Control Security Levels
+AC08	Medium	Published nginx listener	Manipulate Registry Information
+AC08	Medium	mosa API, MCP and workers	Manipulate Registry Information
+AC09	Medium	Published nginx listener	Functionality Misuse
+AC09	Medium	mosa API, MCP and workers	Functionality Misuse
+AC11	Medium	Published nginx listener	Session Credential Falsification through Manipulation
+AC11	Medium	mosa API, MCP and workers	Session Credential Falsification through Manipulation
+AC12	High	Container build	Privilege Escalation
+AC12	High	Offline restore and online backup	Privilege Escalation
+AC12	High	Optional archive Git publisher	Privilege Escalation
+AC13	Medium	Container build	Hijacking a privileged process
+AC13	Medium	Offline restore and online backup	Hijacking a privileged process
+AC13	Medium	Optional archive Git publisher	Hijacking a privileged process
+AC14	Very High	Container build	Catching exception throw/signal from privileged block
+AC14	Very High	Offline restore and online backup	Catching exception throw/signal from privileged block
+AC14	Very High	Optional archive Git publisher	Catching exception throw/signal from privileged block
+AC15	High	Container build	Schema Poisoning
+AC15	High	Offline restore and online backup	Schema Poisoning
+AC15	High	Optional archive Git publisher	Schema Poisoning
+AC16	High	Published nginx listener	Session Credential Falsification through Prediction
+AC16	High	mosa API, MCP and workers	Session Credential Falsification through Prediction
+AC17	Very High	Published nginx listener	Session Hijacking - ServerSide
+AC17	Very High	mosa API, MCP and workers	Session Hijacking - ServerSide
+AC18	Very High	Container build	Session Hijacking - ClientSide
+AC18	Very High	Offline restore and online backup	Session Hijacking - ClientSide
+AC18	Very High	Optional archive Git publisher	Session Hijacking - ClientSide
+AC19	High	mosa API, MCP and workers	Reusing Session IDs (aka Session Replay) - ServerSide
+AC20	High	Container build	Reusing Session IDs (aka Session Replay) - ClientSide
+AC20	High	Offline restore and online backup	Reusing Session IDs (aka Session Replay) - ClientSide
+AC20	High	Optional archive Git publisher	Reusing Session IDs (aka Session Replay) - ClientSide
+AC21	Very High	Container build	Cross Site Request Forgery
+AC21	Very High	Offline restore and online backup	Cross Site Request Forgery
+AC21	Very High	Optional archive Git publisher	Cross Site Request Forgery
+CR01	High	mosa API, MCP and workers	Session Sidejacking
+CR03	High	Container build	Dictionary-based Password Attack
+CR03	High	Offline restore and online backup	Dictionary-based Password Attack
+CR03	High	Optional archive Git publisher	Dictionary-based Password Attack
+CR03	High	Published nginx listener	Dictionary-based Password Attack
+CR03	High	mosa API, MCP and workers	Dictionary-based Password Attack
+CR04	Medium	mosa API, MCP and workers	Session Credential Falsification through Forging
+CR05	Low	Assessments, evidence, identities and settings	Encryption Brute Forcing
+CR05	Low	Build checkout	Encryption Brute Forcing
+CR05	Low	Dumps and expanded project archives	Encryption Brute Forcing
+CR05	Low	Published nginx listener	Encryption Brute Forcing
+CR05	Low	mosa API, MCP and workers	Encryption Brute Forcing
+CR06	High	Alter live files through misconfigured writable share	Communication Channel Manipulation
+CR06	High	Disclose unencrypted dump through public file share	Communication Channel Manipulation
+CR06	High	Discover identity provider and exchange authorization code	Communication Channel Manipulation
+CR06	High	Display portfolio, identity and sysadmin-only connected users	Communication Channel Manipulation
+CR06	High	Forward requests to application	Communication Channel Manipulation
+CR06	High	MCP token, team drafts and evidence attachments	Communication Channel Manipulation
+CR06	High	Persist assessments, tokens, evidence or remove eligible retired file	Communication Channel Manipulation
+CR06	High	Publish built image	Communication Channel Manipulation
+CR06	High	Publish encrypted archive commit to configured remote	Communication Channel Manipulation
+CR06	High	Pull publicly distributed image	Communication Channel Manipulation
+CR06	High	Queue sysadmin restore in private supervisor control database	Communication Channel Manipulation
+CR06	High	Reach directly published API and MCP listener	Communication Channel Manipulation
+CR06	High	Reach public proxy	Communication Channel Manipulation
+CR06	High	Read archive for reviewer preview or import	Communication Channel Manipulation
+CR06	High	Read assessment, identity and configuration data	Communication Channel Manipulation
+CR06	High	Read dump for offline validation	Communication Channel Manipulation
+CR06	High	Read encrypted archive snapshots from public Git repository	Communication Channel Manipulation
+CR06	High	Read expanded archive tree	Communication Channel Manipulation
+CR06	High	Read findings or export assessments with optional participant email and MCP agent labels using API key	Communication Channel Manipulation
+CR06	High	Redirect with authorization code and state	Communication Channel Manipulation
+CR06	High	Reject unauthenticated access to protected routes	Communication Channel Manipulation
+CR06	High	Restore verified instance records	Communication Channel Manipulation
+CR06	High	Retrieve KEV catalog or CVE enrichment	Communication Channel Manipulation
+CR06	High	Return MCP results	Communication Channel Manipulation
+CR06	High	Return advisory metadata	Communication Channel Manipulation
+CR06	High	Return keys and identity claims	Communication Channel Manipulation
+CR06	High	Return portfolio and export acknowledgements	Communication Channel Manipulation
+CR06	High	Select dump and invoke restore or export	Communication Channel Manipulation
+CR06	High	Serve UI, findings, attachments and event streams	Communication Channel Manipulation
+CR06	High	Session cookie, reviews, settings and cleanup requests	Communication Channel Manipulation
+CR06	High	Sign in and authorize browser session	Communication Channel Manipulation
+CR06	High	Snapshot database and configuration	Communication Channel Manipulation
+CR06	High	Stop worker and restart after offline replacement	Communication Channel Manipulation
+CR06	High	Supply allowlisted build inputs	Communication Channel Manipulation
+CR06	High	Supply dedicated deploy key, host pins and public encryption recipient	Communication Channel Manipulation
+CR06	High	Write portable dump or private pre-update cold backup	Communication Channel Manipulation
+CR06	High	Write scheduled backup or project archive	Communication Channel Manipulation
+CR08	Medium	Alter live files through misconfigured writable share	Client-Server Protocol Manipulation
+CR08	Medium	Disclose unencrypted dump through public file share	Client-Server Protocol Manipulation
+CR08	Medium	Display portfolio, identity and sysadmin-only connected users	Client-Server Protocol Manipulation
+CR08	Medium	Forward requests to application	Client-Server Protocol Manipulation
+CR08	Medium	MCP token, team drafts and evidence attachments	Client-Server Protocol Manipulation
+CR08	Medium	Persist assessments, tokens, evidence or remove eligible retired file	Client-Server Protocol Manipulation
+CR08	Medium	Queue sysadmin restore in private supervisor control database	Client-Server Protocol Manipulation
+CR08	Medium	Reach directly published API and MCP listener	Client-Server Protocol Manipulation
+CR08	Medium	Reach public proxy	Client-Server Protocol Manipulation
+CR08	Medium	Read archive for reviewer preview or import	Client-Server Protocol Manipulation
+CR08	Medium	Read assessment, identity and configuration data	Client-Server Protocol Manipulation
+CR08	Medium	Read dump for offline validation	Client-Server Protocol Manipulation
+CR08	Medium	Read expanded archive tree	Client-Server Protocol Manipulation
+CR08	Medium	Reject unauthenticated access to protected routes	Client-Server Protocol Manipulation
+CR08	Medium	Restore verified instance records	Client-Server Protocol Manipulation
+CR08	Medium	Return MCP results	Client-Server Protocol Manipulation
+CR08	Medium	Select dump and invoke restore or export	Client-Server Protocol Manipulation
+CR08	Medium	Serve UI, findings, attachments and event streams	Client-Server Protocol Manipulation
+CR08	Medium	Session cookie, reviews, settings and cleanup requests	Client-Server Protocol Manipulation
+CR08	Medium	Snapshot database and configuration	Client-Server Protocol Manipulation
+CR08	Medium	Stop worker and restart after offline replacement	Client-Server Protocol Manipulation
+CR08	Medium	Supply allowlisted build inputs	Client-Server Protocol Manipulation
+CR08	Medium	Supply dedicated deploy key, host pins and public encryption recipient	Client-Server Protocol Manipulation
+CR08	Medium	Write portable dump or private pre-update cold backup	Client-Server Protocol Manipulation
+CR08	Medium	Write scheduled backup or project archive	Client-Server Protocol Manipulation
+DE01	Medium	Alter live files through misconfigured writable share	Interception
+DE01	Medium	Disclose unencrypted dump through public file share	Interception
+DE01	Medium	Discover identity provider and exchange authorization code	Interception
+DE01	Medium	Display portfolio, identity and sysadmin-only connected users	Interception
+DE01	Medium	Forward requests to application	Interception
+DE01	Medium	MCP token, team drafts and evidence attachments	Interception
+DE01	Medium	Persist assessments, tokens, evidence or remove eligible retired file	Interception
+DE01	Medium	Publish built image	Interception
+DE01	Medium	Publish encrypted archive commit to configured remote	Interception
+DE01	Medium	Queue sysadmin restore in private supervisor control database	Interception
+DE01	Medium	Reach directly published API and MCP listener	Interception
+DE01	Medium	Reach public proxy	Interception
+DE01	Medium	Read archive for reviewer preview or import	Interception
+DE01	Medium	Read assessment, identity and configuration data	Interception
+DE01	Medium	Read dump for offline validation	Interception
+DE01	Medium	Read expanded archive tree	Interception
+DE01	Medium	Read findings or export assessments with optional participant email and MCP agent labels using API key	Interception
+DE01	Medium	Reject unauthenticated access to protected routes	Interception
+DE01	Medium	Restore verified instance records	Interception
+DE01	Medium	Retrieve KEV catalog or CVE enrichment	Interception
+DE01	Medium	Return MCP results	Interception
+DE01	Medium	Select dump and invoke restore or export	Interception
+DE01	Medium	Serve UI, findings, attachments and event streams	Interception
+DE01	Medium	Session cookie, reviews, settings and cleanup requests	Interception
+DE01	Medium	Sign in and authorize browser session	Interception
+DE01	Medium	Snapshot database and configuration	Interception
+DE01	Medium	Stop worker and restart after offline replacement	Interception
+DE01	Medium	Supply allowlisted build inputs	Interception
+DE01	Medium	Supply dedicated deploy key, host pins and public encryption recipient	Interception
+DE01	Medium	Write portable dump or private pre-update cold backup	Interception
+DE01	Medium	Write scheduled backup or project archive	Interception
+DE02	Medium	Container build	Double Encoding
+DE02	Medium	Offline restore and online backup	Double Encoding
+DE02	Medium	Optional archive Git publisher	Double Encoding
+DE02	Medium	Published nginx listener	Double Encoding
+DE02	Medium	mosa API, MCP and workers	Double Encoding
+DE03	Medium	Alter live files through misconfigured writable share	Sniffing Attacks
+DE03	Medium	Disclose unencrypted dump through public file share	Sniffing Attacks
+DE03	Medium	Discover identity provider and exchange authorization code	Sniffing Attacks
+DE03	Medium	Display portfolio, identity and sysadmin-only connected users	Sniffing Attacks
+DE03	Medium	Forward requests to application	Sniffing Attacks
+DE03	Medium	MCP token, team drafts and evidence attachments	Sniffing Attacks
+DE03	Medium	Persist assessments, tokens, evidence or remove eligible retired file	Sniffing Attacks
+DE03	Medium	Publish built image	Sniffing Attacks
+DE03	Medium	Publish encrypted archive commit to configured remote	Sniffing Attacks
+DE03	Medium	Pull publicly distributed image	Sniffing Attacks
+DE03	Medium	Queue sysadmin restore in private supervisor control database	Sniffing Attacks
+DE03	Medium	Reach directly published API and MCP listener	Sniffing Attacks
+DE03	Medium	Reach public proxy	Sniffing Attacks
+DE03	Medium	Read archive for reviewer preview or import	Sniffing Attacks
+DE03	Medium	Read assessment, identity and configuration data	Sniffing Attacks
+DE03	Medium	Read dump for offline validation	Sniffing Attacks
+DE03	Medium	Read encrypted archive snapshots from public Git repository	Sniffing Attacks
+DE03	Medium	Read expanded archive tree	Sniffing Attacks
+DE03	Medium	Read findings or export assessments with optional participant email and MCP agent labels using API key	Sniffing Attacks
+DE03	Medium	Redirect with authorization code and state	Sniffing Attacks
+DE03	Medium	Reject unauthenticated access to protected routes	Sniffing Attacks
+DE03	Medium	Restore verified instance records	Sniffing Attacks
+DE03	Medium	Retrieve KEV catalog or CVE enrichment	Sniffing Attacks
+DE03	Medium	Return MCP results	Sniffing Attacks
+DE03	Medium	Return advisory metadata	Sniffing Attacks
+DE03	Medium	Return keys and identity claims	Sniffing Attacks
+DE03	Medium	Return portfolio and export acknowledgements	Sniffing Attacks
+DE03	Medium	Select dump and invoke restore or export	Sniffing Attacks
+DE03	Medium	Serve UI, findings, attachments and event streams	Sniffing Attacks
+DE03	Medium	Session cookie, reviews, settings and cleanup requests	Sniffing Attacks
+DE03	Medium	Sign in and authorize browser session	Sniffing Attacks
+DE03	Medium	Snapshot database and configuration	Sniffing Attacks
+DE03	Medium	Stop worker and restart after offline replacement	Sniffing Attacks
+DE03	Medium	Supply allowlisted build inputs	Sniffing Attacks
+DE03	Medium	Supply dedicated deploy key, host pins and public encryption recipient	Sniffing Attacks
+DE03	Medium	Write portable dump or private pre-update cold backup	Sniffing Attacks
+DE03	Medium	Write scheduled backup or project archive	Sniffing Attacks
+DE04	High	Assessments, evidence, identities and settings	Audit Log Manipulation
+DE04	High	Build checkout	Audit Log Manipulation
+DE04	High	Dumps and expanded project archives	Audit Log Manipulation
+DO01	Medium	Container build	Flooding
+DO01	Medium	Offline restore and online backup	Flooding
+DO01	Medium	Optional archive Git publisher	Flooding
+DO01	Medium	Published nginx listener	Flooding
+DO01	Medium	mosa API, MCP and workers	Flooding
+DO02	Medium	Assessments, evidence, identities and settings	Excessive Allocation
+DO02	Medium	Build checkout	Excessive Allocation
+DO02	Medium	Container build	Excessive Allocation
+DO02	Medium	Dumps and expanded project archives	Excessive Allocation
+DO02	Medium	Offline restore and online backup	Excessive Allocation
+DO02	Medium	Optional archive Git publisher	Excessive Allocation
+DO02	Medium	Published nginx listener	Excessive Allocation
+DO02	Medium	mosa API, MCP and workers	Excessive Allocation
+DS01	Medium	Published nginx listener	Excavation
+DS01	Medium	mosa API, MCP and workers	Excavation
+DS03	Very Low	Published nginx listener	Footprinting
+DS03	Very Low	mosa API, MCP and workers	Footprinting
+DS04	Medium	Published nginx listener	XSS Targeting Error Pages
+DS04	Medium	mosa API, MCP and workers	XSS Targeting Error Pages
+HA01	Very High	Published nginx listener	Path Traversal
+HA01	Very High	mosa API, MCP and workers	Path Traversal
+HA03	Low	Published nginx listener	Web Application Fingerprinting
+HA03	Low	mosa API, MCP and workers	Web Application Fingerprinting
+INP02	Very High	Container build	Overflow Buffers
+INP02	Very High	Offline restore and online backup	Overflow Buffers
+INP02	Very High	Optional archive Git publisher	Overflow Buffers
+INP03	High	Published nginx listener	Server Side Include (SSI) Injection
+INP03	High	mosa API, MCP and workers	Server Side Include (SSI) Injection
+INP05	Very High	Published nginx listener	Command Line Execution through SQL Injection
+INP05	Very High	mosa API, MCP and workers	Command Line Execution through SQL Injection
+INP07	Very High	Container build	Buffer Manipulation
+INP07	Very High	Offline restore and online backup	Buffer Manipulation
+INP07	Very High	Optional archive Git publisher	Buffer Manipulation
+INP08	High	Container build	Format String Injection
+INP08	High	Offline restore and online backup	Format String Injection
+INP08	High	Optional archive Git publisher	Format String Injection
+INP08	High	Published nginx listener	Format String Injection
+INP08	High	mosa API, MCP and workers	Format String Injection
+INP09	High	Published nginx listener	LDAP Injection
+INP09	High	mosa API, MCP and workers	LDAP Injection
+INP10	Medium	Published nginx listener	Parameter Injection
+INP10	Medium	mosa API, MCP and workers	Parameter Injection
+INP11	High	Published nginx listener	Relative Path Traversal
+INP11	High	mosa API, MCP and workers	Relative Path Traversal
+INP12	High	Container build	Client-side Injection-induced Buffer Overflow
+INP12	High	Offline restore and online backup	Client-side Injection-induced Buffer Overflow
+INP12	High	Optional archive Git publisher	Client-side Injection-induced Buffer Overflow
+INP13	High	Container build	Command Delimiters
+INP13	High	Offline restore and online backup	Command Delimiters
+INP13	High	Optional archive Git publisher	Command Delimiters
+INP14	Medium	Container build	Input Data Manipulation
+INP14	Medium	Offline restore and online backup	Input Data Manipulation
+INP14	Medium	Optional archive Git publisher	Input Data Manipulation
+INP14	Medium	Published nginx listener	Input Data Manipulation
+INP14	Medium	mosa API, MCP and workers	Input Data Manipulation
+INP16	High	Published nginx listener	PHP Remote File Inclusion
+INP16	High	mosa API, MCP and workers	PHP Remote File Inclusion
+INP17	Medium	Published nginx listener	XSS Using MIME Type Mismatch
+INP17	Medium	mosa API, MCP and workers	XSS Using MIME Type Mismatch
+INP18	Low	Published nginx listener	Fuzzing and observing application log data/errors for application mapping
+INP18	Low	mosa API, MCP and workers	Fuzzing and observing application log data/errors for application mapping
+INP19	Medium	Published nginx listener	XML External Entities Blowup
+INP19	Medium	mosa API, MCP and workers	XML External Entities Blowup
+INP20	High	Container build	iFrame Overlay
+INP20	High	Offline restore and online backup	iFrame Overlay
+INP20	High	Optional archive Git publisher	iFrame Overlay
+INP21	Medium	Published nginx listener	DTD Injection
+INP21	Medium	mosa API, MCP and workers	DTD Injection
+INP22	High	Published nginx listener	XML Attribute Blowup
+INP22	High	mosa API, MCP and workers	XML Attribute Blowup
+INP23	Very High	Container build	File Content Injection
+INP23	Very High	Offline restore and online backup	File Content Injection
+INP23	Very High	Optional archive Git publisher	File Content Injection
+INP24	High	Container build	Filter Failure through Buffer Overflow
+INP24	High	Offline restore and online backup	Filter Failure through Buffer Overflow
+INP24	High	Optional archive Git publisher	Filter Failure through Buffer Overflow
+INP25	High	Container build	Resource Injection
+INP25	High	Offline restore and online backup	Resource Injection
+INP25	High	Optional archive Git publisher	Resource Injection
+INP26	High	Container build	Code Injection
+INP26	High	Offline restore and online backup	Code Injection
+INP26	High	Optional archive Git publisher	Code Injection
+INP27	Medium	Container build	XSS Targeting HTML Attributes
+INP27	Medium	Offline restore and online backup	XSS Targeting HTML Attributes
+INP27	Medium	Optional archive Git publisher	XSS Targeting HTML Attributes
+INP28	High	Container build	XSS Targeting URI Placeholders
+INP28	High	Offline restore and online backup	XSS Targeting URI Placeholders
+INP28	High	Optional archive Git publisher	XSS Targeting URI Placeholders
+INP28	High	Published nginx listener	XSS Targeting URI Placeholders
+INP28	High	mosa API, MCP and workers	XSS Targeting URI Placeholders
+INP29	Medium	Container build	XSS Using Doubled Characters
+INP29	Medium	Offline restore and online backup	XSS Using Doubled Characters
+INP29	Medium	Optional archive Git publisher	XSS Using Doubled Characters
+INP29	Medium	Published nginx listener	XSS Using Doubled Characters
+INP29	Medium	mosa API, MCP and workers	XSS Using Doubled Characters
+INP30	Medium	Container build	XSS Using Invalid Characters
+INP30	Medium	Offline restore and online backup	XSS Using Invalid Characters
+INP30	Medium	Optional archive Git publisher	XSS Using Invalid Characters
+INP31	High	Container build	Command Injection
+INP31	High	Offline restore and online backup	Command Injection
+INP31	High	Optional archive Git publisher	Command Injection
+INP32	High	Container build	XML Injection
+INP32	High	Offline restore and online backup	XML Injection
+INP32	High	Optional archive Git publisher	XML Injection
+INP33	High	Container build	Remote Code Inclusion
+INP33	High	Offline restore and online backup	Remote Code Inclusion
+INP33	High	Optional archive Git publisher	Remote Code Inclusion
+INP34	High	Published nginx listener	SOAP Array Overflow
+INP35	High	Container build	Leverage Alternate Encoding
+INP35	High	Offline restore and online backup	Leverage Alternate Encoding
+INP35	High	Optional archive Git publisher	Leverage Alternate Encoding
+INP36	Medium	Published nginx listener	HTTP Response Smuggling
+INP36	Medium	mosa API, MCP and workers	HTTP Response Smuggling
+INP37	High	Published nginx listener	HTTP Request Smuggling
+INP37	High	mosa API, MCP and workers	HTTP Request Smuggling
+INP41	High	Container build	Argument Injection
+INP41	High	Offline restore and online backup	Argument Injection
+INP41	High	Optional archive Git publisher	Argument Injection
+SC02	Very High	Published nginx listener	XSS Targeting Non-Script Elements
+SC02	Very High	mosa API, MCP and workers	XSS Targeting Non-Script Elements
+SC03	High	Published nginx listener	Embedding Scripts within Scripts
+SC03	High	mosa API, MCP and workers	Embedding Scripts within Scripts
+SC04	High	Published nginx listener	XSS Using Alternate Syntax
+SC04	High	mosa API, MCP and workers	XSS Using Alternate Syntax
+SC05	High	Published nginx listener	Removing Important Client Functionality
+SC05	High	mosa API, MCP and workers	Removing Important Client Functionality

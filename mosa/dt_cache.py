@@ -795,8 +795,7 @@ class CacheManager:
                 return copy.deepcopy(self._cache_status_snapshot)
 
             projects = self._load_project_cache(self._projects_path(), []) or []
-            pending = self._load_pending_updates()
-            active = list(self.active_project_uuids)
+            active_count = len(self.active_project_uuids)
 
             stored = self.store.counts()
             cached_findings = stored["findings"]
@@ -807,22 +806,11 @@ class CacheManager:
                 "fully_cached": self.cache_meta.get("fully_cached", False),
                 "last_refreshed_at": self.cache_meta.get("last_refreshed_at"),
                 "projects": len(projects),
-                "active_projects": len(active),
+                "active_projects": active_count,
                 "cached_findings": cached_findings,
                 "cached_boms": cached_boms,
                 "cached_analyses": cached_analyses,
-                "pending_updates": len(pending),
-                # Findings changed both here and in the source; their export
-                # waits for a decision.
-                # Exports whose last attempt failed, and how long the oldest
-                # queued change has been waiting.
-                "failed_exports": sum(
-                    1 for entry in pending if entry.get("last_error")
-                ),
-                "oldest_pending_at": min(
-                    (str(entry.get("created_at")) for entry in pending if entry.get("created_at")),
-                    default=None,
-                ),
+                **self.assessment_outbox.pending_summary(),
             }
             self._cache_status_snapshot = snapshot
             self._cache_status_expires_at = now + CACHE_STATUS_TTL_SECONDS
@@ -1693,7 +1681,7 @@ class CacheManager:
         self, client: VulnerabilitySource, name: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         async with self.lock:
-            projects = self._load_project_cache(self._projects_path(), []) or []
+            projects = await asyncio.to_thread(self._load_project_cache, self._projects_path(), []) or []
             projects_meta = self.cache_meta
             full_list_is_stored = self._project_list_is_stored()
 
@@ -2834,80 +2822,30 @@ class CacheManager:
     def list_export_queue(self, *, include_texts: bool = True) -> List[Dict[str, Any]]:
         """Local assessments not yet in the source, oldest first, with what
         is needed to review them before exporting."""
+        entries = self.assessment_outbox.pending_export_rows(include_texts=include_texts)
+        if not entries:
+            return []
         projects = {
             project.get("uuid"): project
             for project in self._load_project_cache(self._projects_path(), []) or []
             if isinstance(project, dict)
         }
-        entries = self.assessment_outbox.list_pending()
-        keys = [assessment_key(entry.get("payload") or {}) for entry in entries]
-        described = self.store.describe_findings([key for key in keys if key])
-        # Projects the source no longer lists still have a name on record.
-        remembered = self.store.describe_projects(
-            key[0] for key in keys if key and key[0] not in projects
-        )
-        queue = []
+        keys = [(row["project_uuid"], row["component_uuid"], row["vulnerability_uuid"]) for row in entries]
+        described = self.store.describe_findings(keys)
+        remembered = self.store.describe_projects(key[0] for key in keys if key[0] not in projects)
         for entry, key in zip(entries, keys):
-            if key is None:
-                continue
-            state = self.assessment_outbox.get_overlay(key) or {}
-            history = self.assessment_outbox.list_revisions(key, limit=1)
             project = projects.get(key[0]) or remembered.get(key[0]) or {}
             finding = described.get(key) or {}
-            base = state.get("base")
-            remote = state.get("remote")
-            queue.append(
-                {
-                    "update_id": entry.get("id"),
-                    "project_uuid": key[0],
-                    "component_uuid": key[1],
-                    "vulnerability_uuid": key[2],
-                    # False when the project is not in the source's project
-                    # list any more, the usual reason an export cannot land.
-                    "project_known": key[0] in projects,
-                    # When the source last listed a project it no longer has.
-                    "project_last_seen_at": (
-                        None
-                        if key[0] in projects
-                        else (remembered.get(key[0]) or {}).get("last_seen_at")
-                    ),
-                    "project_name": project.get("name"),
-                    "project_version": project.get("version"),
-                    "component_name": finding.get("component_name"),
-                    "component_version": finding.get("component_version"),
-                    "vulnerability_id": finding.get("vuln_id"),
-                    "revision": int(entry.get("revision") or 0),
-                    "status": state.get("sync_status") or "pending",
-                    "queued_at": entry.get("created_at"),
-                    "updated_at": entry.get("updated_at"),
-                    "attempts": int(entry.get("attempts") or 0),
-                    "last_error": entry.get("last_error"),
-                    "author": history[0]["author"] if history else None,
-                    "origin": history[0]["origin"] if history else None,
-                    "local": {
-                        "analysisState": state.get("analysisState"),
-                        **(
-                            {"analysisDetails": state.get("analysisDetails")}
-                            if include_texts else {}
-                        ),
-                        "isSuppressed": state.get("isSuppressed"),
-                    },
-                    # What the export replaces, when known.
-                    "source": (
-                        None
-                        if (remote or base) is None
-                        else {
-                            "analysisState": (remote or base)["state"],
-                            **(
-                                {"analysisDetails": (remote or base)["details"]}
-                                if include_texts else {}
-                            ),
-                            "isSuppressed": (remote or base)["suppressed"],
-                        }
-                    ),
-                }
+            entry.update(
+                project_known=key[0] in projects,
+                project_last_seen_at=None if key[0] in projects else project.get("last_seen_at"),
+                project_name=project.get("name"),
+                project_version=project.get("version"),
+                component_name=finding.get("component_name"),
+                component_version=finding.get("component_version"),
+                vulnerability_id=finding.get("vuln_id"),
             )
-        return queue
+        return entries
 
     def get_assessment_history(
         self,
@@ -3146,7 +3084,6 @@ class CacheManager:
         if not findings:
             return findings
 
-        pending = self._load_pending_updates()
         read_analysis = self._project_analysis_reader(project_uuid)
         for finding in findings:
             component = finding.get("component", {})
@@ -3154,28 +3091,11 @@ class CacheManager:
             comp_uuid = component.get("uuid")
             vuln_uuid = vulnerability.get("uuid")
             if comp_uuid and vuln_uuid:
-                analysis = read_analysis(comp_uuid, vuln_uuid, None)
-                overlay = self.get_assessment_overlay(
-                    project_uuid,
-                    comp_uuid,
-                    vuln_uuid,
-                )
-                if overlay is not None:
-                    analysis = overlay
+                analysis = self.get_assessment_overlay(project_uuid, comp_uuid, vuln_uuid)
                 if analysis is None:
-                    for pending_update in pending:
-                        payload = pending_update.get("payload", {})
-                        if (
-                            payload.get("project_uuid") == project_uuid
-                            and payload.get("component_uuid") == comp_uuid
-                            and payload.get("vulnerability_uuid") == vuln_uuid
-                        ):
-                            analysis = {
-                                "analysisState": payload.get("state"),
-                                "analysisDetails": payload.get("details"),
-                                "isSuppressed": payload.get("suppressed", False),
-                            }
-                            break
+                    analysis = read_analysis(comp_uuid, vuln_uuid, None)
+                if analysis is None:
+                    analysis = self.assessment_outbox.pending_analysis((project_uuid, comp_uuid, vuln_uuid))
                 if analysis is not None:
                     finding["analysis"] = analysis
         return findings

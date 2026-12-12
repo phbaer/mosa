@@ -9,10 +9,6 @@ const filters = (): FilterState => ({
     sortBy: 'id',
     sortOrder: 'asc',
     dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'],
-    tmrescoreFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'],
-    automaticAssessmentFilter: ['WITH_AUTOMATIC_ASSESSMENT', 'WITHOUT_AUTOMATIC_ASSESSMENT'],
-    automaticAssessmentOutcomeFilter: ['AFFECTED', 'PROBABLY_AFFECTED', 'NOT_AFFECTED', 'INCONCLUSIVE'],
-    automaticAssessmentRescoreFilter: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'NO_RESCORE', 'UNSCORED'],
     idFilter: '',
     tagFilter: '',
     componentFilter: '',
@@ -49,21 +45,6 @@ const resultCounts: TaskVulnGroupListCounts = {
     tags: {},
     assignees: {},
     components: {},
-    automatic_assessment_outcome: {
-        AFFECTED: 4,
-        PROBABLY_AFFECTED: 3,
-        NOT_AFFECTED: 2,
-        INCONCLUSIVE: 1,
-    },
-    automatic_assessment_rescore: {
-        CRITICAL: 1,
-        HIGH: 2,
-        MEDIUM: 3,
-        LOW: 4,
-        INFO: 1,
-        NO_RESCORE: 2,
-        UNSCORED: 1,
-    },
     team_tags: Object.fromEntries(teamTagList
         .filter(({ team }) => team !== 'Team 9')
         .map(({ team, open, assessed }) => [team, { open, assessed }])),
@@ -113,23 +94,6 @@ const mountSidebar = (
         cacheStatusDetail: null,
         sortOptions: [{ value: 'id', label: 'ID' }],
         dependencyOptions: [],
-        tmrescoreOptions: [],
-        automaticAssessmentOptions: [],
-        automaticAssessmentOutcomeOptions: [
-            { value: 'AFFECTED', label: 'Affected' },
-            { value: 'PROBABLY_AFFECTED', label: 'Probably affected' },
-            { value: 'NOT_AFFECTED', label: 'Not affected' },
-            { value: 'INCONCLUSIVE', label: 'Uncertain' },
-        ],
-        automaticAssessmentRescoreOptions: [
-            { value: 'CRITICAL', label: 'Critical' },
-            { value: 'HIGH', label: 'High' },
-            { value: 'MEDIUM', label: 'Medium' },
-            { value: 'LOW', label: 'Low' },
-            { value: 'INFO', label: 'Info' },
-            { value: 'NO_RESCORE', label: 'No rescore' },
-            { value: 'UNSCORED', label: 'Unscored' },
-        ],
     },
 })
 
@@ -224,28 +188,6 @@ describe('StatsSidebar team filter', () => {
         wrapper.unmount()
     })
 
-    it('shows shared automatic outcome and rescore facets with counts', async () => {
-        const wrapper = mountSidebar()
-        const outcomes = wrapper.findAll('[data-testid="automatic-assessment-outcome-filters"] button')
-        const rescores = wrapper.findAll('[data-testid="automatic-assessment-rescore-filters"] button')
-
-        expect(outcomes.map(button => button.text())).toEqual([
-            'Affected 4',
-            'Probably affected 3',
-            'Not affected 2',
-            'Uncertain 1',
-        ])
-        expect(rescores.map(button => button.text())).toContain('Low 4')
-
-        await outcomes[0].trigger('click')
-        const updates = wrapper.emitted('update:filters') || []
-        const updatedFilters = updates.at(-1)?.[0] as FilterState
-        expect(updatedFilters.automaticAssessmentOutcomeFilter).toEqual([
-            'PROBABLY_AFFECTED',
-            'NOT_AFFECTED',
-            'INCONCLUSIVE',
-        ])
-    })
 
     it('groups aliases into the canonical team row and shows them dimmed below', async () => {
         const wrapper = mountSidebar({

@@ -209,6 +209,10 @@ class EventHub:
                 else:
                     self._user_connections.pop(user, None)
 
+    def connected_users(self) -> list[str]:
+        with self._lock:
+            return sorted(self._user_connections)
+
     def user_connection_count(self, user: str) -> int:
         with self._lock:
             return self._user_connections.get(user, 0)

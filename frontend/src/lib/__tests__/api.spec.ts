@@ -19,10 +19,6 @@ import {
     getChangelog,
     getCacheStatus,
     getPerformanceStatus,
-    getTMRescoreContext,
-    getTMRescoreProjectState,
-    getTMRescoreSyntheticSbomDownloadUrl,
-    getTMRescoreSyntheticSbomSummary,
     applyProjectArchiveImport,
     applyBulkWorkflow,
     buildBulkWorkflowDocument,
@@ -37,8 +33,6 @@ import {
     previewAssessmentRestore,
     previewBulkWorkflow,
     previewRescoreRuleSync,
-    resumeTMRescoreAnalysis,
-    runTMRescoreAnalysis,
     startProjectArchiveExport,
     uploadBulkWorkflowSource,
     uploadProjectArchiveImport,
@@ -590,6 +584,18 @@ describe('api.ts', () => {
         vi.useRealTimers()
     })
 
+    it('opens a reused summary without a progress stream or status poll', async () => {
+        const completed = { status: 'completed', progress: 100, message: 'Done' }
+        mocks.post.mockResolvedValue({ data: { task_id: 'warm', reused: true, completed } })
+        const onTaskCompleted = vi.fn()
+        await getGroupedVulns('Test', undefined, undefined, {
+            responseMode: 'summary', deferResult: true, skipResultDownload: true,
+            useEventStream: true, onTaskCompleted,
+        })
+        expect(onTaskCompleted).toHaveBeenCalledWith('warm', completed)
+        expect(mocks.get).not.toHaveBeenCalled()
+    })
+
     it('getTaskStatus can omit completed task results', async () => {
         const mockData = {
             status: 'completed',
@@ -675,8 +681,6 @@ describe('api.ts', () => {
             dependency: ['DIRECT', 'TRANSITIVE'],
             versions: ['2.0.0'],
             cvss_mismatch: true,
-            tmrescore: ['WITH_PROPOSAL'],
-            tmrescore_proposal_ids: ['CVE-1', 'GHSA-1'],
             sort: 'id',
             order: 'asc',
             offset: 2,
@@ -690,8 +694,6 @@ describe('api.ts', () => {
                 dependency: ['DIRECT', 'TRANSITIVE'],
                 versions: ['2.0.0'],
                 cvss_mismatch: true,
-                tmrescore: ['WITH_PROPOSAL'],
-                tmrescore_proposal_ids: ['CVE-1', 'GHSA-1'],
                 sort: 'id',
                 order: 'asc',
                 offset: 2,
@@ -976,202 +978,17 @@ describe('api.ts', () => {
         vi.useRealTimers()
     })
 
-    it('getTMRescoreContext calls the project context endpoint', async () => {
-        const mockData = { enabled: true, latest_version: '1.10.0' }
-        mocks.get.mockResolvedValue({ data: mockData })
 
-        const result = await getTMRescoreContext('Example App')
 
-        expect(mocks.get).toHaveBeenCalledWith('/projects/Example%20App/tmrescore/context')
-        expect(result).toEqual(mockData)
-    })
 
-    it('runTMRescoreAnalysis posts multipart form data', async () => {
-        mocks.post.mockResolvedValue({ data: {
-            session_id: 'session-1',
-            status: 'completed',
-            total_cves: 2,
-            rescored_count: 1,
-            avg_score_reduction: 0.4,
-            elapsed_seconds: 1.2,
-            scope: 'merged_versions',
-            recommended_scope: 'merged_versions',
-            latest_version: '1.0.0',
-            analyzed_versions: ['1.0.0'],
-            sbom_component_count: 3,
-            sbom_vulnerability_count: 2,
-            strategy_note: 'Merged multi-version analysis keeps findings attached.',
-            download_urls: {
-                json: '/api/tmrescore/sessions/session-1/results/json',
-                vex: '/api/tmrescore/sessions/session-1/results/vex',
-            },
-        } })
 
-        const result = await runTMRescoreAnalysis('Example App', {
-            scope: 'merged_versions',
-            threatmodel: new File(['tm7'], 'model.tm7', { type: 'application/octet-stream' }),
-            whatIf: true,
-            enrich: true,
-        })
 
-        expect(mocks.post).toHaveBeenCalledTimes(1)
-        expect(mocks.post.mock.calls[0]?.[0]).toBe('/projects/Example%20App/tmrescore/analyze')
-        const formData = mocks.post.mock.calls[0]?.[1] as FormData
-        expect(formData).toBeInstanceOf(FormData)
-        expect(formData.get('enrich')).toBe('true')
-        expect(formData.has('ollama_model')).toBe(false)
-        expect(result.session_id).toBe('session-1')
-        expect(result.status).toBe('completed')
-    })
 
-    it('getTMRescoreSyntheticSbomDownloadUrl builds an API download URL', () => {
-        const url = getTMRescoreSyntheticSbomDownloadUrl('Example App', 'merged_versions')
 
-        expect(url).toContain('/api/projects/Example%20App/tmrescore/sbom?scope=merged_versions')
-    })
 
-    it('getTMRescoreSyntheticSbomSummary fetches preflight SBOM counts', async () => {
-        mocks.get.mockResolvedValue({ data: {
-            scope: 'merged_versions',
-            latest_version: '1.0.0',
-            analyzed_versions: ['0.9.0', '1.0.0'],
-            component_count: 5,
-            vulnerability_count: 2,
-            strategy_note: 'Merged multi-version analysis keeps findings attached.',
-        } })
 
-        const result = await getTMRescoreSyntheticSbomSummary('Example App', 'merged_versions')
 
-        expect(mocks.get).toHaveBeenCalledWith('/projects/Example%20App/tmrescore/sbom/summary', {
-            params: { scope: 'merged_versions' },
-        })
-        expect(result.component_count).toBe(5)
-        expect(result.vulnerability_count).toBe(2)
-    })
 
-    it('getTMRescoreProjectState fetches the cached backend state for a project', async () => {
-        mocks.get.mockResolvedValue({ data: {
-            session_id: 'session-1',
-            status: 'running',
-            progress: 64,
-            message: 'Rescoring vulnerabilities against the threat model...',
-            log: ['Queued tmrescore analysis.'],
-            scope: 'merged_versions',
-            latest_version: '1.0.0',
-            analyzed_versions: ['1.0.0'],
-            llm_enrichment: { enabled: false, ollama_model: null },
-            result: null,
-        } })
 
-        const result = await getTMRescoreProjectState('Example App')
 
-        expect(mocks.get).toHaveBeenCalledWith('/projects/Example%20App/tmrescore/state')
-        expect(result.session_id).toBe('session-1')
-        expect(result.progress).toBe(64)
-    })
-
-    it('resumeTMRescoreAnalysis treats a skeptic gate failure as a terminal result', async () => {
-        mocks.get.mockResolvedValue({ data: {
-            session_id: 'session-1',
-            status: 'skeptic_gate_failed',
-            total_cves: 2,
-            rescored_count: 1,
-            avg_score_reduction: 0.5,
-            elapsed_seconds: 3.2,
-            scope: 'merged_versions',
-            recommended_scope: 'merged_versions',
-            latest_version: '1.0.0',
-            analyzed_versions: ['1.0.0'],
-            sbom_component_count: 3,
-            sbom_vulnerability_count: 2,
-            strategy_note: 'Merged multi-version analysis keeps findings attached.',
-            download_urls: {
-                json: '/api/tmrescore/sessions/session-1/results/json',
-                vex: '/api/tmrescore/sessions/session-1/results/vex',
-            },
-        } })
-
-        const onAnalysisProgress = vi.fn()
-        const result = await resumeTMRescoreAnalysis('session-1', {
-            session_id: 'session-1',
-            status: 'skeptic_gate_failed',
-            progress: 100,
-            message: 'TMRescore analysis completed.',
-            log: ['TMRescore analysis completed.'],
-            scope: 'merged_versions',
-            latest_version: '1.0.0',
-            analyzed_versions: ['1.0.0'],
-            llm_enrichment: { enabled: false, ollama_model: null },
-            result: null,
-        }, { onAnalysisProgress })
-
-        expect(onAnalysisProgress).toHaveBeenCalledTimes(1)
-        expect(mocks.get).toHaveBeenCalledWith('/tmrescore/sessions/session-1/results')
-        expect(result.status).toBe('skeptic_gate_failed')
-    })
-
-    it('runTMRescoreAnalysis polls the tmrescore progress endpoint until completion', async () => {
-        vi.useFakeTimers()
-        mocks.post.mockResolvedValue({ data: {
-            session_id: 'session-1',
-            status: 'running',
-            progress: 10,
-            message: 'Queued tmrescore analysis.',
-            log: ['Queued tmrescore analysis.'],
-        } })
-        mocks.get
-            .mockResolvedValueOnce({ data: {
-                session_id: 'session-1',
-                status: 'completed',
-                progress: 100,
-                message: 'TMRescore analysis completed.',
-                log: ['Queued tmrescore analysis.', 'TMRescore analysis completed.'],
-                result: null,
-            } })
-            .mockResolvedValueOnce({ data: {
-                session_id: 'session-1',
-                status: 'completed',
-                total_cves: 2,
-                rescored_count: 1,
-                avg_score_reduction: 0.5,
-                elapsed_seconds: 3.2,
-                scope: 'merged_versions',
-                recommended_scope: 'merged_versions',
-                latest_version: '1.0.0',
-                analyzed_versions: ['1.0.0'],
-                sbom_component_count: 3,
-                sbom_vulnerability_count: 2,
-                strategy_note: 'Merged multi-version analysis keeps findings attached.',
-                download_urls: {
-                    json: '/api/tmrescore/sessions/session-1/results/json',
-                    vex: '/api/tmrescore/sessions/session-1/results/vex',
-                },
-            } })
-
-        const onAnalysisProgress = vi.fn()
-        const promise = runTMRescoreAnalysis('Example App', {
-            scope: 'merged_versions',
-            threatmodel: new File(['tm7'], 'model.tm7', { type: 'application/octet-stream' }),
-            countermeasures: new File(['mitigations: []'], 'countermeasures.yaml', { type: 'application/x-yaml' }),
-            mitreEnrichment: true,
-            offline: false,
-        }, {
-            onAnalysisProgress,
-            pollIntervalMs: 1000,
-        })
-
-        await vi.advanceTimersByTimeAsync(1100)
-        const result = await promise
-
-        expect(mocks.get).toHaveBeenCalledWith('/tmrescore/sessions/session-1/progress')
-        expect(mocks.get).toHaveBeenCalledWith('/tmrescore/sessions/session-1/results')
-        const submittedForm = mocks.post.mock.calls[0][1] as FormData
-        expect(submittedForm.get('mitre_enrichment')).toBe('true')
-        expect(submittedForm.get('offline')).toBe('false')
-        expect((submittedForm.get('countermeasures') as File).name).toBe('countermeasures.yaml')
-        expect(onAnalysisProgress).toHaveBeenCalledTimes(2)
-        expect(result.session_id).toBe('session-1')
-        expect(result.status).toBe('completed')
-        vi.useRealTimers()
-    })
 })

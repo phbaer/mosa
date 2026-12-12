@@ -1,8 +1,4 @@
 import type { InconsistencyReason } from '../types'
-import type {
-    AutomaticAssessmentOutcome,
-    AutomaticAssessmentRescoreState,
-} from './automaticAssessmentFilters'
 import { ANALYST_WORK_FILTERS, VISIBLE_LIFECYCLE_FILTERS } from './projectLifecycleFilters'
 
 /** The project view's filter selection, as the sidebar edits it. */
@@ -14,10 +10,6 @@ export interface FilterState {
     sortBy: string
     sortOrder: 'asc' | 'desc'
     dependencyFilter: Array<'DIRECT' | 'TRANSITIVE' | 'UNKNOWN'>
-    tmrescoreFilter: Array<'WITH_PROPOSAL' | 'WITHOUT_PROPOSAL'>
-    automaticAssessmentFilter: Array<'WITH_AUTOMATIC_ASSESSMENT' | 'WITHOUT_AUTOMATIC_ASSESSMENT'>
-    automaticAssessmentOutcomeFilter: AutomaticAssessmentOutcome[]
-    automaticAssessmentRescoreFilter: AutomaticAssessmentRescoreState[]
     idFilter: string
     teamFilters?: string[]
     tagFilter: string

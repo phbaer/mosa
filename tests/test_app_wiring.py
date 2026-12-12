@@ -1,33 +1,8 @@
-from unittest.mock import AsyncMock, patch
-
-import pytest
-from fastapi import HTTPException
-
-from mosa.app_wiring import (
-    build_analysis_queue_service_deps,
-    build_general_api_route_deps,
-    build_prepare_tmrescore_inventory_or_raise,
-    build_tmrescore_execution_service_deps,
-)
+from mosa.app_wiring import build_general_api_route_deps
 from mosa.assessment_services import AssessmentServiceDeps
-from mosa.code_analysis_integration import CodeAnalysisClient, CodeAnalysisSettings
 from mosa.dt_client import DTClient, DTSettings
 from mosa.grouped_vuln_services import GroupedVulnServiceDeps
 from mosa.logic import BOMAnalysisCache
-from mosa.tmrescore_errors import InventoryPreparationError
-from mosa.tmrescore_integration import TMRescoreClient
-from mosa.tmrescore_inventory_services import TMRescoreInventoryServiceDeps
-
-
-def test_build_analysis_queue_service_deps_normalizes_direct_client_class():
-    deps = build_analysis_queue_service_deps(
-        code_analysis_not_configured_detail="not configured",
-        code_analysis_settings_cls=lambda: CodeAnalysisSettings,
-        code_analysis_client_cls=CodeAnalysisClient,
-    )
-
-    assert deps.get_code_analysis_settings_cls() is CodeAnalysisSettings
-    assert deps.get_code_analysis_client_cls() is CodeAnalysisClient
 
 
 def test_build_general_api_route_deps_preserves_provider_contracts():
@@ -68,46 +43,3 @@ def test_build_general_api_route_deps_preserves_provider_contracts():
     assert isinstance(deps.dt_settings_cls(), DTSettings)
     assert deps.get_dt_client_cls() is DTClient
     assert deps.get_bom_analysis_cache_cls() is BOMAnalysisCache
-
-
-def test_build_tmrescore_execution_service_deps_preserves_client_provider():
-    deps = build_tmrescore_execution_service_deps(
-        logger=object(),
-        get_tmrescore_client_cls=lambda: TMRescoreClient,
-        describe_tmrescore_progress=lambda _status, _progress: "",
-        touch_tmrescore_analysis_task=lambda *args, **kwargs: None,
-        append_tmrescore_analysis_log=lambda *args, **kwargs: None,
-        cache_tmrescore_project_results=lambda *args, **kwargs: None,
-        build_tmrescore_analysis_response=lambda _result, _task: {},
-    )
-
-    assert deps.get_tmrescore_client_cls() is TMRescoreClient
-
-
-@pytest.mark.asyncio
-async def test_build_prepare_tmrescore_inventory_or_raise_translates_inventory_error():
-    inventory_service_deps = TMRescoreInventoryServiceDeps(
-        cache_manager=object(),
-        logger=object(),
-        supported_tmrescore_scopes={"latest_only"},
-        get_version_fetch_concurrency=lambda: 1,
-        merge_vulnerability_details=lambda _findings, _full_vulns: {},
-        sort_projects_by_version=lambda versions: versions,
-        build_analysis_sbom=lambda *args, **kwargs: {},
-        build_mosa_vulnerability_proposals=lambda _items: {},
-        inventory_error_cls=InventoryPreparationError,
-    )
-    prepare = build_prepare_tmrescore_inventory_or_raise(
-        tmrescore_inventory_service_deps=inventory_service_deps,
-        inventory_error_cls=InventoryPreparationError,
-    )
-
-    with patch(
-        "mosa.app_wiring.prepare_tmrescore_analysis_inventory_impl",
-        new=AsyncMock(side_effect=InventoryPreparationError(404, "Project not found")),
-    ):
-        with pytest.raises(HTTPException) as exc_info:
-            await prepare("demo", "latest_only", object())
-
-    assert exc_info.value.status_code == 404
-    assert exc_info.value.detail == "Project not found"

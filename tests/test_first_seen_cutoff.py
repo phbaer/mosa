@@ -90,7 +90,7 @@ def _query(index, **filters):
     options = dict(
         q="", lifecycle=[], analysis=[], tag="", vuln_id="", component="",
         assignee="", dependency=[], versions=[], cvss_mismatch=False,
-        tmrescore=[], tmrescore_proposal_ids=[], sort_by="id", sort_order="asc",
+        sort_by="id", sort_order="asc",
         offset=0, limit=50,
     )
     options.update(filters)

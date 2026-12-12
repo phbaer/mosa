@@ -1,17 +1,10 @@
 import type { TaskVulnGroupListQuery } from './api'
 import { expandLifecycleSelection } from './projectLifecycleFilters'
-import type { InconsistencyReason, TMRescoreProposal } from '../types'
+import type { InconsistencyReason } from '../types'
 import {
-    isMeaningfulTMRescoreProposalCandidate,
-    type AutomaticAssessmentFilter,
     type DependencyRelationship,
     type ParsedVulnSearchQuery,
-    type TMRescoreProposalFilter,
 } from './vulnListIndex'
-import type {
-    AutomaticAssessmentOutcome,
-    AutomaticAssessmentRescoreState,
-} from './automaticAssessmentFilters'
 
 export const NO_MATCH_FILTER = '__NO_MATCH__'
 
@@ -50,16 +43,6 @@ export interface BuildTaskVulnGroupListQueryInput {
     cutoffBasis: 'published' | 'attributed'
     cutoffStart?: string
     cutoffEnd?: string
-    tmrescoreFilters: readonly TMRescoreProposalFilter[]
-    allTMRescoreFilterValues: readonly TMRescoreProposalFilter[]
-    meaningfulTMRescoreProposalIds: readonly string[]
-    automaticAssessmentFilters: readonly AutomaticAssessmentFilter[]
-    allAutomaticAssessmentFilterValues: readonly AutomaticAssessmentFilter[]
-    automaticAssessmentIds: readonly string[]
-    automaticAssessmentOutcomeFilters: readonly AutomaticAssessmentOutcome[]
-    allAutomaticAssessmentOutcomeFilterValues: readonly AutomaticAssessmentOutcome[]
-    automaticAssessmentRescoreFilters: readonly AutomaticAssessmentRescoreState[]
-    allAutomaticAssessmentRescoreFilterValues: readonly AutomaticAssessmentRescoreState[]
     sortBy: string
     sortOrder: 'asc' | 'desc'
 }
@@ -91,30 +74,6 @@ const intersectIfRestricted = <T extends string>(
 }
 
 const noMatchWhenEmpty = (values: readonly string[]) => values.length > 0 ? [...values] : [NO_MATCH_FILTER]
-
-const hasSameStringSet = (a: readonly string[], b: readonly string[]) => {
-    if (a.length !== b.length) return false
-    const set = new Set(a)
-    return b.every(value => set.has(value))
-}
-
-export function buildMeaningfulTMRescoreProposalIds(
-    proposals: Record<string, TMRescoreProposal>,
-): string[] {
-    const ids: string[] = []
-    const seen = new Set<string>()
-    for (const [id, proposal] of Object.entries(proposals)) {
-        if (!isMeaningfulTMRescoreProposalCandidate(proposal)) continue
-        for (const candidate of [id, proposal.vuln_id]) {
-            const text = String(candidate || '').trim()
-            const key = text.toLowerCase()
-            if (!text || seen.has(key)) continue
-            ids.push(text)
-            seen.add(key)
-        }
-    }
-    return ids
-}
 
 export function buildTaskVulnGroupListQuery({
     originalSeverityFilters = [],
@@ -151,16 +110,6 @@ export function buildTaskVulnGroupListQuery({
     cutoffBasis,
     cutoffStart,
     cutoffEnd,
-    tmrescoreFilters,
-    allTMRescoreFilterValues,
-    meaningfulTMRescoreProposalIds,
-    automaticAssessmentFilters,
-    allAutomaticAssessmentFilterValues,
-    automaticAssessmentIds,
-    automaticAssessmentOutcomeFilters,
-    allAutomaticAssessmentOutcomeFilterValues,
-    automaticAssessmentRescoreFilters,
-    allAutomaticAssessmentRescoreFilterValues,
     sortBy,
     sortOrder,
 }: BuildTaskVulnGroupListQueryInput): TaskVulnGroupListQuery {
@@ -175,20 +124,6 @@ export function buildTaskVulnGroupListQuery({
     ))
     const analysis = noMatchWhenEmpty(intersectIfRestricted(analysisBase, parsedSearch.analysisTerms))
     const dependency = noMatchWhenEmpty(intersectIfRestricted(dependencyFilters, parsedSearch.dependencyTerms))
-    const tmrescore = noMatchWhenEmpty(intersectIfRestricted(tmrescoreFilters, parsedSearch.tmrescoreTerms))
-    const isTMRescoreRestricted = !hasSameStringSet(tmrescore, allTMRescoreFilterValues)
-    const automaticAssessment = noMatchWhenEmpty(automaticAssessmentFilters)
-    const isAutomaticAssessmentRestricted = !hasSameStringSet(automaticAssessment, allAutomaticAssessmentFilterValues)
-    const automaticAssessmentOutcome = noMatchWhenEmpty(automaticAssessmentOutcomeFilters)
-    const isAutomaticAssessmentOutcomeRestricted = !hasSameStringSet(
-        automaticAssessmentOutcome,
-        allAutomaticAssessmentOutcomeFilterValues,
-    )
-    const automaticAssessmentRescore = noMatchWhenEmpty(automaticAssessmentRescoreFilters)
-    const isAutomaticAssessmentRescoreRestricted = !hasSameStringSet(
-        automaticAssessmentRescore,
-        allAutomaticAssessmentRescoreFilterValues,
-    )
 
     return {
         q: joinSearchTerms(parsedSearch.textTerms),
@@ -223,18 +158,6 @@ export function buildTaskVulnGroupListQuery({
         cutoff_end: cutoffMode === 'between' && cutoffStart && cutoffEnd ? cutoffEnd : undefined,
         cutoff_mode: cutoffMode === 'between' && !(cutoffStart && cutoffEnd) ? 'before' : cutoffMode,
         cutoff_basis: cutoffBasis,
-        tmrescore: isTMRescoreRestricted ? tmrescore : [],
-        // Proposal IDs are also needed when the selection is unrestricted so
-        // the backend can return accurate WITH/WITHOUT facet counts.
-        tmrescore_proposal_ids: [...meaningfulTMRescoreProposalIds],
-        automatic_assessment: isAutomaticAssessmentRestricted ? automaticAssessment : [],
-        automatic_assessment_ids: [...automaticAssessmentIds],
-        automatic_assessment_outcome: isAutomaticAssessmentOutcomeRestricted
-            ? automaticAssessmentOutcome
-            : [],
-        automatic_assessment_rescore: isAutomaticAssessmentRescoreRestricted
-            ? automaticAssessmentRescore
-            : [],
         sort: sortBy,
         order: sortOrder,
     }

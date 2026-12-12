@@ -335,7 +335,7 @@ async def test_invalid_ssvc_is_a_validation_error(deps):
 
 
 async def test_unknown_analysis_run_is_a_validation_error(deps):
-    with pytest.raises(AssessmentValidationError):
+    with pytest.raises(ValueError, match="can no longer be applied"):
         await save_assessment(
             deps, _request(analysis_run_ids=["missing"]), user="alice", client=None
         )

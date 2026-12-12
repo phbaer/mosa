@@ -1,13 +1,24 @@
 import asyncio
 import base64
+import errno
+import os
+import re
+import socket
+import ssl
+import time
 import struct
 import zlib
 import logging
 import sqlite3
+from contextlib import contextmanager
+from uuid import uuid4
 from functools import lru_cache
-from typing import Callable, Optional
+from typing import Annotated, Callable, Optional
 from urllib.parse import urlparse
+from urllib.request import getproxies
 
+import httpx2
+from httpx2._utils import URLPattern, get_environment_proxies
 from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -23,6 +34,8 @@ from .access_token_services import (
     access_tokens_enabled,
     looks_like_access_token,
 )
+from . import assessment_emails as email_policy
+from . import production_security
 from .logic import get_user_profile, load_team_mapping_document
 from .team_config import team_config_from_document
 from .session_services import (
@@ -109,6 +122,11 @@ class AuthSettings(BaseSettings):
 
 
 auth_settings = AuthSettings()
+if production_security.PACKAGED:
+    from pathlib import Path
+    from .dt_client import DTSettings
+
+    production_security.validate_production(auth_settings, DTSettings().api_url, Path("data"))
 # Refuses a missing, placeholder, or short signing key. mosa.boot checks it
 # before loading the app too; this covers serving mosa.main:app directly.
 session_config = load_session_config()
@@ -148,12 +166,129 @@ def get_oidc_client():
     )
 
 
+def _connection_causes(error: Exception) -> str:
+    """Transport wrappers can contain one OS failure per resolved address."""
+    pending = [error]
+    seen = set()
+    causes = set()
+    while pending:
+        exc = pending.pop()
+        if id(exc) in seen:
+            continue
+        seen.add(id(exc))
+        if isinstance(exc, socket.gaierror):
+            causes.add("dns")
+        elif isinstance(exc, ssl.SSLCertVerificationError):
+            causes.add("tls_certificate")
+        elif isinstance(exc, ssl.SSLError):
+            causes.add("tls")
+        elif isinstance(exc, OSError) and exc.errno in errno.errorcode:
+            causes.add(errno.errorcode[exc.errno])
+        if isinstance(exc, BaseExceptionGroup):
+            pending.extend(exc.exceptions)
+        cause = exc.__cause__ or exc.__context__
+        if cause is not None:
+            pending.append(cause)
+    return ",".join(sorted(causes)) or "unknown"
+
+
+def _oidc_proxy_context(url: httpx2.URL | None) -> str:
+    """Describe the configured route using the same mount matcher as Authlib's HTTPX2 client."""
+    if url is None:
+        return "env_route=unknown"
+    try:
+        # Keep the HTTP client's precedence for scheme, host, port and CIDR.
+        # Its empty mount map also represents the special NO_PROXY=* bypass.
+        mounts = get_environment_proxies()
+        exclusions = [item.strip() for item in getproxies().get("no", "").split(",") if item.strip()]
+        if "*" in exclusions:
+            return "env_route=direct no_proxy=matched bypass_rule=*"
+        for pattern in sorted(URLPattern(key) for key in mounts):
+            if not pattern.matches(url):
+                continue
+            value = mounts[pattern.pattern]
+            if value is None:
+                rule = str(pattern.network or pattern.host or "*")
+                if pattern.port:
+                    rule += f":{pattern.port}"
+                return f"env_route=direct no_proxy=matched bypass_rule={rule}"
+            proxy = httpx2.Proxy(value)
+            target = proxy.url
+            port = target.port or {"http": 80, "https": 443, "socks5": 1080, "socks5h": 1080}[target.scheme]
+            source = (pattern.scheme or "all").upper() + "_PROXY"
+            if source.lower() in os.environ:
+                source = source.lower()
+            bypass = "unmatched" if exclusions else "unset"
+            return (
+                f"env_route=proxy proxy_source={source} proxy_scheme={target.scheme} "
+                f"proxy_host={target.raw_host.decode('ascii')} proxy_port={port} "
+                f"proxy_auth_configured={str(proxy.auth is not None).lower()} no_proxy={bypass}"
+            )
+        return "env_route=direct proxy_source=none no_proxy=" + ("unmatched" if exclusions else "unset")
+    except (ValueError, httpx2.InvalidURL, OSError):
+        # A diagnostic must never mask the request failure or echo a malformed proxy URL.
+        return "env_route=unknown proxy_config=invalid"
+
+
+@contextmanager
+def _oidc_request(stage, client):
+    started = time.monotonic()
+    try:
+        yield
+    except httpx2.HTTPError as exc:
+        try:
+            method = exc.request.method
+            url = exc.request.url
+        except RuntimeError:  # A transport may fail before attaching its request.
+            method = "unknown"
+            url = None
+        host, port = "unknown", "unknown"
+        if url is not None:
+            host = url.raw_host.decode("ascii")
+            port = url.port or {"https": 443, "http": 80}.get(url.scheme, "unknown")
+            if stage == "callback":
+                for field in ("token_endpoint", "jwks_uri"):
+                    if str(url) == client.server_metadata.get(field):
+                        stage = field
+                        break
+        ref = uuid4().hex[:12]
+        upstream = exc.response.status_code if isinstance(exc, httpx2.HTTPStatusError) else None
+        # HTTPX2 exposes a rejected CONNECT as ProxyError("407 <reason>").
+        # The reason phrase is supplied by the proxy and can contain sensitive text.
+        proxy_status = None
+        if isinstance(exc, httpx2.ProxyError):
+            match = re.match(r"^([1-5][0-9]{2})(?: |$)", str(exc))
+            if match:
+                proxy_status = match[1]
+        logger.warning(
+            "OIDC request failed ref=%s stage=%s host=%s port=%s error=%s "
+            "cause=%s upstream_status=%s elapsed_ms=%d method=%s scheme=%s %s proxy_status=%s",
+            ref, stage, host, port, type(exc).__name__, _connection_causes(exc),
+            upstream or "-", round((time.monotonic() - started) * 1000),
+            method, url.scheme if url else "unknown", _oidc_proxy_context(url), proxy_status or "-",
+        )
+        raise HTTPException(
+            status_code=502 if upstream else 503,
+            detail=f"Sign-in provider unavailable. Start a new sign-in. Reference {ref}.",
+        ) from None
+
+
+async def _login_client():
+    client = get_oidc_client()
+    if production_security.PACKAGED:
+        with _oidc_request("discovery", client):
+            metadata = await client.load_server_metadata()
+        for field in ("issuer", "authorization_endpoint", "token_endpoint", "jwks_uri", "userinfo_endpoint"):
+            if field in metadata:
+                production_security.require_https(f"OIDC {field}", metadata[field])
+    return client
+
+
 @router.get("/login")
 async def login(request: Request):
-    return await get_oidc_client().authorize_redirect(
-        request,
-        auth_settings.redirect_uri,
-    )
+    client = await _login_client()
+    with _oidc_request("login", client):
+        return await client.authorize_redirect(request, auth_settings.redirect_uri)
 
 
 async def _sign_in_email(client, token: dict, claims: dict) -> str | None:
@@ -161,7 +296,8 @@ async def _sign_in_email(client, token: dict, claims: dict) -> str | None:
     subject = claims.get("sub")
     if not email and subject and token.get("access_token") and client.server_metadata.get("userinfo_endpoint"):
         try:
-            info = await client.userinfo(token=token)
+            with _oidc_request("userinfo_endpoint", client):
+                info = await client.userinfo(token=token)
         except Exception:
             # Email is optional. Do not log provider responses or tokens.
             logger.info("OIDC email unavailable from UserInfo")
@@ -176,18 +312,21 @@ async def _sign_in_email(client, token: dict, claims: dict) -> str | None:
 @router.get("/callback")
 async def callback(request: Request):
     try:
-        client = get_oidc_client()
-        token = await client.authorize_access_token(request)
+        client = await _login_client()
+        with _oidc_request("callback", client):
+            token = await client.authorize_access_token(request)
     except MismatchingStateError as exc:
         logger.info("OIDC callback rejected due to invalid state")
         raise HTTPException(status_code=400, detail="Invalid OIDC login state") from exc
     except OAuthError as exc:
-        logger.info("OIDC provider rejected the callback: %s", exc)
+        code = exc.error if exc.error in ("invalid_grant", "invalid_client", "access_denied", "invalid_request",
+                                          "server_error", "temporarily_unavailable") else "other"
+        logger.info("OIDC provider rejected the callback error=%s", code)
         raise HTTPException(
             status_code=400, detail="Failed to authenticate with OIDC provider"
         ) from exc
     except JoseError as exc:
-        logger.info("OIDC identity token validation failed: %s", exc)
+        logger.info("OIDC identity token validation failed error=%s", type(exc).__name__)
         raise HTTPException(
             status_code=400, detail="Invalid OIDC identity token"
         ) from exc
@@ -439,10 +578,23 @@ async def get_current_user(request: Request):
     return _note_request(record.username)
 
 
+class AssessmentParticipants(BaseModel):
+    usernames: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(min_length=1, max_length=100)
+
+
+@router.post("/assessment-emails")
+def assessment_emails(body: AssessmentParticipants, user: str = Depends(get_session_user)):
+    if not email_policy.settings()["display"]:
+        raise HTTPException(403, "Assessment email display is disabled")
+    return email_policy.participant_emails(body.usernames)
+
+
 @router.get("/me")
 async def get_user_info(request: Request, user: str = Depends(get_current_user)):
     info = {"username": user, **get_user_profile(user)}
     if not getattr(request.state, "access_token", None):
+        if (await asyncio.to_thread(email_policy.settings))["display"]:
+            info["show_assessment_emails"] = True
         preferences = await asyncio.to_thread(access_token_store.personal_profile, user)
         for key in ("backlog_teams", "picture_png"):
             if preferences[key] is not None:

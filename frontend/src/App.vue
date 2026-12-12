@@ -3,6 +3,7 @@ import { ref, onMounted, onBeforeUnmount, provide, computed, watch, nextTick } f
 import { useRoute, useRouter } from 'vue-router'
 import { projectHeaderState } from './lib/projectHeaderStore'
 import { getVersion, getUserInfo, logout, getChangelog } from './lib/api'
+import { provideAssessmentIdentity } from './lib/assessmentIdentity'
 import { getRuntimeConfig } from './lib/env'
 import { buildVersionStore, recordServerIdentity } from './lib/buildVersion'
 import { eventStream } from './lib/eventStream'
@@ -22,11 +23,10 @@ import {
     upgradeSize,
     type Release,
 } from './lib/whatsNew'
-import AnalysisQueueIndicator from './components/AnalysisQueueIndicator.vue'
 import ExportIssuesIndicator from './components/ExportIssuesIndicator.vue'
 import type { PythonRuntimeStatus } from './types'
 import MosaWordmark from './components/MosaWordmark.vue'
-import { ChartNoAxesCombined, ChevronDown, CircleUserRound, CodeXml, FolderKanban, Info, LogOut, Monitor, Moon, Settings2, Sun, Waves, Workflow } from '@lucide/vue'
+import { ChartNoAxesCombined, ChevronDown, CircleUserRound, FolderKanban, Info, LogOut, Monitor, Moon, Settings2, Sun, Waves, Workflow } from '@lucide/vue'
 import { setThemePreference, themePreference, type MosaThemePreference } from './lib/theme'
 import { backgroundImageEnabled, setBackgroundImageEnabled } from './lib/backgroundImage'
 import { useI18n } from 'vue-i18n'
@@ -36,8 +36,9 @@ import LocaleSelector from './components/LocaleSelector.vue'
 const version = ref('')
 const build = ref('')
 const backendRuntime = ref<PythonRuntimeStatus | null>(null)
-const emptyUser = () => ({ username: '', role: '', sysadmin: false, teams: [] as string[], backlog_teams: null as string[] | null, picture_png: null as string | null })
+const emptyUser = () => ({ show_assessment_emails: false, username: '', role: '', sysadmin: false, teams: [] as string[], backlog_teams: null as string[] | null, picture_png: null as string | null })
 const user = ref(emptyUser())
+provideAssessmentIdentity(computed(() => user.value.show_assessment_emails ? user.value.username : ''))
 const realRole = ref('')
 const isAnalystView = ref(false)
 const bootStatus = ref<'loading' | 'ready' | 'unavailable'>('loading')
@@ -198,7 +199,8 @@ const loadCurrentUser = async () => {
     try {
         const u = await getUserInfo()
         user.value = { 
-            username: u.username, 
+            username: u.username,
+            show_assessment_emails: u.show_assessment_emails === true,
             role: u.role || 'ANALYST',
             sysadmin: u.sysadmin === true,
             teams: u.teams || [],
@@ -387,7 +389,7 @@ const returnProjectPath = computed(() => {
 })
 
 const showVulnListReturn = computed(() =>
-    (route.path === '/code-analysis' || route.path === '/statistics')
+    (route.path === '/statistics')
     && !!returnProjectPath.value
 )
 
@@ -416,8 +418,6 @@ const showProjectHeaderButtons = computed(
         return !!name && name.trim().length > 0 && !isAllProjects.value
     }
 )
-
-const isActive = (path: string) => route.path === path
 
 watch(() => route.path, (path) => {
     if (!path.startsWith('/project/')) {
@@ -544,14 +544,6 @@ const reloadForUpdate = () => {
                     </template>
 
                     <button
-                        type="button"
-                        @click="goTo('/code-analysis')"
-                        :class="[headerButtonBase, isActive('/code-analysis') ? headerButtonActive : headerButtonDefault]"
-                    >
-                        <CodeXml :size="14" aria-hidden="true" />
-                        {{ t('nav.codeAnalysis') }}
-                    </button>
-                    <button
                         v-if="showVulnListReturn"
                         type="button"
                         @click="goToVulnList"
@@ -560,7 +552,6 @@ const reloadForUpdate = () => {
                         <Waves :size="14" aria-hidden="true" />
                         {{ t('nav.findings') }}
                     </button>
-                    <AnalysisQueueIndicator />
                     <ExportIssuesIndicator v-if="realRole === 'REVIEWER'" @open="router.push({ path: '/settings', query: { tab: 'export' } })" />
 
                 </div>

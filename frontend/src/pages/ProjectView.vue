@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { activeQueueStates } from '../lib/cardFlags'
 import { EVIDENCE_UPDATED_EVENT, evidenceSources, groupCves, type EvidenceUpdate } from '../lib/evidence'
 import { captureListAnchor, resolveListAnchor, type ListAnchor } from '../lib/listSelectionAnchor'
-import { ref, watch, computed, inject, provide, onMounted, onUnmounted, onActivated, nextTick, type ComponentPublicInstance } from 'vue'
+import { ref, watch, computed, inject, provide, onMounted, onUnmounted, nextTick, type ComponentPublicInstance } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
     getGroupedVulns,
@@ -13,7 +12,6 @@ import {
     getTaskStatistics,
     getTeamMapping,
     getTeamMappingTeams,
-    getTMRescoreProposals,
     listSavedViews,
     startProjectArchiveExport,
     waitForProjectArchiveTask,
@@ -21,7 +19,7 @@ import {
 import type { BulkWorkflowApplyResponse, TaskResponse, TaskVulnGroupListCounts, TaskVulnGroupListQuery } from '../lib/api'
 import { calculateScoreFromVector } from '../lib/cvss'
 import { useCacheStatus } from '../lib/useCacheStatus'
-import type { GroupedVuln, ProjectArchiveTask, Statistics, TMRescoreProposal, TMRescoreProposalSnapshot } from '../types'
+import type { GroupedVuln, ProjectArchiveTask, Statistics } from '../types'
 import { projectHeaderState } from '../lib/projectHeaderStore'
 import { filterQueryString, parseFilterQueryString, useProjectVulnFilters } from '../lib/useProjectVulnFilters'
 import {
@@ -37,14 +35,9 @@ import { useTaskGroupWindows } from '../lib/useTaskGroupWindows'
 import { useTaskLease } from '../lib/useTaskLease'
 import { useVisibleGroupWindow } from '../lib/useVisibleGroupWindow'
 import {
-    hasAutomaticAssessmentForGroup,
-    automaticAssessmentStatusForGroup,
-    type AutomaticAssessmentFilter,
     type DependencyRelationship,
-    type TMRescoreProposalFilter,
 } from '../lib/vulnListIndex'
 import {
-    buildMeaningfulTMRescoreProposalIds,
     buildTaskVulnGroupListQuery,
 } from '../lib/projectVulnTaskQuery'
 import {
@@ -68,10 +61,6 @@ import { INCONSISTENCY_REASON_OPTIONS } from '../lib/inconsistency'
 import { resolveTeamTerm } from '../lib/teamSelection'
 import { buildTeamAliasGroups, resolveCanonicalTeamName, type TeamRosterEntry } from '../lib/team-mapping'
 import { teamRosterFromDocument } from '../lib/team-config'
-import {
-    AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS,
-    AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS,
-} from '../lib/automaticAssessmentFilters'
 
 import VulnRowCompact from '../components/VulnRowCompact.vue'
 import VulnDetailInspector from '../components/VulnDetailInspector.vue'
@@ -241,11 +230,7 @@ provide('teamRoster', teamRoster)
 const rescoreRules = ref<any>(null)
 provide('rescoreRules', rescoreRules)
 
-const tmrescoreProposalSnapshot = ref<TMRescoreProposalSnapshot | null>(null)
-const emptyTMRescoreProposals: Record<string, TMRescoreProposal> = {}
-const tmrescoreProposals = computed(() => tmrescoreProposalSnapshot.value?.proposals || emptyTMRescoreProposals)
 const listItemCache = createVulnListItemCache()
-provide('tmrescoreProposals', tmrescoreProposals)
 
 const showBulkWorkflowModal = ref(false)
 
@@ -276,14 +261,6 @@ const archiveExportDownloadUrl = computed(() => {
     return getProjectArchiveTaskDownloadUrl(archiveExportTask.value.id)
 })
 
-const TMRESCORE_FILTER_OPTIONS = [
-    { value: 'WITH_PROPOSAL', label: 'with' },
-    { value: 'WITHOUT_PROPOSAL', label: 'without' },
-]
-const AUTOMATIC_ASSESSMENT_FILTER_OPTIONS: Array<{ value: AutomaticAssessmentFilter; label: string }> = [
-    { value: 'WITH_AUTOMATIC_ASSESSMENT', label: 'available' },
-    { value: 'WITHOUT_AUTOMATIC_ASSESSMENT', label: 'missing' },
-]
 
 const fetchTeamMapping = async () => {
     try {
@@ -306,46 +283,6 @@ const fetchRescoreRules = async () => {
     }
 }
 
-const consumeThreatModelRefreshSignal = () => {
-    const name = routeProjectName()
-    const sessionStorage = globalThis.window?.sessionStorage
-    if (!name || name === '_all_' || !sessionStorage) {
-        return false
-    }
-
-    const key = `mosa:tmrescore-refresh:${name}`
-    const hasSignal = !!sessionStorage.getItem(key)
-    if (hasSignal) {
-        sessionStorage.removeItem(key)
-    }
-    return hasSignal
-}
-
-const refreshThreatModelProposalsIfNeeded = async () => {
-    if (!consumeThreatModelRefreshSignal()) {
-        return
-    }
-    await fetchTMRescoreProposals()
-}
-
-const fetchTMRescoreProposals = async () => {
-    const name = routeProjectName()
-    if (!name || name === '_all_') {
-        tmrescoreProposalSnapshot.value = null
-        return
-    }
-
-    try {
-        tmrescoreProposalSnapshot.value = await getTMRescoreProposals(name)
-    } catch (err: any) {
-        if (err?.response?.status === 404) {
-            tmrescoreProposalSnapshot.value = null
-            return
-        }
-        console.error('Failed to fetch threat-model proposals:', err)
-        tmrescoreProposalSnapshot.value = null
-    }
-}
 
 onMounted(() => {
     fetchTeamMapping()
@@ -353,9 +290,6 @@ onMounted(() => {
     globalThis.addEventListener(EVIDENCE_UPDATED_EVENT, refreshEvidenceFilters)
 })
 
-onActivated(() => {
-    void refreshThreatModelProposalsIfNeeded()
-})
 
 const processFetchedGroups = async (data: GroupedVuln[]): Promise<GroupedVuln[]> => {
     if (!data || data.length === 0) return data
@@ -516,7 +450,7 @@ const fetchVulns = async () => {
         if (selectedGroupId.value) {
             void hydrateVisibleGroup(selectedGroupId.value)
         }
-        await fetchCacheStatus()
+        void fetchCacheStatus()
     } catch (err: any) {
         if (!isCurrentRequest()) return
         error.value = 'Failed to load vulnerabilities: ' + (err.message || err)
@@ -599,7 +533,6 @@ const {
     componentFilter,
     assigneeFilter,
     dependencyFilter,
-    tmrescoreProposalFilter,
     cvssVersionMismatchOnly,
     notRescoredOnly,
     newFindingsOnly,
@@ -628,10 +561,6 @@ const {
     versionFilterInput,
     versionFilterList,
     selectedDependencyFilters,
-    selectedTMRescoreProposalFilters,
-    selectedAutomaticAssessmentFilters,
-    selectedAutomaticAssessmentOutcomeFilters,
-    selectedAutomaticAssessmentRescoreFilters,
     copiedUrl,
     filterUrl,
     resetFilters,
@@ -645,9 +574,6 @@ const {
     defaultLifecycleFilters,
     defaultAnalysisFilters,
     defaultAwaitingReviewOnly,
-    automaticAssessmentFilter,
-    automaticAssessmentOutcomeFilter,
-    automaticAssessmentRescoreFilter,
 } = useProjectVulnFilters({
     route,
     router,
@@ -679,15 +605,11 @@ const filtersSettled = () => filtersReady.value
     })
 provide('filterCutoff', computed(() => ({ cutoff: cutoff.value, mode: cutoffMode.value, basis: cutoffBasis.value, startDate: cutoffStart.value, endDate: cutoffEnd.value })))
 
-const meaningfulTMRescoreProposalIds = computed(() =>
-    buildMeaningfulTMRescoreProposalIds(tmrescoreProposals.value)
-)
 
 const listItems = computed(() => {
     return listItemCache.build(
         groups.value,
         teamMapping.value,
-        tmrescoreProposals.value,
     )
 })
 
@@ -728,14 +650,6 @@ const ANALYSIS_OPTIONS = [
 const allLifecycleFilterValues = computed(() => LIFECYCLE_OPTIONS.map(option => option.value))
 const allAnalysisFilterValues = computed(() => ANALYSIS_OPTIONS.map(option => option.value))
 const allDependencyFilterValues = computed(() => DEPENDENCY_OPTIONS.map(option => option.value as DependencyRelationship))
-const allTMRescoreFilterValues = computed(() => TMRESCORE_FILTER_OPTIONS.map(option => option.value as TMRescoreProposalFilter))
-const allAutomaticAssessmentFilterValues = computed(() => AUTOMATIC_ASSESSMENT_FILTER_OPTIONS.map(option => option.value))
-const allAutomaticAssessmentOutcomeFilterValues = computed(() =>
-    AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS.map(option => option.value)
-)
-const allAutomaticAssessmentRescoreFilterValues = computed(() =>
-    AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS.map(option => option.value)
-)
 
 const taskGroupListQuery = computed<TaskVulnGroupListQuery>(() => buildTaskVulnGroupListQuery({
     parsedSearch: parsedSmartSearch.value,
@@ -772,16 +686,6 @@ const taskGroupListQuery = computed<TaskVulnGroupListQuery>(() => buildTaskVulnG
     cutoffBasis: cutoffBasis.value,
     cutoffStart: cutoffStart.value,
     cutoffEnd: cutoffEnd.value,
-    tmrescoreFilters: selectedTMRescoreProposalFilters.value,
-    allTMRescoreFilterValues: allTMRescoreFilterValues.value,
-    meaningfulTMRescoreProposalIds: meaningfulTMRescoreProposalIds.value,
-    automaticAssessmentFilters: selectedAutomaticAssessmentFilters.value,
-    allAutomaticAssessmentFilterValues: allAutomaticAssessmentFilterValues.value,
-    automaticAssessmentIds: [],
-    automaticAssessmentOutcomeFilters: selectedAutomaticAssessmentOutcomeFilters.value,
-    allAutomaticAssessmentOutcomeFilterValues: allAutomaticAssessmentOutcomeFilterValues.value,
-    automaticAssessmentRescoreFilters: selectedAutomaticAssessmentRescoreFilters.value,
-    allAutomaticAssessmentRescoreFilterValues: allAutomaticAssessmentRescoreFilterValues.value,
     sortBy: sortBy.value,
     sortOrder: sortOrder.value,
 }))
@@ -904,10 +808,6 @@ const listFilterOptions = computed(() => ({
     componentFilter: componentFilter.value,
     assigneeFilter: assigneeFilter.value,
     dependencyFilter: selectedDependencyFilters.value,
-    tmrescoreProposalFilter: selectedTMRescoreProposalFilters.value,
-    automaticAssessmentFilter: selectedAutomaticAssessmentFilters.value,
-    automaticAssessmentOutcomeFilter: selectedAutomaticAssessmentOutcomeFilters.value,
-    automaticAssessmentRescoreFilter: selectedAutomaticAssessmentRescoreFilters.value,
     teamAssessmentFilter: teamAssessmentFilter.value,
     inconsistencyReasonFilter: inconsistencyReasonFilters.value,
     originalSeverityFilters: originalSeverityFilters.value,
@@ -1167,9 +1067,6 @@ const refreshTaskWindowInPlace = async () => {
     await restoreSelectionAnchor(anchor)
 }
 
-watch(() => JSON.stringify([...activeQueueStates.value].sort()), () => {
-    if (isAnalysisViewActive.value && currentVulnTaskId.value) void refreshTaskWindowInPlace()
-})
 
 const refreshActiveTaskWindowAndDetails = async () => {
     const before = selectedGroupId.value
@@ -1196,16 +1093,6 @@ function refreshEvidenceFilters(event?: Event) {
     void refreshTaskWindowInPlace()
 }
 
-const selectedGroupHasAutomaticAssessment = computed(() =>
-    selectedGroup.value
-        ? hasAutomaticAssessmentForGroup(selectedGroup.value)
-        : false
-)
-const selectedGroupAutomaticAssessmentStatus = computed(() =>
-    selectedGroup.value
-        ? automaticAssessmentStatusForGroup(selectedGroup.value)
-        : null
-)
 
 const {
     handleLocalAssessmentUpdate,
@@ -1639,14 +1526,6 @@ const activeFilterChips = computed(() => buildActiveFilterChips({
     componentFilter: componentFilter.value,
     assigneeFilter: assigneeFilter.value,
     versionFilters: versionFilterList.value,
-    tmrescoreFilters: selectedTMRescoreProposalFilters.value,
-    tmrescoreOptions: TMRESCORE_FILTER_OPTIONS,
-    automaticAssessmentFilters: selectedAutomaticAssessmentFilters.value,
-    automaticAssessmentOptions: AUTOMATIC_ASSESSMENT_FILTER_OPTIONS,
-    automaticAssessmentOutcomeFilters: selectedAutomaticAssessmentOutcomeFilters.value,
-    automaticAssessmentOutcomeOptions: AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS,
-    automaticAssessmentRescoreFilters: selectedAutomaticAssessmentRescoreFilters.value,
-    automaticAssessmentRescoreOptions: AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS,
     cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
     notRescoredOnly: notRescoredOnly.value,
     newFindingsOnly: newFindingsOnly.value,
@@ -1702,18 +1581,6 @@ const removeActiveFilterChip = (key: ActiveFilterChipKey) => {
             break
         case 'versions':
             versionFilterInput.value = ''
-            break
-        case 'tmrescore':
-            tmrescoreProposalFilter.value = allTMRescoreFilterValues.value
-            break
-        case 'automaticAssessment':
-            automaticAssessmentFilter.value = allAutomaticAssessmentFilterValues.value
-            break
-        case 'automaticAssessmentOutcome':
-            automaticAssessmentOutcomeFilter.value = allAutomaticAssessmentOutcomeFilterValues.value
-            break
-        case 'automaticAssessmentRescore':
-            automaticAssessmentRescoreFilter.value = allAutomaticAssessmentRescoreFilterValues.value
             break
         case 'cvss':
             cvssVersionMismatchOnly.value = false
@@ -1788,14 +1655,6 @@ const customFilterArgs = computed(() => ({
     defaultAnalysisFilters,
     dependencyFilters: selectedDependencyFilters.value,
     defaultDependencyFilters: allDependencyFilterValues.value,
-    tmrescoreFilters: selectedTMRescoreProposalFilters.value,
-    defaultTMRescoreFilters: allTMRescoreFilterValues.value,
-    automaticAssessmentFilters: selectedAutomaticAssessmentFilters.value,
-    defaultAutomaticAssessmentFilters: allAutomaticAssessmentFilterValues.value,
-    automaticAssessmentOutcomeFilters: selectedAutomaticAssessmentOutcomeFilters.value,
-    defaultAutomaticAssessmentOutcomeFilters: allAutomaticAssessmentOutcomeFilterValues.value,
-    automaticAssessmentRescoreFilters: selectedAutomaticAssessmentRescoreFilters.value,
-    defaultAutomaticAssessmentRescoreFilters: allAutomaticAssessmentRescoreFilterValues.value,
 }))
 const activeFactoryViewName = computed(() => {
     const preset = activeFilterPreset(filterState.value, {
@@ -1850,10 +1709,6 @@ const filterSidebarProps = computed(() => ({
     cacheStatusDetail: cacheStatus.value,
     sortOptions: SORT_OPTIONS,
     dependencyOptions: DEPENDENCY_OPTIONS,
-    tmrescoreOptions: TMRESCORE_FILTER_OPTIONS,
-    automaticAssessmentOptions: AUTOMATIC_ASSESSMENT_FILTER_OPTIONS,
-    automaticAssessmentOutcomeOptions: AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS,
-    automaticAssessmentRescoreOptions: AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS,
 }))
 
 const syncProjectHeaderState = () => {
@@ -1904,7 +1759,6 @@ const loadProjectRouteState = () => {
     }
 
     void fetchVulns()
-    void fetchTMRescoreProposals()
     syncStatsForProjectRoute()
 }
 
@@ -2474,8 +2328,6 @@ watch(currentUserRole, (role) => {
                 v-else-if="selectedGroup"
                 ref="detailInspectorRef"
                 :group="selectedGroup"
-                :hasAutomaticAssessment="selectedGroupHasAutomaticAssessment"
-                :automaticAssessmentStatus="selectedGroupAutomaticAssessmentStatus"
                 :activeTeamFilter="tagFilter"
                 :key="selectedGroup.id"
                 :scroll-tabs-only="true"

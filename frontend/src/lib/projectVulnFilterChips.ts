@@ -1,13 +1,9 @@
 import { cardFlagLabel } from './cardFlags'
 import { REOPEN_REASON_LABELS } from './assessmentReopening'
 import { cutoffLabel, cutoffPurpose } from './cutoff'
-import type { AutomaticAssessmentFilter, DependencyRelationship, TMRescoreProposalFilter } from './vulnListIndex'
+import type { DependencyRelationship } from './vulnListIndex'
 import type { InconsistencyReason } from '../types'
 import { evidenceLabel } from './evidence'
-import type {
-    AutomaticAssessmentOutcome,
-    AutomaticAssessmentRescoreState,
-} from './automaticAssessmentFilters'
 
 export type ActiveFilterChipKey =
     | 'originalSeverity'
@@ -25,10 +21,6 @@ export type ActiveFilterChipKey =
     | 'component'
     | 'assignee'
     | 'versions'
-    | 'tmrescore'
-    | 'automaticAssessment'
-    | 'automaticAssessmentOutcome'
-    | 'automaticAssessmentRescore'
     | 'cvss'
     | 'notRescored'
     | 'newFindings'
@@ -72,14 +64,6 @@ export interface BuildActiveFilterChipsInput {
     componentFilter: string
     assigneeFilter: string
     versionFilters: readonly string[]
-    tmrescoreFilters: readonly TMRescoreProposalFilter[]
-    tmrescoreOptions: readonly ProjectVulnFilterOption[]
-    automaticAssessmentFilters: readonly AutomaticAssessmentFilter[]
-    automaticAssessmentOptions: readonly ProjectVulnFilterOption[]
-    automaticAssessmentOutcomeFilters: readonly AutomaticAssessmentOutcome[]
-    automaticAssessmentOutcomeOptions: readonly ProjectVulnFilterOption[]
-    automaticAssessmentRescoreFilters: readonly AutomaticAssessmentRescoreState[]
-    automaticAssessmentRescoreOptions: readonly ProjectVulnFilterOption[]
     cvssVersionMismatchOnly: boolean
     notRescoredOnly?: boolean
     newFindingsOnly?: boolean
@@ -134,14 +118,6 @@ export interface HasCustomProjectVulnFilterStateInput {
     defaultAnalysisFilters: readonly string[]
     dependencyFilters: readonly DependencyRelationship[]
     defaultDependencyFilters: readonly DependencyRelationship[]
-    tmrescoreFilters: readonly TMRescoreProposalFilter[]
-    defaultTMRescoreFilters: readonly TMRescoreProposalFilter[]
-    automaticAssessmentFilters: readonly AutomaticAssessmentFilter[]
-    defaultAutomaticAssessmentFilters: readonly AutomaticAssessmentFilter[]
-    automaticAssessmentOutcomeFilters: readonly AutomaticAssessmentOutcome[]
-    defaultAutomaticAssessmentOutcomeFilters: readonly AutomaticAssessmentOutcome[]
-    automaticAssessmentRescoreFilters: readonly AutomaticAssessmentRescoreState[]
-    defaultAutomaticAssessmentRescoreFilters: readonly AutomaticAssessmentRescoreState[]
 }
 
 export const optionLabel = (
@@ -197,14 +173,6 @@ export function buildActiveFilterChips({
     componentFilter,
     assigneeFilter,
     versionFilters,
-    tmrescoreFilters,
-    tmrescoreOptions,
-    automaticAssessmentFilters,
-    automaticAssessmentOptions,
-    automaticAssessmentOutcomeFilters,
-    automaticAssessmentOutcomeOptions,
-    automaticAssessmentRescoreFilters,
-    automaticAssessmentRescoreOptions,
     cvssVersionMismatchOnly,
     notRescoredOnly,
     newFindingsOnly,
@@ -271,24 +239,6 @@ export function buildActiveFilterChips({
     }
 
     // Legacy, removed in 2.1.0 (#342).
-    if (tmrescoreFilters.length !== tmrescoreOptions.length) {
-        chips.push({ key: 'tmrescore', label: `Threat-model proposal: ${summarizedSelection(tmrescoreFilters, tmrescoreOptions, 'All')}` })
-    }
-    if (automaticAssessmentFilters.length !== automaticAssessmentOptions.length) {
-        chips.push({ key: 'automaticAssessment', label: `Automatic assessment: ${summarizedSelection(automaticAssessmentFilters, automaticAssessmentOptions, 'All')}` })
-    }
-    if (automaticAssessmentOutcomeFilters.length !== automaticAssessmentOutcomeOptions.length) {
-        chips.push({
-            key: 'automaticAssessmentOutcome',
-            label: `Auto outcome: ${summarizedSelection(automaticAssessmentOutcomeFilters, automaticAssessmentOutcomeOptions, 'All')}`,
-        })
-    }
-    if (automaticAssessmentRescoreFilters.length !== automaticAssessmentRescoreOptions.length) {
-        chips.push({
-            key: 'automaticAssessmentRescore',
-            label: `Auto rescore: ${summarizedSelection(automaticAssessmentRescoreFilters, automaticAssessmentRescoreOptions, 'All')}`,
-        })
-    }
 
     return chips
 }
@@ -330,14 +280,6 @@ export function hasCustomProjectVulnFilterState({
     defaultAnalysisFilters,
     dependencyFilters,
     defaultDependencyFilters,
-    tmrescoreFilters,
-    defaultTMRescoreFilters,
-    automaticAssessmentFilters,
-    defaultAutomaticAssessmentFilters,
-    automaticAssessmentOutcomeFilters,
-    defaultAutomaticAssessmentOutcomeFilters,
-    automaticAssessmentRescoreFilters,
-    defaultAutomaticAssessmentRescoreFilters,
 }: HasCustomProjectVulnFilterStateInput): boolean {
     return !!smartSearchInput.trim()
         || originalSeverityFilters.length > 0
@@ -368,8 +310,4 @@ export function hasCustomProjectVulnFilterState({
         || inconsistencyReasonFilters.length > 0
         || !sameStringSet(analysisFilters, defaultAnalysisFilters)
         || !sameStringSet(dependencyFilters, defaultDependencyFilters)
-        || !sameStringSet(tmrescoreFilters, defaultTMRescoreFilters)
-        || !sameStringSet(automaticAssessmentFilters, defaultAutomaticAssessmentFilters)
-        || !sameStringSet(automaticAssessmentOutcomeFilters, defaultAutomaticAssessmentOutcomeFilters)
-        || !sameStringSet(automaticAssessmentRescoreFilters, defaultAutomaticAssessmentRescoreFilters)
 }

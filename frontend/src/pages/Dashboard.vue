@@ -225,12 +225,6 @@ const exportProject = async (name: string) => {
                     </div>
 
                     <div v-if="realRole === 'REVIEWER'" class="mt-auto flex flex-wrap items-center justify-end gap-2 border-t border-[var(--mosa-glass-border)] px-4 py-2">
-                        <router-link
-                            :to="`/project/${encodeURIComponent(project.name)}/tmrescore`"
-                            class="mosa-header-button mosa-header-button-default"
-                        >
-                            {{ t('projectList.threatModel') }}
-                        </router-link>
                         <button
                             type="button"
                             :disabled="exportingProject === project.name"

@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
       - name: Install dependencies
         uses: nick-fields/retry@v4
         with:
@@ -38,12 +38,18 @@ jobs:
           uv run pytest
           --junitxml=test-results/pytest-junit.xml
           --cov-report=json:test-results/coverage.json
+      - name: Measure concurrent project filtering
+        run: >-
+          uv run python scripts/benchmark_group_queries.py
+          --groups 10000 --concurrency 1 4 8 --queries-per-worker 8
+          --json > test-results/group-queries.json
       - name: Summarize results
         if: always()
         run: >-
           node scripts/ci-summary.mjs
           --title "Backend tests"
           --junit test-results/pytest-junit.xml
+          --group-queries test-results/group-queries.json
           --coverage-py test-results/coverage.json
           --resources "after tests"
       - name: Upload Python Coverage Report
@@ -133,8 +139,12 @@ jobs:
             args: --project=webkit --shard=2/2
           - check: test-real-stack
             artifact: playwright-real-stack
+            dt_major: '4'
+          - check: test-real-stack-dt5
+            artifact: playwright-real-stack-dt5
+            dt_major: '5'
     container:
-      image: mcr.microsoft.com/playwright:v1.65.1-noble
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
     steps:
       - uses: actions/checkout@v7
       - name: Set up Node.js LTS
@@ -152,7 +162,7 @@ jobs:
       - name: Record runner resources
         run: node scripts/ci-summary.mjs --title "Browser tests" --resources "before tests"
       - name: Run E2E tests
-        if: matrix.check != 'test-real-stack'
+        if: matrix.dt_major == ''
         working-directory: frontend
         env:
           PLAYWRIGHT_HTML_OPEN: never
@@ -160,11 +170,12 @@ jobs:
           PLAYWRIGHT_WORKERS: 2
         run: npx playwright test ${{ matrix.args }} --reporter=line,html,json
       - name: Install uv for the integration services
-        if: matrix.check == 'test-real-stack'
-        uses: astral-sh/setup-uv@v10.4.0
+        if: matrix.dt_major != ''
+        uses: astral-sh/setup-uv@v10.4.2
       - name: Run real-stack E2E tests
-        if: matrix.check == 'test-real-stack'
+        if: matrix.dt_major != ''
         env:
+          MOSA_MOCK_DT_MAJOR: ${{ matrix.dt_major }}
           PLAYWRIGHT_HTML_OPEN: never
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/results.json
         run: |
@@ -217,7 +228,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
       - name: Extract Version
         id: get_version
         run: |
@@ -303,7 +314,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
       - name: Install Buildah
         run: |
           # Daemonless image builds: no Docker socket and no privileged mode.
@@ -329,7 +340,7 @@ jobs:
       - name: Generate Frontend CycloneDX SBOM (npm)
         run: |
           cd frontend
-          npm exec --yes --package=@cyclonedx/cyclonedx-npm@6.0.1 -- cyclonedx-npm \
+          npm exec --yes --package=@cyclonedx/cyclonedx-npm@7.0.1 -- cyclonedx-npm \
             --omit dev \
             --mc-type application \
             --output-reproducible \
@@ -439,7 +450,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install dependencies
         run: uv sync --frozen

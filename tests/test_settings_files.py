@@ -44,7 +44,7 @@ def settings_paths(tmp_path, monkeypatch):
     }
     for variable, path in paths.values():
         monkeypatch.setenv(variable, str(path))
-    return {name: path for name, (_variable, path) in paths.items()}
+    return {"assessment_emails": directory / "assessment_emails.json", **{name: path for name, (_variable, path) in paths.items()}}
 
 
 def test_registry_lists_every_settings_file_in_order(settings_paths):
@@ -54,6 +54,7 @@ def test_registry_lists_every_settings_file_in_order(settings_paths):
         "user_roles",
         "rescore_rules",
         "auto_analysis_guidance",
+        "assessment_emails",
     )
     for item in SETTINGS_FILES:
         assert item.path() == str(settings_paths[item.name])

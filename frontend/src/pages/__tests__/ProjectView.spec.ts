@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { drainTaskVulnGroupDetails, getAssessmentDetails, getGroupedVulns, getStatistics, getTaskStatistics, getTaskVulnGroups, getTMRescoreProposals } from '../../lib/api'
+import { getAssessmentDetails, getGroupedVulns, getStatistics, getTaskStatistics, getTaskVulnGroups } from '../../lib/api'
 import { projectHeaderState } from '../../lib/projectHeaderStore'
 import { useRoute } from 'vue-router'
 import { defaultAnalysisFilters, defaultLifecycleFilters, defaultStatusFilters, mountProjectView, setProjectViewViewport, updateProjectViewState } from './projectViewTestUtils'
@@ -50,7 +50,6 @@ vi.mock('../../lib/api', () => ({
     getTeamMapping: vi.fn(() => Promise.resolve({})),
     getRescoreRules: vi.fn(() => Promise.resolve({ transitions: [] })),
     previewRescoreRuleSync: vi.fn(() => Promise.resolve({ task_id: 'task-1', items: [], summary: { groups: 0 } })),
-    getTMRescoreProposals: vi.fn(() => Promise.resolve({ proposals: {} }))
 }))
 
 const replaceSpy = vi.fn(() => Promise.resolve())
@@ -172,37 +171,6 @@ describe('ProjectView.vue', () => {
         resolveSearch?.([])
         await flushPromises()
         expect(wrapper.findAll('.vuln-group-card')).toHaveLength(0)
-    })
-
-    it('marks and filters vulnerabilities with persisted assessment metadata', async () => {
-        vi.mocked(getGroupedVulns).mockResolvedValue([
-            {
-                id: 'CVE-AUTO',
-                aliases: ['GHSA-AUTO'],
-                code_assessment_status: 'auto',
-                affected_versions: [{ components: [{ component_name: 'CompA', analysis_state: 'NOT_SET' }] }],
-            },
-            {
-                id: 'CVE-MANUAL',
-                affected_versions: [{ components: [{ component_name: 'CompB', analysis_state: 'NOT_SET' }] }],
-            },
-        ] as any)
-
-        const wrapper = await mountProjectView({ routeName: 'TestProject' })
-        await flushPromises()
-        await wrapper.vm.$nextTick()
-
-        const autoItem = (wrapper.vm as any).listItems.find((item: any) => item.id === 'CVE-AUTO')
-        expect(autoItem.hasAutomaticAssessment).toBe(true)
-        expect(autoItem.automaticAssessmentStatus).toBe('auto')
-
-        ;(wrapper.vm as any).automaticAssessmentFilter = ['WITH_AUTOMATIC_ASSESSMENT']
-        await wrapper.vm.$nextTick()
-        expect((wrapper.vm as any).filteredGroups.map((group: any) => group.id)).toEqual(['CVE-AUTO'])
-
-        ;(wrapper.vm as any).automaticAssessmentFilter = ['WITHOUT_AUTOMATIC_ASSESSMENT']
-        await wrapper.vm.$nextTick()
-        expect((wrapper.vm as any).filteredGroups.map((group: any) => group.id)).toEqual(['CVE-MANUAL'])
     })
 
     it('filters by direct dependency and versions', async () => {
@@ -680,11 +648,6 @@ describe('ProjectView.vue', () => {
                     groups: [],
                 },
             },
-            tmrescore: { WITH_PROPOSAL: mismatch, WITHOUT_PROPOSAL: total - mismatch },
-            automatic_assessment: {
-                WITH_AUTOMATIC_ASSESSMENT: mismatch,
-                WITHOUT_AUTOMATIC_ASSESSMENT: total - mismatch,
-            },
             cutoff: total,
         })
         vi.mocked(getTaskVulnGroups).mockResolvedValue({
@@ -946,88 +909,7 @@ describe('ProjectView.vue', () => {
         expect(wrapper.findAll('.vuln-group-card')).toHaveLength(1)
     })
 
-    it('passes meaningful tmrescore proposal ids to backend task windows', async () => {
-        vi.mocked(getGroupedVulns).mockImplementation(async (_name, _cve, _progress, options: any) => {
-            options?.onTaskId?.('task-tm-window')
-            return [] as any
-        })
-        vi.mocked(getTMRescoreProposals).mockResolvedValue({
-            proposals: {
-                V1: {
-                    vuln_id: 'V1',
-                    rescored_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
-                    original_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
-                    rescored_score: 9.8,
-                    original_score: 9.8,
-                },
-                'ALIAS-2': {
-                    vuln_id: 'V2',
-                    rescored_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MPR:L',
-                    original_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
-                    rescored_score: 7.9,
-                    original_score: 8.5,
-                },
-            },
-        } as any)
-        vi.mocked(getTaskVulnGroups).mockResolvedValue({
-            items: [],
-            total: 2,
-            filtered: 1,
-            offset: 0,
-            limit: 250,
-            sort: 'rescored-severity',
-            order: 'desc',
-        } as any)
 
-        const wrapper = await mountProjectView({ routeName: 'TestProject' })
-        await flushPromises()
-        vi.mocked(getTaskVulnGroups).mockClear()
-
-        ;(wrapper.vm as any).tmrescoreProposalFilter = ['WITH_PROPOSAL']
-        await flushPromises()
-        await wrapper.vm.$nextTick()
-
-        expect(getTaskVulnGroups).toHaveBeenCalled()
-        const lastCall = vi.mocked(getTaskVulnGroups).mock.calls.at(-1)
-        expect(lastCall?.[0]).toBe('task-tm-window')
-        expect(lastCall?.[1]).toEqual(expect.objectContaining({
-            tmrescore: ['WITH_PROPOSAL'],
-            tmrescore_proposal_ids: expect.arrayContaining(['ALIAS-2', 'V2']),
-        }))
-        expect(lastCall?.[1]?.tmrescore_proposal_ids).not.toContain('V1')
-        expect(drainTaskVulnGroupDetails).not.toHaveBeenCalled()
-    })
-
-    it('uses the server assessment property for backend task windows', async () => {
-        vi.mocked(getGroupedVulns).mockImplementation(async (_name, _cve, _progress, options: any) => {
-            options?.onTaskId?.('task-auto-window')
-            return [] as any
-        })
-        vi.mocked(getTaskVulnGroups).mockResolvedValue({
-            items: [],
-            total: 2,
-            filtered: 1,
-            offset: 0,
-            limit: 250,
-            sort: 'rescored-severity',
-            order: 'desc',
-        } as any)
-
-        const wrapper = await mountProjectView({ routeName: 'TestProject' })
-        await flushPromises()
-        vi.mocked(getTaskVulnGroups).mockClear()
-
-        ;(wrapper.vm as any).automaticAssessmentFilter = ['WITH_AUTOMATIC_ASSESSMENT']
-        await flushPromises()
-        await wrapper.vm.$nextTick()
-
-        const lastCall = vi.mocked(getTaskVulnGroups).mock.calls.at(-1)
-        expect(lastCall?.[0]).toBe('task-auto-window')
-        expect(lastCall?.[1]).toEqual(expect.objectContaining({
-            automatic_assessment: ['WITH_AUTOMATIC_ASSESSMENT'],
-            automatic_assessment_ids: [],
-        }))
-    })
 
     it('opens the bulk workflow selector with the active task filters', async () => {
         const taskCounts = (total: number, incomplete: number, needsApproval: number) => ({

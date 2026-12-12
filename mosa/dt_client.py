@@ -5,11 +5,13 @@ import logging
 import json
 import threading
 from typing import List, Dict, Any, Optional, AsyncGenerator, Callable
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from fastapi import Request
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .assessment_emails import for_export, without_export_emails
+from . import production_security
 from .fixed_versions import slim_affected_components
 from .dt_text import export_text
 from .source_write_policy import require_source_writes
@@ -23,12 +25,23 @@ async def _guard_source_request(request: httpx.Request) -> None:
         require_source_writes()
 
 
+def _without_export_emails(analysis):
+    if isinstance(analysis, dict):
+        for key in ("analysisDetails", "detail", "details"):
+            if isinstance(analysis.get(key), str):
+                analysis[key] = without_export_emails(analysis[key])
+        for item in analysis.get("analysisComments") or []:
+            if isinstance(item, dict) and isinstance(item.get("comment"), str) and item["comment"].startswith("Details: "):
+                item["comment"] = "Details: " + without_export_emails(item["comment"].removeprefix("Details: "))
+    return analysis
+
+
 def _normalize_finding_analysis(finding: Dict[str, Any]) -> Dict[str, Any]:
     analysis = finding.get("analysis")
     if not isinstance(analysis, dict):
         return finding
 
-    normalized = dict(analysis)
+    normalized = _without_export_emails(dict(analysis))
     if "analysisState" not in normalized and normalized.get("state") is not None:
         normalized["analysisState"] = normalized["state"]
     if "analysisDetails" not in normalized and normalized.get("detail") is not None:
@@ -124,6 +137,8 @@ class DTClient:
         token: str = None,
         cookies: dict = None,
     ):
+        if production_security.PACKAGED:
+            production_security.require_https("Dependency-Track URL", base_url)
         self.base_url = base_url.rstrip("/")
         self.headers = {"Accept": "application/json"}
         if api_key:
@@ -234,6 +249,7 @@ class DTClient:
                 component = finding.get("component") if isinstance(finding, dict) else None
                 project = (component or {}).get("project")
                 if project:
+                    _without_export_emails(finding.get("analysis"))
                     by_project.setdefault(str(project), []).append(finding)
             read += len(page)
             if on_page is not None:
@@ -485,13 +501,7 @@ class DTClient:
                 exc,
             )
 
-        response = await self.client.get(
-            f"{self.base_url}/api/v1/finding/project/{project_uuid}",
-            params={"suppressed": "true"},
-        )
-        response.raise_for_status()
-        payload = response.json()
-        findings = payload if isinstance(payload, list) else []
+        findings = await self._project_findings(project_uuid)
 
         analysis_keys: list[tuple[str, str]] = []
         findings_to_enrich = []
@@ -595,6 +605,27 @@ class DTClient:
             raise ValueError("Unexpected Dependency-Track vulnerability response")
         return {"affectedComponents": slim_affected_components(body.get("affectedComponents"))}
 
+    async def _project_findings(self, project_uuid: str) -> list:
+        """Read the unpaged 4.x response or all pages of a 5.x response."""
+        rows = []
+        page_number = 1
+        while True:
+            response = await self.client.get(
+                f"{self.base_url}/api/v1/finding/project/{project_uuid}",
+                params={"suppressed": "true", "pageNumber": page_number, "pageSize": 100},
+            )
+            response.raise_for_status()
+            page = response.json()
+            if not isinstance(page, list):
+                raise ValueError("Unexpected Dependency-Track findings response")
+            rows.extend(page)
+            total = response.headers.get("X-Total-Count")
+            if total is None or len(rows) >= int(total):
+                return rows
+            if not page:
+                raise ValueError("Incomplete Dependency-Track findings response")
+            page_number += 1
+
     async def finding_exists(
         self,
         project_uuid: str,
@@ -602,17 +633,12 @@ class DTClient:
         vulnerability_uuid: str,
     ) -> bool:
         """Check an exact finding through a healthy Dependency-Track read."""
-        response = await self.client.get(
-            f"{self.base_url}/api/v1/finding/project/{project_uuid}",
-            params={"suppressed": "true"},
-        )
-        if response.status_code == 404 and await self._project_is_gone(project_uuid):
-            # The whole project was deleted, and its findings with it.
-            return False
-        response.raise_for_status()
-        payload = response.json()
-        if not isinstance(payload, list):
-            raise ValueError("Unexpected Dependency-Track findings response")
+        try:
+            payload = await self._project_findings(project_uuid)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404 and await self._project_is_gone(project_uuid):
+                return False
+            raise
 
         for finding in payload:
             if not isinstance(finding, dict):
@@ -691,7 +717,7 @@ class DTClient:
         if response.status_code == 404:
             return None
         response.raise_for_status()
-        return response.json()
+        return _without_export_emails(response.json())
 
     # Dependency-Track records a changed analysis text as a comment
     # "Details: <new text>" (AnalysisCommentUtil.makeDetailsCommentIfChanged,
@@ -750,7 +776,7 @@ class DTClient:
             "vulnerability": vulnerability_uuid,
             "analysisState": state,
             "isSuppressed": suppressed,
-            "analysisDetails": export_text(details),
+            "analysisDetails": export_text(await asyncio.to_thread(for_export, details)),
             "analysisResponse": response or "NOT_SET",
         }
         if justification:
@@ -772,12 +798,13 @@ class DTClient:
                     response=exc.response,
                 ) from exc
             raise
-        return response.json()
+        return _without_export_emails(response.json())
 
 
 class DTSettings(BaseSettings):
+    MOSA_FRONTEND_URL: str = ""
     MOSA_DT_API_URL: str = Field(
-        alias="MOSA_DT_API_URL", default="http://localhost:8081"
+        alias="MOSA_DT_API_URL", default=""
     )
     MOSA_DT_API_KEY: str = Field(alias="MOSA_DT_API_KEY", default="change_me")
     MOSA_DT_API_KEY_FILE: Optional[str] = Field(
@@ -794,10 +821,14 @@ class DTSettings(BaseSettings):
 
     @property
     def api_url(self) -> str:
-        # Priority: MOSA_DT_API_URL > DEPENDENCY_TRACK_URL > default
-        return (
-            self.MOSA_DT_API_URL or self.DEPENDENCY_TRACK_URL or "http://localhost:8081"
-        )
+        explicit = self.MOSA_DT_API_URL or self.DEPENDENCY_TRACK_URL
+        if explicit:
+            return explicit
+        origin = urlsplit(self.MOSA_FRONTEND_URL)
+        if origin.scheme == "https":
+            production_security.require_https("MOSA_FRONTEND_URL", self.MOSA_FRONTEND_URL)
+            return origin._replace(path="", query="", fragment="").geturl()
+        return "http://localhost:8081"
 
     @property
     def api_key(self) -> str:

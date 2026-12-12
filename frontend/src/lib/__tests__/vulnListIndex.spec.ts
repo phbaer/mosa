@@ -1,31 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { GroupedVuln, TMRescoreProposal } from '../../types'
+import type { GroupedVuln, } from '../../types'
 import { summarizeGroupForList } from '../vulnListSummary'
-import {
-    automaticAssessmentStatusForGroup,
-    buildVulnListItem,
-    buildVulnListItems,
-    compileVulnListFilters,
-    compileVulnStateFilters,
-    computeListFilterCounts,
-    computeListTeamCounts,
-    getGroupDependencyRelationship,
-    hasTMRescoreProposalForGroup,
-    matchesCutoffFilter,
-    matchesCompiledCutoffFilter,
-    matchesCompiledDependencySelection,
-    matchesCompiledLifecycleFilter,
-    matchesCompiledListFilters,
-    matchesCompiledStateFilters,
-    matchesCompiledTMRescoreSelection,
-    matchesLifecycleFilter,
-    matchesListFilters,
-    matchesSmartSearch,
-    matchesStateFilters,
-    parseAttributionTimestamp,
-    normalizeFilterSelection,
-    parseVulnSearchQuery,
-} from '../vulnListIndex'
+import { buildVulnListItem, buildVulnListItems, compileVulnListFilters, compileVulnStateFilters, computeListFilterCounts, computeListTeamCounts, matchesCutoffFilter, matchesCompiledCutoffFilter, matchesCompiledDependencySelection, matchesCompiledLifecycleFilter, matchesCompiledListFilters, matchesCompiledStateFilters, matchesLifecycleFilter, matchesListFilters, matchesSmartSearch, matchesStateFilters, parseAttributionTimestamp, normalizeFilterSelection, parseVulnSearchQuery } from '../vulnListIndex'
 
 const makeGroup = (overrides: Partial<GroupedVuln>): GroupedVuln => ({
     id: 'CVE-2026-0001',
@@ -59,29 +35,15 @@ const makeGroup = (overrides: Partial<GroupedVuln>): GroupedVuln => ({
     ...overrides,
 })
 
-const makeProposal = (overrides: Partial<TMRescoreProposal>): TMRescoreProposal => ({
-    vuln_id: 'CVE-2026-0001',
-    rescored_score: 4.2,
-    rescored_vector: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N',
-    original_score: 5,
-    original_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N',
-    affected_refs: [],
-    session_id: 'session',
-    scope: 'latest_only',
-    latest_version: '1.0.0',
-    analyzed_versions: ['1.0.0'],
-    ...overrides,
-})
-
 describe('vulnListIndex', () => {
     it('combines module and library filters in full and locally summarised groups', () => {
         const group = makeGroup({})
         group.affected_versions[0]!.components[0]!.product_components = ['Gateway Module']
         for (const candidate of [group, summarizeGroupForList(group, {})]) {
             const item = buildVulnListItem(candidate, {})
-            expect(matchesListFilters(item, { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'], tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'], productComponentFilter: 'GATEWAY mod', componentFilter: 'library-a' })).toBe(true)
-            expect(matchesListFilters(item, { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'], tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'], productComponentFilter: 'Gateway', componentFilter: 'other' })).toBe(false)
-            expect(matchesListFilters(item, { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'], tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'], productComponentFilter: 'library-a' })).toBe(false)
+            expect(matchesListFilters(item, { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'], productComponentFilter: 'GATEWAY mod', componentFilter: 'library-a' })).toBe(true)
+            expect(matchesListFilters(item, { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'], productComponentFilter: 'Gateway', componentFilter: 'other' })).toBe(false)
+            expect(matchesListFilters(item, { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'], productComponentFilter: 'library-a' })).toBe(false)
         }
     })
     it('joins dropdown team selections to explicit and searched versions for full and summary groups', () => {
@@ -96,8 +58,7 @@ describe('vulnListIndex', () => {
         for (const full of [group(['Platform']), group(['SEC']), group([])]) {
             for (const g of [full, summarizeGroupForList(full, mapping)]) {
                 const item = buildVulnListItem(g, mapping)
-                const filters = { teamFilters: ['Security'], dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'] as const,
-                    tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'] as const }
+                const filters = { teamFilters: ['Security'], dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'] as const, }
                 const expected = full.affected_versions[0]!.components[0]!.tags!.includes('SEC')
                 expect(matchesListFilters(item, { ...filters, versionFilterList: ['1.0'] })).toBe(expected)
                 expect(matchesListFilters(item, { ...filters, smartSearch: 'version:1.0' })).toBe(expected)
@@ -107,53 +68,13 @@ describe('vulnListIndex', () => {
     })
     it('filters original severity independently of rescoring and combines SSVC', () => {
         const item = buildVulnListItem(makeGroup({ cvss_score: 9.8, rescored_cvss: 0, severity: 'INFO', ssvc_summary: { status: 'IMMEDIATE', assessed: 1, missing: 0, invalid: 0, record: null } }), {})
-        const filters = { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'] as const, tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'] as const }
+        const filters = { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'] as const, }
         expect(item.originalSeverity).toBe('CRITICAL')
         expect(matchesListFilters(item, { ...filters, originalSeverityFilters: ['CRITICAL', 'HIGH'], ssvcFilters: ['IMMEDIATE'] })).toBe(true)
         expect(matchesListFilters(item, { ...filters, originalSeverityFilters: ['INFO'] })).toBe(false)
         expect(matchesListFilters(item, { ...filters, ssvcFilters: ['UNASSESSED'] })).toBe(false)
         expect(buildVulnListItem(makeGroup({ cvss_score: 0 }), {}).originalSeverity).toBe('INFO')
         expect(buildVulnListItem(makeGroup({ cvss_score: undefined, severity: 'HIGH' }), {}).originalSeverity).toBe('HIGH')
-    })
-    it('classifies complete and partial code-assessment coverage', () => {
-        const group = makeGroup({
-            aliases: ['GHSA-ASSESSMENT'],
-            affected_versions: [{
-                project_name: 'Project',
-                project_uuid: 'project-uuid',
-                project_version: '1.0.0',
-                components: [
-                    { project_name: 'Project', component_name: 'library-a' },
-                    { project_name: 'Project', component_name: 'library-b' },
-                ],
-            } as any],
-        })
-        const record = (run: string, source: 'auto' | 'manual' | 'unknown', components: string[]) => ({
-            analysis_run_id: run,
-            vuln_id: 'ghsa-assessment',
-            project_names: ['project'],
-            component_names: components,
-            source_kind: source,
-        })
-
-        expect(automaticAssessmentStatusForGroup(group, new Map([
-            ['ghsa-assessment', [record('auto', 'auto', ['library-a', 'library-b'])]],
-        ]))).toBe('auto')
-        expect(automaticAssessmentStatusForGroup(group, new Map([
-            ['ghsa-assessment', [record('manual', 'manual', ['library-a', 'library-b'])]],
-        ]))).toBe('manual')
-        expect(automaticAssessmentStatusForGroup(group, new Map([
-            ['ghsa-assessment', [
-                record('auto', 'auto', ['library-a']),
-                record('manual', 'manual', ['library-b']),
-            ]],
-        ]))).toBe('mixed')
-        expect(automaticAssessmentStatusForGroup(group, new Map([
-            ['ghsa-assessment', [record('partial', 'manual', ['library-a'])]],
-        ]))).toBe('partial')
-        expect(automaticAssessmentStatusForGroup(group, new Map([
-            ['ghsa-assessment', [record('legacy', 'unknown', ['library-a', 'library-b'])]],
-        ]))).toBe('manual')
     })
 
     it('normalizes scalar and array filter selections', () => {
@@ -162,7 +83,7 @@ describe('vulnListIndex', () => {
         expect(normalizeFilterSelection(undefined)).toEqual([])
     })
 
-    it('precomputes searchable fields and proposal/dependency metadata', () => {
+    it('precomputes searchable fields and dependency metadata', () => {
         const group = makeGroup({
             id: 'CVE-2026-1234',
             aliases: ['GHSA-abcd'],
@@ -193,9 +114,7 @@ describe('vulnListIndex', () => {
                 },
             ],
         })
-        const item = buildVulnListItem(group, { component: ['Team Primary', 'Team Alias'] }, {
-            'GHSA-ABCD': makeProposal({ vuln_id: 'GHSA-abcd' }),
-        })
+        const item = buildVulnListItem(group, { component: ['Team Primary', 'Team Alias'] })
 
         expect(item.idLower).toBe('cve-2026-1234')
         expect(item.aliasesLower).toContain('ghsa-abcd')
@@ -207,7 +126,6 @@ describe('vulnListIndex', () => {
         expect(item.baseSeverityRank).toBe(2)
         expect(item.rescoredSeverityRank).toBe(2)
         expect(item.dependencyRelationship).toBe('DIRECT')
-        expect(item.hasTmrescoreProposal).toBe(true)
         expect(item.cvssVersionMismatch).toBe(true)
     })
 
@@ -316,11 +234,10 @@ describe('vulnListIndex', () => {
                 },
             ],
         })
-        const item = buildVulnListItem(group, {}, {})
+        const item = buildVulnListItem(group, {})
 
         expect(matchesListFilters(item, {
             dependencyFilter: 'TRANSITIVE',
-            tmrescoreProposalFilter: 'WITHOUT_PROPOSAL',
             tagFilter: '3p-security',
             idFilter: 'ghsa',
             componentFilter: 'handler',
@@ -330,16 +247,14 @@ describe('vulnListIndex', () => {
 
         expect(matchesListFilters(item, {
             dependencyFilter: 'DIRECT',
-            tmrescoreProposalFilter: 'WITHOUT_PROPOSAL',
         })).toBe(false)
     })
 
     it('matches a selected team name exactly', () => {
-        const platform = buildVulnListItem(makeGroup({ tags: ['Platform'] }), {}, {})
-        const platformSecurity = buildVulnListItem(makeGroup({ tags: ['Platform Security'] }), {}, {})
+        const platform = buildVulnListItem(makeGroup({ tags: ['Platform'] }), {})
+        const platformSecurity = buildVulnListItem(makeGroup({ tags: ['Platform Security'] }), {})
         const filters = {
             dependencyFilter: 'UNKNOWN' as const,
-            tmrescoreProposalFilter: 'WITHOUT_PROPOSAL' as const,
             tagFilter: 'platform',
         }
 
@@ -374,11 +289,10 @@ describe('vulnListIndex', () => {
                     ],
                 },
             ],
-        }), {}, {})
+        }), {})
 
         const compiled = compileVulnListFilters({
             dependencyFilter: 'DIRECT',
-            tmrescoreProposalFilter: 'WITHOUT_PROPOSAL',
             tagFilter: 'TEAM-A',
             idFilter: 'cve-2026',
             componentFilter: 'LIBRARY',
@@ -389,23 +303,17 @@ describe('vulnListIndex', () => {
         }, nowMs)
 
         expect(compiled.dependencyFilterSet.has('DIRECT')).toBe(true)
-        expect(compiled.includesNoTmrescoreProposal).toBe(true)
-        expect(compiled.includesTmrescoreProposal).toBe(false)
         expect(matchesCompiledDependencySelection(item, compiled)).toBe(true)
-        expect(matchesCompiledTMRescoreSelection(item, compiled)).toBe(true)
         expect(matchesCompiledCutoffFilter(item, compiled)).toBe(true)
         expect(matchesCompiledListFilters(item, compiled)).toBe(true)
 
         const emptySelections = compileVulnListFilters({})
         expect(matchesCompiledDependencySelection(item, emptySelections)).toBe(false)
         expect(matchesCompiledDependencySelection(item, emptySelections, true)).toBe(true)
-        expect(matchesCompiledTMRescoreSelection(item, emptySelections)).toBe(false)
-        expect(matchesCompiledTMRescoreSelection(item, emptySelections, true)).toBe(true)
         expect(matchesCompiledListFilters(item, emptySelections)).toBe(false)
 
         const invalidAge = compileVulnListFilters({
             dependencyFilter: 'DIRECT',
-            tmrescoreProposalFilter: 'WITHOUT_PROPOSAL',
             cutoff: 'not-a-date',
         }, nowMs)
         // An invalid cutoff is no cutoff.
@@ -456,7 +364,7 @@ describe('vulnListIndex', () => {
                 },
             ],
         })
-        const item = buildVulnListItem(group, {}, {})
+        const item = buildVulnListItem(group, {})
 
         expect(parseAttributionTimestamp(String(Math.floor(oldMs / 1000)))).toBe(oldMs)
         expect(parseAttributionTimestamp(new Date(oldMs).toISOString())).toBe(oldMs)
@@ -490,7 +398,7 @@ describe('vulnListIndex', () => {
                     ],
                 },
             ],
-        }), {}, {})
+        }), {})
 
         expect(item.attributedOnMsValues).toEqual([])
         // Without a first-seen date the vulnerability is shown, as unknown.
@@ -526,7 +434,7 @@ describe('vulnListIndex', () => {
                     ],
                 },
             ],
-        }), {}, {})
+        }), {})
 
         const recentOnlyItem = buildVulnListItem(makeGroup({
             affected_versions: [
@@ -552,7 +460,7 @@ describe('vulnListIndex', () => {
                     ],
                 },
             ],
-        }), {}, {})
+        }), {})
 
         expect(!!matchesCutoffFilter(item, '14d', 'before', [], nowMs, 'attributed')).toBe(true)
         expect(!!matchesCutoffFilter(item, '14d', 'after', [], nowMs, 'attributed')).toBe(false)
@@ -599,8 +507,6 @@ describe('vulnListIndex', () => {
         const filters = compileVulnListFilters({
             awaitingReviewOnly: true,
             dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'],
-            tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'],
-            automaticAssessmentFilter: ['WITH_AUTOMATIC_ASSESSMENT', 'WITHOUT_AUTOMATIC_ASSESSMENT'],
         })
         expect(matchesCompiledListFilters(assessed, { ...filters, awaitingReviewOnly: false })).toBe(true)
         expect(matchesCompiledListFilters(incompletePending, filters)).toBe(true)
@@ -611,13 +517,12 @@ describe('vulnListIndex', () => {
     })
 
     it('parses broad smart search terms and typed filter tokens', () => {
-        const parsed = parseVulnSearchQuery('log4j team:platform state:open dep:direct has:tmrescore cvss:mismatch')
+        const parsed = parseVulnSearchQuery('log4j team:platform state:open dep:direct cvss:mismatch')
 
         expect(parsed.textTerms).toEqual(['log4j'])
         expect(parsed.teamTerms).toEqual(['platform'])
         expect(parsed.lifecycleTerms).toEqual(['OPEN'])
         expect(parsed.dependencyTerms).toEqual(['DIRECT'])
-        expect(parsed.tmrescoreTerms).toEqual(['WITH_PROPOSAL'])
         expect(parsed.cvssMismatchOnly).toBe(true)
         expect(parsed.chips.map(chip => chip.label)).toContain('Team: platform')
     })
@@ -663,9 +568,7 @@ describe('vulnListIndex', () => {
                 },
             ],
         })
-        const item = buildVulnListItem(group, {}, {
-            'CVE-2026-4242': makeProposal({ vuln_id: 'CVE-2026-4242' }),
-        })
+        const item = buildVulnListItem(group, {})
 
         expect(matchesSmartSearch(item, 'CVE-2026-1111 CVE-2026-4242 component:core')).toBe(true)
         expect(matchesSmartSearch(item, 'cve:CVE-2026-1111 alias:GHSA-smart component:netty')).toBe(false)
@@ -676,7 +579,7 @@ describe('vulnListIndex', () => {
         expect(matchesSmartSearch(item, 'log4j')).toBe(true)
         expect(matchesSmartSearch(item, 'id:GHSA-smart')).toBe(true)
         expect(matchesSmartSearch(item, 'component:core team:platform assignee:alice version:2.5')).toBe(true)
-        expect(matchesSmartSearch(item, 'state:open dep:direct has:tmrescore cvss:mismatch')).toBe(true)
+        expect(matchesSmartSearch(item, 'state:open dep:direct cvss:mismatch')).toBe(true)
         expect(matchesSmartSearch(item, 'component:netty')).toBe(false)
     })
 
@@ -707,7 +610,7 @@ describe('vulnListIndex', () => {
                 },
             ],
         })
-        const item = buildVulnListItem(pending, {}, {})
+        const item = buildVulnListItem(pending, {})
 
         // Pending with nothing decided is Open (ADR 0014), still awaiting review.
         expect(item.lifecycle).toBe('OPEN')
@@ -753,7 +656,7 @@ describe('vulnListIndex', () => {
                 is_assessed: false,
                 technical_state: 'NOT_AFFECTED',
             },
-        }), {}, {})
+        }), {})
         expect(ready.isApprovalReady).toBe(true)
         expect(matchesLifecycleFilter(ready, ['READY_FOR_APPROVAL'])).toBe(true)
     })
@@ -785,7 +688,7 @@ describe('vulnListIndex', () => {
                 is_approval_ready: lifecycle === 'NEEDS_APPROVAL',
                 technical_state: 'NOT_AFFECTED',
             },
-        }), {}, {}))
+        }), {}))
         const categories = ['OPEN', 'INCOMPLETE', 'INCONSISTENT', 'READY_FOR_APPROVAL', 'ASSESSED']
         const counts = computeListFilterCounts(items, categories)
         expect(counts.ASSESSED).toBe(2)
@@ -833,7 +736,7 @@ describe('vulnListIndex', () => {
                 },
             ],
         })
-        const items = buildVulnListItems([open, assessed], {}, {})
+        const items = buildVulnListItems([open, assessed], {})
 
         expect(computeListFilterCounts(items, ['OPEN']).OPEN).toBe(1)
         expect(computeListFilterCounts(items, ['OPEN']).NOT_SET).toBe(1)
@@ -860,26 +763,14 @@ describe('vulnListIndex', () => {
         const marker = `[Team Changes Requested: ${encoded}]`
         component.analysis_state = 'IN_TRIAGE'
         component.analysis_details = `Reviewer prose\n${marker}\n\n${assessment}`
-        expect(buildVulnListItems([group], {}, {})[0]?.changesRequestedTeams).toEqual([])
+        expect(buildVulnListItems([group], {})[0]?.changesRequestedTeams).toEqual([])
 
         component.analysis_details = `${marker}\n\n${assessment}`
-        const items = buildVulnListItems([group], {}, {})
+        const items = buildVulnListItems([group], {})
         expect(items[0]).toMatchObject({ lifecycle: 'INCOMPLETE', missingTeamTagsLower: ['team-a'] })
         expect(computeListTeamCounts(items)).toEqual({
             'team-a': { open: 1, assessed: 0 },
             'team-b': { open: 0, assessed: 1 },
         })
-    })
-
-    it('ignores tmrescore proposals that do not change the vector', () => {
-        const group = makeGroup({ id: 'CVE-2026-1234' })
-
-        expect(hasTMRescoreProposalForGroup(group, {
-            'CVE-2026-1234': makeProposal({
-                rescored_vector: group.cvss_vector || null,
-                original_vector: group.cvss_vector || null,
-            }),
-        })).toBe(false)
-        expect(getGroupDependencyRelationship(group)).toBe('UNKNOWN')
     })
 })

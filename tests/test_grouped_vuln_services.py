@@ -107,15 +107,12 @@ def test_partial_build_does_not_block_remaining_version_progress():
 
     async def run_cpu_bound(function, *args, **kwargs):
         nonlocal build_calls
+        if function is not _build_grouped_vuln_task_artifacts:
+            return function(*args, **kwargs)
         build_calls += 1
         if build_calls == 1:
             build_started.set()
             await release_build.wait()
-        return function(*args, **kwargs)
-
-    async def run_postprocess(function, *args, **kwargs):
-        postprocess_started.set()
-        await release_postprocess.wait()
         return function(*args, **kwargs)
 
     async def scenario():
@@ -132,12 +129,10 @@ def test_partial_build_does_not_block_remaining_version_progress():
             sort_projects_by_version=lambda values: values,
             load_team_mapping=lambda: {},
             group_vulnerabilities=lambda combined_data, **kwargs: [],
-            queue_open_vulnerabilities_for_analysis=lambda grouped, mapping: 0,
             notify_task_update=lambda notified_task_id: notified_statuses.append(
                 tasks[notified_task_id]["status"]
             ),
             run_cpu_bound=run_cpu_bound,
-            run_postprocess=run_postprocess,
         )
 
         processing = asyncio.create_task(
@@ -163,10 +158,6 @@ def test_partial_build_does_not_block_remaining_version_progress():
         assert tasks[task_id]["versions_completed"] == len(versions)
 
         release_build.set()
-        await asyncio.wait_for(postprocess_started.wait(), timeout=1)
-        assert tasks[task_id]["status"] == "completed"
-        assert notified_statuses[-1] == "completed"
-        release_postprocess.set()
         await asyncio.wait_for(processing, timeout=1)
         assert tasks[task_id]["status"] == "completed"
 
@@ -422,7 +413,7 @@ def test_complete_team_coverage_without_general(teams, pending, missing_finding,
             index, q="", lifecycle=[lifecycle], analysis=[], tag="", vuln_id="",
             component="", assignee="", dependency=[], versions=[],
             cvss_mismatch=False, attributed_before_days=None, attribution_mode="older",
-            tmrescore=[], tmrescore_proposal_ids=[], sort_by="id", sort_order="asc",
+            sort_by="id", sort_order="asc",
             offset=0, limit=10,
         )
         matches = lifecycle == expected or (
@@ -520,8 +511,6 @@ def test_task_group_query_filters_inconsistency_reasons_with_or_semantics():
         cvss_mismatch=False,
         attributed_before_days=None,
         attribution_mode="older",
-        tmrescore=[],
-        tmrescore_proposal_ids=[],
         sort_by="id",
         sort_order="asc",
         offset=0,
@@ -582,8 +571,6 @@ def test_task_group_query_index_reuses_precomputed_fields():
         cvss_mismatch=False,
         attributed_before_days=None,
         attribution_mode="older",
-        tmrescore=[],
-        tmrescore_proposal_ids=[],
         sort_by="id",
         sort_order="asc",
         offset=0,
@@ -597,10 +584,6 @@ def test_task_group_query_index_reuses_precomputed_fields():
         "assessed": 0,
     }
     assert response["counts"]["all"]["ids"]["CVE-2026-INDEXED"] == 1
-    assert response["counts"]["all"]["tmrescore"] == {
-        "WITH_PROPOSAL": 0,
-        "WITHOUT_PROPOSAL": 1,
-    }
     assert response["items"][0]["title"] == "Changed after indexing"
 
     changed_response = query_task_groups(
@@ -617,8 +600,6 @@ def test_task_group_query_index_reuses_precomputed_fields():
         cvss_mismatch=False,
         attributed_before_days=None,
         attribution_mode="older",
-        tmrescore=[],
-        tmrescore_proposal_ids=[],
         sort_by="id",
         sort_order="asc",
         offset=0,
@@ -701,8 +682,6 @@ def test_task_group_query_counts_needs_approval_once_per_group():
         cvss_mismatch=False,
         attributed_before_days=None,
         attribution_mode="older",
-        tmrescore=[],
-        tmrescore_proposal_ids=[],
         sort_by="id",
         sort_order="asc",
         offset=0,
@@ -731,8 +710,6 @@ def test_task_group_query_counts_needs_approval_once_per_group():
         cvss_mismatch=False,
         attributed_before_days=None,
         attribution_mode="older",
-        tmrescore=[],
-        tmrescore_proposal_ids=[],
         sort_by="id",
         sort_order="asc",
         offset=0,
@@ -784,8 +761,6 @@ def test_task_group_query_combines_exact_open_lifecycle_and_vulnerability_id():
         cvss_mismatch=False,
         attributed_before_days=None,
         attribution_mode="older",
-        tmrescore=[],
-        tmrescore_proposal_ids=[],
         sort_by="id",
         sort_order="asc",
         offset=0,
@@ -852,8 +827,6 @@ def test_task_group_query_cache_reuses_filtered_rows_across_windows():
         cvss_mismatch=False,
         attributed_before_days=None,
         attribution_mode="older",
-        tmrescore=[],
-        tmrescore_proposal_ids=[],
         sort_by="id",
         sort_order="asc",
         offset=0,
@@ -880,8 +853,6 @@ def test_task_group_query_cache_reuses_filtered_rows_across_windows():
         cvss_mismatch=False,
         attributed_before_days=None,
         attribution_mode="older",
-        tmrescore=[],
-        tmrescore_proposal_ids=[],
         sort_by="id",
         sort_order="asc",
         offset=1,
@@ -930,8 +901,6 @@ def test_task_group_query_supports_opaque_cursor_windows():
         cvss_mismatch=False,
         attributed_before_days=None,
         attribution_mode="older",
-        tmrescore=[],
-        tmrescore_proposal_ids=[],
         sort_by="id",
         sort_order="asc",
         offset=0,
@@ -956,8 +925,6 @@ def test_task_group_query_supports_opaque_cursor_windows():
         cvss_mismatch=False,
         attributed_before_days=None,
         attribution_mode="older",
-        tmrescore=[],
-        tmrescore_proposal_ids=[],
         sort_by="id",
         sort_order="asc",
         offset=0,
@@ -989,8 +956,6 @@ def test_task_group_query_rejects_invalid_cursor():
             cvss_mismatch=False,
             attributed_before_days=None,
             attribution_mode="older",
-            tmrescore=[],
-            tmrescore_proposal_ids=[],
             sort_by="id",
             sort_order="asc",
             offset=0,

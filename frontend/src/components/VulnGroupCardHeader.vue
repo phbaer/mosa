@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import { parseAttributionTimestamp } from '../lib/vulnListIndex'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue'
-import { ArrowDown, ArrowRight, ArrowUp, Bot, Boxes, Bug, Check, CheckCircle, ChevronDown, ChevronUp, CircleHelp, CircleSlash2, Clock3, Flag, Info, Layers, Package, PencilLine, RotateCcw, ShieldCheck, Siren, Tag } from '@lucide/vue'
+import { ArrowDown, ArrowRight, ArrowUp, Boxes, Bug, Check, CheckCircle, ChevronDown, ChevronUp, CircleHelp, CircleSlash2, Clock3, Flag, Info, Layers, Package, PencilLine, RotateCcw, ShieldCheck, Siren, Tag } from '@lucide/vue'
 import type { GroupedVuln } from '../types'
-import { parseAttributionTimestamp, type AutomaticAssessmentStatus } from '../lib/vulnListIndex'
 import { getGroupGlobalDecision, getGroupMcpAssessmentTeams, getGroupInconsistencyReasons } from '../lib/assessment-helpers'
 import { inconsistencyReasonLabel } from '../lib/inconsistency'
 import { getGroupAssessmentSyncIssues } from '../lib/assessmentSyncIssues'
@@ -42,25 +42,10 @@ const props = withDefaults(defineProps<{
   syncFailed?: boolean
   oldestAttributedOnMsOverride?: number | null
   componentSummaryOverride?: string
-  hasAutomaticAssessment?: boolean
-  automaticAssessmentStatus?: AutomaticAssessmentStatus | null
   /** Why a pending vulnerability cannot be approved yet, for reviewers. */
   approvalUnavailableReason?: string
 }>(), { showComponentInfo: true })
 
-const codeAssessmentStatus = computed<AutomaticAssessmentStatus | null>(() =>
-  props.automaticAssessmentStatus || (props.hasAutomaticAssessment ? 'auto' : null)
-)
-const codeAssessmentAvailable = computed(() => codeAssessmentStatus.value !== null)
-const codeAssessmentTitle = computed(() => {
-  switch (codeAssessmentStatus.value) {
-    case 'auto': return 'Automatic code-analysis assessment is available'
-    case 'manual': return 'Reviewer-started code-analysis assessment is available'
-    case 'mixed': return 'Automatic and reviewer-started code-analysis assessments are available'
-    case 'partial': return 'A code-analysis assessment is available with partial coverage or metadata'
-    default: return 'No code-analysis assessment is available'
-  }
-})
 const {
   group,
   displayState,
@@ -332,9 +317,6 @@ const workflowTooltip = (label: string) => {
     case 'Needs assessment': return 'Record an assessment for the findings. Team badges show which teams still need to assess them.'
     case 'Needs analysis': return 'No technical decision has been recorded. Review the evidence and assess the findings.'
     case 'Needs mapping': return 'No responsible team is mapped to these findings. Assign a team before requesting its assessment.'
-    case 'Result ready': return 'A code-analysis assessment result is available. Review it before applying it.'
-    case 'Analysis running': return 'Automated code analysis is running. Its progress appears below the card summary.'
-    case 'Analysis queued': return 'Automated code analysis is queued and will start when a worker is available.'
     case 'Assessed': return 'The assessment is complete and no reviewer approval is pending.'
     case 'Conflicting': return 'Findings carry inconsistent assessments. Open the vulnerability to compare and resolve the differences.'
     default: return lifecycleTooltip.value
@@ -514,23 +496,13 @@ const componentSummary = computed(() => {
             <span>{{ versionTotal }} {{ versionTotal === 1 ? 'version' : 'versions' }}</span>
           </span>
         </div>
-        <div v-if="showCompactDates || codeAssessmentAvailable || (!compact && (publishedOnMs != null || oldestAttributedOnMsOverride != null))" class="vuln-header-finding-context">
+        <div v-if="showCompactDates || (!compact && (publishedOnMs != null || oldestAttributedOnMsOverride != null))" class="vuln-header-finding-context">
           <VulnCardDates
             v-if="!compact || showCompactDates"
             :publishedOnMs="publishedOnMs"
             :attributedOnMs="oldestAttributedOnMsOverride"
             :compact="compact"
           />
-          <span
-            v-if="codeAssessmentAvailable"
-            data-testid="automatic-assessment-badge"
-            class="inline-flex shrink-0 items-center text-blue-300"
-            data-availability="available"
-            :data-assessment-status="codeAssessmentStatus || undefined"
-            role="img"
-            :title="codeAssessmentTitle"
-            :aria-label="codeAssessmentTitle"
-          ><Bot :size="15" aria-hidden="true" /></span>
         </div>
       </div>
     </div>

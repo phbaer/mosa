@@ -1,6 +1,6 @@
 """Scheduled instance dumps inside the backend, and pruning of old dumps.
 
-Off by default (``MOSA_BACKUP_INTERVAL_SECONDS=0``). A host cron job running
+Daily in packaged deployments and off by default in source runs. A host cron job running
 ``python -m mosa.backup export`` and ``prune`` is an equal alternative. Each
 run exports, verifies the new file, prunes, and records its outcome for
 ``/api/performance-status``; it is skipped while another export or a restore
@@ -15,6 +15,7 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
+from .. import production_security
 from .container import DumpReader
 from .errors import DumpError
 from .export import dump_name_pattern, export_dump, get_backup_path
@@ -35,7 +36,8 @@ def _int_env(name: str, default: int) -> int:
 
 def get_backup_interval_seconds() -> int:
     """0 means off; a positive value below an hour is raised to an hour."""
-    value = _int_env("MOSA_BACKUP_INTERVAL_SECONDS", 0)
+    default = 86400 if production_security.PACKAGED else 0
+    value = _int_env("MOSA_BACKUP_INTERVAL_SECONDS", default)
     if value <= 0:
         return 0
     if value < MINIMUM_INTERVAL_SECONDS:

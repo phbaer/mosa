@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { useAssessmentIdentity } from '../lib/assessmentIdentity'
+
 import { computed, ref, watch } from 'vue'
-import { AlertTriangle, ArrowDownRight, CheckCircle, Copy, Download, ExternalLink, History, Layers, Loader2, Upload, X } from '@lucide/vue'
+import { AlertTriangle, ArrowDownRight, CheckCircle, Download, History, Layers, Loader2, Upload, X } from '@lucide/vue'
 import MosaDialogHeader from './MosaDialogHeader.vue'
 import {
     applyBulkWorkflow,
@@ -21,14 +23,8 @@ import {
     type RescoreRuleSyncPreviewFinding,
     type TaskVulnGroupListQuery,
 } from '../lib/api'
-import {
-    AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS,
-    AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS,
-    automaticAssessmentRescoreState,
-    type AutomaticAssessmentOutcome,
-    type AutomaticAssessmentRescoreState,
-} from '../lib/automaticAssessmentFilters'
-import { getRuntimeConfig } from '../lib/env'
+
+const displayIdentity = useAssessmentIdentity()
 
 const props = withDefaults(defineProps<{
     show: boolean
@@ -85,7 +81,6 @@ const documentLoading = ref(false)
 const operationMessage = ref('')
 const operationProgress = ref(0)
 const ticketCopyState = ref<Record<string, 'copied' | 'error'>>({})
-const jiraCreateUrl = getRuntimeConfig('MOSA_JIRA_CREATE_URL', '').trim()
 const previewCache = new Map<string, BulkWorkflowPreviewResponse>()
 let previewRequestId = 0
 // The uploaded file of a workflow that reads one (requires_source).
@@ -94,19 +89,6 @@ const sourceFileName = ref('')
 const sourceUploading = ref(false)
 const RESTORE_WORKFLOW_ID = 'team-assessment-restore'
 
-type AutomaticOutcomeFilter = 'ALL' | AutomaticAssessmentOutcome
-type AutomaticRescoreFilter = 'ALL' | AutomaticAssessmentRescoreState
-
-const automaticOutcomeOptions: Array<{ value: AutomaticOutcomeFilter; label: string }> = [
-    { value: 'ALL', label: 'All' },
-    ...AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS,
-]
-const automaticRescoreOptions: Array<{ value: AutomaticRescoreFilter; label: string }> = [
-    { value: 'ALL', label: 'All' },
-    ...AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS,
-]
-const automaticOutcomeFilters = ref<Set<AutomaticAssessmentOutcome>>(new Set())
-const automaticRescoreFilters = ref<Set<AutomaticAssessmentRescoreState>>(new Set())
 
 const selectedWorkflow = computed(() =>
     workflows.value.find(workflow => workflow.id === selectedWorkflowId.value) || null
@@ -169,16 +151,8 @@ const toggleIncludeNew = (item: BulkWorkflowPreviewItem) => {
     includeNewIds.value = next
 }
 
-const automaticItemMatchesFilters = (item: BulkWorkflowPreviewItem) =>
-    (automaticOutcomeFilters.value.size === 0
-        || automaticOutcomeFilters.value.has(item.verdict_bucket as AutomaticAssessmentOutcome))
-    && (automaticRescoreFilters.value.size === 0
-        || automaticRescoreFilters.value.has(automaticAssessmentRescoreState(item.rescore)))
-
 const visiblePreviewItems = computed(() => {
-    const items = preview.value?.items || []
-    if (selectedWorkflowId.value !== 'automatic-assessments') return items
-    return items.filter(automaticItemMatchesFilters)
+    return preview.value?.items || []
 })
 const visibleSelectableIds = computed(() =>
     visiblePreviewItems.value
@@ -326,10 +300,6 @@ const updateOperationStatus = (status: BulkWorkflowTaskStatus) => {
 }
 
 const itemStatus = (item: BulkWorkflowPreviewItem) => {
-    if (selectedWorkflowId.value === 'automatic-assessments') {
-        const verdict = String(item.verdict_bucket || 'INCONCLUSIVE')
-        return verdict === 'INCONCLUSIVE' ? 'UNCERTAIN' : verdict.replaceAll('_', ' ')
-    }
     if (selectedWorkflowId.value === 'assessment-repair') {
         if (!item.repairable) return 'Manual review'
         return item.requires_review ? 'Review first' : 'Ready'
@@ -340,32 +310,10 @@ const itemStatus = (item: BulkWorkflowPreviewItem) => {
 const plural = (count: number, singular: string) =>
     `${count} ${singular}${count === 1 ? '' : 's'}`
 
-const automaticAssessmentDetail = (item: BulkWorkflowPreviewItem) => {
-    const runCount = (item.run_ids || []).length
-    const replaced = Number(item.preexisting_finding_count || 0)
-    const teams = (item.teams || []) as string[]
-    const unowned = (item.unowned_components || []) as string[]
-    const teamDetail = teams.length
-        ? `${plural(teams.length, 'team assessment')}: ${teams.join(', ')}`
-        : 'global assessment only'
-    const replacedDetail = replaced
-        ? `${plural(replaced, 'existing assessment')} will be replaced`
-        : ''
-    return [
-        `${item.eligible_finding_count || 0} ready`,
-        plural(runCount, 'analysis run'),
-        teamDetail,
-        replacedDetail,
-        unowned.length ? `no team for ${unowned.join(', ')}` : '',
-    ].filter(Boolean).join(' · ')
-}
 
 const itemDetail = (item: BulkWorkflowPreviewItem) => {
     if (selectedWorkflowId.value === 'reopen-non-compliant') {
         return `${plural(item.finding_count, 'finding')} · Clear Global in ${item.scopes.join(', ')}`
-    }
-    if (selectedWorkflowId.value === 'automatic-assessments') {
-        return automaticAssessmentDetail(item)
     }
     if (selectedWorkflowId.value === 'assessment-repair') {
         if (!item.repairable) return 'No automatic repair available'
@@ -382,8 +330,6 @@ const itemDetail = (item: BulkWorkflowPreviewItem) => {
 }
 
 const resetAutomaticAssessmentFilters = () => {
-    automaticOutcomeFilters.value = new Set()
-    automaticRescoreFilters.value = new Set()
 }
 
 const loadPreview = async (workflowId: string) => {
@@ -556,57 +502,6 @@ const toggleAll = () => {
     selectedIds.value = next
 }
 
-const selectFilteredAutomaticAssessments = () => {
-    selectedIds.value = new Set(visibleSelectableIds.value)
-}
-
-const automaticOutcomeFilterSelected = (value: AutomaticOutcomeFilter) =>
-    value === 'ALL'
-        ? automaticOutcomeFilters.value.size === 0
-        : automaticOutcomeFilters.value.has(value)
-
-const automaticRescoreFilterSelected = (value: AutomaticRescoreFilter) =>
-    value === 'ALL'
-        ? automaticRescoreFilters.value.size === 0
-        : automaticRescoreFilters.value.has(value)
-
-const toggleAutomaticOutcomeFilter = (value: AutomaticOutcomeFilter) => {
-    const next = new Set(automaticOutcomeFilters.value)
-    if (value === 'ALL') next.clear()
-    else if (next.has(value)) next.delete(value)
-    else next.add(value)
-    automaticOutcomeFilters.value = next
-    selectFilteredAutomaticAssessments()
-}
-
-const toggleAutomaticRescoreFilter = (value: AutomaticRescoreFilter) => {
-    const next = new Set(automaticRescoreFilters.value)
-    if (value === 'ALL') next.clear()
-    else if (next.has(value)) next.delete(value)
-    else next.add(value)
-    automaticRescoreFilters.value = next
-    selectFilteredAutomaticAssessments()
-}
-
-const clearAutomaticAssessmentFilters = () => {
-    resetAutomaticAssessmentFilters()
-    selectFilteredAutomaticAssessments()
-}
-
-const copyTicket = async (item: BulkWorkflowPreviewItem) => {
-    try {
-        await navigator.clipboard.writeText(String(item.ticket_text || ''))
-        ticketCopyState.value = { ...ticketCopyState.value, [item.group_id]: 'copied' }
-    } catch {
-        ticketCopyState.value = { ...ticketCopyState.value, [item.group_id]: 'error' }
-    }
-}
-
-const createJiraTicket = async (item: BulkWorkflowPreviewItem) => {
-    await copyTicket(item)
-    if (jiraCreateUrl) window.open(jiraCreateUrl, '_blank', 'noopener,noreferrer')
-}
-
 const exportTicketDocument = async () => {
     if (!props.taskId || !preview.value || selectedIds.value.size === 0) return
     documentLoading.value = true
@@ -628,11 +523,11 @@ const exportTicketDocument = async () => {
         const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }))
         const link = document.createElement('a')
         link.href = url
-        link.download = 'automatic-assessment-tickets.md'
+        link.download = 'bulk-workflow-export.md'
         link.click()
         URL.revokeObjectURL(url)
     } catch (err: any) {
-        error.value = err?.response?.data?.detail || err?.message || 'Unable to export ticket drafts.'
+        error.value = err?.response?.data?.detail || err?.message || 'Unable to export document.'
     } finally {
         documentLoading.value = false
     }
@@ -998,86 +893,11 @@ watch(() => props.show, show => {
                             </ul>
                         </details>
 
-                        <div v-if="selectedWorkflowId === 'automatic-assessments'" class="space-y-3" data-testid="automatic-assessment-actions">
-                            <div class="space-y-2 rounded-xl border border-gray-600/30 bg-gray-950/20 p-3">
-                                <div class="flex flex-wrap items-center gap-2" data-testid="automatic-assessment-outcome-filters">
-                                    <span class="w-24 shrink-0 text-micro font-black uppercase tracking-wider text-slate-500">Outcome</span>
-                                    <button
-                                        v-for="option in automaticOutcomeOptions"
-                                        :key="option.value"
-                                        type="button"
-                                        class="rounded-lg border px-3 py-1.5 text-micro font-bold transition-colors"
-                                        :class="automaticOutcomeFilterSelected(option.value)
-                                            ? 'border-blue-300/50 bg-blue-500/20 text-blue-100'
-                                            : 'border-gray-600/50 text-slate-400 hover:bg-gray-700/30 hover:text-slate-200'"
-                                        :aria-pressed="automaticOutcomeFilterSelected(option.value)"
-                                        :data-testid="`automatic-outcome-filter-${option.value.toLowerCase()}`"
-                                        @click="toggleAutomaticOutcomeFilter(option.value)"
-                                    >
-                                        {{ option.label }}
-                                    </button>
-                                </div>
-                                <div class="flex flex-wrap items-center gap-2" data-testid="automatic-assessment-rescore-filters">
-                                    <span class="w-24 shrink-0 text-micro font-black uppercase tracking-wider text-slate-500">Proposed rescore</span>
-                                    <button
-                                        v-for="option in automaticRescoreOptions"
-                                        :key="option.value"
-                                        type="button"
-                                        class="rounded-lg border px-3 py-1.5 text-micro font-bold transition-colors"
-                                        :class="automaticRescoreFilterSelected(option.value)
-                                            ? 'border-blue-300/50 bg-blue-500/20 text-blue-100'
-                                            : 'border-gray-600/50 text-slate-400 hover:bg-gray-700/30 hover:text-slate-200'"
-                                        :aria-pressed="automaticRescoreFilterSelected(option.value)"
-                                        :data-testid="`automatic-rescore-filter-${option.value.toLowerCase()}`"
-                                        @click="toggleAutomaticRescoreFilter(option.value)"
-                                    >
-                                        {{ option.label }}
-                                    </button>
-                                </div>
-                                <div class="flex items-center justify-between gap-3 pt-1 text-micro text-slate-500">
-                                    <span data-testid="automatic-assessment-filter-count">
-                                        Showing {{ visiblePreviewItems.length }} of {{ preview.items.length }} candidate{{ preview.items.length === 1 ? '' : 's' }}
-                                    </span>
-                                    <span>Filters also set the selection for apply.</span>
-                                </div>
-                            </div>
-                            <div class="flex items-start gap-2 rounded-lg border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-micro leading-relaxed text-blue-100" data-testid="automatic-assessment-rescore-notice">
-                                <AlertTriangle :size="14" class="mt-0.5 shrink-0" />
-                                Applying an automatic assessment writes one assessment per owning team plus a global assessment that takes the worst result's state and its CVSS rescore. The shown rescore is written to every eligible finding; items without a proposed rescore leave CVSS unchanged.
-                            </div>
-                        </div>
 
                         <div v-if="preview.items.length === 0" class="flex flex-1 flex-col items-center justify-center text-center">
                             <CheckCircle :size="40" class="text-emerald-300" />
                             <h4 class="mt-3 font-bold text-white">No matching changes</h4>
                             <p class="mt-1 text-xs text-slate-500">The active filters and this workflow have no candidates in common.</p>
-                            <p
-                                v-if="selectedWorkflowId === 'automatic-assessments'"
-                                class="mt-3 max-w-xl rounded-lg border border-gray-600/30 bg-gray-950/20 px-3 py-2 font-mono text-micro leading-relaxed text-slate-400"
-                                data-testid="automatic-assessment-diagnostics"
-                            >
-                                {{ preview.summary.stored_analysis_results || 0 }} saved result(s) scanned ·
-                                {{ preview.summary.usable_assessment_results || 0 }} usable assessment(s) ·
-                                {{ preview.summary.matched_analysis_results || 0 }} matched result(s) ·
-                                {{ preview.summary.already_applied_findings || 0 }} already-applied finding(s)
-                            </p>
-                        </div>
-                        <div
-                            v-else-if="visiblePreviewItems.length === 0"
-                            class="flex flex-1 flex-col items-center justify-center text-center"
-                            data-testid="automatic-assessment-filter-empty"
-                        >
-                            <Layers :size="40" class="text-blue-300" />
-                            <h4 class="mt-3 font-bold text-white">No candidates match these filters</h4>
-                            <p class="mt-1 text-xs text-slate-500">Choose another outcome or proposed rescore severity.</p>
-                            <button
-                                type="button"
-                                class="mt-4 rounded-lg border border-blue-400/20 bg-blue-500/5 px-3 py-2 text-micro font-black uppercase tracking-wider text-blue-200"
-                                data-testid="automatic-assessment-clear-filters"
-                                @click="clearAutomaticAssessmentFilters"
-                            >
-                                Clear filters
-                            </button>
                         </div>
                         <div
                             v-else
@@ -1180,7 +1000,7 @@ watch(() => props.show, show => {
                                             class="mt-2 block border-t border-gray-600/30 pt-2 text-micro leading-relaxed text-slate-300"
                                         >
                                             <span class="block font-bold text-white">
-                                                {{ block.team }} · {{ block.state }} · {{ block.date || 'undated' }} · {{ block.assessed_by || 'unknown assessor' }}<template v-if="block.ticket"> · {{ block.ticket }}</template>
+                                                {{ block.team }} · {{ block.state }} · {{ block.date || 'undated' }} · {{ displayIdentity(block.assessed_by) || 'unknown assessor' }}<template v-if="block.ticket"> · {{ block.ticket }}</template>
                                             </span>
                                             <span class="block text-slate-500">
                                                 {{ block.component_name }} {{ block.component_version }} · {{ block.project_version }} · matched by {{ block.match }}
@@ -1215,46 +1035,9 @@ watch(() => props.show, show => {
                                             {{ rescoreRuleReasons(item).join(' · ') }}
                                         </span>
                                     </span>
-                                    <span
-                                        v-else-if="selectedWorkflowId === 'automatic-assessments' && item.rescore"
-                                        class="mt-3 block space-y-2 rounded-lg border border-blue-400/15 bg-blue-500/5 p-3"
-                                        :data-testid="`automatic-assessment-rescore-${item.group_id}`"
-                                    >
-                                        <span class="grid grid-cols-[72px_minmax(0,1fr)] gap-3">
-                                            <span class="text-micro font-black uppercase tracking-wider text-slate-500">Current</span>
-                                            <span class="min-w-0">
-                                                <span class="block font-mono text-micro font-bold text-slate-300">Score {{ formatCvssScore(item.rescore.current_score ?? item.rescore.original_score) }}</span>
-                                                <span class="mt-0.5 block break-all font-mono text-micro leading-relaxed text-slate-500">{{ item.rescore.current_vector || item.rescore.original_vector || 'No stored vector' }}</span>
-                                            </span>
-                                        </span>
-                                        <span class="grid grid-cols-[72px_minmax(0,1fr)] gap-3">
-                                            <span class="text-micro font-black uppercase tracking-wider text-blue-300">Will apply</span>
-                                            <span class="min-w-0">
-                                                <span class="block font-mono text-micro font-bold text-blue-100">
-                                                    Score {{ formatCvssScore(item.rescore.proposed_score) }}
-                                                    <span v-if="item.rescore.proposed_severity" class="ml-1 text-green-300">· {{ item.rescore.proposed_severity }}</span>
-                                                </span>
-                                                <span class="mt-0.5 block break-all font-mono text-micro leading-relaxed text-blue-200/80">{{ item.rescore.proposed_vector || 'Score-only rescore' }}</span>
-                                            </span>
-                                        </span>
-                                    </span>
-                                    <span
-                                        v-else-if="selectedWorkflowId === 'automatic-assessments'"
-                                        class="mt-2 block text-micro text-slate-500"
-                                    >
-                                        CVSS rescore: no change proposed
-                                    </span>
                                 </span>
                                 <span class="flex flex-col items-end gap-2 text-right">
                                     <span class="inline-block rounded border border-blue-400/20 bg-blue-500/5 px-2 py-1 text-micro font-bold uppercase text-blue-200">{{ itemStatus(item) }}</span>
-                                    <span v-if="selectedWorkflowId === 'automatic-assessments' && item.ticket_text" class="flex items-center justify-end gap-1.5">
-                                        <button type="button" class="inline-flex items-center gap-1 rounded border border-gray-600/50 px-2 py-1 text-micro font-bold text-slate-300 hover:bg-gray-700/30" :data-testid="`copy-ticket-${item.group_id}`" @click.stop="copyTicket(item)">
-                                            <Copy :size="11" /> {{ ticketCopyState[item.group_id] === 'copied' ? 'Copied' : 'Copy ticket' }}
-                                        </button>
-                                        <button v-if="jiraCreateUrl" type="button" class="inline-flex items-center gap-1 rounded border border-blue-400/20 px-2 py-1 text-micro font-bold text-blue-200 hover:bg-blue-500/10" :data-testid="`jira-ticket-${item.group_id}`" @click.stop="createJiraTicket(item)">
-                                            <ExternalLink :size="11" /> Jira
-                                        </button>
-                                    </span>
                                 </span>
                             </div>
                         </div>
@@ -1271,10 +1054,7 @@ watch(() => props.show, show => {
 
                         <div class="flex items-center gap-3 rounded-xl border border-amber-400/20 bg-amber-500/10 p-3 text-xs text-amber-100">
                             <AlertTriangle :size="18" class="shrink-0" />
-                            <span v-if="selectedWorkflowId === 'automatic-assessments'">
-                                This applies the shown states, assessment details, and CVSS rescores for {{ selectedIds.size }} vulnerability group{{ selectedIds.size === 1 ? '' : 's' }} to approximately {{ selectedFindingCount }} findings. The preview is revalidated before writing.
-                            </span>
-                            <span v-else>
+                            <span>
                                 This applies {{ selectedIds.size }} vulnerability group{{ selectedIds.size === 1 ? '' : 's' }} and approximately {{ selectedFindingCount }} findings. The preview is revalidated before writing.
                             </span>
                         </div>
@@ -1295,7 +1075,7 @@ watch(() => props.show, show => {
                     @click="exportTicketDocument"
                 >
                     <Loader2 v-if="documentLoading" :size="14" class="animate-spin" />
-                    <Download v-else :size="14" /> Export tickets
+                    <Download v-else :size="14" /> Export document
                 </button>
                 <button
                     v-if="preview && !appliedResult"

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useAssessmentIdentity } from '../lib/assessmentIdentity'
+
 // Expandable team evidence inside the single review summary. Row actions
 // fill the Global draft or open a team; nothing is saved here.
 import { computed, ref } from 'vue'
@@ -10,6 +12,8 @@ import {
     type TeamOverviewRow,
 } from '../lib/teamOverview'
 import { STATE_PRIORITY, type GlobalDecision } from '../lib/assessment-helpers'
+
+const displayIdentity = useAssessmentIdentity()
 
 const props = defineProps<{
     inline?: boolean
@@ -69,7 +73,6 @@ const day = (timestamp?: number) => (timestamp ? new Date(timestamp).toLocaleDat
 const rowTitle = (row: TeamOverviewRow) => [
     row.disagreesWithGlobal ? 'Differs from the Global decision.' : row.disagrees ? 'Differs from the other teams.' : '',
     row.source === 'draft' ? 'Shows an unsaved edit of this team.' : '',
-    row.source === 'automatic' ? 'No team assessment yet; the state is the analyser proposal.' : '',
     row.required ? '' : 'Not required for this vulnerability any more.',
 ].filter(Boolean).join(' ')
 </script>
@@ -128,7 +131,6 @@ const rowTitle = (row: TeamOverviewRow) => [
                         <template v-if="row.state !== 'NOT_SET'">
                             <span :class="['font-semibold', stateClass(row.state)]">{{ stateLabel(row.state) }}</span>
                             <span v-if="row.justification !== 'NOT_SET'" class="text-gray-500"> · {{ stateLabel(row.justification) }}</span>
-                            <span v-if="row.source === 'automatic'" class="text-cyan-300"> (analyser)</span>
                             <span v-else-if="row.source === 'draft'" class="text-amber-300"> (unsaved)</span>
                         </template>
                         <span v-else class="italic text-gray-600">—</span>
@@ -138,10 +140,10 @@ const rowTitle = (row: TeamOverviewRow) => [
                         :class="['shrink-0 rounded border px-1 text-micro', statusClass(row)]"
                     >{{ row.status === 'missing' && decision?.source === 'manual' ? 'uses Global' : statusLabel(row.status) }}</span>
                     <span v-if="row.user || row.timestamp" class="shrink-0 text-gray-500">
-                        {{ [row.user, day(row.timestamp)].filter(Boolean).join(', ') }}
+                        {{ [displayIdentity(row.user), day(row.timestamp)].filter(Boolean).join(', ') }}
                     </span>
                     <span v-if="row.reviewer" data-testid="team-overview-reviewer" class="text-gray-500">
-                        Reviewed by {{ row.reviewer }}{{ row.reviewedAt ? `, ${new Date(row.reviewedAt).toLocaleString()}` : ' (approval time not recorded)' }}
+                        Reviewed by {{ displayIdentity(row.reviewer) }}{{ row.reviewedAt ? `, ${new Date(row.reviewedAt).toLocaleString()}` : ' (approval time not recorded)' }}
                     </span>
                     <span
                         data-testid="team-overview-components"

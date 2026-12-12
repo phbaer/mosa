@@ -52,6 +52,7 @@ def test_canonical_query_sorts_parameters_and_list_values():
         "cutoff=30d&lifecycle=OPEN"
     )
     assert canonical_query("awaiting_review=false") == "awaiting_review=false"
+    assert canonical_query("tmrescore=WITH_PROPOSAL&automatic_assessment=auto&lifecycle=OPEN") == "lifecycle=OPEN"
     assert canonical_query("") == ""
 
 

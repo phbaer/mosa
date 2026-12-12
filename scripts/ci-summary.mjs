@@ -5,7 +5,7 @@
 //
 // Usage: node scripts/ci-summary.mjs --title <text> [--junit <xml>]
 //          [--coverage-py <coverage.json>] [--coverage-istanbul <coverage-summary.json>]
-//          [--playwright <results.json>] [--resources <label>]
+//          [--group-queries <benchmark.json>] [--playwright <results.json>] [--resources <label>]
 //
 // Reports are untrusted input and may be missing when a test step crashed;
 // this script reports that instead of failing the job.
@@ -85,13 +85,38 @@ function junitSection(path) {
         const name = [testcase.classname, testcase.name].filter(Boolean).join(' › ');
         failures.push([name, attributes(problem[2]).message ?? problem[1]]);
     }
+    const timings = [];
+    for (const [tag] of xml.matchAll(/<property\s[^>]*>/g)) {
+        const { name, value } = attributes(tag);
+        const metric = /^backend_perf\.([a-z0-9_]+)\.median_ms$/.exec(name);
+        if (metric && value && Number.isFinite(Number(value))) {
+            timings.push(`| ${metric[1]} | ${Number(value)} |`);
+        }
+    }
     const failed = totals.failures + totals.errors;
     const passed = totals.tests - failed - totals.skipped;
     return [
         `${failed === 0 ? '✅' : '❌'} **${passed} passed**, ${failed} failed, ${totals.skipped} skipped in ${seconds(totals.time)}`,
         '',
         ...failureTable(failures),
+        ...(timings.length ? ['| Storage benchmark | Median (ms) |', '| --- | ---: |', ...timings, ''] : []),
     ];
+}
+
+function groupQueriesSection(path) {
+    if (!existsSync(path)) return missing('Project filtering benchmark', path);
+    const report = JSON.parse(readFileSync(path, 'utf8'));
+    const lines = [
+        '| Groups | Concurrent searches | Cold p95 (ms) | Cached p95 (ms) |',
+        '| ---: | ---: | ---: | ---: |',
+    ];
+    for (const sample of report.cases) {
+        for (const result of sample.results) {
+            const values = [sample.groups, result.concurrency, result.cold.latency_ms.p95, result.cached.latency_ms.p95];
+            if (values.every(Number.isFinite)) lines.push(`| ${values.join(' | ')} |`);
+        }
+    }
+    return [...lines, ''];
 }
 
 function coverageTable(rows) {
@@ -206,6 +231,7 @@ function resourcesSection(label) {
 function build(args) {
     const sections = [
         ['junit', junitSection],
+        ['group-queries', groupQueriesSection],
         ['coverage-py', pythonCoverageSection],
         ['coverage-istanbul', istanbulCoverageSection],
         ['playwright', playwrightSection],

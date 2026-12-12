@@ -1,6 +1,24 @@
 """Dependency-Track's printable-text representation of assessment text."""
 
+import re
 from unicodedata import category
+
+HEADER = re.compile(r"^---[ \t]+\[Team:[^\]\r\n]+\](?:[ \t]+\[[^\]\r\n]*\])*(?:[ \t]+---)?[ \t]*(?=\r?$)", re.M)
+ACTOR = re.compile(r"\[(Assessed|Reviewed) By: ([^\]\r\n]+)\]")
+AGENT_SUFFIX = re.compile(r" \(via [A-Za-z0-9 ._-]+\)$")
+
+
+def without_agent_labels(text: str) -> str:
+    """Keep MCP provenance on exported headers while omitting token labels."""
+    if " (via " not in text:
+        return text
+
+    def redact(match):
+        actor = AGENT_SUFFIX.sub(" (via MCP)", match[2])
+        return f"[{match[1]} By: {actor}]"
+
+    return HEADER.sub(lambda header: ACTOR.sub(redact, header[0]), text)
+
 
 
 def export_text(text: str) -> str:

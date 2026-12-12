@@ -14,7 +14,7 @@ export interface TeamOverviewInput {
     state: string
     justification: string
     details: string
-    source: 'team' | 'automatic' | 'missing'
+    source: 'team' | 'missing'
 }
 
 export type TeamOverviewStatus = 'approved' | 'pending' | 'changes-requested' | 'submitted' | 'missing'
@@ -28,7 +28,7 @@ export interface TeamOverviewRow {
     justification: string
     status: TeamOverviewStatus
     /** Where the shown state comes from. */
-    source: 'saved' | 'draft' | 'automatic' | 'missing'
+    source: 'saved' | 'draft' | 'missing'
     user: string
     timestamp?: number
     reviewer?: string
@@ -152,7 +152,7 @@ export const buildTeamOverview = (options: TeamOverviewOptions): TeamOverview =>
             || (block.justification || 'NOT_SET') !== (input.justification || 'NOT_SET')
             || cleanRationale(block.details) !== cleanRationale(input.details)
         )
-        const shown = draft || input.source === 'automatic'
+        const shown = draft
             ? input
             : block
                 ? { state: block.state, justification: block.justification, details: block.details }
@@ -164,7 +164,7 @@ export const buildTeamOverview = (options: TeamOverviewOptions): TeamOverview =>
             state: hasState(shown.state) ? shown.state : 'NOT_SET',
             justification: shown.justification || 'NOT_SET',
             status,
-            source: draft ? 'draft' : block ? 'saved' : input.source === 'automatic' && hasState(input.state) ? 'automatic' : 'missing',
+            source: draft ? 'draft' : block ? 'saved' : 'missing',
             user: block?.user && key(block.user) !== 'unknown' ? block.user : '',
             timestamp: block?.timestamp,
             reviewer: block?.reviewer,

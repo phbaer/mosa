@@ -37,7 +37,6 @@ export interface BackendPerformanceStatus {
     python: PythonRuntimeStatus;
     group_queries: BackendExecutorStatus;
     group_builds: BackendExecutorStatus;
-    group_postprocessing: BackendExecutorStatus;
     group_details: BackendExecutorStatus;
     grouped_tasks: {
         total: number;
@@ -229,9 +228,6 @@ export interface GroupedVuln {
     ssvc_summary?: import('./lib/ssvc').SsvcSummary;
     evidence_sources?: string[];
     id: string; // CVE/VulnID
-    code_assessment_status?: 'auto' | 'manual' | 'mixed' | 'partial' | null;
-    automatic_assessment_outcome?: 'AFFECTED' | 'PROBABLY_AFFECTED' | 'NOT_AFFECTED' | 'INCONCLUSIVE' | null;
-    automatic_assessment_rescore?: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO' | 'NO_RESCORE' | 'UNSCORED' | null;
     title?: string;
     description?: string;
     /** The advisory's CWEs, as Dependency-Track holds them. */
@@ -277,7 +273,6 @@ export interface AssessmentPayload {
     review_task_id?: string;
     review_group_id?: string;
     comparison_mode?: 'MERGE' | 'REPLACE';
-    analysis_run_ids?: string[];
     /** Agent code evidence referenced in this draft; recorded on save. */
     code_evidence_ids?: string[];
     code_evidence_by_team?: Record<string, string[]>;
@@ -384,163 +379,6 @@ export interface ProjectArchiveSnapshot {
     project_name?: string | null;
     created_at?: string | null;
     version_count?: number | null;
-}
-
-export interface TMRescoreScopeOption {
-    id: 'latest_only' | 'merged_versions';
-    label: string;
-    description: string;
-}
-
-export interface TMRescoreContext {
-    enabled: boolean;
-    project_name: string;
-    latest_version: string;
-    versions: string[];
-    recommended_scope: 'latest_only' | 'merged_versions';
-    scopes: TMRescoreScopeOption[];
-    warnings: string[];
-    llm_enrichment?: {
-        available: boolean;
-        status: 'available' | 'not_configured' | 'unreachable' | 'integration_disabled';
-        model?: string | null;
-        backend?: string | null;
-        provider?: string | null;
-        host_configured: boolean;
-        warning?: string | null;
-    };
-}
-
-export interface TMRescoreAnalysisResult {
-    session_id: string;
-    status: string;
-    total_cves: number;
-    rescored_count: number;
-    avg_score_reduction: number;
-    elapsed_seconds: number;
-    outputs?: Record<string, string | Record<string, unknown>>;
-    error?: string | null;
-    session?: Record<string, any>;
-    scope: 'latest_only' | 'merged_versions';
-    recommended_scope: 'latest_only' | 'merged_versions';
-    latest_version: string;
-    analyzed_versions: string[];
-    sbom_component_count: number;
-    sbom_vulnerability_count: number;
-    strategy_note: string;
-    llm_enrichment?: {
-        enabled: boolean;
-        model?: string | null;
-        backend?: string | null;
-        provider?: string | null;
-        ollama_model?: string | null;
-    };
-    download_urls: {
-        json: string;
-        vex: string;
-    };
-}
-
-export interface TMRescoreAnalysisProgress {
-    session_id: string;
-    status: string;
-    progress: number;
-    step?: number | null;
-    total_steps?: number | null;
-    message: string;
-    log?: string[];
-    error?: string | null;
-    created_at?: number | null;
-    updated_at?: number | null;
-    completed_at?: number | null;
-    result?: TMRescoreAnalysisResult | null;
-}
-
-export interface TMRescoreProjectState {
-    session_id: string;
-    status: string;
-    progress: number;
-    step?: number | null;
-    total_steps?: number | null;
-    message: string;
-    log?: string[];
-    error?: string | null;
-    scope: 'latest_only' | 'merged_versions';
-    latest_version: string;
-    analyzed_versions: string[];
-    llm_enrichment?: {
-        enabled: boolean;
-        model?: string | null;
-        backend?: string | null;
-        provider?: string | null;
-        ollama_model?: string | null;
-    };
-    analysis_options?: {
-        chain_analysis: boolean;
-        prioritize: boolean;
-        what_if: boolean;
-        mitre_enrichment: boolean;
-        offline: boolean;
-    };
-    created_at?: number | null;
-    updated_at?: number | null;
-    completed_at?: number | null;
-    result?: TMRescoreAnalysisResult | null;
-}
-
-export interface TMRescoreSyntheticSbomSummary {
-    scope: 'latest_only' | 'merged_versions';
-    latest_version: string;
-    analyzed_versions: string[];
-    component_count: number;
-    vulnerability_count: number;
-    strategy_note: string;
-}
-
-export interface TMRescoreProposalAnalysisResponse {
-    title?: string | null;
-    detail?: string | null;
-    [key: string]: unknown;
-}
-
-export interface TMRescoreProposalAnalysis {
-    detail?: string | null;
-    state?: string | null;
-    justification?: string | null;
-    response?: Array<TMRescoreProposalAnalysisResponse | string> | null;
-    [key: string]: unknown;
-}
-
-export interface TMRescoreProposal {
-    vuln_id: string;
-    description?: string;
-    details?: string | null;
-    analysis?: TMRescoreProposalAnalysis | null;
-    rescored_score: number | null;
-    rescored_vector: string | null;
-    rescored_vector_adjusted?: boolean | null;
-    original_score: number | null;
-    original_vector: string | null;
-    original_severity?: string | null;
-    rescored_severity?: string | null;
-    cwe_descriptions?: Record<string, string> | null;
-    evaluations?: unknown;
-    affected_refs: string[];
-    session_id: string;
-    scope: 'latest_only' | 'merged_versions';
-    latest_version: string;
-    analyzed_versions: string[];
-    generated_at?: string | null;
-}
-
-export interface TMRescoreProposalSnapshot {
-    project_name: string;
-    session_id: string;
-    scope: 'latest_only' | 'merged_versions';
-    latest_version: string;
-    analyzed_versions: string[];
-    generated_at?: string | null;
-    proposals: Record<string, TMRescoreProposal>;
 }
 
 /** Why Dependency-Track no longer reports a finding. */

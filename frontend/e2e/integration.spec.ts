@@ -226,21 +226,6 @@ test.describe('Project navigation with mocked backend', () => {
             });
         });
 
-        await page.route('**/api/projects/*/tmrescore/proposals', async (route) => {
-            await route.fulfill({
-                status: 200,
-                contentType: 'application/json',
-                body: JSON.stringify({
-                    project_name: 'Vulnerable Project',
-                    session_id: '',
-                    scope: 'merged_versions',
-                    latest_version: '2.0.0',
-                    analyzed_versions: [],
-                    proposals: {},
-                }),
-            });
-        });
-
         // Mock dependency chains for the DependencyChainViewer
         await page.route('**/api/project/*/component/*/dependency-chains', async (route) => {
             await route.fulfill({

@@ -74,7 +74,7 @@ describe('vulnListFacets', () => {
             }),
         ], {
             backend: ['Platform', 'Platform Alias'],
-        }, {})
+        })
 
         expect(deriveVulnListFacets(items)).toEqual({
             ids: ['CVE-2026-0002', 'CVE-2026-0010', 'GHSA-AAAA', 'GHSA-ZZZZ'],

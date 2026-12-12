@@ -441,6 +441,17 @@ async def test_upload_bom_auto_creates_project_version(dt_client, respx_mock):
     assert "1.0.0" in body
 
 
+def test_dependency_track_url_environment_alias(monkeypatch):
+    monkeypatch.delenv("MOSA_DT_API_URL", raising=False)
+    monkeypatch.delenv("DEPENDENCY_TRACK_URL", raising=False)
+    monkeypatch.setenv("MOSA_FRONTEND_URL", "https://dt.example.test:8443/dtvp")
+    assert DTSettings(_env_file=None).api_url == "https://dt.example.test:8443"
+    monkeypatch.setenv("DEPENDENCY_TRACK_URL", "https://dt.example.test")
+    assert DTSettings(_env_file=None).api_url == "https://dt.example.test"
+    monkeypatch.setenv("MOSA_DT_API_URL", "https://primary.example.test")
+    assert DTSettings(_env_file=None).api_url == "https://primary.example.test"
+
+
 def test_settings_properties():
     # Test fallbacks
     s = DTSettings(
@@ -456,6 +467,7 @@ def test_settings_properties():
     s2 = DTSettings(
         MOSA_DT_API_URL="",
         DEPENDENCY_TRACK_URL=None,
+        MOSA_FRONTEND_URL="",
         MOSA_DT_API_KEY="change_me",
         DEPENDENCY_TRACK_API_KEY=None,
     )
@@ -736,3 +748,49 @@ async def test_a_cancelled_read_leaves_no_analysis_request_unawaited(dt_client, 
     assert calls == 50
     assert created == calls  # no request created that never ran
     assert not [w for w in recwarn if "never awaited" in str(w.message)]
+
+
+async def test_dependency_track_email_export_is_reversible(dt_client, respx_mock, monkeypatch, tmp_path):
+    import json
+    from mosa import assessment_emails
+    from mosa.settings_files import write_settings_file
+
+    monkeypatch.setenv("USER_ROLES_PATH", str(tmp_path / "roles.json"))
+    monkeypatch.setenv("MOSA_EXPORT_ASSESSMENT_EMAILS", "false")
+    monkeypatch.setenv("MOSA_SHOW_ASSESSMENT_EMAILS", "true")
+    monkeypatch.setattr(assessment_emails.access_token_store, "emails_for_users",
+                        lambda names: {"alice": "a@example.org", "rita": "r@example.org"})
+    url = "http://dt.example.com/api/v1/analysis"
+    put = respx_mock.put(url).respond(json={})
+    text = "--- [Team: Core] [State: NOT_AFFECTED] [Assessed By: alice] [Reviewed By: rita] ---\nBody [Reviewed By: rita]"
+    await dt_client.update_analysis("p", "c", "v", "NOT_AFFECTED", text)
+    assert json.loads(put.calls.last.request.content)["analysisDetails"] == text
+    write_settings_file("assessment_emails", payload={"display": False, "export": True})
+    await dt_client.update_analysis("p", "c", "v", "NOT_AFFECTED", text)
+    exported = json.loads(put.calls.last.request.content)["analysisDetails"]
+    assert "[Assessed By: alice] [mosa Assessor Email: a@example.org]" in exported
+    assert "[Reviewed By: rita] [mosa Reviewer Email: r@example.org]" in exported
+    assert exported.endswith("Body [Reviewed By: rita]")
+    respx_mock.get(url).respond(json={"analysisDetails": exported,
+                                      "analysisComments": [{"comment": "Details: " + exported}]})
+    result = await dt_client.get_analysis("p", "c", "v")
+    assert result["analysisDetails"] == text
+    assert result["analysisComments"][0]["comment"] == "Details: " + text
+
+    from mosa.assessment_outbox_services import same_assessment
+    local = text.replace("By: alice]", "By: alice (via triage)]") + " (via triage)"
+    for include_email in (True, False):
+        write_settings_file("assessment_emails", payload={
+            "display": False, "export": include_email, "export_agent_label": False,
+        })
+        await dt_client.update_analysis("p", "c", "v", "NOT_AFFECTED", local)
+        outbound = json.loads(put.calls.last.request.content)["analysisDetails"]
+        assert "[Assessed By: alice (via MCP)]" in outbound
+        assert ("[mosa Assessor Email: a@example.org]" in outbound) == include_email
+        restricted_preview = assessment_emails.for_export(local, allow_emails=False)
+        assert "[Assessed By: alice (via MCP)]" in restricted_preview
+        assert "mosa Assessor Email" not in restricted_preview
+        assert outbound.endswith("Body [Reviewed By: rita] (via triage)")
+        echo = assessment_emails.without_export_emails(outbound)
+        assert same_assessment({"details": echo}, {"details": local})
+        assert not same_assessment({"details": echo}, {"details": local.replace("By: alice", "By: bob")})

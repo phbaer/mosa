@@ -22,29 +22,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
 
-from .analysis_queue_services import (
-    get_next_queued_item as get_next_queued_item_impl,
-)
-from .analysis_queue_services import (
-    process_analysis_queue_item,
-    prune_finished_queue_items,
-    reindex_queue_items,
-    run_analysis_queue_cleanup_loop,
-    run_analysis_queue_worker,
-    start_analysis_queue_item,
-)
 from .app_bootstrap import build_cors_origins, normalize_context_path
 from .app_constants import (
     BACKEND_SBOM_FILENAME,
     BAD_REQUEST_RESPONSE,
-    CODE_ANALYSIS_NOT_CONFIGURED_DETAIL,
     FORBIDDEN_RESPONSE,
     FRONTEND_SBOM_FILENAME,
     HTML_SBOM_FILENAME,
     MEDIA_TYPE_JSON,
     NOT_FOUND_RESPONSE,
     SERVICE_UNAVAILABLE_RESPONSE,
-    TMRESCORE_NOT_CONFIGURED_DETAIL,
 )
 from .app_info_routes import create_app_info_router
 from .app_info_services import build_sbom_html, load_changelog_content
@@ -52,25 +39,15 @@ from .release_notes import load_releases
 from .app_info_services import get_sbom_path as get_sbom_path_impl
 from .app_info_services import load_pyproject_metadata as load_pyproject_metadata_impl
 from .app_wiring import (
-    build_analysis_queue,
-    build_analysis_queue_runtime_deps,
-    build_analysis_queue_service_deps,
     build_app_info_route_deps,
     build_assessment_service_deps,
-    build_code_analysis_route_deps,
     build_frontend_route_deps,
     build_general_api_route_deps,
     build_grouped_vuln_service_deps,
-    build_prepare_tmrescore_inventory_or_raise,
     build_project_archive_route_deps,
     build_project_archive_service_deps,
     build_settings_route_deps,
     build_startup_service_deps,
-    build_tmrescore_cache_service_deps,
-    build_tmrescore_execution_service_deps,
-    build_tmrescore_inventory_service_deps,
-    build_tmrescore_route_deps,
-    build_tmrescore_task_service_deps,
 )
 from .access_token_routes import create_access_token_router
 from .access_token_services import access_token_store
@@ -85,18 +62,8 @@ from .auth import (
     session_config,
 )
 from .auth import router as auth_router
-from .auto_analysis_services import (
-    AutoAnalysisSweepDeps,
-    apply_auto_analysis_sweep_plan,
-    build_existing_open_vulnerability_sweep_plan,
-    get_auto_code_analysis_enabled,
-)
-from .auto_analysis_services import (
-    queue_open_vulnerabilities_for_analysis as queue_open_vulnerabilities_for_analysis_impl,
-)
-from .code_analysis_integration import CodeAnalysisClient, CodeAnalysisSettings
-from .code_analysis_result_services import CodeAnalysisResultStore
-from .code_analysis_routes import create_code_analysis_router
+from .code_evidence_routes import create_code_evidence_router
+from .vulnerability_support_services import sort_projects_by_version
 from .code_evidence_services import CodeEvidenceStore
 from .dt_cache import CacheManager, cache_manager
 from .dt_client import (
@@ -107,6 +74,9 @@ from .dt_client import (
     get_shared_client,
 )
 from .file_io_services import read_text as read_text_impl
+from . import production_security
+from .backup.maintenance import report_startup
+from .backup.instance_check import run_check
 from .backup.schedule import get_backup_status, run_backup_loop
 from .frontend_routes import register_frontend_routes
 from .settings_files import write_settings_file
@@ -131,7 +101,6 @@ from .logic import (
     DEFAULT_DEPENDENCY_CHAIN_LIMIT,
     BOMAnalysisCache,
     calculate_aggregated_state,
-    get_auto_analysis_guidance_path,
     get_rescore_rules_path,
     get_team_groups_path,
     get_team_mapping_path,
@@ -139,7 +108,6 @@ from .logic import (
     get_user_profile,
     get_user_roles_path,
     group_vulnerabilities,
-    load_auto_analysis_guidance,
     load_rescore_rules,
     load_team_groups,
     load_team_mapping,
@@ -190,38 +158,7 @@ from .product_interest import ProductInterest
 from .source_sync import SourceSync
 from .sync_routes import create_sync_router
 from .shutdown_signals import chain_shutdown_signals
-from .tmrescore_cache_services import (
-    load_tmrescore_project_cache as load_tmrescore_project_cache_impl,
-)
-from .tmrescore_cache_services import (
-    persist_tmrescore_project_snapshot as persist_tmrescore_project_snapshot_impl,
-)
-from .tmrescore_errors import InventoryPreparationError
-from .tmrescore_integration import (
-    SUPPORTED_TMRESCORE_SCOPES,
-    TMRescoreClient,
-    build_analysis_sbom,
-    build_mosa_vulnerability_proposals,
-    normalize_tmrescore_snapshot,
-    sort_projects_by_version,
-)
-from .tmrescore_routes import create_tmrescore_router
-from .tmrescore_task_services import (
-    append_tmrescore_analysis_log as append_tmrescore_analysis_log_impl,
-)
-from .tmrescore_task_services import (
-    build_tmrescore_analysis_response as build_tmrescore_analysis_response_impl,
-)
-from .tmrescore_task_services import (
-    describe_tmrescore_progress as describe_tmrescore_progress_impl,
-)
-from .tmrescore_task_services import (
-    touch_tmrescore_analysis_task as touch_tmrescore_analysis_task_impl,
-)
 from .version import BUILD_COMMIT, VERSION
-from .vulnerability_support_services import (
-    cache_tmrescore_project_results as cache_tmrescore_project_results_impl,
-)
 from .vulnerability_support_services import (
     get_version_fetch_concurrency as get_version_fetch_concurrency_impl,
 )
@@ -266,21 +203,6 @@ group_build_executor = BoundedWorkExecutor(
     max_pending_provider=lambda: get_env_int_with_floor(
         "MOSA_GROUP_BUILD_MAX_PENDING",
         default=4,
-        minimum=0,
-        logger=logger,
-    ),
-)
-group_postprocess_executor = BoundedWorkExecutor(
-    name="mosa-group-postprocess",
-    workers_provider=lambda: get_env_int_with_floor(
-        "MOSA_GROUP_POSTPROCESS_WORKERS",
-        default=1,
-        minimum=1,
-        logger=logger,
-    ),
-    max_pending_provider=lambda: get_env_int_with_floor(
-        "MOSA_GROUP_POSTPROCESS_MAX_PENDING",
-        default=2,
         minimum=0,
         logger=logger,
     ),
@@ -345,6 +267,19 @@ def _is_api_or_auth_path(path: str) -> bool:
     )
 
 
+async def _check_started_instance():
+    try:
+        for attempt in range(3):
+            report = await asyncio.to_thread(run_check)
+            if not any(reason.startswith("E5:") for reason in report["errors"]) or attempt == 2:
+                break
+            await asyncio.sleep(30)
+        if report["errors"] or report["differences"]:
+            logger.warning("Instance check needs attention. See Settings → Backup and restore.")
+    except Exception:
+        logger.exception("Post-start instance check failed")
+
+
 async def _initialize_application_runtime() -> None:
     global _runtime_tasks
     _set_runtime_state("starting", "mosa runtime is starting.")
@@ -353,6 +288,10 @@ async def _initialize_application_runtime() -> None:
         # invalidate a deployment that explicitly requires free threading.
         validate_python_runtime()
         _runtime_tasks = await start_application_runtime(startup_service_deps)
+        if production_security.PACKAGED:
+            check_task = asyncio.create_task(_check_started_instance())
+            background_tasks.add(check_task)
+            check_task.add_done_callback(background_tasks.discard)
         kev_refresh_task = asyncio.create_task(run_kev_refresh_loop())
         background_tasks.add(kev_refresh_task)
         kev_refresh_task.add_done_callback(background_tasks.discard)
@@ -372,11 +311,13 @@ async def _initialize_application_runtime() -> None:
             background_tasks.add(producer_task)
             producer_task.add_done_callback(background_tasks.discard)
         _set_runtime_state("ready", "mosa is ready.")
+        report_startup()
     except asyncio.CancelledError:
         _set_runtime_state("stopped", "mosa startup was stopped.")
         raise
     except Exception as exc:
         logger.exception("mosa runtime startup failed")
+        report_startup(str(exc))
         _set_runtime_state(
             "failed",
             "mosa startup failed. Check the backend logs.",
@@ -413,14 +354,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if _runtime_tasks:
             await stop_application_runtime(
                 _runtime_tasks,
-                analysis_queue,
                 background_tasks,
             )
         await close_shared_dt_client()
         await cache_manager.flush_cache_writes()
         group_query_executor.shutdown()
         group_build_executor.shutdown()
-        group_postprocess_executor.shutdown()
         detail_executor.shutdown()
         _set_runtime_state("ready", "mosa is ready.")
 
@@ -568,8 +507,6 @@ cache_manager.add_source_state_listener(
 cache_manager.add_cache_status_listener(export_state_producer.mark_dirty)
 cache_manager.add_cache_status_listener(cache_refresh_producer.mark_dirty)
 project_archive_tasks: Dict[str, Dict[str, Any]] = {}
-tmrescore_project_cache: Dict[str, Dict[str, Any]] = {}
-tmrescore_analysis_tasks: Dict[str, Dict[str, Any]] = {}
 
 
 def _get_grouped_vuln_task_ttl_seconds() -> int:
@@ -589,11 +526,6 @@ def _get_grouped_vuln_task_max_retained() -> int:
         logger=logger,
     )
 
-
-def _is_auto_code_analysis_active() -> bool:
-    if not get_auto_code_analysis_enabled():
-        return False
-    return CodeAnalysisSettings().enabled
 
 
 grouped_vuln_summary_index = GroupedVulnSummaryIndex(
@@ -618,93 +550,12 @@ grouped_vuln_service_deps = build_grouped_vuln_service_deps(
     sort_projects_by_version=sort_projects_by_version,
     load_team_mapping=lambda: load_team_mapping(),
     group_vulnerabilities=group_vulnerabilities,
-    queue_open_vulnerabilities_for_analysis=lambda grouped, team_mapping: (
-        queue_open_vulnerabilities_for_analysis_impl(
-            analysis_queue=analysis_queue,
-            grouped_vulns=grouped,
-            team_mapping=team_mapping,
-            enabled=_is_auto_code_analysis_active(),
-            logger=logger,
-            tmrescore_project_cache=tmrescore_project_cache,
-            result_store=code_analysis_result_store,
-            auto_analysis_guidance=load_auto_analysis_guidance(),
-        )
-    ),
     summary_index=grouped_vuln_summary_index,
     summary_index_cache_revision=cache_manager.get_grouped_cache_revision,
     notify_task_update=task_event_hub.notify,
     run_cpu_bound=group_build_executor.run,
-    run_postprocess=group_postprocess_executor.run,
 )
 
-
-tmrescore_cache_service_deps = build_tmrescore_cache_service_deps(
-    logger=logger,
-    normalize_tmrescore_snapshot=normalize_tmrescore_snapshot,
-    shared_cache=tmrescore_project_cache,
-)
-
-
-tmrescore_task_service_deps = build_tmrescore_task_service_deps(
-    tmrescore_analysis_tasks=tmrescore_analysis_tasks,
-    get_tmrescore_task_ttl_seconds=lambda: get_env_int_with_floor(
-        "MOSA_TMRESCORE_TASK_TTL_SECONDS",
-        default=3600,
-        minimum=60,
-        logger=logger,
-    ),
-    context_path=context_path,
-)
-
-
-tmrescore_execution_service_deps = build_tmrescore_execution_service_deps(
-    logger=logger,
-    get_tmrescore_client_cls=lambda: TMRescoreClient,
-    describe_tmrescore_progress=describe_tmrescore_progress_impl,
-    touch_tmrescore_analysis_task=touch_tmrescore_analysis_task_impl,
-    append_tmrescore_analysis_log=append_tmrescore_analysis_log_impl,
-    cache_tmrescore_project_results=lambda project_name, session_id, scope, latest_version, analyzed_versions, vex_results_document, mosa_original_proposals=None: (
-        cache_tmrescore_project_results_impl(
-            project_name,
-            session_id,
-            scope,
-            latest_version,
-            analyzed_versions,
-            vex_results_document,
-            lambda project_name, snapshot: persist_tmrescore_project_snapshot_impl(
-                tmrescore_cache_service_deps,
-                project_name,
-                snapshot,
-            ),
-            mosa_original_proposals=mosa_original_proposals,
-        )
-    ),
-    build_tmrescore_analysis_response=lambda result, task: (
-        build_tmrescore_analysis_response_impl(
-            tmrescore_task_service_deps,
-            result,
-            task,
-        )
-    ),
-)
-
-tmrescore_inventory_service_deps = build_tmrescore_inventory_service_deps(
-    cache_manager=cache_manager,
-    logger=logger,
-    supported_tmrescore_scopes=SUPPORTED_TMRESCORE_SCOPES,
-    get_version_fetch_concurrency=lambda: get_version_fetch_concurrency_impl(logger),
-    merge_vulnerability_details=merge_vulnerability_details_impl,
-    sort_projects_by_version=sort_projects_by_version,
-    build_analysis_sbom=build_analysis_sbom,
-    build_mosa_vulnerability_proposals=build_mosa_vulnerability_proposals,
-    inventory_error_cls=InventoryPreparationError,
-)
-
-
-prepare_tmrescore_inventory_or_raise = build_prepare_tmrescore_inventory_or_raise(
-    tmrescore_inventory_service_deps=tmrescore_inventory_service_deps,
-    inventory_error_cls=InventoryPreparationError,
-)
 
 
 assessment_service_deps = build_assessment_service_deps(
@@ -726,7 +577,6 @@ project_archive_service_deps = build_project_archive_service_deps(
     code_evidence_store=code_evidence_store,
 )
 
-code_analysis_result_store = CodeAnalysisResultStore(logger=logger)
 
 
 def get_performance_status() -> dict[str, Any]:
@@ -738,7 +588,6 @@ def get_performance_status() -> dict[str, Any]:
         "python": get_python_runtime_status(),
         "group_queries": group_query_executor.stats(),
         "group_builds": group_build_executor.stats(),
-        "group_postprocessing": group_postprocess_executor.stats(),
         "group_details": detail_executor.stats(),
         "grouped_tasks": {
             "total": len(tasks),
@@ -781,8 +630,6 @@ general_api_route_deps = build_general_api_route_deps(
     background_tasks=background_tasks,
     grouped_vuln_service_deps=grouped_vuln_service_deps,
     assessment_service_deps=assessment_service_deps,
-    active_analysis_items=lambda: analysis_queue.list_all(),
-    code_analysis_result_store=code_analysis_result_store,
     code_evidence_store=code_evidence_store,
     dt_settings_cls=DTSettings,
     get_dt_client_cls=lambda: DTClient,
@@ -853,44 +700,20 @@ api_router.include_router(
 )
 
 
-api_router.include_router(
-    create_tmrescore_router(
-        build_tmrescore_route_deps(
-            prepare_tmrescore_inventory_or_raise=prepare_tmrescore_inventory_or_raise,
-            tmrescore_task_service_deps=tmrescore_task_service_deps,
-            tmrescore_cache_service_deps=tmrescore_cache_service_deps,
-            tmrescore_execution_service_deps=tmrescore_execution_service_deps,
-            background_tasks=background_tasks,
-            tmrescore_project_cache=tmrescore_project_cache,
-            tmrescore_analysis_tasks=tmrescore_analysis_tasks,
-            logger=logger,
-            media_type_json=MEDIA_TYPE_JSON,
-            tmrescore_not_configured_detail=TMRESCORE_NOT_CONFIGURED_DETAIL,
-            dependency_track_unavailable_detail="Dependency-Track unavailable while preparing threat-model analysis context.",
-            tmrescore_disabled_detail="TMRescore integration is not configured. Set MOSA_TMRESCORE_URL to enable threat-model analysis.",
-        ),
-        bad_request_response=BAD_REQUEST_RESPONSE,
-        not_found_response=NOT_FOUND_RESPONSE,
-        service_unavailable_response=SERVICE_UNAVAILABLE_RESPONSE,
-        current_user_dependency=get_current_user,
-        client_dependency=get_client,
-    )
-)
 mapping_report_service = create_mapping_report_service(
     cache_manager, lambda: load_team_mapping()
 )
 api_router.include_router(
     create_settings_router(
         build_settings_route_deps(
+            connected_users=event_hub.connected_users,
             is_sysadmin=lambda user: get_user_profile(user)["sysadmin"],
             load_team_mapping=lambda: load_team_mapping(),
             load_team_groups=lambda: load_team_groups(),
-            load_auto_analysis_guidance=lambda: load_auto_analysis_guidance(),
             load_user_roles=lambda: load_user_roles(),
             load_rescore_rules=lambda: load_rescore_rules(),
             get_team_mapping_path=lambda: get_team_mapping_path(),
             get_team_groups_path=lambda: get_team_groups_path(),
-            get_auto_analysis_guidance_path=lambda: get_auto_analysis_guidance_path(),
             get_user_roles_path=lambda: get_user_roles_path(),
             get_rescore_rules_path=lambda: get_rescore_rules_path(),
             write_settings_file=write_settings_file,
@@ -904,262 +727,6 @@ api_router.include_router(
     )
 )
 
-
-# ── Analysis Queue ───────────────────────────────────────────────────────────
-analysis_queue_runtime_deps = build_analysis_queue_runtime_deps(logger=logger)
-
-
-analysis_queue_service_deps = build_analysis_queue_service_deps(
-    code_analysis_not_configured_detail=CODE_ANALYSIS_NOT_CONFIGURED_DETAIL,
-    code_analysis_settings_cls=lambda: CodeAnalysisSettings,
-    code_analysis_client_cls=CodeAnalysisClient,
-)
-
-
-analysis_queue = build_analysis_queue(
-    runtime_deps=analysis_queue_runtime_deps,
-    service_deps=analysis_queue_service_deps,
-    get_analysis_queue_ttl_seconds=lambda: get_env_int_with_floor(
-        "MOSA_ANALYSIS_QUEUE_TTL_SECONDS",
-        default=3600,
-        minimum=60,
-        logger=logger,
-    ),
-    get_analysis_queue_capacity=lambda: get_env_int_with_floor(
-        "MOSA_ANALYSIS_QUEUE_CAPACITY",
-        default=1,
-        minimum=1,
-        logger=logger,
-    ),
-    get_analysis_queue_max_pending=lambda: get_env_int_with_floor(
-        "MOSA_ANALYSIS_QUEUE_MAX_PENDING",
-        default=1000,
-        minimum=1,
-        logger=logger,
-    ),
-    parse_iso_timestamp=parse_iso_timestamp_impl,
-    utc_now=lambda: datetime.now(UTC),
-    reindex_queue_items=reindex_queue_items,
-    prune_finished_queue_items=prune_finished_queue_items,
-    get_next_queued_item=get_next_queued_item_impl,
-    start_analysis_queue_item=start_analysis_queue_item,
-    process_analysis_queue_item=process_analysis_queue_item,
-    run_analysis_queue_cleanup_loop=run_analysis_queue_cleanup_loop,
-    run_analysis_queue_worker=run_analysis_queue_worker,
-    record_completed_result=lambda item: code_analysis_result_store.record_queue_item_result(
-        item,
-        item.result or {},
-    ),
-)
-
-
-_auto_analysis_sweep_executor: ThreadPoolExecutor | None = None
-auto_analysis_sweep_task: asyncio.Task[Any] | None = None
-
-
-def _get_auto_analysis_sweep_executor() -> ThreadPoolExecutor:
-    global _auto_analysis_sweep_executor
-    if _auto_analysis_sweep_executor is None:
-        _auto_analysis_sweep_executor = ThreadPoolExecutor(
-            max_workers=1,
-            thread_name_prefix="mosa-auto-analysis",
-        )
-    return _auto_analysis_sweep_executor
-
-
-def shutdown_auto_analysis_sweep_executor() -> None:
-    global _auto_analysis_sweep_executor
-    if _auto_analysis_sweep_executor is None:
-        return
-    _auto_analysis_sweep_executor.shutdown(wait=False, cancel_futures=True)
-    _auto_analysis_sweep_executor = None
-
-
-def _build_auto_analysis_sweep_worker_deps() -> AutoAnalysisSweepDeps:
-    worker_cache_manager = CacheManager(
-        base_path=cache_manager.base_path,
-        refresh_interval_seconds=cache_manager.refresh_interval_seconds,
-    )
-    worker_cache_manager.load_persisted_runtime_state()
-    worker_grouped_vuln_service_deps = build_grouped_vuln_service_deps(
-        cache_manager=worker_cache_manager,
-        logger=logger,
-        tasks={},
-        bom_analysis_cache_cls=BOMAnalysisCache,
-        get_version_fetch_concurrency=lambda: get_version_fetch_concurrency_impl(
-            logger
-        ),
-        merge_vulnerability_details=merge_vulnerability_details_impl,
-        sort_projects_by_version=sort_projects_by_version,
-        load_team_mapping=lambda: load_team_mapping(),
-        group_vulnerabilities=group_vulnerabilities,
-        queue_open_vulnerabilities_for_analysis=None,
-    )
-    return AutoAnalysisSweepDeps(
-        cache_manager=worker_cache_manager,
-        logger=logger,
-        sort_projects_by_version=sort_projects_by_version,
-        load_team_mapping=lambda: load_team_mapping(),
-        load_auto_analysis_guidance=lambda: load_auto_analysis_guidance(),
-        collect_version_snapshots=lambda versions, client, cve, team_mapping: (
-            collect_grouped_vuln_version_snapshots(
-                worker_grouped_vuln_service_deps,
-                versions,
-                client,
-                cve,
-                team_mapping,
-            )
-        ),
-        bom_analysis_cache_cls=BOMAnalysisCache,
-        merge_vulnerability_details=merge_vulnerability_details_impl,
-        group_vulnerabilities=group_vulnerabilities,
-        queue_grouped_vulnerabilities_for_analysis=lambda *_args: 0,
-        tmrescore_project_cache=tmrescore_project_cache,
-        result_store=code_analysis_result_store,
-    )
-
-
-def _run_auto_analysis_sweep_worker():
-    async def _run():
-        settings = DTSettings()
-        async with DTClient(
-            settings.api_url,
-            api_key=settings.api_key,
-        ) as client:
-            return await build_existing_open_vulnerability_sweep_plan(
-                _build_auto_analysis_sweep_worker_deps(),
-                client,
-            )
-
-    return asyncio.run(_run())
-
-
-auto_analysis_sweep_state: dict[str, Any] = {
-    "running": False,
-    "last_started_at": None,
-    "last_finished_at": None,
-    "last_queued_count": None,
-    "last_error": None,
-    "last_trigger": None,
-    "next_run_at": None,
-}
-auto_analysis_sweep_lock = asyncio.Lock()
-
-
-def _get_auto_analysis_sweep_interval_seconds() -> int:
-    return get_env_int_with_floor(
-        "MOSA_AUTO_CODE_ANALYSIS_SWEEP_SECONDS",
-        default=900,
-        minimum=60,
-        logger=logger,
-    )
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).isoformat()
-
-
-def _utc_after_iso(seconds: int) -> str:
-    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()
-
-
-def get_auto_analysis_sweep_status() -> dict[str, Any]:
-    enabled = get_auto_code_analysis_enabled()
-    code_analysis_configured = CodeAnalysisSettings().enabled
-    return {
-        "enabled": enabled,
-        "code_analysis_configured": code_analysis_configured,
-        "active": enabled and code_analysis_configured,
-        "interval_seconds": _get_auto_analysis_sweep_interval_seconds(),
-        **auto_analysis_sweep_state,
-    }
-
-
-async def run_auto_analysis_sweep_once(trigger: str) -> dict[str, Any]:
-    if auto_analysis_sweep_lock.locked():
-        return get_auto_analysis_sweep_status()
-
-    async with auto_analysis_sweep_lock:
-        if not _is_auto_code_analysis_active():
-            return get_auto_analysis_sweep_status()
-
-        auto_analysis_sweep_state.update(
-            {
-                "running": True,
-                "last_started_at": _utc_now_iso(),
-                "last_finished_at": None,
-                "last_error": None,
-                "last_trigger": trigger,
-            }
-        )
-
-        try:
-            loop = asyncio.get_running_loop()
-            plan = await loop.run_in_executor(
-                _get_auto_analysis_sweep_executor(),
-                _run_auto_analysis_sweep_worker,
-            )
-            queued_count = apply_auto_analysis_sweep_plan(
-                analysis_queue=analysis_queue,
-                plan=plan,
-                logger=logger,
-            )
-            auto_analysis_sweep_state["last_queued_count"] = queued_count
-            if queued_count:
-                logger.info(
-                    "Automatic code analysis sweep queued %d scan(s)",
-                    queued_count,
-                )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            auto_analysis_sweep_state["last_error"] = str(exc)
-            logger.warning("Automatic code analysis sweep failed: %s", exc)
-        finally:
-            auto_analysis_sweep_state.update(
-                {
-                    "running": False,
-                    "last_finished_at": _utc_now_iso(),
-                }
-            )
-
-        return get_auto_analysis_sweep_status()
-
-
-def _track_auto_analysis_sweep_task(task: asyncio.Task[Any]) -> None:
-    global auto_analysis_sweep_task
-    auto_analysis_sweep_task = task
-    background_tasks.add(task)
-
-    def _clear(completed_task: asyncio.Task[Any]) -> None:
-        global auto_analysis_sweep_task
-        background_tasks.discard(completed_task)
-        if auto_analysis_sweep_task is completed_task:
-            auto_analysis_sweep_task = None
-
-    task.add_done_callback(_clear)
-
-
-async def run_auto_analysis_sweep_now() -> dict[str, Any]:
-    if auto_analysis_sweep_task and not auto_analysis_sweep_task.done():
-        return get_auto_analysis_sweep_status()
-
-    task = asyncio.create_task(run_auto_analysis_sweep_once("manual"))
-    _track_auto_analysis_sweep_task(task)
-    await asyncio.sleep(0)
-    return get_auto_analysis_sweep_status()
-
-
-async def run_auto_analysis_sweep_loop() -> None:
-    try:
-        while True:
-            interval_seconds = _get_auto_analysis_sweep_interval_seconds()
-            auto_analysis_sweep_state["next_run_at"] = _utc_after_iso(interval_seconds)
-            await asyncio.sleep(interval_seconds)
-
-            await run_auto_analysis_sweep_once("scheduled")
-    finally:
-        shutdown_auto_analysis_sweep_executor()
 
 
 async def run_grouped_vuln_task_cleanup_loop() -> None:
@@ -1209,44 +776,16 @@ startup_service_deps = build_startup_service_deps(
     logger=logger,
     version=VERSION,
     build_commit=BUILD_COMMIT,
-    analysis_queue=analysis_queue,
-    tmrescore_project_cache=tmrescore_project_cache,
-    load_tmrescore_project_cache=lambda: load_tmrescore_project_cache_impl(
-        tmrescore_cache_service_deps
-    ),
     initialize_cache_manager=lambda: cache_manager.initialize(),
     run_background_sync_loop=lambda: cache_manager.background_sync_loop(),
-    run_auto_analysis_sweep_loop=run_auto_analysis_sweep_loop,
 )
+
+
 
 
 api_router.include_router(
-    create_code_analysis_router(
-        build_code_analysis_route_deps(
-            code_analysis_settings_cls=CodeAnalysisSettings,
-            code_analysis_client_cls=CodeAnalysisClient,
-            analysis_queue=analysis_queue,
-            result_store=code_analysis_result_store,
-            load_auto_analysis_guidance=lambda: load_auto_analysis_guidance(),
-            get_auto_analysis_sweep_status=get_auto_analysis_sweep_status,
-            run_auto_analysis_sweep_now=run_auto_analysis_sweep_now,
-            code_analysis_not_configured_detail=CODE_ANALYSIS_NOT_CONFIGURED_DETAIL,
-            code_analysis_disabled_detail="Code analysis integration is not configured. Set MOSA_CODE_ANALYSIS_URL to enable code analysis.",
-            not_found_response=NOT_FOUND_RESPONSE,
-            service_unavailable_response=SERVICE_UNAVAILABLE_RESPONSE,
-            get_dashboard_status_cache_seconds=lambda: get_env_int_with_floor(
-                "MOSA_CODE_ANALYSIS_DASHBOARD_CACHE_SECONDS",
-                default=3,
-                minimum=1,
-                logger=logger,
-            ),
-            code_evidence_store=code_evidence_store,
-            get_user_role=lambda user: get_user_role(user),
-        ),
-        current_user_dependency=get_current_user,
-    )
+    create_code_evidence_router(code_evidence_store, lambda user: get_user_role(user), get_current_user)
 )
-
 
 api_router.include_router(
     create_access_token_router(

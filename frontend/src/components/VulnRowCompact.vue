@@ -8,7 +8,6 @@ import VulnGroupCardHeader from './VulnGroupCardHeader.vue'
 import { lifecycleLabel, lifecycleClass } from '../lib/vulnCardPresentation'
 import VulnSeverityRail from './VulnSeverityRail.vue'
 import { Boxes, CheckCircle, Flag, Package, RefreshCw } from '@lucide/vue'
-import { analysisQueueStore } from '../lib/analysisQueueStore'
 
 const props = defineProps<{
     item: VulnListItem
@@ -50,24 +49,6 @@ const productComponents = computed(() => group.value.list_metadata?.product_comp
 const handleClick = () => emit('select', group.value)
 const handleReload = () => emit('reload', group.value)
 
-const activeAnalyses = computed(() => {
-    const vulnerabilityIds = new Set(
-        [group.value.id, ...(group.value.aliases || [])]
-            .map(value => String(value || '').trim().toLocaleLowerCase())
-            .filter(Boolean),
-    )
-    return analysisQueueStore.items.value.filter(item =>
-        (item.status === 'queued' || item.status === 'running')
-        && vulnerabilityIds.has(String(item.vuln_id || '').trim().toLocaleLowerCase()),
-    ).map(item => ({
-        ...item,
-        percent: item.status === 'running' && Number.isFinite(item.progress?.percent)
-            ? Math.round(Math.max(0, Math.min(100, item.progress!.percent))) : null,
-        activity: item.status === 'queued'
-            ? `Queued${item.position > 0 ? ` · position ${item.position}` : ''}`
-            : item.progress?.current_activity || item.progress?.current_title || 'Waiting for analyser progress',
-    }))
-})
 const nonCompliant = computed(() => Boolean(group.value.non_compliant_assessment_teams?.length))
 const showStatusCorner = computed(() => listItem.value.assessmentComplete && !isPendingReview.value)
 const workflowFlags = computed(() => {
@@ -123,8 +104,6 @@ const workflowFlags = computed(() => {
                 :versionCount="listItem.versions.length"
                 :oldestAttributedOnMsOverride="listItem.oldestAttributedOnMs"
                 :componentSummaryOverride="listItem.componentSummary"
-                :hasAutomaticAssessment="listItem.hasAutomaticAssessment"
-                :automaticAssessmentStatus="listItem.automaticAssessmentStatus"
                 :syncFailed="syncFailed"
                 :suppressedCount="suppressedCount"
                 :reserveCornerSpace="showStatusCorner"
@@ -147,17 +126,6 @@ const workflowFlags = computed(() => {
                     </button>
                 </template>
             </VulnGroupCardHeader>
-            <div v-if="activeAnalyses.length" class="mt-2 space-y-2 text-xs text-cyan-200" :class="{ 'pr-4': showStatusCorner }" data-testid="analysis-progress">
-                <div v-for="analysis in activeAnalyses" :key="analysis.queue_id" :title="analysis.job_id ? `Analyser job ${analysis.job_id}` : undefined">
-                    <div class="flex min-w-0 gap-2">
-                        <span class="min-w-0 flex-1 truncate" :title="`${analysis.component_name}: ${analysis.activity}`">{{ analysis.component_name }}: {{ analysis.activity }}</span>
-                        <span v-if="analysis.percent !== null" class="shrink-0 font-mono">{{ analysis.percent }}%</span>
-                    </div>
-                    <div v-if="analysis.percent !== null" class="mt-1 h-1 rounded bg-gray-700" role="progressbar" :aria-label="`${analysis.component_name} analysis steps completed`" :aria-valuenow="analysis.percent" :aria-valuemin="0" :aria-valuemax="100">
-                        <div class="h-full rounded bg-cyan-400 transition-all" :style="{ width: `${analysis.percent}%` }"></div>
-                    </div>
-                </div>
-            </div>
             <span v-if="reloadError" class="sr-only" role="status">{{ reloadError }}</span>
         </div>
         </template>

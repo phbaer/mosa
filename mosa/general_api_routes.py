@@ -54,7 +54,6 @@ from .assessment_use_cases import (
     clean_up_assessment,
     delete_assessment,
     request_assessment_changes,
-    record_code_analysis_applications as _record_code_analysis_applications,
     save_assessment,
 )
 from .assessment_restore_services import (
@@ -73,10 +72,6 @@ from .bulk_workflows.assessment_restore import (
 )
 from .bulk_workflows.non_compliant_approvals import reopen_non_compliant_workflow
 from .bulk_workflows.assessment_repair import create_assessment_repair_workflow
-from .bulk_workflows.automatic_assessments import (
-    automatic_assessment_filter_facets,
-    create_automatic_assessment_workflow,
-)
 from .bulk_workflows.base import (
     CHANGED_SINCE_PREVIEW,
     BulkWorkflowContext,
@@ -97,13 +92,6 @@ from .team_assessment_restore_services import (
 )
 from .ports import AssessmentHistorySource
 from . import team_assessment_restore_services
-from .code_analysis_assessment_services import (
-    assessment_status_for_group,
-    build_assessment_match_index,
-    discover_assessment_metadata,
-    records_for_group,
-    record_vulnerability_id,
-)
 from .dt_client import DTClient
 from .grouped_vuln_services import (
     build_grouped_vuln_statistics_rollup,
@@ -125,6 +113,8 @@ from .rescore_rule_services import (
 )
 from .query_execution_services import QueryCapacityError, QuerySupersededError
 from .first_seen import cutoff_range_start_ms, normalize_cutoff
+from .assessment_emails import for_export
+from .dt_text import export_text
 from .source_write_policy import EXPORT_MODE_DISABLED, get_export_mode
 from .task_group_query_services import (
     get_or_build_task_group_query_index,
@@ -271,12 +261,6 @@ class BulkWorkflowFilters(BaseModel):
         if value:
             cutoff_range_start_ms(value)
         return value
-    tmrescore: list[str] = Field(default_factory=list)
-    tmrescore_proposal_ids: list[str] = Field(default_factory=list)
-    automatic_assessment: list[str] = Field(default_factory=list)
-    automatic_assessment_ids: list[str] = Field(default_factory=list)
-    automatic_assessment_outcome: list[str] = Field(default_factory=list)
-    automatic_assessment_rescore: list[str] = Field(default_factory=list)
     # One vulnerability group, by its exact id: a workflow run for that
     # vulnerability only (the card's Repair…). The other filters still apply.
     group_id: str = ""
@@ -345,14 +329,13 @@ class GeneralApiRouteDeps:
     default_dependency_chain_limit: int
     service_unavailable_response: dict[int | str, dict[str, Any]]
     not_found_response: dict[int | str, dict[str, Any]]
-    code_analysis_result_store: Any = None
     # Agent code evidence (see code_evidence_services); None disables it.
     code_evidence_store: Any = None
-    active_analysis_items: Callable[[], list] = list
     # A user's read of a product renews its interest for the background sync
     # (``ProductInterest.touch``; ADR 0004, "Interest and leases").
     note_interest: Callable[[str, Optional[str]], None] = lambda *_args: None
     get_grouped_vuln_cache_revision: Callable[..., Any] = lambda **_kwargs: None
+    run_group_build: Callable[..., Awaitable[Any]] = asyncio.to_thread
     group_query_executor: Any = None
     detail_executor: Any = None
     task_event_hub: Any = None
@@ -1068,7 +1051,7 @@ def _refresh_grouped_vuln_task_snapshots_locked(
     return refreshed
 
 
-def start_grouped_vuln_task(
+async def start_grouped_vuln_task(
     deps: GeneralApiRouteDeps,
     *,
     name: str,
@@ -1081,8 +1064,8 @@ def start_grouped_vuln_task(
     """Start the grouped-vulnerability computation for a project, or join a
     matching one. Returns ``{"task_id", "reused"}``."""
     deps.note_interest(user, name)
-    task_key = _grouped_vuln_task_key(
-        deps,
+    task_key = await asyncio.to_thread(
+        _grouped_vuln_task_key, deps,
         name=name,
         cve=cve,
         response_mode=response_mode,
@@ -1239,7 +1222,7 @@ def hydrate_task_group_detail(
     task: dict[str, Any],
     group: dict[str, Any],
 ) -> dict[str, Any]:
-    """Full detail for one group: evidence, dependency chains, analyzer status."""
+    """Full detail for one group: evidence, dependency chains and reopenings."""
     hydrated = copy.deepcopy(group)
     hydrated["evidence_sources"] = evidence_sources(
         hydrated, get_ssvc_enrichment_service().filter_snapshot()
@@ -1250,7 +1233,6 @@ def hydrate_task_group_detail(
     )
     _, context = _task_group_query_context(deps, task)
     hydrated["reopening"] = context["reopenings"].get(group.get("id"), [])
-    _annotate_code_assessment_status([hydrated], context["assessment_records"])
     return hydrated
 
 
@@ -1289,12 +1271,6 @@ GROUP_QUERY_DEFAULTS: dict[str, Any] = {
     "cutoff_end": "",
     "attributed_before_days": None,
     "attribution_mode": "older",
-    "tmrescore": [],
-    "tmrescore_proposal_ids": [],
-    "automatic_assessment": [],
-    "automatic_assessment_ids": [],
-    "automatic_assessment_outcome": [],
-    "automatic_assessment_rescore": [],
     "sort_by": "rescored-severity",
     "sort_order": "desc",
     "offset": 0,
@@ -1358,11 +1334,12 @@ def _register_task_routes(
         request: Request,
         cve: Optional[str] = None,
         response_mode: str = Query("full", pattern="^(full|summary)$"),
+        include_completed: bool = False,
         *,
         user: Annotated[str, Depends(current_user_dependency)],
     ):
         token = forwardable_bearer(request.headers.get("Authorization"))
-        return start_grouped_vuln_task(
+        started = await start_grouped_vuln_task(
             deps,
             name=name,
             cve=cve,
@@ -1371,6 +1348,14 @@ def _register_task_routes(
             token=token,
             cookies=dict(request.cookies),
         )
+
+        if include_completed and started["reused"] and response_mode == "summary":
+            task = deps.tasks.get(started["task_id"])
+            if task and task["status"] == "completed" and task.get("_task_key_finalized"):
+                started["completed"] = _public_task_status(
+                    task, include_result=False, log_limit=TASK_EVENT_LOG_TAIL,
+                )
+        return started
 
     @router.get("/tasks/{task_id}")
     async def get_task_status(
@@ -1486,12 +1471,6 @@ def _register_task_routes(
         cutoff_end: str = "",
         attributed_before_days: int | None = Query(default=None, ge=1),
         attribution_mode: str = Query("older", pattern="^(older|younger)$"),
-        tmrescore: list[str] | None = Query(default=None),
-        tmrescore_proposal_ids: list[str] | None = Query(default=None),
-        automatic_assessment: list[str] | None = Query(default=None),
-        automatic_assessment_ids: list[str] | None = Query(default=None),
-        automatic_assessment_outcome: list[str] | None = Query(default=None),
-        automatic_assessment_rescore: list[str] | None = Query(default=None),
         sort: str = Query("rescored-severity"),
         order: str = Query("desc", pattern="^(asc|desc)$"),
         offset: int = Query(0, ge=0),
@@ -1554,22 +1533,6 @@ def _register_task_routes(
                     "cutoff_end": cutoff_end,
                     "attributed_before_days": attributed_before_days,
                     "attribution_mode": attribution_mode,
-                    "tmrescore": split_query_values(tmrescore),
-                    "tmrescore_proposal_ids": split_query_values(
-                        tmrescore_proposal_ids
-                    ),
-                    "automatic_assessment": split_query_values(
-                        automatic_assessment
-                    ),
-                    "automatic_assessment_ids": split_query_values(
-                        automatic_assessment_ids
-                    ),
-                    "automatic_assessment_outcome": split_query_values(
-                        automatic_assessment_outcome
-                    ),
-                    "automatic_assessment_rescore": split_query_values(
-                        automatic_assessment_rescore
-                    ),
                     "sort_by": sort,
                     "sort_order": order,
                     "offset": offset,
@@ -1648,12 +1611,6 @@ def _register_task_routes(
         cutoff_end: str = "",
         attributed_before_days: int | None = Query(default=None, ge=1),
         attribution_mode: str = Query("older", pattern="^(older|younger)$"),
-        tmrescore: list[str] | None = Query(default=None),
-        tmrescore_proposal_ids: list[str] | None = Query(default=None),
-        automatic_assessment: list[str] | None = Query(default=None),
-        automatic_assessment_ids: list[str] | None = Query(default=None),
-        automatic_assessment_outcome: list[str] | None = Query(default=None),
-        automatic_assessment_rescore: list[str] | None = Query(default=None),
         sort: str = Query("rescored-severity"),
         order: str = Query("desc", pattern="^(asc|desc)$"),
         offset: int = Query(0, ge=0),
@@ -1711,22 +1668,6 @@ def _register_task_routes(
                     "cutoff_end": cutoff_end,
                     "attributed_before_days": attributed_before_days,
                     "attribution_mode": attribution_mode,
-                    "tmrescore": split_query_values(tmrescore),
-                    "tmrescore_proposal_ids": split_query_values(
-                        tmrescore_proposal_ids
-                    ),
-                    "automatic_assessment": split_query_values(
-                        automatic_assessment
-                    ),
-                    "automatic_assessment_ids": split_query_values(
-                        automatic_assessment_ids
-                    ),
-                    "automatic_assessment_outcome": split_query_values(
-                        automatic_assessment_outcome
-                    ),
-                    "automatic_assessment_rescore": split_query_values(
-                        automatic_assessment_rescore
-                    ),
                     "sort_by": sort,
                     "sort_order": order,
                     "offset": offset,
@@ -1842,7 +1783,7 @@ def _register_statistics_route(
             }
 
         versions = deps.sort_projects_by_version(versions)
-        team_mapping = deps.load_team_mapping()
+        team_mapping = await asyncio.to_thread(deps.load_team_mapping)
         (
             combined_data,
             bom_cache_map,
@@ -1853,23 +1794,26 @@ def _register_statistics_route(
             cve,
             team_mapping,
         )
-        version_counts = {
-            entry["version"].get("version"): len(entry["vulnerabilities"])
-            for entry in combined_data
-        }
-        grouped = deps.group_vulnerabilities(
-            combined_data, project_boms={}, processed_boms=bom_cache_map
-        )
-        stats = deps.calculate_statistics(grouped)
-        stats.update(
-            build_grouped_vuln_statistics_rollup(
-                versions,
-                combined_data,
-                version_counts,
-                version_severity_counts,
+        def aggregate():
+            version_counts = {
+                entry["version"].get("version"): len(entry["vulnerabilities"])
+                for entry in combined_data
+            }
+            grouped = deps.group_vulnerabilities(
+                combined_data, project_boms={}, processed_boms=bom_cache_map, include_dependency_paths=False
             )
-        )
-        return stats
+            stats = deps.calculate_statistics(grouped)
+            stats.update(
+                build_grouped_vuln_statistics_rollup(
+                    versions,
+                    combined_data,
+                    version_counts,
+                    version_severity_counts,
+                )
+            )
+            return stats
+
+        return await deps.run_group_build(aggregate)
 
 
 def _completed_task_full_groups(
@@ -1983,22 +1927,6 @@ def _assessment_approval_scope(
     return list(related.values())
 
 
-def _assessment_filter_ids(
-    records: list[dict[str, Any]],
-    requested_ids: list[str] | None = None,
-) -> list[str]:
-    """Return metadata-backed IDs while retaining older API clients' hints."""
-    return sorted(
-        {
-            normalized
-            for value in [
-                *(requested_ids or []),
-                *(record_vulnerability_id(record) for record in records),
-            ]
-            if (normalized := str(value or "").strip().lower())
-        }
-    )
-
 
 def _team_alias_map(team_mapping: dict[str, Any]) -> dict[str, str]:
     """Team or alias (lower case) to its team, from either mapping format."""
@@ -2036,41 +1964,6 @@ def _stable_query_context_digest(*values: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _assessment_metadata_revision(result_store: Any) -> int | None:
-    revision = getattr(result_store, "get_assessment_metadata_revision", None)
-    if not callable(revision):
-        return 0 if result_store is None else None
-    try:
-        return int(revision())
-    except (TypeError, ValueError):
-        return None
-
-
-def _automatic_assessment_filter_facets(
-    group_index: dict[str, Any],
-    records: list[dict[str, Any]],
-    rescore_rules: dict[str, Any] | None = None,
-) -> dict[str, dict[str, str]]:
-    record_index = build_assessment_match_index(records)
-    facets: dict[str, dict[str, str]] = {}
-    for row in group_index.get("rows") or []:
-        group = row.get("group") if isinstance(row, dict) else None
-        if not isinstance(group, dict):
-            continue
-        group_id = str(group.get("id") or "").strip().lower()
-        if not group_id:
-            continue
-        matched_records = records_for_group(group, records, record_index)
-        classification = automatic_assessment_filter_facets(
-            group,
-            matched_records,
-            rescore_rules,
-        )
-        if classification is not None:
-            facets[group_id] = classification
-    return facets
-
-
 def _task_group_query_context(
     deps: GeneralApiRouteDeps,
     task: dict[str, Any],
@@ -2081,9 +1974,6 @@ def _task_group_query_context(
     team_mapping = load_team_mapping() if callable(load_team_mapping) else {}
     load_team_groups = getattr(deps, "load_team_groups", None)
     team_group_config = load_team_groups() if callable(load_team_groups) else {}
-    assessment_revision = _assessment_metadata_revision(
-        deps.code_analysis_result_store
-    )
     team_document = _team_document(deps, team_mapping)
     config_digest = _stable_query_context_digest(
         rescore_rules,
@@ -2091,27 +1981,17 @@ def _task_group_query_context(
         team_document,
         team_group_config,
     )
-    cache_key = (id(group_index), assessment_revision, config_digest)
+    cache_key = (id(group_index), config_digest)
     context_lock = task.setdefault("_group_query_context_lock", threading.RLock())
 
     with context_lock:
         cached = task.get("_group_query_context")
         if (
-            assessment_revision is not None
-            and isinstance(cached, dict)
+            isinstance(cached, dict)
             and cached.get("cache_key") == cache_key
         ):
             return group_index, cached
 
-        assessment_records = discover_assessment_metadata(
-            deps.code_analysis_result_store,
-            project_name=task.get("_project_name") or None,
-        )
-        assessment_facets = _automatic_assessment_filter_facets(
-            group_index,
-            assessment_records,
-            rescore_rules,
-        )
         try:
             team_groups = resolve_team_groups(
                 team_group_config,
@@ -2178,51 +2058,14 @@ def _task_group_query_context(
 
         context = {
             "cache_key": cache_key,
-            "dynamic_context_key": (
-                _stable_query_context_digest(
-                    id(group_index),
-                    assessment_revision,
-                    config_digest,
-                )
-                if assessment_revision is not None
-                else ""
-            ),
-            "assessment_records": assessment_records,
+            "dynamic_context_key": config_digest,
             "reopenings": reopenings,
-            "assessment_facets": assessment_facets,
             "team_aliases": _team_alias_map(team_document),
             "team_groups": team_groups,
             "team_group_structure": team_group_structure,
         }
-        if assessment_revision is not None:
-            task["_group_query_context"] = context
+        task["_group_query_context"] = context
         return group_index, context
-
-
-def _annotate_code_assessment_status(
-    groups: list[dict[str, Any]],
-    records: list[dict[str, Any]],
-) -> None:
-    record_index = build_assessment_match_index(records)
-    for group in groups:
-        if not isinstance(group, dict):
-            continue
-        group["code_assessment_status"] = assessment_status_for_group(
-            group,
-            records,
-            record_index,
-        )
-
-
-def _project_queue_states(deps, project):
-    states = {}
-    for item in getattr(deps, "active_analysis_items", list)():
-        if item.project_name and item.project_name != project:
-            continue
-        key = item.vuln_id.lower()
-        if item.status in {"running", "queued"} and states.get(key) != "running":
-            states[key] = item.status
-    return states
 
 
 def _query_task_group_window(
@@ -2233,16 +2076,7 @@ def _query_task_group_window(
     hydrate_full: bool = False,
 ) -> dict[str, Any]:
     group_index, context = _task_group_query_context(deps, task)
-    assessment_records = context["assessment_records"]
     options = dict(query_options)
-    options["queue_states"] = _project_queue_states(deps, task.get("_project_name"))
-    requested_assessment_ids = options.pop("automatic_assessment_ids", [])
-    options["automatic_assessment_ids"] = _assessment_filter_ids(
-        assessment_records,
-        requested_assessment_ids,
-    )
-    assessment_facets = context["assessment_facets"]
-    options["automatic_assessment_facets"] = assessment_facets
     options["team_aliases"] = context["team_aliases"]
     options["team_groups"] = context["team_groups"]
     options["team_group_structure"] = context["team_group_structure"]
@@ -2264,21 +2098,11 @@ def _query_task_group_window(
             dict(item) if isinstance(item, dict) else item
             for item in response["items"]
         ]
-    _annotate_code_assessment_status(response["items"], assessment_records)
     for item in response["items"]:
         if not isinstance(item, dict):
             continue
         if hydrate_full:
             item["reopening"] = context["reopenings"].get(item.get("id"), [])
-        facets = assessment_facets.get(
-            str(item.get("id") or "").strip().lower()
-        )
-        item["automatic_assessment_outcome"] = (
-            facets.get("outcome") if facets else None
-        )
-        item["automatic_assessment_rescore"] = (
-            facets.get("rescore") if facets else None
-        )
     return response
 
 
@@ -2324,12 +2148,6 @@ def _filter_bulk_workflow_groups(
         cutoff_end=filters.cutoff_end,
         attributed_before_days=filters.attributed_before_days,
         attribution_mode=filters.attribution_mode,
-        tmrescore=filters.tmrescore,
-        tmrescore_proposal_ids=filters.tmrescore_proposal_ids,
-        automatic_assessment=filters.automatic_assessment,
-        automatic_assessment_ids=filters.automatic_assessment_ids,
-        automatic_assessment_outcome=filters.automatic_assessment_outcome,
-        automatic_assessment_rescore=filters.automatic_assessment_rescore,
         sort_by="id",
         sort_order="asc",
         offset=0,
@@ -2349,7 +2167,6 @@ def _filter_bulk_workflow_task_groups(
     task_id: str,
     filters: BulkWorkflowFilters,
     user: str,
-    assessment_records: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     full_groups = _completed_task_full_groups(deps, task_id, user)
     task = _task_for_user(deps, task_id, user)
@@ -2359,39 +2176,16 @@ def _filter_bulk_workflow_task_groups(
         summary_index, _ = _task_group_query_context(deps, task)
     else:
         summary_index = get_or_build_task_group_query_index(task)
-    assessment_filter = {
-        str(value or "").strip().upper()
-        for value in filters.automatic_assessment
-        if str(value or "").strip()
-    }
-    assessment_outcome_filter = {
-        str(value or "").strip().upper()
-        for value in filters.automatic_assessment_outcome
-        if str(value or "").strip()
-    }
-    assessment_rescore_filter = {
-        str(value or "").strip().upper()
-        for value in filters.automatic_assessment_rescore
-        if str(value or "").strip()
-    }
-    base_filters = filters.model_copy(
-        update={
-            "automatic_assessment": [],
-            "automatic_assessment_ids": [],
-            "automatic_assessment_outcome": [],
-            "automatic_assessment_rescore": [],
-        }
-    )
     load_team_mapping = getattr(deps, "load_team_mapping", None)
     team_mapping = load_team_mapping() if callable(load_team_mapping) else {}
     if filters.flags:
         filtered_summaries = query_task_group_window(
-            deps, task, **base_filters.model_dump(exclude={"group_id", "id"}),
+            deps, task, **filters.model_dump(exclude={"group_id", "id"}),
             vuln_id=filters.id, limit=max(1, len(full_groups)), include_counts=False,
         )["items"]
     else:
         filtered_summaries = _filter_bulk_workflow_groups(
-            summary_index, base_filters,
+            summary_index, filters,
             team_aliases=_team_alias_map(_team_document(deps, team_mapping)),
         )
     if filters.group_id:
@@ -2423,52 +2217,8 @@ def _filter_bulk_workflow_task_groups(
                 ),
             }
         )
-    if (
-        not assessment_filter
-        and not assessment_outcome_filter
-        and not assessment_rescore_filter
-    ):
-        return filtered_groups
-    records = assessment_records or []
-    record_index = build_assessment_match_index(records)
-    result: list[dict[str, Any]] = []
-    for group in filtered_groups:
-        matched_records = records_for_group(group, records, record_index)
-        facets = automatic_assessment_filter_facets(
-            group,
-            matched_records,
-            _configured_rescore_rules(deps),
-        )
-        has_assessment = facets is not None
-        if assessment_filter and not (
-            (
-                "WITH_AUTOMATIC_ASSESSMENT" in assessment_filter
-                and has_assessment
-            )
-            or (
-                "WITHOUT_AUTOMATIC_ASSESSMENT" in assessment_filter
-                and not has_assessment
-            )
-        ):
-            continue
-        if (
-            assessment_outcome_filter
-            and (
-                facets is None
-                or facets["outcome"] not in assessment_outcome_filter
-            )
-        ):
-            continue
-        if (
-            assessment_rescore_filter
-            and (
-                facets is None
-                or facets["rescore"] not in assessment_rescore_filter
-            )
-        ):
-            continue
-        result.append(group)
-    return result
+
+    return filtered_groups
 
 
 def _bulk_workflow_registry(
@@ -2476,7 +2226,6 @@ def _bulk_workflow_registry(
 ) -> BulkWorkflowRegistry:
     return BulkWorkflowRegistry(
         [
-            create_automatic_assessment_workflow(),
             create_assessment_repair_workflow(load_rescore_rules_or_raise),
             reopen_non_compliant_workflow,
             create_team_assessment_restore_workflow(),
@@ -2491,21 +2240,6 @@ def _bulk_workflow_context(
     workflow_id: str,
     source: Any = None,
 ) -> BulkWorkflowContext:
-    needs_assessment_records = (
-        workflow_id == "automatic-assessments"
-        or bool(req.filters.automatic_assessment)
-        or bool(req.filters.automatic_assessment_outcome)
-        or bool(req.filters.automatic_assessment_rescore)
-    )
-    assessment_diagnostics: dict[str, int] = {}
-    assessment_records = (
-        discover_assessment_metadata(
-            deps.code_analysis_result_store,
-            assessment_diagnostics,
-        )
-        if needs_assessment_records
-        else None
-    )
     return BulkWorkflowContext(
         task_id=req.task_id,
         groups=_filter_bulk_workflow_task_groups(
@@ -2513,14 +2247,10 @@ def _bulk_workflow_context(
             req.task_id,
             req.filters,
             user,
-            assessment_records,
         ),
         user=user,
         team_mapping=deps.load_team_mapping(),
         rescore_rules=_configured_rescore_rules(deps),
-        result_store=deps.code_analysis_result_store,
-        assessment_records=assessment_records,
-        assessment_diagnostics=assessment_diagnostics,
         ticket_histories=getattr(deps.cache_manager, "get_ticket_histories", None),
         source=source,
         include_new_findings=frozenset(
@@ -2887,14 +2617,6 @@ def _register_bulk_workflow_routes(
             payloads,
             author=user,
             progress_callback=progress_callback,
-        )
-        await asyncio.to_thread(
-            _record_code_analysis_applications,
-            deps,
-            payloads=payloads,
-            finalized=finalized,
-            user=user,
-            workflow_id=plugin.id,
         )
         summary = {
             "selected_groups": len(selected),
@@ -3617,17 +3339,26 @@ def _register_assessment_routes(
 
     @router.get("/export/texts")
     async def get_export_texts(
+        request: Request,
         update_id: str,
         user: Annotated[str, Depends(current_user_dependency)],
     ):
         """The text a queued export would write and the text it replaces."""
-        queue = await asyncio.to_thread(deps.cache_manager.list_export_queue)
-        entry = next((item for item in queue if item["update_id"] == update_id), None)
-        if entry is None:
+        entries = await asyncio.to_thread(
+            deps.cache_manager.assessment_outbox.pending_export_rows,
+            include_texts=True, update_id=update_id,
+        )
+        if not entries:
             raise HTTPException(status_code=404, detail="No such queued export")
+        entry = entries[0]
+        local = dict(entry["local"])
+        if isinstance(local.get("analysisDetails"), str):
+            allow_emails = not getattr(request.state, "access_token", None) and deps.get_user_role(user).upper() == "REVIEWER"
+            preview = await asyncio.to_thread(for_export, local["analysisDetails"], allow_emails=allow_emails)
+            local["analysisDetails"] = export_text(preview)
         return {
             "update_id": update_id,
-            "local": entry["local"],
+            "local": local,
             "source": entry["source"],
         }
 
@@ -3959,13 +3690,13 @@ def _register_dependency_route(
         bom = await deps.cache_manager.get_bom(client, project_uuid)
         if not bom:
             return []
-        team_mapping = deps.load_team_mapping()
-        processor = deps.get_bom_analysis_cache_cls()(bom, team_mapping)
-        return processor.get_dependency_paths(
-            component_uuid,
-            component_name="",
-            max_paths=limit,
-        )
+        def resolve_paths():
+            processor = deps.get_bom_analysis_cache_cls()(bom, deps.load_team_mapping())
+            return processor.get_dependency_paths(component_uuid, component_name="", max_paths=limit)
+
+        if deps.detail_executor is None:
+            return await asyncio.to_thread(resolve_paths)
+        return await deps.detail_executor.run(resolve_paths)
 
 
 def cyclonedx_defaults() -> tuple[str, str]:

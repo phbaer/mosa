@@ -77,6 +77,16 @@ def test_changed_analyses_are_echoes_when_the_source_holds_the_record():
     }
 
 
+def test_redacted_agent_label_is_an_export_echo():
+    local = "--- [Team: Core] [Assessed By: alice (via triage)] ---"
+    before = findings_digests([_finding("c1")])[2]
+    findings = [_finding("c1", state="NOT_AFFECTED", details=local.replace("via triage", "via MCP"))]
+    after = findings_digests(findings)[2]
+    assert classify_analysis_changes(before, after, findings, lambda *_: ("NOT_AFFECTED", local, False)) == {
+        "dt": [], "export_echo": ["c1:v1"],
+    }
+
+
 # -- the store ----------------------------------------------------------------
 
 

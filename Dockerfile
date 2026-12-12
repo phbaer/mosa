@@ -1,5 +1,5 @@
 # Build arguments for Python version
-ARG PYTHON_VERSION=3.14
+ARG PYTHON_VERSION=3.15
 
 # Stage 1: Build the frontend
 FROM node:lts-alpine AS frontend-build
@@ -60,11 +60,11 @@ COPY mosa ./mosa
 COPY start.sh CHANGELOG.md CHANGELOG.jso[n] ./
 COPY sbom/mosa-frontend-cyclonedx.json /app/sbom/mosa-frontend-cyclonedx.json
 COPY sbom/mosa-backend-cyclonedx.json /app/sbom/mosa-backend-cyclonedx.json
-RUN chmod +x start.sh
+RUN chmod +x start.sh && touch /etc/mosa-production
 
 # Copy the built frontend from the frontend-build stage
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist
-RUN cp ./frontend/dist/index.html ./frontend/dist/index.html.template
+RUN cp ./frontend/dist/index.html ./frontend/dist/index.html.template && /app/.venv/bin/python -c "import uuid; print(uuid.uuid4())" > /app/.mosa-image-id
 
 # Expose the port
 EXPOSE 8000

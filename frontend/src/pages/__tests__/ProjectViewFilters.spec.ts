@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import ProjectView from '../ProjectView.vue'
-import { getGroupedVulns, getTMRescoreProposals } from '../../lib/api'
+import { getGroupedVulns } from '../../lib/api'
 import { mountWithRouter } from './routerTestUtils'
 import { setProjectViewViewport } from './projectViewTestUtils'
 
@@ -15,11 +15,9 @@ vi.mock('../../lib/api', () => ({
     getTaskStatistics: vi.fn(() => Promise.resolve({ severity_counts: {}, state_counts: {}, total_unique: 0, total_findings: 0, affected_projects_count: 0, version_counts: {} })),
     updateAssessment: vi.fn(),
     getCacheStatus: vi.fn(() => Promise.resolve({ fully_cached: false, last_refreshed_at: null, projects: 0, active_projects: 0, cached_findings: 0, cached_boms: 0, cached_analyses: 0, pending_updates: 0 })),
-    codeAnalysisGetAssessmentIndex: vi.fn(() => Promise.resolve({ records: [], summary: {} })),
     getTeamMapping: vi.fn(() => Promise.resolve({})),
     getTeamMappingTeams: vi.fn(() => Promise.resolve({ format: 'teams', teams: {}, warnings: [] })),
     getRescoreRules: vi.fn(() => Promise.resolve({ transitions: [] })),
-    getTMRescoreProposals: vi.fn(() => Promise.resolve({ proposals: {} })),
 }))
 
 // Mock Child Components
@@ -49,7 +47,6 @@ describe('ProjectView Filters', () => {
                 { path: '/', component: { template: '<div />' } },
                 { path: '/statistics', component: { template: '<div />' } },
                 { path: '/projects/:uuid/:name', component: ProjectView },
-                { path: '/project/:name/tmrescore', component: { template: '<div />' } }
             ]
         mountProjectViewRoute = async () => {
             const { wrapper } = await mountWithRouter(ProjectView, {
@@ -341,54 +338,6 @@ describe('ProjectView Filters', () => {
         expect(wrapper.findAll('.vuln-card').length).toBe(4)
     })
 
-    it('filters vulnerabilities by tmrescore proposal availability', async () => {
-        ;(getGroupedVulns as any).mockResolvedValue(mockData)
-        ;(getTMRescoreProposals as any).mockResolvedValue({
-            proposals: {
-                V1: {
-                    vuln_id: 'V1',
-                    rescored_score: 9.8,
-                    rescored_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
-                    original_score: 9.8,
-                    original_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
-                },
-                V2: {
-                    vuln_id: 'V2',
-                    rescored_score: 7.9,
-                    rescored_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MPR:L',
-                    original_score: 8.5,
-                    original_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
-                },
-                V8: {
-                    vuln_id: 'V8',
-                    rescored_score: 6.1,
-                    rescored_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N/MAC:H',
-                    original_score: 7.1,
-                    original_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N',
-                },
-            },
-        })
-
-        const wrapper = await mountProjectViewRoute()
-        await wrapper.vm.$nextTick()
-        await Promise.resolve()
-
-        ;(wrapper.vm as any).tmrescoreProposalFilter = 'WITH_PROPOSAL'
-        await wrapper.vm.$nextTick()
-
-        let cards = wrapper.findAll('.vuln-card')
-        expect(cards.length).toBe(2)
-        expect(cards.map((card: any) => card.text())).toContain('V2')
-        expect(cards.map((card: any) => card.text())).toContain('V8')
-
-        ;(wrapper.vm as any).tmrescoreProposalFilter = 'WITHOUT_PROPOSAL'
-        await wrapper.vm.$nextTick()
-
-        cards = wrapper.findAll('.vuln-card')
-        expect(cards.length).toBe(2)
-        expect(cards.map((card: any) => card.text())).toContain('V1')
-        expect(cards.map((card: any) => card.text())).toContain('V3')
-    })
 
     it('filters vulnerabilities by project attribution age', async () => {
         const now = Date.UTC(2026, 5, 29, 12)

@@ -48,9 +48,6 @@ export async function mockProject(page: Page, groups: any[]) {
     await mockGroupedVulnTask(page, { taskId: 'task-stable', groups });
     await page.route('**/api/settings/mapping', route => route.fulfill({ json: { 'core-lib': 'Core' } }));
     await page.route('**/api/settings/rescore-rules', route => route.fulfill({ json: { transitions: [] } }));
-    await page.route('**/api/projects/*/tmrescore/proposals', route => route.fulfill({
-        json: { project_name: 'TestProject', session_id: '', scope: 'merged_versions', latest_version: '1.0', analyzed_versions: [], proposals: {} },
-    }));
     await page.addInitScript(() => {
         window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
     });

@@ -41,6 +41,7 @@ test.describe('Code evidence from agents', () => {
             contentType: 'application/json',
             body: JSON.stringify({ username: 'testuser', role: 'REVIEWER' }),
         }));
+        await page.route('**/api/cache-status*', route => route.fulfill({ json: {} }));
         await page.route('**/api/version', route => route.fulfill({
             status: 200,
             body: JSON.stringify({ version: '1.0.0', build: 'test' }),
@@ -105,16 +106,6 @@ test.describe('Code evidence from agents', () => {
             status: 200,
             contentType: 'application/json',
             body: JSON.stringify({ transitions: [] }),
-        }));
-        await page.route('**/api/projects/*/tmrescore/proposals', route => route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({ project_name: 'TestProject', session_id: '', scope: 'merged_versions', latest_version: '1.0', analyzed_versions: [], proposals: {} }),
-        }));
-        await page.route('**/api/projects/*/vulnerabilities/*/analysis-results*', route => route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: '[]',
         }));
         await page.addInitScript(() => {
             window.localStorage.setItem('mosa_last_seen_version', '1.0.0');

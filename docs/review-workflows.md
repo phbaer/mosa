@@ -41,7 +41,6 @@ counts leave out their own category. The sidebar is described in the
 | New findings, not rescored, CVSS version mismatch | More filters | `new_findings`, `not_rescored`, `cvss_mismatch` (off) |
 | Original severity, SSVC priority, KEV/CISA evidence | More filters | `original_severity`, `ssvc`, `evidence` (none) |
 | Dependency | More filters | `dependency` (all) |
-| Threat-model proposal, automatic assessment, outcome, rescore | More filters, Legacy (removed in 2.1.0, #342) | `tmrescore`, `automatic_assessment` (old links: `auto_assessment`), `automatic_assessment_outcome`, `automatic_assessment_rescore` |
 
 Outcome choices (`Affected`, `Probably affected`, `Not affected`, and
 `Uncertain`) and rescore choices (`Critical` through `Info`, `No rescore`, and
@@ -308,9 +307,6 @@ The bulk workflows follow the same rule (ADR 0010, decision 7):
   version too. A vulnerability whose only open work is its new findings is
   listed but not preselected, and applying it without the checkbox writes
   nothing.
-- **Automatic assessments** assess a new finding only when the analysis the
-  assessment comes from covered that finding's product version. Other new
-  findings are left and counted in the preview row.
 - The result of a run reports how many new findings it left unassessed. The
   API returns the count as `new_finding` in the apply summary and accepts the
   included vulnerabilities as `include_new_findings` in the apply request.
@@ -362,11 +358,7 @@ A single selected team also scopes component-driven content inside an
 opened vulnerability card; multiple teams leave its full context visible:
 affected and triggering components, project
 versions, header component/count/age metadata, current-assessment rows,
-dependency context, code-analysis targets, and run history show only the
-selected team's closest mapped components. Saved analyser runs with explicit
-`target_team` metadata must also match the canonical team or one of its
-configured aliases; legacy component-scoped runs without that metadata remain
-visible for compatibility. Team mappings are compiled and component ownership
+and dependency context show the selected team's closest mapped components. Team mappings are compiled and component ownership
 is resolved once per card scope so switching filters does not repeatedly scan
 the full mapping. Advisory metadata remains vulnerability-wide context. An
 lifecycle follows the
@@ -430,7 +422,7 @@ The detail workspace provides:
 | :--- | :--- |
 | Context | Reopening cause, approval blockers, advisory and references, affected findings by version and team, dependency chains and existing assessment evidence |
 | Assessment | Select Global or a team in the editor to review or change its decision and rationale. Team decisions and full rationale appear beside the Global editor. Reviewers can rescore or synchronize incomplete assessments. |
-| Code Evidence | One list of analyser runs and agent evidence grouped by component, with source filters; a row opens a reader with provenance, sanitised Markdown, collapsed technical details, and a separate "Apply to the assessment" box; Run analysis and More in the header; the worst case of the latest analyser results at the bottom. See [Code evidence reader](screens.md#code-evidence-reader) |
+| Code Evidence | Evidence contributed through MCP; a row opens a reader with provenance, sanitised Markdown, collapsed technical details, and a separate "Apply to the assessment" box; Run analysis and More in the header; the worst case of the latest analyser results at the bottom. See [Code evidence reader](screens.md#code-evidence-reader) |
 | History | Revisions, previous approvers, and the reason each approval was withdrawn. |
 
 Opening a finding keeps a selectable, independently scrolling backlog on desktop. Narrow screens show one finding at a time. Previous and Next follow the filtered list. Back to findings restores it. The editor keeps drafts when switching between tabs and owners.
@@ -746,17 +738,7 @@ chip in its header.
 CVSS and rescoring controls appear in the reviewer-only Global subview of
 Assessment so the score and assessment can be evaluated and saved together.
 Team subviews omit global rescoring controls. Analysts see mapped ownership and
-triggering components in Context and can launch analysis for owned targets.
-Each team subview shows the latest scoped analyser assessment as a proposal,
-including its state, summary, and rationale. The subview identifies the mapped
-repository component or components for the selected team and provides a direct
-copy action when the analyser supplied a remediation ticket. A user can copy
-that proposal into the editable draft, but a saved or manually edited team
-assessment remains authoritative. Reviewers use the latest analyser result only
-as a fallback for a team without a manual assessment; the effective summary and
-Global draft use the worst state across those per-team sources. This source
-precedence is intentional rather than timestamp-based, so a newer automated run
-cannot silently replace a team's considered decision.
+triggering components in Context.
 Bulk team assessment transfer selects the mapped owner component (for example
 `@gehc/nest-back-pack`), including findings on its transitive dependencies.
 The selector lists mapped owners present in the current project task, and the
@@ -781,10 +763,7 @@ other detail tabs and the assessment workspace. Analyst submission requires a ma
 team, a non-empty analysis
 state and details, and a justification for `NOT_AFFECTED`; the action is
 explicitly labelled as a submission for reviewer approval. Assessment contains
-only Global (for reviewers) and real mapped teams; automatic analysis and
-tmrescore remain supporting context rather than a synthetic `automation` team.
-A tmrescore proposal stages a normal Global draft and waits for the explicit
-save action. Local drafts survive tab and team-scope changes. Closing or
+Global (for reviewers) and mapped teams. Local drafts survive tab and team-scope changes. Closing or
 switching a vulnerability prompts the user to save, discard, or keep editing.
 A save cannot lose another team's assessment: an assessed block the saved
 text leaves out, other than the saved team's own, is kept as historical, and a
@@ -794,7 +773,7 @@ block. A save that changes only a ticket, the evidence or version checks, or
 the assignees keeps the block's assessor, date and reviewer; an approval still
 records the approving reviewer.
 Assessment writes refresh the active task window, and route state preserves
-filters when navigating to statistics or code analysis. Once the transactional
+filters when navigating to statistics. Once the transactional
 local save succeeds, the card reports that it is saved locally while
 Dependency-Track synchronization continues in the background; retry failures
 remain visible without blocking another edit. Per-finding local revisions are
@@ -809,8 +788,7 @@ filters, and counts together.
 The list places reload next to the workflow status. **Ready for approval**
 means the reviewer can approve. **Awaiting review** can also include findings
 that still need work. **Conflicting** and **Changes requested** remain visible.
-The robot marks an available code-analysis result. In the expanded card it
-appears on **Code Evidence**. Team review indicators and **MCP** attribution
+Team review indicators and **MCP** attribution
 wrap in the list. Individual assignees are shown in the assessment form.
 
 ## Bulk Changes
@@ -835,7 +813,6 @@ vulnerability the earlier apply changed.
 
 | Workflow | Candidates and action |
 | :--- | :--- |
-| Apply Automatic Assessments | Usable, unapplied analyser assessments; writes one assessment per owning team plus a global assessment with the worst verdict and its CVSS rescore |
 | Reopen non-compliant approvals | Select the vulnerabilities to reopen. Each flagged approval scope loses its Global assessment and suppression. Remaining team decisions return to review. A Global-only scope returns to Open. |
 | Repair Assessments | Every safe, rule-based repair in one operation; each vulnerability lists the repairs that apply |
 | Restore Team Assessments From Export | Team assessments that a Dependency-Track export, or Dependency-Track's audit trail of the findings in view, has and mosa has in no form; adds them as historical blocks and changes no state ([details](#restore-team-assessments-from-an-export)) |
@@ -1008,20 +985,6 @@ preview states why rescoring was skipped.
 The single-assessment editor keeps its own takeover draft action for copying a
 former team's decision into the selected team.
 
-`Apply Automatic Assessments` rows likewise show the current vulnerability
-CVSS and the automatic rescore that will be written to every eligible finding,
-together with the teams that receive an assessment and any analysed component
-without a team.
-Its composable selection filters cover every automatic-analysis outcome and
-every proposed CVSS severity, plus candidates with no rescore or a vector-only
-unscored proposal. Multiple choices within a facet use OR semantics, while the
-outcome and rescore facets combine with AND semantics. They filter the visible
-rows and reset the apply selection to those rows. Their labels, values, and
-rescore-band classification are shared with the main Filters sidebar.
-Lightweight saved-result metadata retains the proposed score and vector for
-this preview; older metadata rows are rebuilt automatically from their stored
-full results.
-
 ### Restore team assessments from an export
 
 Dependency-Track keeps the text mosa last exported for each finding, team
@@ -1081,7 +1044,7 @@ finding is no longer reported, or the current filters exclude it),
 
 **In no form.** A source block is restored only when the finding has
 nothing of its team today: no block under the team's name or one of its
-[aliases](assessment-model.md#team-mapping-and-analyser-guidance), live or
+[aliases](assessment-model.md#team-mapping), live or
 historical, and no `Former team assessment (...)` note naming it. A live
 block that only says `See global assessment.`, or one without a decision,
 text or ticket, records nothing of the team's assessment and does not count. A note
@@ -1210,54 +1173,6 @@ Endpoints are:
 
 The synchronous `preview`, `apply`, and optional `document` endpoints remain
 available for API compatibility.
-
-Automatic-assessment discovery accepts current, reviewer-started, and
-source-less legacy records when an assessment can be extracted. Benchmark and
-explicitly non-final records are excluded. Matching uses vulnerability ID or
-alias plus project context; it does not rely on stale client IDs.
-
-Rows label assessment coverage as:
-
-- `auto`: complete automatic coverage.
-- `manual`: complete reviewer-started coverage.
-- `mixed`: both automatic and reviewer-started coverage.
-- `partial`: one or more grouped components have no code assessment.
-
-The result store maintains dedicated assessment metadata for every saved run.
-Task windows expose `code_assessment_status` and calculate filter counts from
-that server-side property; the browser does not download result payloads or
-assemble a parallel ID filter. Existing stores backfill metadata once through
-the numbered SQLite migration path.
-
-For apply, all relevant analyser runs are combined using the most severe
-overall verdict: Affected becomes `EXPLOITABLE`; Probably Affected and Uncertain
-become `IN_TRIAGE`; Not Affected becomes `NOT_AFFECTED`.
-
-Applied details carry one assessment block per owning team plus the global
-block, matching the vulnerability card's `Apply all to <n> teams` action. A
-team's block holds the analyser evidence for the components it owns and its own
-worst-wins state and justification; ownership uses the same team mapping and
-dependency-path resolution as automatic scan targets, with the run's recorded
-target team as fallback. The global block carries the worst state across all
-runs, its justification, and the CVSS rescore of that worst run — a milder run
-never contributes the global vector or score, even when its proposed score is
-higher. When the global state has a configured rescore transition, that rule
-produces the written vector and score, so the rescoring repair reports
-nothing right after an apply. Components that no team owns keep their evidence
-in the global block and are listed in the preview row. Applied details retain
-every relevant run as a compact decision record: target, verdict, the two
-executive lines (including the decisive concern or action when applicable), up
-to three dependency/version facts, and the CVSS score change. Repeated raw
-summary, rationale, research, audit, remediation, CWE, version-list, and CVSS-
-reason sections remain in the saved full result instead of being copied into
-Dependency-Track. Legacy results without an executive summary keep the older
-semantic fallback so existing evidence is not silently dropped. Ticket drafts
-remain separate from assessment details.
-Application provenance prevents
-successfully applied or queued run/finding pairs from being offered again.
-Previews use only compact metadata; apply and document export hydrate full
-payloads for the selected groups. Findings are identified by their finding UUID
-when present, otherwise by project, component, and vulnerability UUIDs.
 
 ## Project Archives
 

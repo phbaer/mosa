@@ -14,10 +14,6 @@ import { ORIGINAL_SEVERITIES, SSVC_STATUSES, ssvcLabel } from '../lib/ssvc'
 import { EVIDENCE_OPTIONS, evidenceLabel } from '../lib/evidence'
 import type { CacheStatus, InconsistencyReason } from '../types'
 import type { TaskVulnGroupListCounts } from '../lib/api'
-import type {
-    AutomaticAssessmentOutcome,
-    AutomaticAssessmentRescoreState,
-} from '../lib/automaticAssessmentFilters'
 import {
     FILTER_PRESETS,
     activeFilterPreset,
@@ -62,10 +58,6 @@ const props = defineProps<{
     cacheStatusDetail: CacheStatus | null
     sortOptions: ReadonlyArray<{ value: string; label: string }>
     dependencyOptions: ReadonlyArray<{ value: string; label: string }>
-    tmrescoreOptions: ReadonlyArray<{ value: string; label: string }>
-    automaticAssessmentOptions: ReadonlyArray<{ value: string; label: string }>
-    automaticAssessmentOutcomeOptions: ReadonlyArray<{ value: string; label: string }>
-    automaticAssessmentRescoreOptions: ReadonlyArray<{ value: string; label: string }>
 }>()
 
 const emit = defineEmits<{
@@ -121,38 +113,6 @@ const toggleDependencyFilter = (value: 'DIRECT' | 'TRANSITIVE' | 'UNKNOWN') => {
     updateFilter('dependencyFilter', current as FilterState['dependencyFilter'])
 }
 
-const toggleTmrescoreFilter = (value: 'WITH_PROPOSAL' | 'WITHOUT_PROPOSAL') => {
-    const current = [...props.filters.tmrescoreFilter]
-    const idx = current.indexOf(value)
-    if (idx >= 0) current.splice(idx, 1)
-    else current.push(value)
-    updateFilter('tmrescoreFilter', current as FilterState['tmrescoreFilter'])
-}
-
-const toggleAutomaticAssessmentFilter = (value: 'WITH_AUTOMATIC_ASSESSMENT' | 'WITHOUT_AUTOMATIC_ASSESSMENT') => {
-    const current = [...props.filters.automaticAssessmentFilter]
-    const idx = current.indexOf(value)
-    if (idx >= 0) current.splice(idx, 1)
-    else current.push(value)
-    updateFilter('automaticAssessmentFilter', current as FilterState['automaticAssessmentFilter'])
-}
-
-const toggleAutomaticAssessmentOutcomeFilter = (value: AutomaticAssessmentOutcome) => {
-    const current = [...props.filters.automaticAssessmentOutcomeFilter]
-    const idx = current.indexOf(value)
-    if (idx >= 0) current.splice(idx, 1)
-    else current.push(value)
-    updateFilter('automaticAssessmentOutcomeFilter', current)
-}
-
-const toggleAutomaticAssessmentRescoreFilter = (value: AutomaticAssessmentRescoreState) => {
-    const current = [...props.filters.automaticAssessmentRescoreFilter]
-    const idx = current.indexOf(value)
-    if (idx >= 0) current.splice(idx, 1)
-    else current.push(value)
-    updateFilter('automaticAssessmentRescoreFilter', current)
-}
-
 const presetContext = computed(() => ({
     inconsistencyReasons: props.inconsistencyReasonOptions.map(option => option.value as InconsistencyReason),
 }))
@@ -165,12 +125,6 @@ const facets = computed(() => props.facetCounts || props.resultCounts)
 const hasTeamSelection = computed(() => !!(props.filters.teamFilters?.length || props.filters.tagFilter))
 
 // Progressive disclosure: the summaries say how many hidden filters are set.
-const legacyActiveCount = computed(() => [
-    props.filters.tmrescoreFilter.length !== props.tmrescoreOptions.length,
-    props.filters.automaticAssessmentFilter.length !== props.automaticAssessmentOptions.length,
-    props.filters.automaticAssessmentOutcomeFilter.length !== props.automaticAssessmentOutcomeOptions.length,
-    props.filters.automaticAssessmentRescoreFilter.length !== props.automaticAssessmentRescoreOptions.length,
-].filter(Boolean).length)
 const moreActiveCount = computed(() => [
     (props.filters.inconsistencyReasonFilters || []).length > 0,
     !!props.filters.newFindingsOnly,
@@ -181,7 +135,7 @@ const moreActiveCount = computed(() => [
     props.filters.dependencyFilter.length !== props.dependencyOptions.length,
     !!props.filters.notRescoredOnly,
     props.filters.cvssVersionMismatchOnly,
-].filter(Boolean).length + legacyActiveCount.value)
+].filter(Boolean).length)
 
 const chipClass = (active: boolean, activeClass: string) => [
     'mosa-filter-chip px-3 py-1 rounded-full text-micro font-medium uppercase tracking-tight transition-all border focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400 active:scale-95 inline-flex items-center gap-1.5',
@@ -747,79 +701,6 @@ const cutoffCount = computed(() => facets.value.cutoff ?? props.resultCounts.tot
                                 </div>
                             </div>
 
-                            <details class="rounded-xl border border-dashed border-gray-600/50 p-2" data-testid="legacy-filters">
-                                <summary class="cursor-pointer text-xs text-gray-400">Legacy analysis filters<span v-if="legacyActiveCount" class="ml-2 rounded-full bg-blue-500/20 px-2 py-0.5 text-micro text-blue-200">{{ legacyActiveCount }} active</span></summary>
-                                <p class="mt-1 text-micro text-gray-500">Threat-model rescoring and automatic assessments are removed in 2.1.0.</p>
-                                <div class="mt-2 space-y-3">
-                                    <div class="space-y-1">
-                                        <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Threat-model proposal</label>
-                                        <div class="flex flex-wrap gap-1.5">
-                                            <button
-                                                v-for="opt in props.tmrescoreOptions"
-                                                :key="opt.value"
-                                                type="button"
-                                                @click="toggleTmrescoreFilter(opt.value as 'WITH_PROPOSAL' | 'WITHOUT_PROPOSAL')"
-                                                :aria-pressed="(props.filters.tmrescoreFilter || []).includes(opt.value as 'WITH_PROPOSAL' | 'WITHOUT_PROPOSAL')"
-                                                :class="chipClass(props.filters.tmrescoreFilter.includes(opt.value as 'WITH_PROPOSAL' | 'WITHOUT_PROPOSAL'), opt.value === 'WITH_PROPOSAL' ? 'bg-blue-500 text-white border-blue-500' : 'bg-amber-500 text-white border-amber-500')"
-                                            >
-                                                {{ opt.label }}
-                                                <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.tmrescore?.[opt.value as 'WITH_PROPOSAL' | 'WITHOUT_PROPOSAL']) }}</span>
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <div class="space-y-1">
-                                        <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Automatic Assessment</label>
-                                        <div class="flex flex-wrap gap-1.5">
-                                            <button
-                                                v-for="opt in props.automaticAssessmentOptions"
-                                                :key="opt.value"
-                                                type="button"
-                                                @click="toggleAutomaticAssessmentFilter(opt.value as 'WITH_AUTOMATIC_ASSESSMENT' | 'WITHOUT_AUTOMATIC_ASSESSMENT')"
-                                                :aria-pressed="(props.filters.automaticAssessmentFilter || []).includes(opt.value as 'WITH_AUTOMATIC_ASSESSMENT' | 'WITHOUT_AUTOMATIC_ASSESSMENT')"
-                                                :class="chipClass(props.filters.automaticAssessmentFilter.includes(opt.value as 'WITH_AUTOMATIC_ASSESSMENT' | 'WITHOUT_AUTOMATIC_ASSESSMENT'), opt.value === 'WITH_AUTOMATIC_ASSESSMENT' ? 'bg-cyan-500 text-white border-cyan-500' : 'bg-slate-600/60 text-white border-slate-500')"
-                                            >
-                                                {{ opt.label }}
-                                                <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.automatic_assessment?.[opt.value as 'WITH_AUTOMATIC_ASSESSMENT' | 'WITHOUT_AUTOMATIC_ASSESSMENT']) }}</span>
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <div class="space-y-1">
-                                        <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Auto analysis outcome</label>
-                                        <div class="flex flex-wrap gap-1.5" data-testid="automatic-assessment-outcome-filters">
-                                            <button
-                                                v-for="opt in props.automaticAssessmentOutcomeOptions"
-                                                :key="opt.value"
-                                                type="button"
-                                                @click="toggleAutomaticAssessmentOutcomeFilter(opt.value as AutomaticAssessmentOutcome)"
-                                                :aria-pressed="(props.filters.automaticAssessmentOutcomeFilter || []).includes(opt.value as AutomaticAssessmentOutcome)"
-                                                :class="chipClass(props.filters.automaticAssessmentOutcomeFilter.includes(opt.value as AutomaticAssessmentOutcome), opt.value === 'AFFECTED' ? 'bg-red-600/80 text-white border-red-500' : opt.value === 'PROBABLY_AFFECTED' ? 'bg-orange-500/80 text-white border-orange-400' : opt.value === 'NOT_AFFECTED' ? 'bg-emerald-600/80 text-white border-emerald-500' : 'bg-amber-600/70 text-white border-amber-500')"
-                                            >
-                                                {{ opt.label }}
-                                                <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.automatic_assessment_outcome?.[opt.value as AutomaticAssessmentOutcome]) }}</span>
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <div class="space-y-1">
-                                        <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Auto analysis rescore</label>
-                                        <div class="flex flex-wrap gap-1.5" data-testid="automatic-assessment-rescore-filters">
-                                            <button
-                                                v-for="opt in props.automaticAssessmentRescoreOptions"
-                                                :key="opt.value"
-                                                type="button"
-                                                @click="toggleAutomaticAssessmentRescoreFilter(opt.value as AutomaticAssessmentRescoreState)"
-                                                :aria-pressed="(props.filters.automaticAssessmentRescoreFilter || []).includes(opt.value as AutomaticAssessmentRescoreState)"
-                                                :class="chipClass(props.filters.automaticAssessmentRescoreFilter.includes(opt.value as AutomaticAssessmentRescoreState), 'bg-blue-600/80 text-white border-blue-500')"
-                                            >
-                                                {{ opt.label }}
-                                                <span class="px-1.5 py-0.5 rounded-md text-micro bg-gray-950/20">{{ countLabel(facets.automatic_assessment_rescore?.[opt.value as AutomaticAssessmentRescoreState]) }}</span>
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </details>
                         </div>
                     </details>
 

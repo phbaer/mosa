@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { TMRescoreProposal } from '../../types'
+import type { } from '../../types'
 import {
-    buildMeaningfulTMRescoreProposalIds,
     buildTaskVulnGroupListQuery,
     NO_MATCH_FILTER,
     type BuildTaskVulnGroupListQueryInput,
@@ -31,32 +30,8 @@ const baseInput = (overrides: Partial<BuildTaskVulnGroupListQueryInput> = {}): B
     cutoff: '',
     cutoffMode: 'before',
     cutoffBasis: 'published',
-    tmrescoreFilters: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'],
-    allTMRescoreFilterValues: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'],
-    meaningfulTMRescoreProposalIds: ['CVE-2026-0001'],
-    automaticAssessmentFilters: ['WITH_AUTOMATIC_ASSESSMENT', 'WITHOUT_AUTOMATIC_ASSESSMENT'],
-    allAutomaticAssessmentFilterValues: ['WITH_AUTOMATIC_ASSESSMENT', 'WITHOUT_AUTOMATIC_ASSESSMENT'],
-    automaticAssessmentIds: ['cve-2026-auto'],
-    automaticAssessmentOutcomeFilters: ['AFFECTED', 'PROBABLY_AFFECTED', 'NOT_AFFECTED', 'INCONCLUSIVE'],
-    allAutomaticAssessmentOutcomeFilterValues: ['AFFECTED', 'PROBABLY_AFFECTED', 'NOT_AFFECTED', 'INCONCLUSIVE'],
-    automaticAssessmentRescoreFilters: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'NO_RESCORE', 'UNSCORED'],
-    allAutomaticAssessmentRescoreFilterValues: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'NO_RESCORE', 'UNSCORED'],
     sortBy: 'rescored-severity',
     sortOrder: 'desc',
-    ...overrides,
-})
-
-const proposal = (overrides: Partial<TMRescoreProposal>): TMRescoreProposal => ({
-    vuln_id: 'CVE-2026-0001',
-    original_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N',
-    rescored_vector: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N',
-    original_score: 5,
-    rescored_score: 4,
-    affected_refs: [],
-    session_id: 'session',
-    scope: 'latest_only',
-    latest_version: '1.0.0',
-    analyzed_versions: ['1.0.0'],
     ...overrides,
 })
 
@@ -100,7 +75,7 @@ describe('projectVulnTaskQuery', () => {
     })
     it('combines sidebar filters and smart-search tokens into a backend task-window query', () => {
         const query = buildTaskVulnGroupListQuery(baseInput({
-            parsedSearch: parseVulnSearchQuery('urgent lifecycle:open analysis:resolved team:platform id:CVE-2026-9999 component:spring assignee:alice version:2.0.0 dependency:direct tm:with has:cvss_mismatch'),
+            parsedSearch: parseVulnSearchQuery('urgent lifecycle:open analysis:resolved team:platform id:CVE-2026-9999 component:spring assignee:alice version:2.0.0 dependency:direct has:cvss_mismatch'),
             lifecycleFilters: ['OPEN', 'INCOMPLETE'],
             inconsistencyReasonFilters: ['ANALYSIS_STATE_MISMATCH'],
             analysisFilters: DEFAULT_ANALYSIS_FILTERS,
@@ -131,10 +106,6 @@ describe('projectVulnTaskQuery', () => {
             cvss_mismatch: true,
             cutoff: '2026-03-01',
             cutoff_mode: 'after',
-            tmrescore: ['WITH_PROPOSAL'],
-            tmrescore_proposal_ids: ['CVE-2026-0001'],
-            automatic_assessment: [],
-            automatic_assessment_ids: ['cve-2026-auto'],
             sort: 'id',
             order: 'asc',
         })
@@ -196,45 +167,6 @@ describe('projectVulnTaskQuery', () => {
 
         expect(query.lifecycle).toEqual([NO_MATCH_FILTER])
         expect(query.dependency).toEqual([NO_MATCH_FILTER])
-    })
-
-    it('omits unrestricted tmrescore filtering while retaining proposal IDs for counts', () => {
-        const query = buildTaskVulnGroupListQuery(baseInput())
-
-        expect(query.tmrescore).toEqual([])
-        expect(query.tmrescore_proposal_ids).toEqual(['CVE-2026-0001'])
-    })
-
-    it('passes automatic assessment ids and only restricts when selection is customized', () => {
-        const unrestricted = buildTaskVulnGroupListQuery(baseInput())
-        expect(unrestricted.automatic_assessment).toEqual([])
-        expect(unrestricted.automatic_assessment_ids).toEqual(['cve-2026-auto'])
-
-        const restricted = buildTaskVulnGroupListQuery(baseInput({
-            automaticAssessmentFilters: ['WITH_AUTOMATIC_ASSESSMENT'],
-        }))
-        expect(restricted.automatic_assessment).toEqual(['WITH_AUTOMATIC_ASSESSMENT'])
-        expect(restricted.automatic_assessment_ids).toEqual(['cve-2026-auto'])
-
-        const facets = buildTaskVulnGroupListQuery(baseInput({
-            automaticAssessmentOutcomeFilters: ['AFFECTED', 'PROBABLY_AFFECTED'],
-            automaticAssessmentRescoreFilters: ['LOW'],
-        }))
-        expect(facets.automatic_assessment_outcome).toEqual(['AFFECTED', 'PROBABLY_AFFECTED'])
-        expect(facets.automatic_assessment_rescore).toEqual(['LOW'])
-    })
-
-    it('deduplicates meaningful proposal IDs and ignores no-op proposals', () => {
-        const ids = buildMeaningfulTMRescoreProposalIds({
-            'CVE-2026-0001': proposal({ vuln_id: 'GHSA-0001' }),
-            'ghsa-0001': proposal({ vuln_id: 'GHSA-0001' }),
-            'CVE-2026-0002': proposal({
-                vuln_id: 'CVE-2026-0002',
-                rescored_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N',
-            }),
-        })
-
-        expect(ids).toEqual(['CVE-2026-0001', 'GHSA-0001'])
     })
 })
 

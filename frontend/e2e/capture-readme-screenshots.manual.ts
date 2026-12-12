@@ -65,40 +65,6 @@ const mockStatistics = {
     },
 }
 
-const mockCodeAnalysisResults = [
-    {
-        analysis_run_id: 'docs-auto-parser-wrapper',
-        queue_id: 'docs-dashboard-completed',
-        job_id: 'agentyzer-job-40',
-        project_name: 'TestProject',
-        vuln_id: 'CVE-2024-4002',
-        component_name: 'parser-wrapper',
-        source: 'automatic',
-        submitted_by: 'auto-sweep',
-        submitted_at: '2026-05-02T11:40:00Z',
-        finished_at: '2026-05-02T11:48:00Z',
-        status: 'completed',
-        summary: {
-            affected: false,
-            verdict: 'Not Affected',
-            confidence: 'Medium',
-            exposure: 'Job runner only',
-            text: 'The vulnerable parser-wrapper path is limited to a disabled batch import pipeline.',
-        },
-        result: {
-            versions_checked: ['2.0.0'],
-            assessment: {
-                affected: false,
-                verdict: 'Not Affected',
-                confidence: 'Medium',
-                exposure: 'Job runner only',
-                summary: 'The vulnerable parser-wrapper path is limited to a disabled batch import pipeline.',
-                reasoning: 'No production-facing route references the affected import flow in the current deployment.',
-            },
-        },
-    },
-]
-
 const DOCS_THEME = process.env.MOSA_DOCS_THEME === 'light' ? 'light' : 'dark'
 const DOCS_SCREENSHOTS_DIR = DOCS_THEME === 'light' ? '../docs/screenshots/light' : '../docs/screenshots'
 const README_CAPTURE_BACKGROUND = DOCS_THEME === 'light' ? '#e6e3dc' : '#26282c'
@@ -175,311 +141,6 @@ async function captureWithPadding(
             delete htmlElement.dataset.docsOriginalStyle
         })
     }
-}
-
-async function mockAnalysisQueue(
-    page: Page,
-    {
-        items,
-        results = {},
-    }: {
-        items: Array<Record<string, any>>
-        results?: Record<string, any>
-    },
-) {
-    const queueItems = items.map(item => ({ ...item }))
-
-    await page.unroute('**/api/analysis-queue')
-    await page.unroute('**/api/analysis-queue/status')
-    await page.unroute('**/api/analysis-queue/submit')
-    await page.unroute(/\/api\/analysis-queue\/(?!(?:submit|status)$)[^/]+$/)
-
-    await page.route('**/api/analysis-queue', async (route) => {
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify(queueItems),
-        })
-    })
-
-    await page.route('**/api/analysis-queue/status', async (route) => {
-        const countsByStatus = queueItems.reduce<Record<string, number>>((counts, item) => {
-            const status = String(item.status || 'unknown')
-            counts[status] = (counts[status] || 0) + 1
-            return counts
-        }, {})
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-                counts_by_status: countsByStatus,
-                items: queueItems,
-                auto_sweep: null,
-            }),
-        })
-    })
-
-    await page.route(/\/api\/analysis-queue\/(?!(?:submit|status)$)[^/]+$/, async (route) => {
-        const queueId = decodeURIComponent(route.request().url().split('/').pop() || '')
-        const item = queueItems.find(entry => entry.queue_id === queueId)
-        if (!item) {
-            await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ detail: 'Not found' }) })
-            return
-        }
-
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-                ...item,
-                result: results[queueId],
-            }),
-        })
-    })
-
-    await page.route('**/api/analysis-queue/submit', async (route) => {
-        const payload = route.request().postDataJSON()
-        const submittedItem = {
-            queue_id: `docs-analysis-${queueItems.length + 1}`,
-            vuln_id: payload.vuln_id,
-            component_name: payload.component_name,
-            cvss_vector: payload.cvss_vector,
-            user_guidance: payload.user_guidance,
-            submitted_by: 'reviewer',
-            submitted_at: '2026-05-02T12:00:00Z',
-            status: 'queued',
-            position: 1,
-        }
-        queueItems.unshift(submittedItem)
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify(submittedItem),
-        })
-    })
-}
-
-async function mockCodeAnalysisDashboardStatus(page: Page) {
-    const runningProgress = {
-        percent: 64,
-        current_step: 'semantic-validation',
-        current_title: 'Semantic validation',
-        current_agent: 'ReachabilityAgent',
-        current_activity: 'Tracing request entrypoints and guard conditions',
-        completed_steps: 7,
-        total_steps: 11,
-        last_updated_at: '2026-05-02T12:12:40Z',
-        active_agents: [
-            {
-                step: 'source-scan',
-                title: 'Source scan',
-                agent: 'RepositoryAgent',
-                activity: 'Indexed platform-gateway and parser-wrapper references',
-                status: 'completed',
-            },
-            {
-                step: 'semantic-validation',
-                title: 'Semantic validation',
-                agent: 'ReachabilityAgent',
-                activity: 'Reviewing inbound handlers and runtime guards',
-                status: 'running',
-            },
-            {
-                step: 'cvss-adjustment',
-                title: 'CVSS adjustment',
-                agent: 'ScoringAgent',
-                activity: 'Waiting for reachability evidence',
-                status: 'pending',
-            },
-        ],
-    }
-    const queueItems = [
-        {
-            queue_id: 'docs-dashboard-running',
-            vuln_id: 'CVE-2024-9999',
-            component_name: 'platform-gateway',
-            cvss_vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
-            model: 'qwen2.5-coder:14b',
-            llm_backend: 'http://ollama:11434',
-            llm_provider: 'ollama',
-            source: 'automatic',
-            submitted_by: 'auto-sweep',
-            submitted_at: '2026-05-02T12:10:00Z',
-            started_at: '2026-05-02T12:11:00Z',
-            status: 'running',
-            position: 0,
-            job_id: 'agentyzer-job-42',
-            progress: runningProgress,
-            logs: [
-                '2026-05-02T12:11:03Z INFO mosa: Submitted scan to Agentyzer job agentyzer-job-42',
-                '2026-05-02T12:11:11Z RUN RepositoryAgent: Indexed 148 source files and 19 manifests',
-                '2026-05-02T12:11:36Z WAIT Analyzer: Waiting for the single LLM backend slot',
-                '2026-05-02T12:12:08Z RUN ReachabilityAgent: Tracing request entrypoints and guard conditions',
-                '2026-05-02T12:12:28Z WARN ScoringAgent: CVSS adjustment blocked until reachability evidence is complete',
-            ],
-        },
-        {
-            queue_id: 'docs-dashboard-queued',
-            vuln_id: 'CVE-2024-3001',
-            component_name: 'api-gateway',
-            model: 'qwen2.5-coder:14b',
-            llm_backend: 'http://ollama:11434',
-            llm_provider: 'ollama',
-            source: 'manual',
-            submitted_by: 'reviewer',
-            submitted_at: '2026-05-02T12:09:00Z',
-            status: 'queued',
-            position: 1,
-            logs: ['2026-05-02T12:09:00Z WAIT mosa: Queued behind running analysis docs-dashboard-running'],
-        },
-        {
-            queue_id: 'docs-dashboard-completed',
-            vuln_id: 'CVE-2024-4002',
-            component_name: 'parser-wrapper',
-            source: 'automatic',
-            submitted_by: 'auto-sweep',
-            submitted_at: '2026-05-02T11:40:00Z',
-            started_at: '2026-05-02T11:41:00Z',
-            finished_at: '2026-05-02T11:48:00Z',
-            status: 'completed',
-            position: 0,
-            job_id: 'agentyzer-job-40',
-            logs: ['2026-05-02T11:48:00Z DONE Analyzer: Completed with a not-affected recommendation'],
-        },
-    ]
-    const configuration = {
-        service_name: 'agentyzer',
-        service_version: '0.3.0',
-        config_dir: '/app/config',
-        repos_config_path: '/app/config/repos.yaml',
-        repositories: {
-            workspace_dir: '/workspace/repositories',
-            component_count: 7,
-            default_template_configured: true,
-            hot_reload: true,
-        },
-        features: {
-            queue_control: true,
-            scan_logs: true,
-            model_override: true,
-            deterministic_targets: true,
-        },
-    }
-    const backend = {
-        llm: {
-            provider: 'ollama',
-            backend: 'ollama',
-            host: 'http://ollama:11434',
-            model: 'qwen2.5-coder:14b',
-            healthy: true,
-            supports_model_override: true,
-        },
-        repositories: {
-            workspace_dir: '/workspace/repositories',
-            reuse_strategy: 'reuse_existing',
-            update_strategy: 'pull_before_scan',
-        },
-        jobs: {
-            job_store: 'memory',
-            execution_model: 'single-llm-backend',
-            known_jobs: 3,
-            status_counts: { running: 1, pending: 1, completed: 1 },
-            max_concurrent_jobs: 1,
-            running_jobs: 1,
-            queued_jobs: 1,
-            available_slots: 0,
-        },
-    }
-    const body = {
-        overall_state: 'running',
-        updated_at: '2026-05-02T12:12:45Z',
-        configured: true,
-        queue: {
-            capacity: 1,
-            running_count: 1,
-            available_slots: 0,
-            mosa_worker_busy: true,
-            waiting_for_slot: true,
-            counts_by_status: { running: 1, queued: 1, completed: 1 },
-            counts_by_source: { automatic: 2, manual: 1 },
-            active_item: queueItems[0],
-            active_items: [queueItems[0]],
-            items: queueItems,
-        },
-        auto_sweep: {
-            enabled: true,
-            code_analysis_configured: true,
-            active: true,
-            interval_seconds: 900,
-            running: false,
-            last_started_at: '2026-05-02T12:00:00Z',
-            last_finished_at: '2026-05-02T12:00:09Z',
-            last_queued_count: 2,
-            last_trigger: 'interval',
-            next_run_at: '2026-05-02T12:15:00Z',
-        },
-        external: {
-            health: {
-                status: 'ok',
-                service_name: 'agentyzer',
-                service_version: '0.3.0',
-                configuration,
-                backend,
-            },
-            health_error: null,
-            jobs: [
-                {
-                    job_id: 'agentyzer-job-42',
-                    status: 'running',
-                    created_at: '2026-05-02T12:11:03Z',
-                    progress: runningProgress,
-                    request: {
-                        vuln_id: 'CVE-2024-9999',
-                        component_name: 'platform-gateway',
-                    },
-                    model: 'qwen2.5-coder:14b',
-                    llm_backend: 'http://ollama:11434',
-                    llm_provider: 'ollama',
-                    configuration,
-                    backend,
-                },
-                {
-                    job_id: 'agentyzer-job-41',
-                    status: 'pending',
-                    created_at: '2026-05-02T12:09:05Z',
-                    request: {
-                        vuln_id: 'CVE-2024-3001',
-                        component_name: 'api-gateway',
-                    },
-                    model: 'qwen2.5-coder:14b',
-                },
-            ],
-            jobs_error: null,
-            configuration,
-            backend,
-            busy: true,
-            capacity: 1,
-            running_jobs: 1,
-            queued_jobs: 1,
-            available_slots: 0,
-        },
-        active_agents: runningProgress.active_agents,
-        model: 'qwen2.5-coder:14b',
-        model_source: 'queue',
-        llm_backend: 'http://ollama:11434',
-        llm_backend_source: 'queue',
-        llm_provider: 'ollama',
-        llm_provider_source: 'queue',
-    }
-
-    await page.unroute('**/api/code-analysis/status')
-    await page.route('**/api/code-analysis/status', async (route) => {
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify(body),
-        })
-    })
 }
 
 async function openProjectCard(page: Page, groupId: string) {
@@ -696,126 +357,6 @@ async function mockCommonShell(page: Page) {
         })
     })
 
-    await page.route('**/api/projects/*/tmrescore/context', async (route) => {
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-                enabled: true,
-                project_name: 'TestProject',
-                latest_version: '2.0.0',
-                versions: ['1.0.0', '1.1.0', '2.0.0'],
-                recommended_scope: 'merged_versions',
-                scopes: [
-                    {
-                        id: 'merged_versions',
-                        label: 'Merged multi-version',
-                        description: 'Build one synthetic SBOM across all discovered versions before rescoring.',
-                    },
-                    {
-                        id: 'latest_only',
-                        label: 'Latest only',
-                        description: 'Analyze only the newest Dependency-Track project version.',
-                    },
-                ],
-                warnings: [
-                    'Merged mode keeps historical vulnerabilities attached to the versioned components that carried them.',
-                    'Latest-only mode is faster but may hide vulnerabilities that were already fixed in newer releases.',
-                ],
-                llm_enrichment: {
-                    available: true,
-                    status: 'available',
-                    model: 'qwen2.5:7b',
-                    backend: 'ollama',
-                    provider: 'Ollama',
-                    host_configured: true,
-                    warning: null,
-                },
-            }),
-        })
-    })
-
-    await page.route('**/api/projects/*/tmrescore/state', async (route) => {
-        await route.fulfill({
-            status: 404,
-            contentType: 'application/json',
-            body: JSON.stringify({ detail: 'No cached tmrescore session' }),
-        })
-    })
-
-    await page.route('**/api/projects/*/tmrescore/sbom/summary**', async (route) => {
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-                scope: 'merged_versions',
-                latest_version: '2.0.0',
-                analyzed_versions: ['1.0.0', '1.1.0', '2.0.0'],
-                component_count: 42,
-                vulnerability_count: 18,
-                strategy_note: 'The analysis SBOM keeps version-specific component identities while presenting tmrescore with one reviewable input.',
-            }),
-        })
-    })
-
-    await page.route('**/api/projects/*/tmrescore/proposals', async (route) => {
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({ proposals: {} }),
-        })
-    })
-
-    await page.route('**/api/code-analysis/auto-sweep', async (route) => {
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify({
-                enabled: true,
-                code_analysis_configured: true,
-                active: true,
-                interval_seconds: 900,
-                running: false,
-                last_started_at: '2026-05-02T12:00:00Z',
-                last_finished_at: '2026-05-02T12:00:09Z',
-                last_queued_count: 2,
-                last_error: null,
-                last_trigger: route.request().method() === 'POST' ? 'manual' : 'interval',
-                next_run_at: '2026-05-02T12:15:00Z',
-            }),
-        })
-    })
-
-    const listCodeAnalysisResults = (url: URL, pathVulnId?: string) => {
-        const projectName = (url.searchParams.get('project_name') || '').toLowerCase()
-        const vulnId = (pathVulnId || url.searchParams.get('vuln_id') || '').toLowerCase()
-        const componentName = (url.searchParams.get('component_name') || '').toLowerCase()
-        const source = (url.searchParams.get('source') || '').toLowerCase()
-        const includeResult = url.searchParams.get('include_result') === 'true'
-        const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') || 100), 500))
-
-        return mockCodeAnalysisResults
-            .filter((record) => !projectName || String(record.project_name || '').toLowerCase() === projectName)
-            .filter((record) => !vulnId || String(record.vuln_id || '').toLowerCase() === vulnId)
-            .filter((record) => !componentName || String(record.component_name || '').toLowerCase() === componentName)
-            .filter((record) => !source || String(record.source || '').toLowerCase() === source)
-            .slice(0, limit)
-            .map((record) => {
-                if (includeResult) return { ...record }
-                const { result, ...payload } = record
-                return payload
-            })
-    }
-
-    await page.route('**/api/code-analysis/results**', async (route) => {
-        const url = new URL(route.request().url())
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify(listCodeAnalysisResults(url)),
-        })
-    })
-
     // Code evidence an AI agent added through MCP (see docs/ai-access.md).
     await page.route('**/api/projects/*/vulnerabilities/*/code-evidence**', async (route) => {
         const url = new URL(route.request().url())
@@ -826,17 +367,6 @@ async function mockCommonShell(page: Page) {
             status: 200,
             contentType: 'application/json',
             body: JSON.stringify({ items, withdrawn_count: 0 }),
-        })
-    })
-
-    await page.route('**/api/projects/*/vulnerabilities/*/analysis-results**', async (route) => {
-        const url = new URL(route.request().url())
-        const pathParts = url.pathname.split('/').map(part => decodeURIComponent(part))
-        const vulnId = pathParts[pathParts.indexOf('vulnerabilities') + 1] || ''
-        await route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify(listCodeAnalysisResults(url, vulnId)),
         })
     })
 
@@ -1162,21 +692,6 @@ async function mockCommonShell(page: Page) {
     // Served at request time: a test may adjust a group before it opens the page.
     currentDocsGroups = docsGroupedVulns
 
-    const automaticAssessmentIds = new Set(
-        mockCodeAnalysisResults
-            .filter(record => record.source === 'automatic')
-            .map(record => String(record.vuln_id || '').trim().toLowerCase())
-            .filter(Boolean),
-    )
-    const groupHasAutomaticAssessment = (group: any) =>
-        [group.id, ...(group.aliases || [])]
-            .map(candidate => String(candidate || '').trim().toLowerCase())
-            .some(candidate => automaticAssessmentIds.has(candidate))
-    const automaticAssessmentCountsFor = (items: any[]) => ({
-        WITH_AUTOMATIC_ASSESSMENT: items.filter(groupHasAutomaticAssessment).length,
-        WITHOUT_AUTOMATIC_ASSESSMENT: items.filter(group => !groupHasAutomaticAssessment(group)).length,
-    })
-
     const docsGroupCounts = {
         total: docsGroupedVulns.length,
         lifecycle: {
@@ -1221,8 +736,6 @@ async function mockCommonShell(page: Page) {
             RuntimeTeam: { open: 1, assessed: 0 },
             UXTeam: { open: 1, assessed: 1 },
         },
-        tmrescore: { WITH_PROPOSAL: 0, WITHOUT_PROPOSAL: docsGroupedVulns.length },
-        automatic_assessment: automaticAssessmentCountsFor(docsGroupedVulns),
         cutoff: 30,
         cutoff_unknown: 0,
     }
@@ -1292,25 +805,16 @@ async function mockCommonShell(page: Page) {
             : allItems
         const assignee = url.searchParams.get('assignee')
         const items = assignee ? awaitingItems.filter(group => group.assignees?.includes(assignee)) : awaitingItems
-        const automaticAssessmentFilter = url.searchParams.getAll('automatic_assessment')
-        const filteredItems = automaticAssessmentFilter.includes('WITH_AUTOMATIC_ASSESSMENT') &&
-            !automaticAssessmentFilter.includes('WITHOUT_AUTOMATIC_ASSESSMENT')
-            ? items.filter(groupHasAutomaticAssessment)
-            : automaticAssessmentFilter.includes('WITHOUT_AUTOMATIC_ASSESSMENT') &&
-                !automaticAssessmentFilter.includes('WITH_AUTOMATIC_ASSESSMENT')
-                ? items.filter(group => !groupHasAutomaticAssessment(group))
-                : items
         const filteredCounts = {
             ...docsGroupCounts,
-            ...statusCountsFor(filteredItems),
-            total: filteredItems.length,
-            automatic_assessment: automaticAssessmentCountsFor(filteredItems),
+            ...statusCountsFor(items),
+            total: items.length,
         }
 
         return {
-            items: filteredItems,
+            items: items,
             total: docsGroupedVulns.length,
-            filtered: filteredItems.length,
+            filtered: items.length,
             counts: {
                 all: docsGroupCounts,
                 filtered: filteredCounts,
@@ -1439,9 +943,6 @@ async function mockCommonShell(page: Page) {
     await page.addInitScript(() => {
         globalThis.localStorage.setItem('mosa_last_seen_version', '1.0.0')
     })
-
-    await mockAnalysisQueue(page, { items: [] })
-    await mockCodeAnalysisDashboardStatus(page)
 }
 
 
@@ -1704,16 +1205,6 @@ test.describe('Capture README screenshots', () => {
         await captureWithPadding(page.locator('main > div').first(), docsScreenshot('settings-access-tokens'))
     })
 
-    test('capture threat-model rescoring screenshot', async ({ page }) => {
-        await page.setViewportSize({ width: 2200, height: 1800 })
-        await page.goto('/project/TestProject/tmrescore')
-
-        await expect(page.getByRole('heading', { name: /Threat-Model Analysis for TestProject/ })).toBeVisible({ timeout: 10000 })
-        await expect(page.getByTestId('scope-merged_versions')).toBeVisible({ timeout: 10000 })
-        await expect(page.getByTestId('analysis-sbom-summary-components')).toHaveText('42', { timeout: 10000 })
-
-        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('tmrescore'))
-    })
 
     test('capture lifecycle badges screenshot', async ({ page }) => {
         await page.goto('/project/TestProject?lifecycle=OPEN&lifecycle=INCOMPLETE&lifecycle=INCONSISTENT&lifecycle=READY_FOR_APPROVAL&lifecycle=ASSESSED')
@@ -1867,28 +1358,6 @@ test.describe('Capture README screenshots', () => {
         await captureWithPadding(page.locator('main > div').first(), docsScreenshot('assignee-filter'))
     })
 
-    test('capture automatic assessment filter screenshot', async ({ page }) => {
-        await page.goto('/project/TestProject?lifecycle=OPEN&lifecycle=INCOMPLETE&lifecycle=INCONSISTENT&lifecycle=READY_FOR_APPROVAL&lifecycle=ASSESSED')
-
-        const autoCard = page.locator('.vuln-card').filter({ hasText: /CVE-2024-4002/ }).first()
-        await expect(autoCard).toBeVisible({ timeout: 20000 })
-        await expect(autoCard.locator('[data-testid="automatic-assessment-badge"]')).toBeVisible({ timeout: 10000 })
-
-        const sidebar = page.getByTestId('stats-sidebar')
-        await sidebar.getByText('More filters', { exact: true }).click()
-        await sidebar.getByText('Legacy analysis filters', { exact: true }).click()
-        await expect(sidebar.getByText('Automatic Assessment', { exact: true })).toBeVisible({ timeout: 10000 })
-
-        const automaticAssessmentFilters = sidebar
-            .getByText('Automatic Assessment', { exact: true })
-            .locator('..')
-        const missingButton = automaticAssessmentFilters.getByRole('button', { name: /^missing\b/i })
-        await missingButton.click()
-        await expect(page.getByText('Automatic assessment: available', { exact: true })).toBeVisible({ timeout: 10000 })
-        await expect(autoCard).toBeVisible({ timeout: 10000 })
-
-        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('automatic-assessment-filter'))
-    })
 
     test('capture expanded card with assessment details screenshot', async ({ page }) => {
         await routeSelfContradictingConflict(page)
@@ -2200,137 +1669,8 @@ test.describe('Capture README screenshots', () => {
         await captureWithPadding(modal.locator(':scope > div').first(), docsScreenshot('assessment-cleanup'))
     })
 
-    test('capture code analysis dashboard screenshot', async ({ page }) => {
-        await page.setViewportSize({ width: 2200, height: 1900 })
-        await page.goto('/code-analysis')
 
-        await expect(page.getByRole('heading', { name: 'Code Analysis' })).toBeVisible({ timeout: 10000 })
-        await expect(page.getByText('mosa Queue')).toBeVisible({ timeout: 10000 })
-        await expect(page.getByRole('heading', { name: 'Analyser Configuration' })).toBeVisible()
 
-        await page.getByTestId('queue-log-toggle-docs-dashboard-running').click()
-        await expect(page.getByTestId('queue-log-panel-docs-dashboard-running')).toBeVisible({ timeout: 10000 })
-        await expect(page.getByText('ReachabilityAgent', { exact: true }).first()).toBeVisible({ timeout: 10000 })
-
-        await captureWithPadding(page.locator('main > div').first(), docsScreenshot('code-analysis-dashboard'))
-    })
-
-    test('capture code analysis running screenshot', async ({ page }) => {
-        await page.setViewportSize({ width: 2200, height: 1800 })
-        await mockAnalysisQueue(page, {
-            items: [
-                {
-                    queue_id: 'analysis-running-latest',
-                    vuln_id: 'CVE-2024-9999',
-                    component_name: 'platform-gateway',
-                    submitted_by: 'reviewer',
-                    submitted_at: '2026-05-02T12:00:00Z',
-                    status: 'running',
-                    position: 0,
-                    progress: {
-                        percent: 72,
-                        current_step: 'semantic-validation',
-                        current_title: 'Semantic validation',
-                        current_activity: 'Tracing request entrypoints and guard conditions',
-                        completed_steps: 8,
-                        total_steps: 11,
-                        active_agents: [
-                            { step: 'source-scan', title: 'Source scan', activity: 'Controller graph complete', status: 'completed' },
-                            { step: 'semantic-validation', title: 'Semantic validation', activity: 'Reviewing inbound handlers', status: 'running' },
-                        ],
-                    },
-                },
-                {
-                    queue_id: 'analysis-queued-older',
-                    vuln_id: 'CVE-2023-1111',
-                    component_name: 'frontend-shell',
-                    submitted_by: 'analyst',
-                    submitted_at: '2026-05-02T11:55:00Z',
-                    status: 'queued',
-                    position: 2,
-                },
-            ],
-        })
-
-        await page.goto('/project/TestProject?lifecycle=OPEN&lifecycle=INCOMPLETE&lifecycle=INCONSISTENT&lifecycle=READY_FOR_APPROVAL&lifecycle=ASSESSED')
-
-        const card = await openProjectCard(page, 'CVE-2024-9999')
-        await selectDetailTab(card, 'Code Evidence')
-        await expect(card.getByText('Analysing…')).toBeVisible()
-        await expect(card.getByText('running', { exact: true })).toBeVisible({ timeout: 10000 })
-
-        await captureWithPadding(card.getByTestId('code-evidence-panel'), docsScreenshot('code-analysis-running'))
-    })
-
-    test('capture code analysis result screenshot', async ({ page }) => {
-        await page.setViewportSize({ width: 2200, height: 3400 })
-        await mockAnalysisQueue(page, {
-            items: [
-                {
-                    queue_id: 'analysis-completed-platform',
-                    vuln_id: 'CVE-2024-9999',
-                    component_name: 'platform-gateway',
-                    submitted_by: 'reviewer',
-                    submitted_at: '2026-05-02T12:05:00Z',
-                    status: 'completed',
-                    position: 0,
-                    finished_at: '2026-05-02T12:06:30Z',
-                },
-            ],
-            results: {
-                'analysis-completed-platform': {
-                    versions_checked: ['1.0.0', '1.1.0', '2.0.0'],
-                    assessment: {
-                        affected: true,
-                        verdict: 'Affected',
-                        confidence: 'High',
-                        exposure: 'HTTP request path reachable',
-                        summary: 'platform-gateway exposes a reachable parser initialization path used by external requests.',
-                        reasoning: 'The service boot path wires the vulnerable parser into authenticated request handlers with no deployment-specific guard that removes the code path.',
-                        adjusted_cvss: {
-                            original_score: 9.8,
-                            adjusted_score: 8.6,
-                            adjusted_vector: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H',
-                            summary: 'Privileges required reduce exploitability slightly but do not eliminate exposure.',
-                            reasons: [
-                                'Authentication is required before the vulnerable parser executes.',
-                                'The vulnerable flow remains reachable from the primary API surface.',
-                            ],
-                        },
-                    },
-                    steps: [
-                        {
-                            step: 'reachability-scan',
-                            title: 'Reachability scan',
-                            status: 'pass',
-                            evidence: ['Found parser-wrapper invocation in request bootstrap.', 'Matched vulnerable component version 2.5.0 in deployment manifest.'],
-                        },
-                        {
-                            step: 'guard-analysis',
-                            title: 'Guard analysis',
-                            status: 'warn',
-                            evidence: ['Authentication reduces anonymous exposure but the route is still reachable to standard users.'],
-                        },
-                    ],
-                },
-            },
-        })
-
-        await page.goto('/project/TestProject?lifecycle=OPEN&lifecycle=INCOMPLETE&lifecycle=INCONSISTENT&lifecycle=READY_FOR_APPROVAL&lifecycle=ASSESSED')
-
-        const card = await openProjectCard(page, 'CVE-2024-9999')
-        await selectDetailTab(card, 'Code Evidence')
-        await expect(card.getByRole('button', { name: 'View', exact: true })).toBeVisible({ timeout: 10000 })
-        await card.getByRole('button', { name: 'View', exact: true }).click()
-        await expect(card.getByTestId('inline-analysis-outcome').getByText('platform-gateway exposes a reachable parser initialization path used by external requests.')).toBeVisible({ timeout: 10000 })
-        await expect(card.getByText('Use as draft').first()).toBeVisible({ timeout: 10000 })
-        await expect(card.getByTestId('evidence-row').first()).toBeVisible({ timeout: 10000 })
-
-        await card.getByRole('button', { name: /Pipeline Evidence/ }).click()
-        await expect(card.getByText('Reachability scan')).toBeVisible({ timeout: 10000 })
-
-        await captureWithPadding(card.getByTestId('code-evidence-panel'), docsScreenshot('code-analysis-result'))
-    })
 
     test('capture code evidence reader screenshot', async ({ page }) => {
         await page.setViewportSize({ width: 2200, height: 2600 })
@@ -2348,88 +1688,4 @@ test.describe('Capture README screenshots', () => {
         await captureWithPadding(card.getByTestId('code-evidence-panel'), docsScreenshot('code-evidence-reader'))
     })
 
-    test('capture analysis queue dropdown screenshot', async ({ page }) => {
-        await mockAnalysisQueue(page, {
-            items: [
-                {
-                    queue_id: 'analysis-older-completed',
-                    vuln_id: 'CVE-2024-4002',
-                    component_name: 'parser-wrapper',
-                    submitted_by: 'analyst',
-                    submitted_at: '2026-05-02T11:40:00Z',
-                    status: 'completed',
-                    position: 0,
-                    finished_at: '2026-05-02T11:48:00Z',
-                },
-                {
-                    queue_id: 'analysis-latest-running',
-                    vuln_id: 'CVE-2024-9999',
-                    component_name: 'platform-gateway',
-                    submitted_by: 'reviewer',
-                    submitted_at: '2026-05-02T12:15:00Z',
-                    status: 'running',
-                    position: 0,
-                    progress: {
-                        percent: 41,
-                        current_step: 'component-mapping',
-                        current_title: 'Component mapping',
-                        current_activity: 'Correlating dependency paths across affected versions',
-                        completed_steps: 4,
-                        total_steps: 10,
-                        active_agents: [
-                            { step: 'component-mapping', title: 'Component mapping', activity: 'Correlating dependency paths', status: 'running' },
-                            { step: 'version-merge', title: 'Version merge', activity: 'Waiting for upstream state', status: 'pending' },
-                        ],
-                    },
-                },
-                {
-                    queue_id: 'analysis-middle-queued',
-                    vuln_id: 'CVE-2023-1111',
-                    component_name: 'frontend-shell',
-                    submitted_by: 'security_team',
-                    submitted_at: '2026-05-02T12:00:00Z',
-                    status: 'queued',
-                    position: 1,
-                },
-            ],
-            results: {
-                'analysis-older-completed': {
-                    versions_checked: ['1.0.0', '1.1.0'],
-                    assessment: {
-                        affected: false,
-                        verdict: 'Not Affected',
-                        confidence: 'Medium',
-                        exposure: 'Job runner only',
-                        summary: 'The vulnerable parser-wrapper path is limited to a disabled batch import pipeline.',
-                        reasoning: 'No production-facing route references the affected import flow in the current deployment.',
-                    },
-                    steps: [
-                        {
-                            step: 'batch-path-check',
-                            title: 'Batch path check',
-                            status: 'pass',
-                            evidence: ['The import pipeline is disabled in production configuration.'],
-                        },
-                    ],
-                },
-            },
-        })
-
-        await page.goto('/project/TestProject?lifecycle=OPEN&lifecycle=INCOMPLETE&lifecycle=INCONSISTENT&lifecycle=READY_FOR_APPROVAL&lifecycle=ASSESSED')
-
-        const queueButton = page.getByTestId('analysis-queue-trigger')
-        await expect(queueButton).toBeVisible({ timeout: 10000 })
-        await queueButton.click()
-
-        const dropdown = page.getByTestId('analysis-queue-panel')
-        await expect(dropdown).toBeVisible({ timeout: 10000 })
-        const queueRows = dropdown.locator('.min-h-0 > div')
-        await expect(queueRows.first()).toContainText('CVE-2024-9999')
-        await expect(queueRows.nth(1)).toContainText('CVE-2023-1111')
-
-        await dropdown.getByText('CVE-2024-4002').click()
-        await expect(dropdown.getByText('The vulnerable parser-wrapper path is limited to a disabled batch import pipeline.')).toBeVisible({ timeout: 10000 })
-
-        await captureWithPadding(dropdown, docsScreenshot('analysis-queue-dropdown'))
-    })
 })

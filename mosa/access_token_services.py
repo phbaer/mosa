@@ -12,6 +12,7 @@ docs/adr/0004).
 """
 
 import hashlib
+from itertools import batched
 import hmac
 import json
 import os
@@ -355,6 +356,18 @@ class AccessTokenStore:
                 "ON CONFLICT(username) DO UPDATE SET picture_png = excluded.picture_png",
                 (username, picture),
             )
+
+    def emails_for_users(self, usernames: list[str]) -> dict[str, str]:
+        emails = {}
+        with self._lock, closing(self._connect()) as connection:
+            for names in batched(dict.fromkeys(usernames), 100):
+                placeholders = ", ".join("?" for _ in names)
+                rows = connection.execute(
+                    f"SELECT username, email FROM sso_users WHERE username IN ({placeholders}) AND email IS NOT NULL",
+                    names,
+                )
+                emails.update((row["username"], row["email"]) for row in rows if row["email"])
+        return emails
 
     def signed_in_users(self) -> list[dict]:
         with self._lock, closing(self._connect()) as connection:

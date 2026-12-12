@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { h, ref } from 'vue'
+import { provideAssessmentIdentity } from '../../lib/assessmentIdentity'
+import { getAssessmentEmails } from '../../lib/api'
 import TeamAssessmentOverview from '../TeamAssessmentOverview.vue'
 import VulnGroupCard from '../VulnGroupCard.vue'
 import { buildTeamOverview, type TeamOverviewInput } from '../../lib/teamOverview'
@@ -8,6 +10,7 @@ import { getGlobalDecision, type AssessmentBlock } from '../../lib/assessment-he
 import ssvcModel from '../../../../mosa/resources/ssvc/deployer-1.0.0.json'
 
 vi.mock('../../lib/api', () => ({
+    getAssessmentEmails: vi.fn().mockResolvedValue({ alice: 'alice@example.test' }),
     getSsvcModels: vi.fn(() => Promise.resolve([ssvcModel])),
     getSsvcExploitation: vi.fn(() => Promise.resolve({ enabled: true, sources: [], suggestion: null, auto_fill: false, retry_after: 0 })),
     updateAssessment: vi.fn(() => Promise.resolve([])),
@@ -35,6 +38,28 @@ const overviewOf = (teams: [string, string][], extraBlocks: AssessmentBlock[] = 
 })
 
 describe('TeamAssessmentOverview', () => {
+    it('looks up visible IDs only when enabled and preserves IDs without an email', async () => {
+        const account = ref('')
+        const overview = buildTeamOverview({
+            teams: [input('Core', 'NOT_AFFECTED')],
+            blocks: [{ ...block('Core', 'NOT_AFFECTED'), reviewer: 'rita' }],
+        })
+        const wrapper = mount({ setup() {
+            provideAssessmentIdentity(account)
+            return () => h(TeamAssessmentOverview, { overview })
+        } })
+        await flushPromises()
+        expect(getAssessmentEmails).not.toHaveBeenCalled()
+        account.value = 'reader'
+        await flushPromises()
+        expect(wrapper.text()).toContain('alice (alice@example.test)')
+        expect(wrapper.text()).toContain('Reviewed by rita')
+        expect(getAssessmentEmails).toHaveBeenCalledTimes(1)
+        account.value = ''
+        await flushPromises()
+        expect(wrapper.text()).not.toContain('alice@example.test')
+    })
+
     it('shows the reviewer and approval time separately from the assessor date', () => {
         const overview = buildTeamOverview({
             teams: [input('Core', 'NOT_AFFECTED')],

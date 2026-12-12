@@ -57,14 +57,10 @@ class GroupedVulnServiceDeps:
     sort_projects_by_version: Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]
     load_team_mapping: Callable[[], Dict[str, Any]]
     group_vulnerabilities: Callable[..., List[Dict[str, Any]]]
-    queue_open_vulnerabilities_for_analysis: Optional[
-        Callable[[List[Dict[str, Any]], Dict[str, Any]], int]
-    ] = None
     summary_index: Any = None
     summary_index_cache_revision: Callable[..., Any] = lambda **_kwargs: None
     notify_task_update: Callable[[str], None] = lambda _task_id: None
     run_cpu_bound: Callable[..., Awaitable[Any]] = asyncio.to_thread
-    run_postprocess: Callable[..., Awaitable[Any]] = asyncio.to_thread
 
 
 GROUPED_TASK_LOG_LIMIT = 100
@@ -1030,20 +1026,6 @@ def _build_grouped_vuln_task_artifacts(
     }
 
 
-def _queue_open_vulnerabilities_after_grouping(
-    queue_open_vulnerabilities_for_analysis: Callable[
-        [List[Dict[str, Any]], Dict[str, Any]], int
-    ],
-    grouped_result: List[Dict[str, Any]],
-    team_mapping: Dict[str, Any],
-    bom_cache_map: Dict[str, Any],
-    *,
-    populate_dependency_chains: bool,
-) -> int:
-    if populate_dependency_chains:
-        for group in grouped_result:
-            populate_group_dependency_chains(group, bom_cache_map)
-    return queue_open_vulnerabilities_for_analysis(grouped_result, team_mapping)
 
 
 async def fetch_version_snapshot(
@@ -1065,23 +1047,13 @@ async def fetch_version_snapshot(
     if isinstance(full_vulns_result, Exception):
         raise full_vulns_result
 
-    findings = findings_result
-    full_vulns = full_vulns_result
-    severity_counts = deps.merge_vulnerability_details(findings, full_vulns)
+    def prepare_version():
+        severity_counts = deps.merge_vulnerability_details(findings_result, full_vulns_result)
+        bom = {} if isinstance(bom_result, Exception) else bom_result or {}
+        bom_cache = deps.bom_analysis_cache_cls(bom, team_mapping, version_info.get("name"))
+        return {"version": version_info, "vulnerabilities": findings_result}, bom_cache, severity_counts
 
-    project_name = version_info.get("name")
-    if isinstance(bom_result, Exception):
-        bom_cache = deps.bom_analysis_cache_cls({}, team_mapping, project_name)
-    else:
-        bom_cache = deps.bom_analysis_cache_cls(
-            bom_result or {}, team_mapping, project_name
-        )
-
-    return (
-        {"version": version_info, "vulnerabilities": findings},
-        bom_cache,
-        severity_counts,
-    )
+    return await deps.run_cpu_bound(prepare_version)
 
 
 async def collect_version_snapshots(
@@ -1248,7 +1220,7 @@ async def process_grouped_vulns_task(
         _append_task_log(deps.tasks[task_id], found_msg)
         deps.notify_task_update(task_id)
 
-        team_mapping = deps.load_team_mapping()
+        team_mapping = await asyncio.to_thread(deps.load_team_mapping)
         summary_cache_key = None
         summary_cache_scope: Dict[str, Any] | None = None
 
@@ -1283,6 +1255,7 @@ async def process_grouped_vulns_task(
             )
             if cached_summary and isinstance(cached_summary.get("result"), list):
                 cached_result = cached_summary["result"]
+                cached_index = await deps.run_cpu_bound(build_task_group_query_index, cached_result)
                 deps.tasks[task_id]["result_mode"] = response_mode
                 deps.tasks[task_id]["result"] = cached_result
                 deps.tasks[task_id]["partial_result_available"] = True
@@ -1292,9 +1265,7 @@ async def process_grouped_vulns_task(
                 )
                 deps.tasks[task_id]["partial_total_versions"] = len(versions)
                 deps.tasks[task_id]["versions_total"] = len(versions)
-                deps.tasks[task_id]["_group_query_index"] = build_task_group_query_index(
-                    cached_result
-                )
+                deps.tasks[task_id]["_group_query_index"] = cached_index
                 deps.tasks[task_id]["_statistics_rollup"] = (
                     cached_summary.get("statistics_rollup") or {}
                 )
@@ -1515,32 +1486,7 @@ async def process_grouped_vulns_task(
                 total_versions=len(versions),
             )
 
-        # Result delivery is complete. Wake event-stream clients before the
-        # optional automatic-analysis planning pass, which can be substantial.
         deps.notify_task_update(task_id)
-        if deps.queue_open_vulnerabilities_for_analysis:
-            try:
-                queued_count = await deps.run_postprocess(
-                    _queue_open_vulnerabilities_after_grouping,
-                    deps.queue_open_vulnerabilities_for_analysis,
-                    result,
-                    team_mapping,
-                    bom_cache_map,
-                    populate_dependency_chains=response_mode == "summary",
-                )
-                deps.tasks[task_id]["auto_code_analysis_queued"] = queued_count
-                if queued_count:
-                    msg = (
-                        f"Queued {queued_count} automatic code analysis "
-                        f"scan{'s' if queued_count != 1 else ''}."
-                    )
-                    _append_task_log(deps.tasks[task_id], msg)
-            except Exception:
-                deps.logger.exception(
-                    "Task %s failed to queue automatic code analysis scans",
-                    task_id,
-                )
-            deps.notify_task_update(task_id)
     except Exception as exc:
         now = datetime.now(timezone.utc)
         deps.tasks[task_id]["status"] = "failed"

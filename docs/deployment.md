@@ -4,6 +4,7 @@
 
 Paths and commands refer to the repository root unless stated otherwise.
 
+- [Migration guide for existing installations](migration.md)
 - [Compose](#compose)
 - [Python Runtime Images](#python-runtime-images)
 
@@ -11,16 +12,20 @@ Paths and commands refer to the repository root unless stated otherwise.
 
 ```bash
 cp .env.dist .env
+# Configure HTTPS endpoints, OIDC credentials and a session signing key in .env.
+chmod 700 data
 docker compose up -d
 ```
 
-Set at least the Dependency-Track API key and public URL. For a non-default
+Configure the external Dependency-Track API URL and key before starting Compose. For a non-default
 gateway:
 
 ```env
 MOSA_HTTP_PORT=8083
-MOSA_FRONTEND_URL=http://host.example:8083/mosa
+MOSA_FRONTEND_URL=https://reviews.example.org
 ```
+
+The gateway binds to loopback. Terminate TLS in a host reverse proxy, forward the configured context path to that listener, and keep the backend port unpublished. Packaged images require HTTPS frontend, OIDC and Dependency-Track URLs and reject development sign-in. Source-based local development can still use localhost. Keep the data directory private (0700), outside public shares and web roots. Apply the same isolation to configured external storage paths. Encrypt portable dumps before off-host transfer as described in [Backup and restore](backup-and-restore.md).
 
 Deployment rules:
 
@@ -58,12 +63,7 @@ Deployment rules:
   records the paths it resolved in `data/dt_cache/.mosa-instance.json`.
   While a restore journal (`data/dt_cache/.mosa-restore-*.json`) exists, the
   backend refuses to start until the restore is completed or undone.
-- Code analysis is an optional external service. Deploy Agentyzer separately,
-  configure its repository mappings there, and set `MOSA_CODE_ANALYSIS_URL` to
-  an endpoint reachable from the mosa container. An empty URL disables the
-  integration. mosa's Compose stack does not build or start the analyser.
-- Internal services use Compose names and container ports. mosa reaches
-  Dependency-Track at `http://dtrack-apiserver:8080` unless overridden.
+- If the Dependency-Track API uses a different origin from the frontend or requires a path prefix, set `MOSA_DT_API_URL` to its HTTPS base URL reachable from the mosa container. Previous demo deployments can retain their PostgreSQL volume for migration.
 - If proxies are configured, list exact internal hostnames/IPs in `NO_PROXY`;
   do not rely only on CIDR entries.
 - mosa delegates OIDC discovery, state and nonce handling, the authorization-
@@ -72,6 +72,8 @@ Deployment rules:
   expires after ten minutes. This login is independent of Dependency-Track
   browser sessions: backend calls use `MOSA_DT_API_KEY` and never forward
   browser credentials.
+- If sign-in reports a provider outage, search the mosa application log for the reference shown to the user. The `OIDC request failed` entry records the stage, destination host and port, elapsed time, HTTP client exception type, upstream HTTP status when available, and any DNS, TLS or OS connection cause retained by the transport. For `stage=token_endpoint`, verify the discovered token endpoint from the mosa container, including DNS, proxy bypass, outbound routing, TLS trust and the provider listener. The browser can reach the authorization page even when this server-side connection fails. Start a fresh login after connectivity is restored.
+- For a suspected proxy failure, read `env_route` on that same log entry. It describes the route selected by the container’s environment for the failed method, scheme and destination. A proxied route identifies the proxy variable, scheme, host, port and whether credentials were configured. `no_proxy=unmatched` means exclusions were present and none selected a direct route. A matched exclusion reports its host or network rule. `proxy_status=407` means the proxy challenged the CONNECT tunnel for authentication. A connect timeout or refusal on a proxied route can occur before the identity provider receives any traffic. The diagnostic omits proxy credentials, full URLs, headers and the full bypass list.
 - Every deployment needs its own session signing key of at least 32 random
   bytes. It signs the session cookie, the login-state cookie, and SSVC evidence
   tokens. Generate one with
@@ -196,14 +198,14 @@ Deployment rules:
 
 ## Python Runtime Images
 
-The default Compose and published mosa image use the Python 3.14 free-threaded
+The default Compose and published mosa image use the Python 3.15 free-threaded
 build. Start it normally:
 
 ```bash
 docker compose up -d --build
 ```
 
-`Dockerfile.free-threaded` asks `uv` for the explicit `3.14t` interpreter. It
+`Dockerfile.free-threaded` asks `uv` for the explicit `3.15t` interpreter. It
 loads mosa's native dependencies and verifies the runtime during the image
 build. Compose also sets `MOSA_REQUIRE_FREE_THREADED=true`, so the
 application refuses to start if it receives a normal interpreter or a native
@@ -214,7 +216,7 @@ extension re-enables the GIL. Confirm the live state under `python` in
 See the official [CPython free-threading
 guide](https://docs.python.org/3/howto/free-threading-python.html) and [`uv`
 Python variant documentation](https://docs.astral.sh/uv/concepts/python-versions/)
-for the interpreter guarantees and `3.14t` selector.
+for the interpreter guarantees and `3.15t` selector.
 
 Free threading lets mosa's dedicated CPU worker pools execute Python code on
 multiple cores. It does not make Dependency-Track/network I/O faster, and the
@@ -230,7 +232,6 @@ publishes version tags and `latest` for the `mosa` container package only.
 A pre-release version in PEP 440 form (`2.0.0rc1`, `2.0.0b2`, `2.0.0a1`;
 tag `v2.0.0rc1`) gets its version tag but does not move `latest`, and its
 Forgejo release is marked as a pre-release.
-External code-analysis services have their own releases and dependency state.
 
 The pipeline builds the image with Buildah inside the job container, so the
 runner needs neither a mounted Docker socket nor privileged job containers.
@@ -244,6 +245,4 @@ and host networking, and builds without a layer cache.
 
 Archive imports require read, BOM upload, and vulnerability-analysis update
 permissions in Dependency-Track. Scheduled snapshots and expanded Git trees
-are controlled by the [archive variables](configuration.md#project-archives). The optional
-`mosa-archive-git-push` Compose job pushes an expanded tree; schedule it with
-cron, systemd, or CI when required.
+are controlled by the [archive variables](configuration.md#project-archives). For the optional encrypted Git publisher, follow [Migrate archive publishing](migration.md#migrate-archive-publishing).

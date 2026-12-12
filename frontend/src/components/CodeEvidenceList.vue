@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue'
 import { ChevronDown, ChevronRight, CheckCircle, Loader2 } from '@lucide/vue'
-import type { EvidenceFilter, EvidenceGroup, EvidenceRow } from '../lib/codeEvidence'
+import type { EvidenceGroup, EvidenceRow } from '../lib/codeEvidence'
 import { formatRelativeTime, formatUtcTime } from '../lib/codeEvidence'
 
 const props = defineProps<{
     groups: EvidenceGroup[]
-    filter: EvidenceFilter
     showWithdrawn: boolean
     withdrawnCount: number
     selectedKey?: string | null
@@ -14,24 +12,11 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-    (e: 'update:filter', value: EvidenceFilter): void
     (e: 'update:showWithdrawn', value: boolean): void
     (e: 'select', row: EvidenceRow): void
 }>()
 
-const filters: Array<{ value: EvidenceFilter; label: string }> = [
-    { value: 'all', label: 'All' },
-    { value: 'analyzer', label: 'Analyser' },
-    { value: 'agent', label: 'Agents' },
-]
 
-const openEarlier = ref<Set<string>>(new Set())
-const toggleEarlier = (key: string) => {
-    const next = new Set(openEarlier.value)
-    if (next.has(key)) next.delete(key)
-    else next.add(key)
-    openEarlier.value = next
-}
 
 const readerId = (row: EvidenceRow) => `evidence-reader-${row.key.replace(/[^A-Za-z0-9_-]/g, '-')}`
 
@@ -49,20 +34,6 @@ const isSelected = (row: EvidenceRow) => props.selectedKey === row.key
 <template>
     <section class="space-y-2" data-testid="code-evidence-list">
         <div class="flex flex-wrap items-center gap-2">
-            <div role="group" aria-label="Filter evidence by source" class="inline-flex overflow-hidden rounded border border-gray-700">
-                <button
-                    v-for="option in filters"
-                    :key="option.value"
-                    type="button"
-                    :data-testid="`evidence-filter-${option.value}`"
-                    :aria-pressed="filter === option.value ? 'true' : 'false'"
-                    class="px-2.5 py-1 text-xs font-semibold transition-colors"
-                    :class="filter === option.value ? 'bg-cyan-800/60 text-cyan-100' : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200'"
-                    @click="emit('update:filter', option.value)"
-                >
-                    {{ option.label }}
-                </button>
-            </div>
             <label v-if="withdrawnCount > 0" class="inline-flex items-center gap-1.5 text-xs text-gray-400">
                 <input
                     type="checkbox"
@@ -96,8 +67,8 @@ const isSelected = (row: EvidenceRow) => props.selectedKey === row.key
                 {{ group.label }}
             </h4>
             <ul class="divide-y divide-gray-800/70">
-                <template v-for="row in [...group.rows, ...(openEarlier.has(group.key) ? group.earlier : [])]" :key="row.key">
-                    <li :class="group.earlier.includes(row) ? 'bg-gray-950/30 pl-4' : ''">
+                <template v-for="row in group.rows" :key="row.key">
+                    <li >
                         <button
                             type="button"
                             data-testid="evidence-row"
@@ -132,17 +103,6 @@ const isSelected = (row: EvidenceRow) => props.selectedKey === row.key
                     </li>
                 </template>
             </ul>
-            <button
-                v-if="group.earlier.length"
-                type="button"
-                data-testid="evidence-earlier-toggle"
-                :aria-expanded="openEarlier.has(group.key) ? 'true' : 'false'"
-                class="flex w-full items-center gap-1 border-t border-gray-800/70 px-3 py-1.5 text-left text-micro font-semibold uppercase tracking-wide text-gray-500 hover:text-cyan-300"
-                @click="toggleEarlier(group.key)"
-            >
-                <component :is="openEarlier.has(group.key) ? ChevronDown : ChevronRight" :size="11" />
-                {{ openEarlier.has(group.key) ? 'Hide earlier runs' : `Earlier runs (${group.earlier.length})` }}
-            </button>
         </div>
     </section>
 </template>

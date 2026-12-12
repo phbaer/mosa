@@ -94,7 +94,7 @@ Reviewers start on **Awaiting review**. It lists every vulnerability with an ass
 
 ![More filters](screenshots/filter-sidebar-more.png)
 
-**More filters** includes **Reopened after approval**, **Reopening reason**, conflict reasons, new findings, the CVSS toggles (not rescored, version mismatch), original severity, SSVC priority, KEV/CISA evidence and dependency; its summary says how many of them are set. **Legacy analysis filters** inside it holds the threat-model proposal and automatic-assessment filters, which go with threat-model rescoring and Agentyzer in 2.1.0.
+**More filters** includes **Reopened after approval**, **Reopening reason**, conflict reasons, new findings, the CVSS toggles (not rescored, version mismatch), original severity, SSVC priority, KEV/CISA evidence and dependency; its summary says how many of them are set.
 
 ![Filter drawer](screenshots/filter-drawer.png)
 
@@ -173,7 +173,7 @@ For a saved decision, the clear button in the selected editor and the
 
 ![Team overview on the Global assessment](screenshots/team-overview.png)
 
-The Global editor shows team decisions with their rationale, author and approval status. Teams without a separate decision share a coverage line. The overview identifies unsaved team edits and analyser proposals. **Open** selects the team and preserves the Global draft. **Copy to Global draft** copies the team state and justification. The reviewer can edit the Global rationale before saving or approving.
+The Global editor shows team decisions with their rationale, author and approval status. Teams without a separate decision share a coverage line. The overview identifies unsaved team edits. **Open** selects the team and preserves the Global draft. **Copy to Global draft** copies the team state and justification. The reviewer can edit the Global rationale before saving or approving.
 
 ### Assessment Workspace
 
@@ -209,12 +209,6 @@ actions and individual assignees are in the Assessment form.
 
 The `assignee:` search token (URL parameter `assignee`) narrows the project view to vulnerabilities assigned to a specific user.
 
-### Automatic Assessment Filter
-
-![Automatic assessment filter](screenshots/automatic-assessment-filter.png)
-
-Automatic assessment markers show groups with saved automatic code-analysis results, and the sidebar filter (under **More filters**, **Legacy analysis filters**) can narrow the list to vulnerabilities with or without those cached assessments. These filters go with Agentyzer in 2.1.0.
-
 ### User Assignment Form
 
 ![User assignment form](screenshots/user-assignment-form.png)
@@ -225,7 +219,7 @@ The expanded assessment form supports assigning users with known-user suggestion
 
 ![Review context](screenshots/vuln-card-review-context.png)
 
-The assessment editor groups review checks below the rationale. Decision fields, checks and rescoring use headings and spacing within one section. The submission dialog lists decisions by team, with rationale available on demand. With a Team filter, analysts see only that team's subview ("Other teams are hidden by the team filter"); reviewers start focused on it and can explicitly reveal Global and all-team controls with **Show all teams**. Team subviews present the latest scoped analyser result as an optional proposal, while saved or manually edited team assessments remain authoritative. The reviewer-only Global subview shows the team overview with the worst effective state across team decisions and analyser fallbacks, and also contains CVSS and rescoring, after the decision fields, so the score and assessment can be evaluated together. Ticket references are marked required only when the current rescored severity is High or Critical.
+The assessment editor groups review checks below the rationale. Decision fields, checks and rescoring use headings and spacing within one section. The submission dialog lists decisions by team, with rationale available on demand. With a Team filter, analysts see only that team's subview ("Other teams are hidden by the team filter"); reviewers start focused on it and can explicitly reveal Global and all-team controls with **Show all teams**. The reviewer-only Global subview shows the team overview with the worst effective state across team decisions, and also contains CVSS and rescoring, after the decision fields, so the score and assessment can be evaluated together. Ticket references are marked required only when the current rescored severity is High or Critical.
 
 ### Conflicting Assessment
 
@@ -274,7 +268,7 @@ stay at the footer's left, while dates, findings, and versions group at right.
 
 ![Global review CVSS and rescoring](screenshots/vuln-card-cvss-rescoring.png)
 
-The Global editor places CVSS and SSVC side by side when each tool has at least 26rem plus space between them. On narrower panes SSVC follows CVSS. The CVSS tool includes the vector editor, visual calculator, current vector comparison, and available tmrescore reasoning or analyser notes. The comparison lists each vector (original, proposed, rescored) on its own line with its score, breaking a long vector after a "/", and below it one small table per metric group (Exploitability, Impact, and the groups the vectors use), which wrap onto the next line in a narrow column instead of being cut off.
+The Global editor places CVSS and SSVC side by side when each tool has at least 26rem plus space between them. On narrower panes SSVC follows CVSS. The CVSS tool includes the vector editor, visual calculator, current vector comparison. The comparison lists each vector (original and rescored) on its own line with its score, breaking a long vector after a "/", and below it one small table per metric group (Exploitability, Impact, and the groups the vectors use), which wrap onto the next line in a narrow column instead of being cut off.
 
 ### CVSS Calculator
 
@@ -326,7 +320,7 @@ In **Rescore Rules**, choose an assessment state and CVSS version. Each row sets
 
 ![Settings team mapping](screenshots/settings.png)
 
-The editor works on the mapping organised by team ([ADR 0012](adr/0012-team-centric-mapping.md); format and rules in [Team mapping](assessment-model.md#team-mapping-and-analyser-guidance)) and on the [mapping report](assessment-model.md#team-mapping-report), which the server builds in the background from the stored BOMs and findings. One sentence says what the screen is for; the **?** next to the title opens the entry syntax. The status line says when the report was built, that it is out of date and being rebuilt (the previous one stays visible), or that it failed; **Rebuild** (or **Try again**) builds it again. While the report is missing, the numbers show "–" rather than 0.
+The editor works on the mapping organised by team ([ADR 0012](adr/0012-team-centric-mapping.md); format and rules in [Team mapping](assessment-model.md#team-mapping)) and on the [mapping report](assessment-model.md#team-mapping-report), which the server builds in the background from the stored BOMs and findings. One sentence says what the screen is for; the **?** next to the title opens the entry syntax. The status line says when the report was built, that it is out of date and being rebuilt (the previous one stays visible), or that it failed; **Rebuild** (or **Try again**) builds it again. While the report is missing, the numbers show "–" rather than 0.
 
 The overview shows four numbers, each opening its view: **Unowned findings** (on the catch-all, with "→ N after saving" once the draft changes it), **Owned by a team** (the share of findings), **Errors** (they block saving) and **Warnings**. Below it one view is shown at a time; the tabs follow the ARIA tabs pattern (arrow keys switch).
 
@@ -350,50 +344,3 @@ The tab shows the MCP endpoint URL, the form for a new token, the user's tokens 
 ![Settings archives](screenshots/settings-archives.png)
 
 The archive tab exports, imports, previews, applies, and downloads project archive snapshots.
-
-## Threat-Model Rescoring
-
-### TMRescore
-
-![TMRescore](screenshots/tmrescore.png)
-
-The threat-model rescoring screen prepares a synthetic analysis SBOM, selects latest-only or merged multi-version scope, and submits tmrescore inputs with optional LLM enrichment.
-The configured model is reported by vscorer and shown read-only in mosa.
-
-## Code Analysis
-
-### Running Inline Scan
-
-![Code analysis running](screenshots/code-analysis-running.png)
-
-The Code Evidence tab shows running and queued analyses above the evidence list, with queue position, active progress, and the current pipeline activity.
-
-### Inline Scan Result
-
-![Code analysis result](screenshots/code-analysis-result.png)
-
-A queue result that is not saved yet opens in place with its outcome, follow-up question, and technical disclosures. Saved runs and agent evidence appear in one list below it; see [Code evidence reader](#code-evidence-reader). Derivative benchmark records do not displace a target's latest analysis. When a Team filter is active, history and availability badges include only compatible team-targeted runs (including configured aliases) plus legacy runs for the visible components; combining results stages only the filtered team's draft.
-
-### Code Evidence Reader
-
-![Code evidence reader](screenshots/code-evidence-reader.png)
-
-The tab header has two controls: **Run analysis** (components and guidance; hidden when no analyser is configured) and **More** (Refresh, Clean up analyser data). Below it, one list holds analyser runs and the evidence AI agents added through MCP, grouped by component, with an "All components" group for evidence about the whole vulnerability. Chips filter by source (All, Analyser, Agents); withdrawn agent evidence stays hidden unless **Show withdrawn** is ticked. Each row is one line: the source, the verdict or suggested state with confidence, the title, the author and time, and "Used in assessment" once a saved assessment referenced it. Older analyser runs of a component sit behind **Earlier runs**.
-
-Clicking a row opens the reader under it: the provenance (who added it, through which token or run, when, and for which components, versions, and findings; agent evidence none of whose findings Dependency-Track still reports is marked "no longer reported"), the Markdown body rendered through an allow-list sanitiser, and for analyser runs a collapsed **Technical details** section with the assessment draft, benchmark, component results, ticket, version coverage, LLM conversation, pipeline evidence, and the follow-up question. **Apply to the assessment** is a separate box: for agent evidence it adds a one-line reference to the draft, and the suggested decision only when ticked; for an analyser run it fills the draft with the run's state, justification, and CVSS. Nothing is saved until the assessment is saved, and only evidence whose reference line is still in the saved text is recorded as used. If the save is rejected because referenced evidence was withdrawn in the meantime, the card names it and stops sending it; the rest of the draft stays. The reader's **More** offers Withdraw (agent evidence; reviewers and the author, with a reason) and Remove run (analyser). At the bottom, **Apply all latest analyser results** shows the worst case across the latest runs, with the per-target cards collapsed.
-
-Opening LLM Conversation provides a taller vertically resizable timeline with an optional near-full-screen dialog. A summary above the timeline reports Local-to-LLM and LLM-to-Local message/token totals, captured and per-turn timing, inferred inter-turn local/tool time, retries, context adaptation, model/provider coverage, and requested-versus-locally-executed tool statistics. Every captured turn separates the Agentyzer-assembled request, tool exchange, and raw model response with explicit direction labels and copy actions. Tool activity also identifies bounded local dependent-repository inspections and their returned evidence separately from web/package fetches. If no trace was persisted, configured prompt values remain visibly marked as a non-captured fallback.
-The Additional guidance used panel lists the exact component/reviewer guidance found in persisted model requests and the turn numbers that received it. Guidance saved on the analyser request but absent from the trace is marked as not verifiable; storage-policy redaction is explicit rather than being mistaken for an empty guidance configuration. Follow-up runs resolve static guidance against their selected target component as well as initial runs.
-Each request, tool, and response stage is independently collapsible. Requests and tool evidence start closed while model responses remain open; Expand all and Collapse all switch the complete conversation between audit and overview modes. Expanded stage bodies are bounded, keyboard-focusable scroll regions so unusually long prompts, traces, and answers do not obscure the rest of the conversation. Inline and nested regions pass unused wheel scrolling to the surrounding detail view when they have no overflow or reach a boundary; only the full-screen dialog contains overscroll.
-
-### Code Analysis Dashboard
-
-![Code analysis dashboard](screenshots/code-analysis-dashboard.png)
-
-The dedicated dashboard shows mosa worker state, queue pressure, active agents, model and LLM backend metadata, analyser configuration, external jobs, auto-sweep status, and expandable structured scan logs. Expanded logs keep the newest line visible and use text colour for log levels without boxed rows.
-
-### Analysis Queue Dropdown
-
-![Analysis queue dropdown](screenshots/analysis-queue-dropdown.png)
-
-The header dropdown remains a compact shortcut for recent queued, running, and completed code-analysis jobs, with a link to the full dashboard.

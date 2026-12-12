@@ -78,10 +78,6 @@ FILTER_PARAMETERS: dict[str, Any] = {
     "ssvc": _LIST,
     "evidence": _LIST,
     "dependency": _LIST,
-    "tmrescore": _LIST,
-    "automatic_assessment": _LIST,
-    "automatic_assessment_outcome": _LIST,
-    "automatic_assessment_rescore": _LIST,
     "reopen_reason": ("assessment_changed", "assessment_cleared", "team_removed", "changes_requested", "resubmitted", "unknown"),
     "reopened": _TRUE_FALSE,
     "awaiting_review": _TRUE_FALSE,
@@ -145,6 +141,8 @@ def canonical_query(query: Any) -> str:
         raise SavedViewError("The filter query is not a query string") from exc
     values: dict[str, list[str]] = {}
     for key, value in pairs:
+        if key in {"tmrescore", "automatic_assessment", "automatic_assessment_outcome", "automatic_assessment_rescore"}:
+            continue
         values.setdefault(key, []).append(value.strip())
     unknown = sorted(set(values) - set(FILTER_PARAMETERS))
     if unknown:

@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from mosa.assessment_use_cases import approval_blocker
-from mosa.bulk_workflows.automatic_assessments import VERDICT_PRIORITY, verdict_state
 from mosa.logic import (
     STATE_ORDER,
     calculate_aggregated_state,
@@ -83,10 +82,6 @@ def test_the_lifecycle_is_as_the_decision_table_says(case):
 def test_one_worst_state_order_on_both_sides():
     order = json.loads((FIXTURES / "state_order.json").read_text())
     assert list(STATE_ORDER) == order
-    # The analyzer's verdicts map onto the same order.
-    verdicts = sorted(VERDICT_PRIORITY, key=VERDICT_PRIORITY.get, reverse=True)
-    states = [verdict_state(verdict) for verdict in verdicts]
-    assert states == sorted(states, key=order.index)
 
 
 @pytest.mark.parametrize(("left", "right", "expected"), [
@@ -182,7 +177,7 @@ def test_filters_facets_and_awaiting_review_follow_the_lifecycle():
             "q": "", "lifecycle": [], "analysis": [], "tag": "", "vuln_id": "",
             "component": "", "assignee": "", "dependency": [], "versions": [],
             "cvss_mismatch": False, "attributed_before_days": None,
-            "attribution_mode": "older", "tmrescore": [], "tmrescore_proposal_ids": [],
+            "attribution_mode": "older",
             "sort_by": "id", "sort_order": "asc", "offset": 0, "limit": 50,
             **overrides,
         }

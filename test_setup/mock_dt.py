@@ -2,6 +2,9 @@ import base64
 import hashlib
 import hmac
 import json
+import os
+from collections import deque
+from datetime import UTC, datetime
 import time
 import uuid
 from pathlib import Path
@@ -10,12 +13,48 @@ from urllib.parse import urlencode
 
 import uvicorn
 from cryptography.hazmat.primitives.asymmetric import rsa
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from jose import jwt
 from pydantic import BaseModel
 
 app = FastAPI()
+
+# Each profile models the server handlers at the corresponding upstream release tag.
+# https://github.com/DependencyTrack/dependency-track/tree/4.14.8/src/main/java/org/dependencytrack/resources/v1
+# https://github.com/DependencyTrack/dependency-track/tree/5.2.3/apiserver/src/main/java/org/dependencytrack/resources/v1
+DT_REFERENCE_VERSIONS = {"4": "4.14.8", "5": "5.2.3"}
+DT_MAJOR = os.getenv("MOSA_MOCK_DT_MAJOR", "4")
+if DT_MAJOR not in DT_REFERENCE_VERSIONS:
+    raise ValueError("MOSA_MOCK_DT_MAJOR must be 4 or 5")
+
+_completed_tokens: deque[str] = deque(maxlen=1024)
+
+
+def completed_task():
+    token = str(uuid.uuid4())
+    _completed_tokens.append(token)
+    return {"token": token}
+
+
+@app.get("/api/version")
+def version():
+    return {"application": "Dependency-Track", "version": DT_REFERENCE_VERSIONS[DT_MAJOR]}
+
+
+@app.get("/api/v1/event/token/{token}")
+def event_status(token: uuid.UUID):
+    if DT_MAJOR == "5" and str(token) in _completed_tokens:
+        return {"processing": False, "status": "COMPLETED"}
+    return {"processing": False}
+
+
+@app.post("/api/v1/finding/project/{project_uuid}/analyze")
+def analyze_project(request: Request, project_uuid: str):
+    get_project(request, project_uuid)
+    return completed_task()
+
+
 oidc_authorization_codes: dict[str, dict[str, str]] = {}
 _PKCE_VERIFIER_CHARACTERS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
@@ -282,12 +321,13 @@ def get_me(request: Request):
 
 
 @app.get("/api/v1/project")
-def get_projects(request: Request, name: Optional[str] = None):
+def get_projects(request: Request, response: Response, name: Optional[str] = None,
+                 pageNumber: int = Query(1, ge=1), pageSize: int = Query(100, ge=1)):
     check_auth(request)
-    # D-T API paginates, here we return all matches
-    if name:
-        return [p for p in mock_projects if name.lower() in p.name.lower()]
-    return mock_projects
+    projects = [p for p in mock_projects if not name or p.name == name]
+    response.headers["X-Total-Count"] = str(len(projects))
+    start = (pageNumber - 1) * pageSize
+    return projects[start:start + pageSize]
 
 
 # A BOM import and the analysis that followed it, so mosa follows findings.
@@ -323,7 +363,7 @@ async def upload_bom(
         existing = next((p for p in mock_projects if p.uuid == project), None)
         if not existing:
             raise HTTPException(status_code=404, detail="Project not found")
-        return {"token": "mock-bom-token", "project": existing.uuid}
+        return completed_task()
 
     if not projectName:
         raise HTTPException(status_code=400, detail="project or projectName required")
@@ -337,7 +377,7 @@ async def upload_bom(
         None,
     )
     if existing:
-        return {"token": "mock-bom-token", "project": existing.uuid}
+        return completed_task()
 
     if not autoCreate:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -349,7 +389,7 @@ async def upload_bom(
         classifier="APPLICATION",
     )
     mock_projects.append(created)
-    return {"token": "mock-bom-token", "project": created.uuid}
+    return completed_task()
 
 
 def _component_for_vuln(vuln_uuid: str):
@@ -402,12 +442,11 @@ def _component_for_vuln(vuln_uuid: str):
     }
 
 
-@app.get("/api/v1/finding/project/{project_uuid}")
 def get_findings(project_uuid: str):
     # Check if project exists
     project = next((p for p in mock_projects if p.uuid == project_uuid), None)
     if not project:
-        return []
+        raise HTTPException(404, "The project could not be found.")
 
     # Generate findings for this project
     # We pretend every project uses the same component with the same vulns for simplicity
@@ -782,11 +821,57 @@ def get_findings(project_uuid: str):
     return current_findings
 
 
+def finding_rows(project_uuid: str, include_suppressed: bool, *, portfolio=False):
+    for finding in get_findings(project_uuid):
+        stored = finding.get("analysis") or {}
+        suppressed = stored.get("isSuppressed", False)
+        if suppressed and not include_suppressed:
+            continue
+        analysis = {"state": stored.get("analysisState", "NOT_SET"), "isSuppressed": suppressed}
+        if (portfolio or DT_MAJOR == "5") and stored.get("analysisDetails") is not None:
+            analysis["detail"] = stored["analysisDetails"]
+        yield {**finding, "component": {**finding["component"], "project": project_uuid}, "analysis": analysis}
+
+
+def findings_page(response, rows, page_number, page_size):
+    response.headers["X-Total-Count"] = str(len(rows))
+    if DT_MAJOR == "5":
+        response.headers["X-Total-Count-Type"] = "EXACT"
+    start = (page_number - 1) * page_size
+    return rows[start:start + page_size]
+
+
+@app.get("/api/v1/finding/project/{project_uuid}")
+def project_findings(project_uuid: str, response: Response, suppressed: bool = False,
+                     pageNumber: int = Query(1, ge=1), pageSize: int = Query(100, ge=1)):
+    rows = list(finding_rows(project_uuid, suppressed))
+    if DT_MAJOR == "4":
+        response.headers["X-Total-Count"] = str(len(rows))
+        return rows
+    return findings_page(response, rows, pageNumber, pageSize)
+
+
+@app.get("/api/v1/finding")
+def portfolio_findings(response: Response, showSuppressed: bool = False,
+                       pageNumber: int = Query(1, ge=1), pageSize: int = Query(100, ge=1)):
+    rows = [row for project in mock_projects
+            for row in finding_rows(project.uuid, showSuppressed, portfolio=True)]
+    return findings_page(response, rows, pageNumber, pageSize)
+
+
+@app.get("/api/v1/vulnerability/source/{source}/vuln/{vuln_id}")
+def vulnerability_by_id(source: str, vuln_id: str):
+    for vulnerability in mock_vulnerabilities.values():
+        if vulnerability.get("source") == source and vulnerability.get("vulnId") == vuln_id:
+            return vulnerability
+    raise HTTPException(404, "The vulnerability could not be found.")
+
+
 @app.get("/api/v1/finding/project/{project_uuid}/export")
 def export_findings(project_uuid: str):
     return {
-        "version": "1.4",
-        "meta": {"application": "Dependency-Track", "version": "4.14.1"},
+        "version": "1.4" if DT_MAJOR == "4" else "1.5",
+        "meta": {**version(), "timestamp": datetime.now(UTC).isoformat()},
         "project": next(
             (
                 project.model_dump()
@@ -795,7 +880,7 @@ def export_findings(project_uuid: str):
             ),
             {"uuid": project_uuid},
         ),
-        "findings": get_findings(project_uuid),
+        "findings": list(finding_rows(project_uuid, False)),
     }
 
 
@@ -1183,12 +1268,7 @@ def get_bom(project_uuid: str):
 def get_analysis(project: str, component: str, vulnerability: str):
     key = f"{project}:{component}:{vulnerability}"
     if key not in mock_analysis:
-        mock_analysis[key] = {
-            "analysisState": "NOT_SET",
-            "isSuppressed": False,
-            "analysisDetails": "",
-            "analysisComments": [],
-        }
+        raise HTTPException(404, "No analysis exists.")
     return mock_analysis[key]
 
 

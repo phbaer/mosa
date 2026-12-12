@@ -1,5 +1,6 @@
 #!/bin/sh
 set -e
+umask 077
 
 # Print the packaged project version before importing the application so it is
 # present in the container logs even when application initialization fails.
@@ -36,6 +37,9 @@ MOSA_UVICORN_KEEP_ALIVE_SECONDS=${MOSA_UVICORN_KEEP_ALIVE_SECONDS:-30}
 
 echo "Configuring frontend with MOSA_CONTEXT_PATH=${MOSA_CONTEXT_PATH}, MOSA_FRONTEND_URL=${MOSA_FRONTEND_URL}, MOSA_DEFAULT_PROJECT_FILTER=${MOSA_DEFAULT_PROJECT_FILTER}, MOSA_CUTOFF_PRESET_DAYS=${MOSA_CUTOFF_PRESET_DAYS}, MOSA_DEV_DISABLE_AUTH=${MOSA_DEV_DISABLE_AUTH}"
 
+# Validate packaged settings before preparing the UI or binding a listener.
+/app/.venv/bin/python -c "import mosa.auth"
+
 # Render frontend runtime config from the immutable build template on every
 # container start. Rendering index.html in place is not restart-safe because
 # placeholders disappear after the first boot.
@@ -64,7 +68,7 @@ else
 fi
 
 # Run the boot wrapper so Uvicorn can bind before the full mosa app imports.
-exec /app/.venv/bin/uvicorn mosa.boot:app \
+exec /app/.venv/bin/python -m mosa.backup.supervisor /app/.venv/bin/uvicorn mosa.boot:app \
     --host 0.0.0.0 \
     --port 8000 \
     --timeout-keep-alive "${MOSA_UVICORN_KEEP_ALIVE_SECONDS}" \

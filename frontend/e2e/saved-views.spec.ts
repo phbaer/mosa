@@ -139,7 +139,6 @@ async function mockShell(page: Page) {
     })));
     await routeMappingTeams(page, { 'lib-a': 'Core' });
     await page.route('**/api/metadata', route => route.fulfill(json({ authors: [], urls: {} })));
-    await page.route('**/api/analysis-queue/status', route => route.fulfill(json({ counts_by_status: {}, items: [], auto_sweep: null })));
     await page.route('**/api/gone-findings?*', route => route.fulfill(json({ name: 'TestProject', versions: [] })));
     await page.route('**/api/sync/status', route => route.fulfill(json({ scheduler_state: {
         source: { name: 'Dependency-Track', can_request_analysis: true },
@@ -155,9 +154,6 @@ async function mockShell(page: Page) {
     await mockGroupedVulnTask(page, { taskId: 'task-views', groups });
     await page.route('**/api/settings/mapping', route => route.fulfill({ json: { 'lib-a': 'Core' } }));
     await page.route('**/api/settings/rescore-rules', route => route.fulfill({ json: { transitions: [] } }));
-    await page.route('**/api/projects/*/tmrescore/proposals', route => route.fulfill({
-        json: { project_name: 'TestProject', session_id: '', scope: 'merged_versions', latest_version: '7.1.1', analyzed_versions: [], proposals: {} },
-    }));
     await page.addInitScript(() => {
         window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
         // Every browser copies without asking for clipboard permission.

@@ -214,8 +214,19 @@ def test_process_grouped_vulns_task_all_projects():
     assert "u2" in calls
 
 
-def test_summary_task_seeds_from_persistent_summary_index():
+def test_summary_task_seeds_from_persistent_summary_index(monkeypatch):
     import asyncio
+    import threading
+
+    from mosa import grouped_vuln_services
+    request_thread = threading.get_ident()
+    build_index = grouped_vuln_services.build_task_group_query_index
+
+    def checked_build_index(groups):
+        assert threading.get_ident() != request_thread
+        return build_index(groups)
+
+    monkeypatch.setattr(grouped_vuln_services, "build_task_group_query_index", checked_build_index)
 
     from mosa.grouped_vuln_services import (
         GroupedVulnServiceDeps,
@@ -511,24 +522,8 @@ def test_get_team_mapping_allowed_for_analyst(client):
             assert response.json() == {"lib": "Platform"}
 
 
-def test_get_auto_analysis_guidance(client):
-    from unittest.mock import patch
-
-    guidance = {"components": {"keycloak-extension": "Prefer runtime evidence."}}
-    with patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
-        with patch("mosa.main.load_auto_analysis_guidance", return_value=guidance):
-            response = client.get("/api/settings/auto-analysis-guidance")
-            assert response.status_code == 200
-            assert response.json() == guidance
 
 
-def test_get_auto_analysis_guidance_forbidden_for_analyst(client):
-    from unittest.mock import patch
-
-    with patch("mosa.main.get_user_profile", return_value={"sysadmin": False}):
-        response = client.get("/api/settings/auto-analysis-guidance")
-        assert response.status_code == 403
-        assert "Only system administrators" in response.json()["detail"]
 
 
 def test_upload_mapping_forbidden_for_analyst(client):

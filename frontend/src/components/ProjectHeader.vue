@@ -29,11 +29,6 @@ const goToProject = () => {
     }
 }
 
-const goToThreatModel = () => {
-    if (!isAllProjects) {
-        router.push(`/project/${projectName}/tmrescore`)
-    }
-}
 </script>
 
 <template>
@@ -61,14 +56,6 @@ const goToThreatModel = () => {
                 </button>
             </div>
 
-            <button
-                v-if="!isAllProjects && userRole === 'REVIEWER'"
-                type="button"
-                @click="goToThreatModel"
-                class="inline-flex h-9 min-h-9 items-center justify-center leading-none px-4 rounded-full text-xs font-semibold uppercase tracking-widest transition-all border border-gray-600/50 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-            >
-                Threat Model
-            </button>
 
             <span v-if="!isAllProjects" class="h-5 w-px bg-gray-700/50 mx-2"></span>
 

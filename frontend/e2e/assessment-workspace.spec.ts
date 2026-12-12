@@ -75,15 +75,12 @@ async function mockShell(page: Page) {
     await routeMappingTeams(page, { 'lib-a': 'Security', worker: 'Security' });
     await page.route('**/api/settings/mapping', route => route.fulfill(json({ 'lib-a': 'Security', worker: 'Security' })));
     await page.route('**/api/settings/rescore-rules', route => route.fulfill(json({ transitions: [] })));
-    await page.route('**/api/projects/*/tmrescore/proposals', route => route.fulfill(json({ proposals: {} })));
     await page.route('**/api/ssvc/models', route => route.fulfill(json({ models: [ssvcModel] })));
     await page.route('**/api/ssvc/exploitation**', route => route.fulfill(json({
         enabled: true, auto_fill: false, retry_after: 0, suggestion: null, sources: [],
     })));
     await page.route('**/api/known-users', route => route.fulfill(json(['rita'])));
     await page.route('**/api/metadata', route => route.fulfill(json({ authors: [], urls: {} })));
-    await page.route('**/api/analysis-queue/status', route => route.fulfill(json({ counts_by_status: {}, items: [], auto_sweep: null })));
-    await page.route('**/api/projects/*/vulnerabilities/*/analysis-results**', route => route.fulfill(json([])));
     await page.route('**/api/gone-findings?*', route => route.fulfill(json({ name: 'TestProject', versions: [] })));
     // The Sync menu reads what the background sync does now.
     await page.route('**/api/sync/status', route => route.fulfill(json({ scheduler_state: {

@@ -6,14 +6,7 @@ import {
     parseVulnSearchQuery,
 } from './vulnListIndex'
 import { legacyCutoff, normalizeCutoff, normalizeCutoffBasis, normalizeCutoffMode, normalizeCutoffRangeDate, type CutoffBasis, type CutoffMode } from './cutoff'
-import type { DependencyRelationship, TMRescoreProposalFilter } from './vulnListIndex'
-import type { AutomaticAssessmentFilter } from './vulnListIndex'
-import {
-    AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS,
-    AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS,
-    type AutomaticAssessmentOutcome,
-    type AutomaticAssessmentRescoreState,
-} from './automaticAssessmentFilters'
+import type { DependencyRelationship } from './vulnListIndex'
 import type { InconsistencyReason } from '../types'
 import { normalizeInconsistencyReasons } from './inconsistency'
 import { useDebouncedValue } from './useDebouncedValue'
@@ -103,11 +96,7 @@ const FILTER_QUERY_KEYS = new Set([
     'versions',
     'sort',
     'order',
-    'tmrescore',
-    'automatic_assessment',
     'auto_assessment',
-    'automatic_assessment_outcome',
-    'automatic_assessment_rescore',
     'cvss_mismatch',
     'not_rescored',
     'new_findings',
@@ -181,14 +170,6 @@ export function useProjectVulnFilters({
     const componentFilter = ref('')
     const assigneeFilter = ref('')
     const dependencyFilter = ref<DependencyRelationship[]>(['DIRECT', 'TRANSITIVE', 'UNKNOWN'])
-    const tmrescoreProposalFilter = ref<TMRescoreProposalFilter[]>(['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'])
-    const automaticAssessmentFilter = ref<AutomaticAssessmentFilter[]>(['WITH_AUTOMATIC_ASSESSMENT', 'WITHOUT_AUTOMATIC_ASSESSMENT'])
-    const automaticAssessmentOutcomeFilter = ref<AutomaticAssessmentOutcome[]>(
-        AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS.map(option => option.value),
-    )
-    const automaticAssessmentRescoreFilter = ref<AutomaticAssessmentRescoreState[]>(
-        AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS.map(option => option.value),
-    )
     const cvssVersionMismatchOnly = ref(false)
     const notRescoredOnly = ref(false)
     const newFindingsOnly = ref(false)
@@ -242,14 +223,6 @@ export function useProjectVulnFilters({
     })
 
     const selectedDependencyFilters = computed(() => normalizeFilterSelection(dependencyFilter.value))
-    const selectedTMRescoreProposalFilters = computed(() => normalizeFilterSelection(tmrescoreProposalFilter.value))
-    const selectedAutomaticAssessmentFilters = computed(() => normalizeFilterSelection(automaticAssessmentFilter.value))
-    const selectedAutomaticAssessmentOutcomeFilters = computed(() =>
-        normalizeFilterSelection(automaticAssessmentOutcomeFilter.value)
-    )
-    const selectedAutomaticAssessmentRescoreFilters = computed(() =>
-        normalizeFilterSelection(automaticAssessmentRescoreFilter.value)
-    )
 
     const resetToBuiltInDefaults = () => {
         lifecycleFollowsRole = true
@@ -272,10 +245,6 @@ export function useProjectVulnFilters({
         componentFilter.value = ''
         assigneeFilter.value = ''
         dependencyFilter.value = ['DIRECT', 'TRANSITIVE', 'UNKNOWN']
-        tmrescoreProposalFilter.value = ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL']
-        automaticAssessmentFilter.value = ['WITH_AUTOMATIC_ASSESSMENT', 'WITHOUT_AUTOMATIC_ASSESSMENT']
-        automaticAssessmentOutcomeFilter.value = AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS.map(option => option.value)
-        automaticAssessmentRescoreFilter.value = AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS.map(option => option.value)
         versionFilterInput.value = ''
         cvssVersionMismatchOnly.value = false
         notRescoredOnly.value = false
@@ -366,23 +335,6 @@ export function useProjectVulnFilters({
                 .map(v => v.toUpperCase() as DependencyRelationship)
         }
         if (q.versions) versionFilterInput.value = queryStringList(q.versions).join(',')
-        if (q.tmrescore) {
-            tmrescoreProposalFilter.value = queryStringList(q.tmrescore)
-                .map(v => v.toUpperCase() as TMRescoreProposalFilter)
-        }
-        const automaticAssessmentQuery = q.automatic_assessment ?? q.auto_assessment
-        if (automaticAssessmentQuery) {
-            automaticAssessmentFilter.value = queryStringList(automaticAssessmentQuery)
-                .map(v => v.toUpperCase() as AutomaticAssessmentFilter)
-        }
-        if (q.automatic_assessment_outcome) {
-            automaticAssessmentOutcomeFilter.value = queryStringList(q.automatic_assessment_outcome)
-                .map(v => v.toUpperCase() as AutomaticAssessmentOutcome)
-        }
-        if (q.automatic_assessment_rescore) {
-            automaticAssessmentRescoreFilter.value = queryStringList(q.automatic_assessment_rescore)
-                .map(v => v.toUpperCase() as AutomaticAssessmentRescoreState)
-        }
         if (q.cvss_mismatch === 'true') cvssVersionMismatchOnly.value = true
         if (q.not_rescored === 'true') notRescoredOnly.value = true
         if (q.new_findings === 'true') newFindingsOnly.value = true
@@ -445,7 +397,7 @@ export function useProjectVulnFilters({
             if (value) query[key] = 'true'
             else delete query[key]
         }
-        for (const retired of ['tag', 'cve', 'auto_assessment', 'attributed_from', 'attributed_to', 'attributed_not', 'attribution_age_days', 'age_days', 'attributed_before_days', 'attribution_mode']) {
+        for (const retired of ['tmrescore', 'automatic_assessment', 'automatic_assessment_outcome', 'automatic_assessment_rescore', 'tag', 'cve', 'auto_assessment', 'attributed_from', 'attributed_to', 'attributed_not', 'attribution_age_days', 'age_days', 'attributed_before_days', 'attribution_mode']) {
             delete query[retired]
         }
 
@@ -492,11 +444,6 @@ export function useProjectVulnFilters({
         if (cutoff.value || hasCutoffRange) query.cutoff_basis = cutoffBasis.value
         else delete query.cutoff_basis
 
-        // Legacy, removed in 2.1.0 (#342).
-        setList('tmrescore', selectedTMRescoreProposalFilters.value)
-        setList('automatic_assessment', selectedAutomaticAssessmentFilters.value)
-        setList('automatic_assessment_outcome', selectedAutomaticAssessmentOutcomeFilters.value)
-        setList('automatic_assessment_rescore', selectedAutomaticAssessmentRescoreFilters.value)
 
         query.sort = sortBy.value
         query.order = sortOrder.value
@@ -549,10 +496,6 @@ export function useProjectVulnFilters({
         sortBy: sortBy.value,
         sortOrder: sortOrder.value,
         dependencyFilter: selectedDependencyFilters.value,
-        tmrescoreFilter: selectedTMRescoreProposalFilters.value,
-        automaticAssessmentFilter: selectedAutomaticAssessmentFilters.value,
-        automaticAssessmentOutcomeFilter: selectedAutomaticAssessmentOutcomeFilters.value,
-        automaticAssessmentRescoreFilter: selectedAutomaticAssessmentRescoreFilters.value,
         idFilter: idFilter.value,
         tagFilter: tagFilter.value,
         teamFilters: teamFilters.value,
@@ -593,10 +536,6 @@ export function useProjectVulnFilters({
         sortBy.value = newFilters.sortBy
         sortOrder.value = newFilters.sortOrder
         dependencyFilter.value = newFilters.dependencyFilter
-        tmrescoreProposalFilter.value = newFilters.tmrescoreFilter
-        automaticAssessmentFilter.value = newFilters.automaticAssessmentFilter
-        automaticAssessmentOutcomeFilter.value = newFilters.automaticAssessmentOutcomeFilter
-        automaticAssessmentRescoreFilter.value = newFilters.automaticAssessmentRescoreFilter
         idFilter.value = newFilters.idFilter
         const previousTeams = [...teamFilters.value]
         teamFilters.value = newFilters.tagFilter !== tagFilter.value
@@ -655,10 +594,6 @@ export function useProjectVulnFilters({
         componentFilter,
         assigneeFilter,
         dependencyFilter,
-        tmrescoreProposalFilter,
-        automaticAssessmentFilter,
-        automaticAssessmentOutcomeFilter,
-        automaticAssessmentRescoreFilter,
         versionFilterInput,
         cvssVersionMismatchOnly,
         notRescoredOnly,
@@ -693,10 +628,6 @@ export function useProjectVulnFilters({
         const unrestricted: Record<string, readonly string[]> = {
             analysis: DEFAULT_ANALYSIS_FILTERS,
             dependency: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'],
-            tmrescore: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'],
-            automatic_assessment: ['WITH_AUTOMATIC_ASSESSMENT', 'WITHOUT_AUTOMATIC_ASSESSMENT'],
-            automatic_assessment_outcome: AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS.map(option => option.value),
-            automatic_assessment_rescore: AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS.map(option => option.value),
             sort: ['rescored-severity'],
             order: ['desc'],
         }
@@ -788,10 +719,6 @@ export function useProjectVulnFilters({
         componentFilter,
         assigneeFilter,
         dependencyFilter,
-        tmrescoreProposalFilter,
-        automaticAssessmentFilter,
-        automaticAssessmentOutcomeFilter,
-        automaticAssessmentRescoreFilter,
         cvssVersionMismatchOnly,
         notRescoredOnly,
         newFindingsOnly,
@@ -816,10 +743,6 @@ export function useProjectVulnFilters({
         versionFilterInput,
         versionFilterList,
         selectedDependencyFilters,
-        selectedTMRescoreProposalFilters,
-        selectedAutomaticAssessmentFilters,
-        selectedAutomaticAssessmentOutcomeFilters,
-        selectedAutomaticAssessmentRescoreFilters,
         copiedUrl,
         filterUrl,
         copyFilterUrl,

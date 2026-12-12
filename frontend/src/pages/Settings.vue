@@ -10,15 +10,12 @@ import {
     getPerformanceStatus,
     getRoles,
     getSignInDirectory,
-    getAutoAnalysisGuidance,
     getTeamGroups,
     listProjectArchiveSnapshots,
     startProjectArchiveExport,
-    updateAutoAnalysisGuidance,
     updateRescoreRules,
     updateRoles,
     updateTeamGroups,
-    uploadAutoAnalysisGuidance,
     uploadProjectArchiveImport,
     uploadRescoreRules,
     uploadRoles,
@@ -27,6 +24,9 @@ import {
     getRescoreRules,
 } from '../lib/api'
 import type { TeamGroupConfig, UserDirectory, UserProfile, SignInIdentity } from '../lib/api'
+import AssessmentEmailSettingsPanel from '../components/AssessmentEmailSettingsPanel.vue'
+import InstanceBackupsPanel from '../components/InstanceBackupsPanel.vue'
+import WorkspaceCleanupPanel from '../components/WorkspaceCleanupPanel.vue'
 import MembershipPicker from '../components/MembershipPicker.vue'
 import RescoreRuleEditor from '../components/RescoreRuleEditor.vue'
 import AccessTokensPanel from '../components/AccessTokensPanel.vue'
@@ -87,7 +87,6 @@ const runtimeExecutors = computed(() => {
     return [
         { key: 'queries', label: t('settings.panels.executorQueries'), status: runtimeStatus.value.group_queries },
         { key: 'builds', label: t('settings.panels.executorBuilds'), status: runtimeStatus.value.group_builds },
-        { key: 'postprocess', label: t('settings.panels.executorPostprocess'), status: runtimeStatus.value.group_postprocessing },
         { key: 'details', label: t('settings.panels.executorDetails'), status: runtimeStatus.value.group_details },
     ]
 })
@@ -228,6 +227,7 @@ type UserRow = { id: number; username: string; profile: UserProfile; identity?: 
 let nextUserRowId = 0
 const userRows = ref<UserRow[]>([])
 const userSearch = ref('')
+const connectedUsers = ref<string[] | null>(null)
 const bootstrapSubject = ref<string | null>(null)
 const roleFilter = ref('')
 const teamFilter = ref<string | null>('')
@@ -289,13 +289,6 @@ const rescoreJson = ref('')
 const savingRescore = ref(false)
 
 // Config state
-const autoGuidanceFileInput = ref<HTMLInputElement | null>(null)
-const uploadingAutoGuidance = ref(false)
-const autoGuidanceMessage = ref('')
-const autoGuidanceError = ref('')
-const currentAutoGuidance = ref<Record<string, any> | null>(null)
-const autoGuidanceJson = ref('')
-const savingAutoGuidance = ref(false)
 
 // Project archive state
 const archiveProjectName = ref('')
@@ -390,6 +383,7 @@ const loadRoles = async (signal?: AbortSignal) => {
         if (signal?.aborted) return
         rolesError.value = ''
         directoryRevision.value = revision
+        connectedUsers.value = directory.connected_users ?? null
         bootstrapSubject.value = directory.bootstrap_sysadmin
         const identities = new Map(directory.users.map(identity => [identity.username, identity]))
         const subjects = new Set([...Object.keys(assignments || {}), ...identities.keys()])
@@ -424,6 +418,7 @@ watch(() => activeTab.value === 'roles' && isAdmin.value, (open, _, onCleanup) =
             const rows = userRows.value
             const directory = await getSignInDirectory(controller.signal)
             if (controller.signal.aborted || rows !== userRows.value || !usersLoaded.value) return
+            connectedUsers.value = directory.connected_users ?? null
             const bySubject = new Map(rows.map(row => [row.username, row]))
             for (const identity of directory.users) {
                 const row = bySubject.get(identity.username)
@@ -437,6 +432,7 @@ watch(() => activeTab.value === 'roles' && isAdmin.value, (open, _, onCleanup) =
                 }
             }
         } catch {
+            if (!controller.signal.aborted) connectedUsers.value = null
             // Keep the editable directory on a transient failure and retry on the next refresh.
         } finally {
             pending = false
@@ -462,15 +458,6 @@ const loadRescoreRules = async () => {
     }
 }
 
-const loadAutoGuidance = async () => {
-    if (!isAdmin.value) return
-    try {
-        currentAutoGuidance.value = await getAutoAnalysisGuidance()
-        autoGuidanceJson.value = JSON.stringify(currentAutoGuidance.value, null, 2)
-    } catch (e) {
-        console.error("Failed to load auto-analysis guidance", e)
-    }
-}
 
 const handleRolesUpload = async () => {
     if (!rolesFileInput.value?.files?.length) return
@@ -586,62 +573,6 @@ const saveRescoreRules = async () => {
     }
 }
 
-const handleAutoGuidanceUpload = async () => {
-    if (!autoGuidanceFileInput.value?.files?.length) return
-
-    const file = autoGuidanceFileInput.value.files[0]
-    if (!file) return
-
-    uploadingAutoGuidance.value = true
-    autoGuidanceMessage.value = ''
-    autoGuidanceError.value = ''
-
-    try {
-        const res = await uploadAutoAnalysisGuidance(file)
-        if (res.status === 'success') {
-            autoGuidanceMessage.value = t('settings.panels.guidanceSaved')
-            if (autoGuidanceFileInput.value) autoGuidanceFileInput.value.value = ''
-            await loadAutoGuidance()
-        } else {
-             throw new Error(res.message)
-        }
-    } catch (err: any) {
-        autoGuidanceError.value = err.message
-    } finally {
-        uploadingAutoGuidance.value = false
-    }
-}
-
-const saveAutoGuidance = async () => {
-    savingAutoGuidance.value = true
-    autoGuidanceMessage.value = ''
-    autoGuidanceError.value = ''
-
-    try {
-        let parsed = {}
-        try {
-            parsed = JSON.parse(autoGuidanceJson.value)
-        } catch (e) {
-            throw new Error(t('settings.panels.invalidJson'))
-        }
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            throw new Error(t('settings.panels.guidanceJsonObject'))
-        }
-
-        const res = await updateAutoAnalysisGuidance(parsed)
-
-        if (res.status === 'success') {
-            autoGuidanceMessage.value = res.message || t('settings.panels.guidanceSaved')
-            await loadAutoGuidance()
-        } else {
-            throw new Error(res.message)
-        }
-    } catch (err: any) {
-        autoGuidanceError.value = err.message
-    } finally {
-        savingAutoGuidance.value = false
-    }
-}
 
 const updateArchiveTask = (status: ProjectArchiveTask) => {
     if (status.kind === 'export') {
@@ -726,7 +657,6 @@ const archiveApplyResult = () => archiveImportTask.value?.result as ProjectArchi
 watch(isAdmin, (admin) => {
     if (admin) {
         loadMapping()
-        loadAutoGuidance()
     }
 }, { immediate: true })
 
@@ -741,8 +671,6 @@ watch(() => activeTab.value, (newTab) => {
         if (!groupsLoaded.value) loadTeamGroups()
     } else if (newTab === 'rescore' && isAdmin.value) {
         if (!currentRescoreRules.value) loadRescoreRules()
-    } else if (newTab === 'config' && isAdmin.value) {
-        loadAutoGuidance()
     } else if (newTab === 'archives' && realRole?.value === 'REVIEWER') {
         loadArchiveSnapshots()
     } else if (newTab === 'runtime' && realRole?.value === 'REVIEWER') {
@@ -805,16 +733,6 @@ watch(() => activeTab.value, (newTab) => {
         <button
             type="button"
             role="tab"
-            v-if="isAdmin"
-            :aria-selected="activeTab === 'config'"
-            @click="selectTab('config')"
-            :class="settingsTabClass(activeTab === 'config')"
-        >
-            {{ t('settings.config') }}
-        </button>
-        <button
-            type="button"
-            role="tab"
             v-if="user?.role === 'REVIEWER'"
             :aria-selected="activeTab === 'archives'"
             @click="selectTab('archives')"
@@ -852,8 +770,18 @@ watch(() => activeTab.value, (newTab) => {
         >
             {{ t('settings.runtime') }}
         </button>
+        <button v-if="isAdmin" type="button" role="tab" :aria-selected="activeTab === 'backups'"
+            :class="settingsTabClass(activeTab === 'backups')" @click="selectTab('backups')">
+            {{ t('settings.backup.title') }}
+        </button>
+        <button v-if="isAdmin" type="button" role="tab" :aria-selected="activeTab === 'cleanup'"
+            :class="settingsTabClass(activeTab === 'cleanup')" @click="selectTab('cleanup')">
+            {{ t('settings.cleanup.title') }}
+        </button>
     </div>
 
+    <InstanceBackupsPanel v-if="activeTab === 'backups' && isAdmin" />
+    <WorkspaceCleanupPanel v-if="activeTab === 'cleanup' && isAdmin" />
     <ExportQueuePanel v-if="activeTab === 'export' && user?.role === 'REVIEWER'" />
 
     <AccessTokensPanel
@@ -1072,6 +1000,13 @@ watch(() => activeTab.value, (newTab) => {
     <div v-if="activeTab === 'roles' && isAdmin" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
         <h3 class="text-xl font-bold mb-4 text-gray-200">{{ t('settings.panels.userRolesTitle') }}</h3>
         
+        <details v-if="usersLoaded && connectedUsers" class="mb-4 text-sm">
+            <summary class="cursor-pointer">{{ t('settings.connectedUsers') }} ({{ connectedUsers.length }})</summary>
+            <ul class="mt-2 flex flex-wrap gap-2">
+                <li v-for="name in connectedUsers" :key="name" class="rounded bg-gray-700 px-2 py-1">{{ name }}</li>
+            </ul>
+        </details>
+        <AssessmentEmailSettingsPanel />
         <p class="mb-4 text-sm text-gray-400">{{ t('settings.panels.userHelp') }}</p>
         <form v-if="usersLoaded" class="mb-6 space-y-3" @submit.prevent="saveRoles">
             <div v-if="userRows.length || filteringUsers" class="user-filters">
@@ -1254,78 +1189,6 @@ watch(() => activeTab.value, (newTab) => {
         </div>
     </div>
 
-    <!-- Config Tab -->
-    <div v-if="activeTab === 'config' && isAdmin" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">
-        <h3 class="text-xl font-bold mb-4 text-gray-200">{{ t('settings.panels.configTitle') }}</h3>
-
-        <section class="space-y-4">
-            <div>
-                <h4 class="text-xs font-bold uppercase text-gray-500 mb-2">{{ t('settings.panels.codeAnalysisGuidance') }}</h4>
-                <p class="text-gray-400 mb-2 text-xs">{{ t('settings.panels.guidanceDescription') }}</p>
-                <pre class="mb-3 overflow-x-auto rounded border border-gray-700 bg-gray-950 p-3 text-xs text-gray-400">{
-  "default": "Always verify runtime reachability against code evidence.",
-  "components": {
-    "keycloak-extension": {
-      "guidance": [
-        "This component extends Keycloak.",
-        "If the extension is not affected, still consider whether upstream Keycloak itself is vulnerable."
-      ]
-    }
-  }
-}</pre>
-                <div class="relative">
-                    <textarea
-                        v-model="autoGuidanceJson"
-                        class="w-full h-80 bg-gray-900 p-4 rounded border border-gray-700 font-mono text-blue-300 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                        spellcheck="false"
-                    ></textarea>
-                    <div class="absolute bottom-4 right-4 flex gap-2">
-                        <button
-                            @click="saveAutoGuidance"
-                            :disabled="savingAutoGuidance"
-                            class="bg-green-600 hover:bg-green-700 text-white font-bold py-1 px-4 rounded text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
-                        >
-                            {{ t(savingAutoGuidance ? 'settings.panels.saving' : 'settings.panels.saveChanges') }}
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="space-y-4 pt-6 border-t border-gray-700">
-                <div>
-                    <label class="block text-sm font-semibold text-gray-300 mb-2">{{ t('settings.panels.uploadGuidanceFile') }}</label>
-                    <input
-                        ref="autoGuidanceFileInput"
-                        type="file"
-                        accept=".json"
-                        class="block w-full text-sm text-gray-400
-                            file:mr-4 file:py-2 file:px-4
-                            file:rounded-full file:border-0
-                            file:text-sm file:font-semibold
-                            file:bg-blue-900 file:text-blue-200
-                            hover:file:bg-blue-800
-                            cursor-pointer"
-                    />
-                </div>
-
-                <button
-                    @click="handleAutoGuidanceUpload"
-                    :disabled="uploadingAutoGuidance"
-                    class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                    {{ t(uploadingAutoGuidance ? 'settings.panels.uploading' : 'settings.panels.uploadGuidance') }}
-                </button>
-
-                <div v-if="autoGuidanceMessage" class="p-3 bg-green-900/30 border border-green-800 text-green-400 rounded">
-                    {{ autoGuidanceMessage }}
-                </div>
-
-                <div v-if="autoGuidanceError" class="p-3 bg-red-900/30 border border-red-800 text-red-400 rounded">
-                    {{ autoGuidanceError }}
-                </div>
-            </div>
-        </section>
-    </div>
 
     <!-- Project Archives Tab -->
     <div v-if="activeTab === 'archives' && user?.role === 'REVIEWER'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 shadow-lg">

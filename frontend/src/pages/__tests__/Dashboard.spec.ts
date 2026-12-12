@@ -68,7 +68,7 @@ describe('Dashboard.vue', () => {
         expect(wrapper.text()).toContain('v1.1')
     })
 
-    it('shows Threat Model button only for reviewers', async () => {
+    it('omits the retired Threat Model link', async () => {
         vi.mocked(getProjects).mockResolvedValue(mockProjects as any)
 
         const wrapper = mount(Dashboard, {
@@ -83,7 +83,7 @@ describe('Dashboard.vue', () => {
         await flushPromises()
 
         const threatModelLink = wrapper.findAll('a').find(a => a.text() === 'Threat Model')
-        expect(threatModelLink).toBeDefined()
+        expect(threatModelLink).toBeUndefined()
     })
 
     it('hides Threat Model button for analysts', async () => {

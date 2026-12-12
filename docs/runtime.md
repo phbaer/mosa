@@ -16,7 +16,6 @@ Browser
   -> Vue SPA (Vite in development, FastAPI/nginx in production)
   -> FastAPI backend
   -> Dependency-Track API + local database
-  -> optional tmrescore and code-analysis services
 ```
 
 Important backend components:
@@ -45,8 +44,6 @@ Important backend components:
 | `mosa/project_archive_*` | Project archive export/import and scheduled snapshots |
 | `mosa/bundle_io.py` | ZIP container helpers shared by the project archive and the instance dump: stable JSON and JSONL encodings, a deterministic streaming writer, a reader that checks names, member count and declared sizes before reading, and atomic output files |
 | `mosa/settings_files.py` and `file_io_services.py` | The settings files with their validation rules; every write validates first and then replaces the file atomically (temporary file, fsync, rename) |
-| `mosa/tmrescore_*` | Threat-model integration, inventory, cache, execution, and task state |
-| `mosa/code_analysis_*` and `analysis_queue_*` | Analyser integration, result store, queue, and automatic scans |
 | `mosa/event_hub.py`, `event_routes.py`, `event_producers.py` | The app-wide live-update stream: sequence, replay buffer, `/api/events`, and the producers fed by cache-manager listeners |
 | `mosa/shutdown_signals.py` | Runs a callback (closing the event hub) on SIGINT/SIGTERM before uvicorn waits for open connections |
 
@@ -56,7 +53,7 @@ Important frontend components:
 | :--- | :--- |
 | `frontend/src/main.ts`, `App.vue`, `router.ts` | App shell, routing, authentication, and startup handling |
 | `frontend/src/lib/api.ts` and `types.ts` | Backend client and shared integration/domain types |
-| `frontend/src/pages/` | Dashboard, project review, statistics, settings, tmrescore, and code analysis |
+| `frontend/src/pages/` | Dashboard, project review, statistics, settings and user accounts |
 | `frontend/src/components/` | Vulnerability rows/details, filters, dialogs, queue UI, CVSS, and dependency paths |
 | `frontend/src/lib/` | Filter/task-window models, composables, caching, updates, and project state |
 
@@ -92,16 +89,12 @@ Important frontend components:
   Team filters start from a per-task inverted index instead of scanning every
   vulnerability, and a count-less cached result reuses its filtered order when
   the corresponding facet-count request arrives.
-  Lightweight code-assessment metadata is cached and invalidated when analyser
-  results change. Derived automatic-assessment facets and team-group context
-  are reused until their metadata or configuration revision changes.
+- For a project opened with `response_mode=summary&include_completed=true`, the task-start response includes a compact `completed` status object alongside the task ID when mosa reuses a finished snapshot. The browser requests the first filtered window directly and refreshes cache status independently. Source revision and team mapping reads for task submission run on worker threads.
 - Grouped snapshot construction runs in a separate bounded worker pool from
   foreground filters and vulnerability-detail hydration. This prevents several
   simultaneous project builds from filling the application thread pool; two
   build workers allow independent users to make progress on the required
-  free-threaded Python runtime. Automatic-analysis planning runs in a separate
-  post-processing pool and starts only after clients are notified that the
-  snapshot is complete. Detail hydration has its own reserved pool, so project
+  free-threaded Python runtime. Detail hydration has its own reserved pool, so project
   builds and cold searches do not consume every slot needed to open a
   vulnerability.
 - The global analysis indicator polls one compact queue-and-sweep status
@@ -123,8 +116,8 @@ Important frontend components:
   Follow-up pages and full-result drains omit facet counts they do not consume;
   a Team-filter request renders its card window without facet counts, then
   refreshes complete task-wide and filtered counts in the background.
-- Scheduled instance dumps (`mosa/backup/schedule.py`) are off by default.
-  With `MOSA_BACKUP_INTERVAL_SECONDS` set, a background task exports in a
+- Scheduled instance dumps (`mosa/backup/schedule.py`) run daily by default in packaged deployments.
+  When enabled, a background task exports in a
   worker thread after each interval, verifies and prunes, and reports the
   outcome in the `backup` block of `/api/performance-status`. It takes the
   export lock only, so the backend keeps serving requests.
@@ -233,11 +226,8 @@ Important frontend components:
 - Grouped-vulnerability tasks are access-controlled to users who independently
   requested the exact project/CVE/mode/cache/mapping snapshot; those matching
   requests share one task and result allocation. Their bulk-workflow
-  operations, uploaded or generated archive tasks, and live tmrescore sessions
-  remain private to the authenticated user who created them. Shared
-  Dependency-Track assessments, the workspace-wide analyser queue and saved
-  analysis results, and cached project proposal snapshots remain collaborative
-  application data.
+  operations and uploaded or generated archive tasks
+  remain private to the authenticated user who created them.
 - Background sync (planned, [ADR 0004](adr/0004-background-sync-and-event-stream.md)):
   one scheduler will own every Dependency-Track read, keep all active versions
   current within a request budget, and announce changes on an app-wide event
@@ -589,6 +579,8 @@ form `<boot id>:<seq>`, an `event` type, and one `data` line holding the
 envelope `{seq, at, type, product, data}`. Events carry identifiers, counts,
 and times, never data; clients fetch the data from the usual endpoints.
 
+The session-only sysadmin directory includes the distinct usernames with open live-update streams on this instance. Settings → User roles refreshes that list every 15 seconds while visible. Multiple streams for one identity count once. Clients using only ordinary HTTP requests do not appear.
+
 | Event | Data | Sent |
 | :--- | :--- | :--- |
 | `hello` | `{boot_id, seq, build, source}` | First frame of every connection |
@@ -674,6 +666,31 @@ and times, never data; clients fetch the data from the usual endpoints.
   changed. Per-product events come with the scheduler of ADR 0004. A cookie
   session ends a stream server-side only once sessions have server-side state
   (see the heartbeat above).
+
+## Backend performance review
+
+The December 2026 review checked backend request handling, background execution, cache reads and SQLite query patterns. Saved project summaries now build their filter index in the bounded group-build pool before publishing a usable window. Version BOM preparation also runs there. Standalone project statistics use that pool and skip dependency-path expansion. Explicit dependency-chain requests use the detail pool.
+
+The export list reads queue state and latest attribution in one SQLite statement. Only the preview requests assessment text, by indexed update ID. Finding labels are looked up by the requested identities. Cache-status polling reads queue counters without copying pending payloads. When loading a project, each finding missing a stored assessment checks the pending changes by its project, component and vulnerability IDs.
+
+The table reports local medians over three warm runs on disposable SQLite databases using CPython 3.15 with the GIL enabled.
+
+| Operation | Fixture | Before | After |
+| --- | --- | ---: | ---: |
+| Apply local assessments to cached project findings | 5,000 findings, 500 unrelated queued exports | 155 ms | 36 ms |
+| Export queue metadata | 500 queued findings, 3 KB assessment each | 154 ms | 4 ms |
+| Read one export preview from storage | Same queue | 167 ms | 0.4 ms |
+| Look up 10 finding labels | One version with 50,000 findings | 21 ms | 0.05 ms |
+
+These measure backend storage work. Network, provider latency and browser rendering are outside the measurement. Indexing 10,000 synthetic summary rows took about 280 ms on the same host. Moving it to a worker frees the event loop during that interval.
+
+Run the retained storage fixtures with `uv run pytest -q --no-cov tests/test_backend_performance.py --junitxml=/tmp/mosa-performance.xml`. Each operation warms once and records its median over three runs as a `backend_perf.*.median_ms` JUnit property. The tests reject enumeration of unrelated queued exports and apply SQLite instruction budgets to individual preview and label lookups. The export API test also checks that listing the queue opens one outbox connection. These work limits apply on every runner; compare wall times on comparable hardware with the same coverage settings.
+
+A separate concurrent filter run used `scripts/benchmark_group_queries.py --groups 10000 --concurrency 1 4 8 --queries-per-worker 8` on that GIL-enabled runtime. The p95 for a new filter was 120 ms with one searcher, 739 ms with four and 1,116 ms with eight. At eight searchers the cached p95 was 2.3 ms. Measure the deployed interpreter and real project mix before applying these numbers to production.
+
+Backend CI shows the storage medians and the cold and cached filter p95s in the job summary. The `python-test-results` artifact retains the JUnit measurements and `group-queries.json` (runtime, parameters, index build time, memory, throughput and latency) for 30 days.
+
+Remaining candidates for production profiling are the event-loop time spent copying cached BOMs and findings, the source-revision read under the snapshot registry lock at build completion, and memory retained by several distinct large projects. Capture event-loop lag and process memory alongside cold and warm project-open latency under representative concurrent load before changing worker counts.
 
 ## Capacity Planning
 

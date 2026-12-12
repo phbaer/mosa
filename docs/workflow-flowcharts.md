@@ -1,6 +1,6 @@
 # mosa Workflow Flowcharts
 
-This document summarizes the overall mosa workflow and the optional TMRescore integration.
+This document summarizes the overall mosa workflow.
 
 ## 1. Core mosa Workflow
 
@@ -57,62 +57,4 @@ flowchart TD
     API -->|Write lifecycle state, details, suppression, justification| Updates
     Updates --> API
     API --> ProjectView
-```
-
-## 2. mosa and TMRescore Integration Workflow
-
-```mermaid
-flowchart LR
-    User[Reviewer] --> ProjectView[Project View]
-    ProjectView -->|Open Threat Model action| TMView[Threat-Model Page]
-
-    subgraph mosa["mosa Backend"]
-        Context[Load project versions and TMRescore context]
-        Inventory[Collect findings, full vulnerabilities, and BOMs from Dependency-Track]
-        SyntheticSBOM[Build synthetic multi-version or latest-only CycloneDX SBOM]
-        AnalyzeRequest[Accept analysis request from frontend]
-        SessionCache[Track async tmrescore session state]
-        ProposalCache[Persist per-project proposal snapshot]
-    end
-
-    subgraph DT["Dependency-Track"]
-        DTProjects[Projects and Versions]
-        DTVulns[Loaded project vulnerabilities with original CVSS]
-        DTBOMs[BOM data]
-    end
-
-    subgraph TMR["TMRescore Service"]
-        Session[Create session]
-        Analyze[Analyse threat model and SBOM]
-        Progress[Poll progress]
-        Results[Fetch result summary]
-        VEX[Fetch CycloneDX VEX]
-    end
-
-    TMView -->|Load context and SBOM preview| Context
-    TMView -->|Submit TM7, optional items.csv and config| AnalyzeRequest
-    Context --> DTProjects
-    Context --> Inventory
-    Inventory --> DTVulns
-    Inventory --> DTBOMs
-    Inventory --> SyntheticSBOM
-
-    AnalyzeRequest --> SyntheticSBOM
-    AnalyzeRequest --> Session
-    AnalyzeRequest --> Analyze
-    Analyze --> Progress
-    Progress --> SessionCache
-
-    Progress --> Results
-    Results --> SessionCache
-
-    Progress --> VEX
-    VEX --> ProposalCache
-    DTVulns -->|Provide original score and vector baseline| ProposalCache
-
-    SessionCache -->|Return progress and final result via mosa API| TMView
-    ProposalCache -->|Expose cached proposals via mosa API| ProjectView
-
-    ProjectView -->|Use proposal in rescoring dialog| User
-    TMView -->|Return to project view without full reload| ProjectView
 ```

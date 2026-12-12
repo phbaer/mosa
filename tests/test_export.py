@@ -125,7 +125,10 @@ def test_queue_shows_what_would_be_exported_and_what_it_replaces(
 ):
     monkeypatch.setenv("MOSA_EXPORT_MODE", "manual")
 
-    body = client.get("/api/export").json()
+    outbox = main.cache_manager.assessment_outbox
+    with patch.object(outbox, "_connect", wraps=outbox._connect) as connects:
+        body = client.get("/api/export").json()
+    assert connects.call_count == 1
 
     assert body["mode"] == "manual"
     assert [item["vulnerability_id"] for item in body["pending"]] == [
@@ -141,7 +144,9 @@ def test_queue_shows_what_would_be_exported_and_what_it_replaces(
     # The list carries no texts; they are fetched for the entry that is opened.
     assert first["local"] == {"analysisState": "NOT_AFFECTED", "isSuppressed": False}
     assert first["source"] == {"analysisState": "IN_TRIAGE", "isSuppressed": False}
-    texts = client.get("/api/export/texts", params={"update_id": first["update_id"]}).json()
+    with patch.object(outbox, "pending_export_rows", wraps=outbox.pending_export_rows) as read:
+        texts = client.get("/api/export/texts", params={"update_id": first["update_id"]}).json()
+    read.assert_called_once_with(update_id=first["update_id"], include_texts=True)
     assert texts["update_id"] == first["update_id"]
     assert "Decision 1" in texts["local"]["analysisDetails"]
     assert texts["source"] == {

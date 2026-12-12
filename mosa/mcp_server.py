@@ -18,6 +18,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from importlib.resources import files
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 from .finding_keys import instance_finding_key
@@ -63,12 +64,12 @@ MAX_DETAILS_LENGTH = 8000
 MAX_SEARCH_LIMIT = 100
 MAX_DEPENDENCY_CHAINS = 5
 MAX_EVIDENCE_LIST_LIMIT = 50
-MAX_ANALYZER_REPORT_LENGTH = 8000
 DEFAULT_TASK_WAIT_SECONDS = 120.0
 TASK_POLL_SECONDS = 0.1
 SERVER_INSTRUCTIONS = """\
 mosa reviews Dependency-Track vulnerabilities across the versions of a project.
 
+Reference skills for triage and assessment evidence are available under mosa://skills/.
 Read first: list_projects, then search_vulnerabilities, then get_vulnerability.
 get_vulnerability returns every finding with its current revision and the
 teams responsible for it.
@@ -96,16 +97,6 @@ when retrying. Provide assessment_summary as standalone decision rationale,
 separate from the detailed report. Use add_code_evidence_attachment to upload
 actual supporting bytes; local paths are not available to reviewers.
 """
-
-
-def _shown_analyzer_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The analyzer runs the evidence list in the UI shows: benchmark-derived
-    records are comparisons of a run, not evidence of their own."""
-    return [
-        record
-        for record in records
-        if str(record.get("source") or "").strip().lower() != "benchmark"
-    ]
 
 
 class McpToolError(Exception):
@@ -181,7 +172,7 @@ class McpToolService:
         joining the shared computation the web UI uses."""
         route_deps = self.deps.route_deps
         name = await self._resolve_project(project)
-        started = start_grouped_vuln_task(
+        started = await start_grouped_vuln_task(
             route_deps,
             name=name,
             cve=None,
@@ -287,9 +278,7 @@ class McpToolService:
         """How much evidence exists; a cheap hint that the tools exist."""
         vuln_ids = self._group_vuln_ids(group)
         store = getattr(self.deps.route_deps, "code_evidence_store", None)
-        result_store = getattr(self.deps.route_deps, "code_analysis_result_store", None)
         agent = 0
-        analyzer = 0
         try:
             if store is not None:
                 agent = len(
@@ -297,20 +286,9 @@ class McpToolService:
                         store.list_for_vulnerability, str(project_name or ""), vuln_ids
                     )
                 )
-            if result_store is not None:
-                analyzer = len(
-                    _shown_analyzer_records(
-                        await asyncio.to_thread(
-                            result_store.list_result_metadata,
-                            project_name=str(project_name or ""),
-                            vuln_ids=vuln_ids,
-                            limit=1000,
-                        )
-                    )
-                )
         except Exception:
             self.deps.logger.exception("Counting code evidence failed")
-        return {"agent": agent, "analyzer": analyzer}
+        return {"agent": agent}
 
     async def _audit(
         self,
@@ -478,6 +456,7 @@ class McpToolService:
         findings = []
         variants: dict[str, dict[str, Any]] = {}
         decided_blocks: list[dict[str, Any]] = []
+        seen_details: set[str] = set()
         components = _components(hydrated)
         for component, current in zip(
             components, await self._current_analyses(components)
@@ -507,12 +486,14 @@ class McpToolService:
             )
             # The same assessment written with different spacing is one
             # assessment; two writers once left a blank line in or out.
-            variant = variants.setdefault(
-                " ".join(str(current["details"] or "").split()),
-                {**self._assessment_view(current["details"]), "finding_uuids": []},
-            )
-            variant["finding_uuids"].append(component.get("finding_uuid"))
-            decided_blocks.extend(parse_assessment_blocks(str(current["details"] or ""))[1])
+            details = str(current["details"] or "")
+            variant_key = " ".join(details.split())
+            if variant_key not in variants:
+                variants[variant_key] = {**self._assessment_view(details), "finding_uuids": []}
+            variants[variant_key]["finding_uuids"].append(component.get("finding_uuid"))
+            if details not in seen_details:
+                seen_details.add(details)
+                decided_blocks.extend(parse_assessment_blocks(details)[1])
         decision = global_decision(decided_blocks)
         metadata = group.get("list_metadata") or {}
         return {
@@ -531,7 +512,6 @@ class McpToolService:
             "non_compliant_assessment_teams": hydrated.get("non_compliant_assessment_teams") or [],
             "ssvc": hydrated.get("ssvc_summary"),
             "exploitation_evidence": hydrated.get("evidence_sources") or [],
-            "code_analysis": hydrated.get("code_assessment_status"),
             "code_evidence": await self._evidence_counts(
                 task.get("_project_name"), hydrated
             ),
@@ -1048,33 +1028,6 @@ class McpToolService:
             ],
         }
 
-    @staticmethod
-    def _analyzer_item(
-        metadata: dict[str, Any], full: dict[str, Any] | None
-    ) -> dict[str, Any]:
-        assessment = metadata.get("assessment") or {}
-        result_assessment = ((full or {}).get("result") or {}).get("assessment") or {}
-        report = str(result_assessment.get("report_markdown") or "")
-        return {
-            "kind": "analyzer",
-            "analysis_run_id": metadata.get("analysis_run_id"),
-            "component": metadata.get("component_name"),
-            "source": metadata.get("source"),
-            "submitted_by": metadata.get("submitted_by"),
-            "finished_at": metadata.get("finished_at"),
-            "created_at": metadata.get("finished_at")
-            or metadata.get("recorded_at")
-            or metadata.get("submitted_at"),
-            "model": metadata.get("model"),
-            "verdict": assessment.get("verdict"),
-            "confidence": assessment.get("confidence"),
-            "exposure": assessment.get("exposure"),
-            "application_eligible": bool(assessment.get("application_eligible")),
-            "executive_summary": assessment.get("executive_summary") or {},
-            "report_markdown": report[:MAX_ANALYZER_REPORT_LENGTH],
-            "report_truncated": len(report) > MAX_ANALYZER_REPORT_LENGTH,
-        }
-
     async def add_code_evidence_attachment(
         self, token: AccessToken, *, project: str, vulnerability_id: str,
         evidence_id: str, filename: str, content_base64: str,
@@ -1134,62 +1087,17 @@ class McpToolService:
             component_names or None,
             bool(include_withdrawn),
         )
-        result_store = getattr(self.deps.route_deps, "code_analysis_result_store", None)
-        analyzer_records = (
-            _shown_analyzer_records(
-                await asyncio.to_thread(
-                    result_store.list_result_metadata,
-                    project_name=project_name,
-                    vuln_ids=vuln_ids,
-                    component_names=component_names or None,
-                    limit=1000,
-                )
-            )
-            if result_store is not None
-            else []
-        )
-        merged: list[tuple[str, str, dict[str, Any]]] = [
-            ("agent", str(record["created_at"] or ""), record)
-            for record in agent_records
-        ] + [
-            (
-                "analyzer",
-                str(
-                    record.get("finished_at")
-                    or record.get("recorded_at")
-                    or record.get("submitted_at")
-                    or ""
-                ),
-                record,
-            )
-            for record in analyzer_records
-        ]
-        merged.sort(key=lambda entry: entry[1], reverse=True)
-        page = merged[offset : offset + limit]
-
-        agent_page = await asyncio.to_thread(
-            store.with_applications,
-            [record for kind, _when, record in page if kind == "agent"],
-        )
-        agent_by_id = {record["evidence_id"]: record for record in agent_page}
-        analyzer_full = {}
-        for kind, _when, record in page:
-            if kind == "analyzer" and result_store is not None:
-                run_id = record.get("analysis_run_id")
-                analyzer_full[run_id] = await asyncio.to_thread(result_store.get, run_id)
-        items = [
-            self._agent_item(agent_by_id[record["evidence_id"]])
-            if kind == "agent"
-            else self._analyzer_item(record, analyzer_full.get(record.get("analysis_run_id")))
-            for kind, _when, record in page
-        ]
+        agent_records.sort(key=lambda record: record["created_at"], reverse=True)
+        page = agent_records[offset : offset + limit]
+        records = await asyncio.to_thread(store.with_applications, page)
+        items = [self._agent_item(record) for record in records]
         return {
             "project": project_name,
             "id": group.get("id"),
-            "total": len(merged),
+            "total": len(agent_records),
             "offset": offset,
             "limit": limit,
-            "has_more": offset + len(page) < len(merged),
+            "has_more": offset + len(page) < len(agent_records),
             "items": items,
         }
 
@@ -1495,7 +1403,7 @@ def build_mcp_server(service: McpToolService) -> Any:
         offset: int = 0,
     ) -> dict[str, Any]:
         """Code evidence for a vulnerability, newest first: entries agents
-        added (kind "agent") and code-analyzer runs (kind "analyzer").
+        added through MCP.
         Withdrawn agent entries are left out unless `include_withdrawn`.
         Returns at most 50 items per call; page with offset."""
         return await call(
@@ -1508,6 +1416,24 @@ def build_mcp_server(service: McpToolService) -> Any:
             limit=limit,
             offset=offset,
         )
+
+    @server.resource(
+        "mosa://skills/vulnerability-triage",
+        name="vulnerability-triage",
+        description="Check affected releases, dependencies and reachability.",
+        mime_type="text/markdown",
+    )
+    def vulnerability_triage_skill() -> str:
+        return files("mosa").joinpath("resources/skills/vulnerability-triage.md").read_text(encoding="utf-8")
+
+    @server.resource(
+        "mosa://skills/assessment-evidence",
+        name="assessment-evidence",
+        description="Record supporting evidence and prepare a team draft for review.",
+        mime_type="text/markdown",
+    )
+    def assessment_evidence_skill() -> str:
+        return files("mosa").joinpath("resources/skills/assessment-evidence.md").read_text(encoding="utf-8")
 
     @server.resource(
         "mosa://assessment-rules",

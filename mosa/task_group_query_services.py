@@ -489,26 +489,9 @@ def _matches_versions(values: set[str], filters: set[str]) -> bool:
     return not values.isdisjoint(filters)
 
 
-def _matches_tmrescore_proposal(
-    fields: dict[str, Any],
-    filters: set[str],
-    proposal_id_set: set[str],
-) -> bool:
-    if not filters:
-        return True
-
-    if {"WITH_PROPOSAL", "WITHOUT_PROPOSAL"}.issubset(filters):
-        return True
-
-    has_proposal = not fields["candidate_ids_lower"].isdisjoint(proposal_id_set)
-
-    return (
-        ("WITH_PROPOSAL" in filters and has_proposal)
-        or ("WITHOUT_PROPOSAL" in filters and not has_proposal)
-    )
 
 
-def _card_flags(fields, result_ids, queue_states, evidence_snapshot):
+def _card_flags(fields, evidence_snapshot):
     flags = set()
     if fields["mcp_assessment_teams_lower"]:
         flags.add("MCP_ASSESSMENTS")
@@ -519,75 +502,19 @@ def _card_flags(fields, result_ids, queue_states, evidence_snapshot):
     if fields["changes_requested_teams_lower"]:
         flags.add("CHANGES_REQUESTED")
     elif fields["lifecycle"] not in {"INCONSISTENT", "ASSESSED", "ASSESSED_LEGACY", "NEEDS_APPROVAL"}:
-        states = {queue_states.get(key) for key in fields["candidate_ids_lower"]}
-        if "running" in states:
-            flags.add("ANALYSIS_RUNNING")
-        elif "queued" in states:
-            flags.add("ANALYSIS_QUEUED")
-        elif fields["is_pending"] or fields["technical_state"] != "NOT_SET":
+        if fields["is_pending"] or fields["technical_state"] != "NOT_SET":
             flags.add("REVIEW_NEEDED")
         elif not any(tag != "automation" for tag in fields["tags_lower"]):
             flags.add("NEEDS_MAPPING")
-        elif fields["candidate_ids_lower"] & result_ids:
-            flags.add("RESULT_READY")
         else:
             flags.add("NEEDS_ANALYSIS")
     return flags
 
 
-def _matches_automatic_assessment(
-    fields: dict[str, Any],
-    filters: set[str],
-    automatic_assessment_id_set: set[str],
-) -> bool:
-    if not filters:
-        return True
-
-    if {"WITH_AUTOMATIC_ASSESSMENT", "WITHOUT_AUTOMATIC_ASSESSMENT"}.issubset(filters):
-        return True
-
-    has_automatic_assessment = not fields["candidate_ids_lower"].isdisjoint(
-        automatic_assessment_id_set
-    )
-
-    return (
-        "WITH_AUTOMATIC_ASSESSMENT" in filters
-        and has_automatic_assessment
-    ) or (
-        "WITHOUT_AUTOMATIC_ASSESSMENT" in filters
-        and not has_automatic_assessment
-    )
 
 
-def _automatic_assessment_facets_for_fields(
-    fields: dict[str, Any],
-    automatic_assessment_facets: dict[str, dict[str, str]],
-) -> dict[str, str] | None:
-    value = automatic_assessment_facets.get(fields["id_lower"])
-    return value if isinstance(value, dict) else None
 
 
-def _matches_automatic_assessment_facets(
-    fields: dict[str, Any],
-    outcome_filters: set[str],
-    rescore_filters: set[str],
-    automatic_assessment_facets: dict[str, dict[str, str]],
-) -> bool:
-    if not outcome_filters and not rescore_filters:
-        return True
-    facets = _automatic_assessment_facets_for_fields(
-        fields,
-        automatic_assessment_facets,
-    )
-    if facets is None:
-        return False
-    return (
-        not outcome_filters
-        or str(facets.get("outcome") or "").upper() in outcome_filters
-    ) and (
-        not rescore_filters
-        or str(facets.get("rescore") or "").upper() in rescore_filters
-    )
 
 
 def _matches_task_group_fields(
@@ -621,13 +548,6 @@ def _matches_task_group_fields(
     cutoff_basis: str = DEFAULT_CUTOFF_BASIS,
     cutoff_range_start_ms: int | None = None,
     cutoff_range_end_ms: int | None = None,
-    tmrescore: set[str],
-    tmrescore_proposal_id_set: set[str],
-    automatic_assessment: set[str],
-    automatic_assessment_id_set: set[str],
-    automatic_assessment_outcome: set[str],
-    automatic_assessment_rescore: set[str],
-    automatic_assessment_facets: dict[str, dict[str, str]],
     now_ms: int = 0,
     team_aliases: dict[str, str] | None = None,
     selected_teams: set[str] | None = None,
@@ -709,21 +629,6 @@ def _matches_task_group_fields(
         cutoff_range_start_ms, cutoff_range_end_ms,
     ) is None:
         return False
-    if not _matches_tmrescore_proposal(fields, tmrescore, tmrescore_proposal_id_set):
-        return False
-    if not _matches_automatic_assessment(
-        fields,
-        automatic_assessment,
-        automatic_assessment_id_set,
-    ):
-        return False
-    if not _matches_automatic_assessment_facets(
-        fields,
-        automatic_assessment_outcome,
-        automatic_assessment_rescore,
-        automatic_assessment_facets,
-    ):
-        return False
     return True
 
 
@@ -777,36 +682,12 @@ def _empty_dependency_counts() -> dict[str, int]:
     return {"direct": 0, "transitive": 0, "unknown": 0}
 
 
-def _empty_tmrescore_counts() -> dict[str, int]:
-    return {"WITH_PROPOSAL": 0, "WITHOUT_PROPOSAL": 0}
 
 
-def _empty_automatic_assessment_counts() -> dict[str, int]:
-    return {
-        "WITH_AUTOMATIC_ASSESSMENT": 0,
-        "WITHOUT_AUTOMATIC_ASSESSMENT": 0,
-    }
 
 
-def _empty_automatic_assessment_outcome_counts() -> dict[str, int]:
-    return {
-        "AFFECTED": 0,
-        "PROBABLY_AFFECTED": 0,
-        "NOT_AFFECTED": 0,
-        "INCONCLUSIVE": 0,
-    }
 
 
-def _empty_automatic_assessment_rescore_counts() -> dict[str, int]:
-    return {
-        "CRITICAL": 0,
-        "HIGH": 0,
-        "MEDIUM": 0,
-        "LOW": 0,
-        "INFO": 0,
-        "NO_RESCORE": 0,
-        "UNSCORED": 0,
-    }
 
 
 def _empty_assessment_restore_counts() -> dict[str, int]:
@@ -852,19 +733,6 @@ def _normalized_lower_set(values: list[str]) -> set[str]:
     return {_lower(value) for value in values if _lower(value)}
 
 
-def _normalized_automatic_assessment_facets(
-    values: dict[str, dict[str, str]] | None,
-) -> dict[str, dict[str, str]]:
-    result: dict[str, dict[str, str]] = {}
-    for raw_id, raw_facets in (values or {}).items():
-        normalized_id = _lower(raw_id)
-        if not normalized_id or not isinstance(raw_facets, dict):
-            continue
-        result[normalized_id] = {
-            "outcome": str(raw_facets.get("outcome") or "").strip().upper(),
-            "rescore": str(raw_facets.get("rescore") or "").strip().upper(),
-        }
-    return result
 
 
 def _normalized_team_aliases(
@@ -934,18 +802,6 @@ def _team_group_structure_cache_key(
     )
 
 
-def _automatic_assessment_facets_cache_key(
-    values: dict[str, dict[str, str]] | None,
-) -> str:
-    normalized = _normalized_automatic_assessment_facets(values)
-    payload = json.dumps(
-        sorted(
-            (vulnerability_id, facets["outcome"], facets["rescore"])
-            for vulnerability_id, facets in normalized.items()
-        ),
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _build_counts(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1188,31 +1044,14 @@ def _copy_counts(counts: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _has_tmrescore_proposal(
-    fields: dict[str, Any],
-    proposal_id_set: set[str],
-) -> bool:
-    if not proposal_id_set:
-        return False
-    return not fields["candidate_ids_lower"].isdisjoint(proposal_id_set)
 
 
-def _has_automatic_assessment(
-    fields: dict[str, Any],
-    automatic_assessment_id_set: set[str],
-) -> bool:
-    if not automatic_assessment_id_set:
-        return False
-    return not fields["candidate_ids_lower"].isdisjoint(automatic_assessment_id_set)
 
 
 def _add_dynamic_counts(
     counts: dict[str, Any],
     rows: list[dict[str, Any]],
     *,
-    tmrescore_proposal_id_set: set[str],
-    automatic_assessment_id_set: set[str],
-    automatic_assessment_facets: dict[str, dict[str, str]],
     team_aliases: dict[str, str],
     team_groups: dict[str, tuple[str, ...]],
     team_group_structure: dict[str, dict[str, tuple[str, ...]]],
@@ -1226,14 +1065,6 @@ def _add_dynamic_counts(
     selected_teams: set[str] | None = None,
 ) -> dict[str, Any]:
     result = _copy_counts(counts)
-    tmrescore_counts = _empty_tmrescore_counts()
-    automatic_assessment_counts = _empty_automatic_assessment_counts()
-    automatic_assessment_outcome_counts = (
-        _empty_automatic_assessment_outcome_counts()
-    )
-    automatic_assessment_rescore_counts = (
-        _empty_automatic_assessment_rescore_counts()
-    )
     cutoff_count = 0
     cutoff_unknown_count = 0
     team_rows = (
@@ -1277,48 +1108,16 @@ def _add_dynamic_counts(
     }
 
     if (
-        not tmrescore_proposal_id_set
-        and not automatic_assessment_id_set
-        and not automatic_assessment_facets
-        and cutoff_end_ms is None
+        cutoff_end_ms is None
         and cutoff_range_start_ms is None
         and cutoff_range_end_ms is None
     ):
-        tmrescore_counts["WITHOUT_PROPOSAL"] = len(rows)
-        automatic_assessment_counts["WITHOUT_AUTOMATIC_ASSESSMENT"] = len(rows)
-        result["tmrescore"] = tmrescore_counts
-        result["automatic_assessment"] = automatic_assessment_counts
-        result["automatic_assessment_outcome"] = (
-            automatic_assessment_outcome_counts
-        )
-        result["automatic_assessment_rescore"] = (
-            automatic_assessment_rescore_counts
-        )
         result["cutoff"] = cutoff_count
         result["cutoff_unknown"] = cutoff_unknown_count
         return result
 
     for row in rows:
         fields = row["fields"]
-        if _has_tmrescore_proposal(fields, tmrescore_proposal_id_set):
-            tmrescore_counts["WITH_PROPOSAL"] += 1
-        else:
-            tmrescore_counts["WITHOUT_PROPOSAL"] += 1
-        if _has_automatic_assessment(fields, automatic_assessment_id_set):
-            automatic_assessment_counts["WITH_AUTOMATIC_ASSESSMENT"] += 1
-        else:
-            automatic_assessment_counts["WITHOUT_AUTOMATIC_ASSESSMENT"] += 1
-        facets = _automatic_assessment_facets_for_fields(
-            fields,
-            automatic_assessment_facets,
-        )
-        if facets is not None:
-            outcome = str(facets.get("outcome") or "").upper()
-            rescore = str(facets.get("rescore") or "").upper()
-            if outcome in automatic_assessment_outcome_counts:
-                automatic_assessment_outcome_counts[outcome] += 1
-            if rescore in automatic_assessment_rescore_counts:
-                automatic_assessment_rescore_counts[rescore] += 1
         if cutoff_end_ms is not None or (cutoff_range_start_ms is not None and cutoff_range_end_ms is not None):
             status = _cutoff_status(
                 fields, cutoff_end_ms, cutoff_mode, cutoff_versions, cutoff_basis,
@@ -1329,10 +1128,6 @@ def _add_dynamic_counts(
             if status == "unknown":
                 cutoff_unknown_count += 1
 
-    result["tmrescore"] = tmrescore_counts
-    result["automatic_assessment"] = automatic_assessment_counts
-    result["automatic_assessment_outcome"] = automatic_assessment_outcome_counts
-    result["automatic_assessment_rescore"] = automatic_assessment_rescore_counts
     result["cutoff"] = cutoff_count
     result["cutoff_unknown"] = cutoff_unknown_count
     return result
@@ -1412,13 +1207,6 @@ def _query_cache_key(
     cutoff_basis: str = DEFAULT_CUTOFF_BASIS,
     cutoff_range_start_ms: int | None = None,
     cutoff_range_end_ms: int | None = None,
-    tmrescore: list[str],
-    tmrescore_proposal_ids: list[str],
-    automatic_assessment: list[str],
-    automatic_assessment_ids: list[str],
-    automatic_assessment_outcome: list[str],
-    automatic_assessment_rescore: list[str],
-    automatic_assessment_facets: dict[str, dict[str, str]],
     team_aliases: dict[str, str],
     team_groups: dict[str, list[str]],
     team_group_structure: dict[str, dict[str, list[str]]],
@@ -1430,9 +1218,6 @@ def _query_cache_key(
         ("context", dynamic_context_key)
         if dynamic_context_key
         else (
-            _automatic_assessment_facets_cache_key(
-                automatic_assessment_facets
-            ),
             tuple(sorted(_normalized_team_aliases(team_aliases).items())),
             tuple(sorted(_normalized_team_groups(team_groups).items())),
             _team_group_structure_cache_key(team_group_structure),
@@ -1467,12 +1252,6 @@ def _query_cache_key(
         cutoff_basis if cutoff_end_ms is not None or cutoff_range_start_ms is not None else None,
         cutoff_range_start_ms,
         cutoff_range_end_ms,
-        _normalized_upper_tuple(tmrescore),
-        _normalized_lower_tuple(tmrescore_proposal_ids),
-        _normalized_upper_tuple(automatic_assessment),
-        _normalized_lower_tuple(automatic_assessment_ids),
-        _normalized_upper_tuple(automatic_assessment_outcome),
-        _normalized_upper_tuple(automatic_assessment_rescore),
         *dynamic_parts,
         sort_by,
         sort_order,
@@ -1677,18 +1456,11 @@ def query_task_groups(
     # Retired (ADR 0015): read as ``cutoff=<N>d`` when no cutoff is given.
     attributed_before_days: int | None = None,
     attribution_mode: str = "older",
-    tmrescore: list[str],
-    tmrescore_proposal_ids: list[str],
     sort_by: str,
     sort_order: str,
     offset: int,
     limit: int,
     cursor: str = "",
-    automatic_assessment: list[str] | None = None,
-    automatic_assessment_ids: list[str] | None = None,
-    automatic_assessment_outcome: list[str] | None = None,
-    automatic_assessment_rescore: list[str] | None = None,
-    automatic_assessment_facets: dict[str, dict[str, str]] | None = None,
     team_aliases: dict[str, str] | None = None,
     team_groups: dict[str, list[str]] | None = None,
     team_group_structure: dict[str, dict[str, list[str]]] | None = None,
@@ -1697,7 +1469,6 @@ def query_task_groups(
     ssvc: list[str] | None = None,
     evidence: list[str] | None = None,
     flags: list[str] | None = None,
-    queue_states: dict[str, str] | None = None,
     team: str = "",
     teams: list[str] | None = None,
     team_assessment: str = "ANY",
@@ -1734,12 +1505,10 @@ def query_task_groups(
     evidence_snapshot = get_ssvc_enrichment_service().filter_snapshot()
     evidence_set = _normalized_upper_set(evidence or [])
     flag_set = _normalized_upper_set(flags or [])
-    result_ids = _normalized_lower_set(automatic_assessment_ids or [])
-    queue_states = queue_states or {}
 
     @lru_cache(maxsize=None)
     def flags_for(index):
-        return _card_flags(rows[index]["fields"], result_ids, queue_states, evidence_snapshot)
+        return _card_flags(rows[index]["fields"], evidence_snapshot)
 
     cache_key = _query_cache_key(
         q=q,
@@ -1770,13 +1539,6 @@ def query_task_groups(
         cutoff_basis=basis,
         cutoff_range_start_ms=range_start_ms,
         cutoff_range_end_ms=range_end_ms,
-        tmrescore=tmrescore,
-        tmrescore_proposal_ids=tmrescore_proposal_ids,
-        automatic_assessment=automatic_assessment or [],
-        automatic_assessment_ids=automatic_assessment_ids or [],
-        automatic_assessment_outcome=automatic_assessment_outcome or [],
-        automatic_assessment_rescore=automatic_assessment_rescore or [],
-        automatic_assessment_facets=automatic_assessment_facets or {},
         team_aliases=team_aliases or {},
         team_groups=team_groups or {},
         team_group_structure=team_group_structure or {},
@@ -1786,7 +1548,7 @@ def query_task_groups(
     )
     selected_teams = _normalized_lower_set([*(teams or []), *([team] if team else [])])
     team_assessment = str(team_assessment or "ANY").upper() if selected_teams else "ANY"
-    cache_key += (tuple(sorted(flag_set)), tuple(sorted(queue_states.items())))
+    cache_key += (tuple(sorted(flag_set)),)
     cache_key += (tuple(sorted(evidence_set)), evidence_snapshot["revision"], team_assessment, tuple(sorted(selected_teams)))
     while True:
         cached, pending, owns_reservation = _reserve_query_cache_entry(
@@ -1822,27 +1584,6 @@ def query_task_groups(
             assignee_terms = _search_terms(assignee)
             dependency_set = _normalized_upper_set(dependency)
             version_set = _normalized_lower_set(versions)
-            tmrescore_set = _normalized_upper_set(tmrescore)
-            tmrescore_proposal_id_set = _normalized_lower_set(
-                tmrescore_proposal_ids
-            )
-            automatic_assessment_set = _normalized_upper_set(
-                automatic_assessment or []
-            )
-            automatic_assessment_id_set = _normalized_lower_set(
-                automatic_assessment_ids or []
-            )
-            automatic_assessment_outcome_set = _normalized_upper_set(
-                automatic_assessment_outcome or []
-            )
-            automatic_assessment_rescore_set = _normalized_upper_set(
-                automatic_assessment_rescore or []
-            )
-            normalized_automatic_assessment_facets = (
-                _normalized_automatic_assessment_facets(
-                    automatic_assessment_facets
-                )
-            )
             normalized_team_aliases = _normalized_team_aliases(team_aliases)
             normalized_team_groups = _normalized_team_groups(team_groups)
             normalized_team_group_structure = (
@@ -1877,10 +1618,6 @@ def query_task_groups(
                 or non_compliant
                 or end_ms is not None
                 or range_start_ms is not None
-                or tmrescore_set
-                or automatic_assessment_set
-                or automatic_assessment_outcome_set
-                or automatic_assessment_rescore_set
             )
             match_options = dict(
                 team_aliases=normalized_team_aliases,
@@ -1914,19 +1651,6 @@ def query_task_groups(
                 cutoff_basis=basis,
                 cutoff_range_start_ms=range_start_ms,
                 cutoff_range_end_ms=range_end_ms,
-                tmrescore=tmrescore_set,
-                tmrescore_proposal_id_set=tmrescore_proposal_id_set,
-                automatic_assessment=automatic_assessment_set,
-                automatic_assessment_id_set=automatic_assessment_id_set,
-                automatic_assessment_outcome=(
-                    automatic_assessment_outcome_set
-                ),
-                automatic_assessment_rescore=(
-                    automatic_assessment_rescore_set
-                ),
-                automatic_assessment_facets=(
-                    normalized_automatic_assessment_facets
-                ),
             )
             candidate_indices = range(len(rows))
             if selected_teams:
@@ -1969,11 +1693,6 @@ def query_task_groups(
                 all_counts = _add_dynamic_counts(
                     index["counts"],
                     rows,
-                    tmrescore_proposal_id_set=tmrescore_proposal_id_set,
-                    automatic_assessment_id_set=automatic_assessment_id_set,
-                    automatic_assessment_facets=(
-                        normalized_automatic_assessment_facets
-                    ),
                     team_aliases=normalized_team_aliases,
                     team_groups=normalized_team_groups,
                     team_group_structure=normalized_team_group_structure,
@@ -1990,11 +1709,6 @@ def query_task_groups(
                     filtered_counts = _add_dynamic_counts(
                         _build_counts(filtered_rows),
                         filtered_rows,
-                        tmrescore_proposal_id_set=tmrescore_proposal_id_set,
-                        automatic_assessment_id_set=automatic_assessment_id_set,
-                        automatic_assessment_facets=(
-                            normalized_automatic_assessment_facets
-                        ),
                         team_aliases=normalized_team_aliases,
                         team_groups=normalized_team_groups,
                         team_group_structure=normalized_team_group_structure,
@@ -2037,10 +1751,6 @@ def query_task_groups(
                     "original_severity": ("original_severity", set()),
                     "ssvc": ("ssvc", set()),
                     "dependency_relationship": ("dependency", set()),
-                    "tmrescore": ("tmrescore", set()),
-                    "automatic_assessment": ("automatic_assessment", set()),
-                    "automatic_assessment_outcome": ("automatic_assessment_outcome", set()),
-                    "automatic_assessment_rescore": ("automatic_assessment_rescore", set()),
                     "cvss_version_mismatch": ("cvss_mismatch", False),
                     "not_rescored": ("not_rescored", False),
                     "new_findings": ("new_findings", False),
@@ -2087,9 +1797,6 @@ def query_task_groups(
                     else:
                         values = _add_dynamic_counts(
                             _build_counts(facet_rows), facet_rows,
-                            tmrescore_proposal_id_set=tmrescore_proposal_id_set,
-                            automatic_assessment_id_set=automatic_assessment_id_set,
-                            automatic_assessment_facets=normalized_automatic_assessment_facets,
                             team_aliases=normalized_team_aliases,
                             team_groups=normalized_team_groups,
                             team_group_structure=normalized_team_group_structure,

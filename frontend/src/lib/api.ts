@@ -8,7 +8,6 @@ import type {
     TeamMappingTeamsResponse,
 } from './team-mapping-insights';
 import axios from 'axios';
-import type { AxiosProgressEvent } from 'axios';
 import type {
     GoneFindingsOfProject,
     Project,
@@ -16,12 +15,6 @@ import type {
     AssessmentPayload,
     Statistics,
     CacheStatus,
-    TMRescoreAnalysisProgress,
-    TMRescoreAnalysisResult,
-    TMRescoreProjectState,
-    TMRescoreContext,
-    TMRescoreProposalSnapshot,
-    TMRescoreSyntheticSbomSummary,
     ProjectArchiveApplyResult,
     ProjectArchivePreview,
     ProjectArchiveSnapshot,
@@ -412,12 +405,6 @@ export interface TaskVulnGroupListQuery {
     cutoff_start?: string;
     cutoff_end?: string;
     cutoff_basis?: 'published' | 'attributed';
-    tmrescore?: string[];
-    tmrescore_proposal_ids?: string[];
-    automatic_assessment?: string[];
-    automatic_assessment_ids?: string[];
-    automatic_assessment_outcome?: string[];
-    automatic_assessment_rescore?: string[];
     sort?: string;
     order?: 'asc' | 'desc';
     offset?: number;
@@ -587,29 +574,6 @@ export interface TaskVulnGroupListCounts {
         teams: string[];
         groups: string[];
     }>;
-    tmrescore?: {
-        WITH_PROPOSAL: number;
-        WITHOUT_PROPOSAL: number;
-    };
-    automatic_assessment?: {
-        WITH_AUTOMATIC_ASSESSMENT: number;
-        WITHOUT_AUTOMATIC_ASSESSMENT: number;
-    };
-    automatic_assessment_outcome?: {
-        AFFECTED: number;
-        PROBABLY_AFFECTED: number;
-        NOT_AFFECTED: number;
-        INCONCLUSIVE: number;
-    };
-    automatic_assessment_rescore?: {
-        CRITICAL: number;
-        HIGH: number;
-        MEDIUM: number;
-        LOW: number;
-        INFO: number;
-        NO_RESCORE: number;
-        UNSCORED: number;
-    };
     assessment_restore?: {
         WITH_RESTORE: number;
         RECOVERABLE: number;
@@ -652,8 +616,10 @@ export const startGroupVulnTask = async (
     name: string,
     cve?: string,
     responseMode: 'full' | 'summary' = 'full',
-): Promise<{ task_id: string; reused: boolean }> => {
+    includeCompleted = false,
+): Promise<{ task_id: string; reused: boolean; completed?: TaskResponse }> => {
     const params: any = { name, response_mode: responseMode };
+    if (includeCompleted) params.include_completed = true;
     if (cve) {
         params.cve = cve;
     }
@@ -1194,7 +1160,10 @@ export const getGroupedVulns = async (
     if (onProgress) {
         onProgress('Submitting search request...', 0);
     }
-    const { task_id } = await startGroupVulnTask(name, cve, options.responseMode || 'full');
+    const { task_id, completed } = await startGroupVulnTask(
+        name, cve, options.responseMode || 'full',
+        options.responseMode === 'summary' && options.deferResult && options.skipResultDownload,
+    );
     options.onTaskId?.(task_id);
 
     // 2. Poll — do an immediate first poll, then continue on interval
@@ -1216,7 +1185,7 @@ export const getGroupedVulns = async (
             onProgress(status.message, status.progress, status.log);
         }
 
-        if (status.partial_result_available && options.onPartialResultAvailable) {
+        if (status.status === 'running' && status.partial_result_available && options.onPartialResultAvailable) {
             await options.onPartialResultAvailable(task_id, status);
         }
 
@@ -1248,6 +1217,10 @@ export const getGroupedVulns = async (
         }
         return null;
     };
+
+    if (completed?.status === 'completed' && options.deferResult) {
+        return (await handleStatus(completed))!;
+    }
 
     if (options.useEventStream) {
         try {
@@ -1426,6 +1399,7 @@ export const checkSession = async () => {
 };
 
 interface AccountIdentity {
+    show_assessment_emails?: boolean
     username: string
     role?: string
     sysadmin?: boolean
@@ -1452,13 +1426,28 @@ export const getUserInfo = async (): Promise<AccountIdentity> => {
     return res.data;
 };
 
+export interface AssessmentEmailSettings { display: boolean; export: boolean; export_agent_label: boolean }
+export const getAssessmentEmailSettings = async () => {
+    const response = await api.get<AssessmentEmailSettings>('/settings/assessment-emails')
+    return { settings: response.data, revision: response.headers.etag }
+}
+export const saveAssessmentEmailSettings = async (value: AssessmentEmailSettings, revision?: string) => {
+    const response = await api.put<AssessmentEmailSettings>('/settings/assessment-emails', value, {
+        headers: revision ? { 'If-Match': revision } : {},
+    })
+    return { settings: response.data, revision: response.headers.etag }
+}
+
+export const getAssessmentEmails = async (usernames: string[]): Promise<Record<string, string>> =>
+    (await axios.post(AUTH_BASE + '/assessment-emails', { usernames }, { withCredentials: true })).data
+
 export interface SignInIdentity {
     username: string
     email: string | null
     first_login_at: string
     last_login_at: string
 }
-export const getSignInDirectory = async (signal?: AbortSignal): Promise<{ users: SignInIdentity[]; bootstrap_sysadmin: string | null }> =>
+export const getSignInDirectory = async (signal?: AbortSignal): Promise<{ users: SignInIdentity[]; connected_users?: string[]; bootstrap_sysadmin: string | null }> =>
     (await api.get('/settings/sso-users', { signal })).data
 
 export interface UserProfile { role?: string; teams?: string[]; sysadmin?: boolean }
@@ -1595,843 +1584,9 @@ export const updateRescoreRules = async (rules: Record<string, any>): Promise<{ 
     return res.data;
 };
 
-export const getAutoAnalysisGuidance = async (): Promise<Record<string, any>> => {
-    const res = await api.get('/settings/auto-analysis-guidance');
-    return res.data;
-};
-
-export const uploadAutoAnalysisGuidance = async (file: File): Promise<{ status: string; message: string }> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    const res = await api.post('/settings/auto-analysis-guidance', formData);
-    return res.data;
-};
-
-export const updateAutoAnalysisGuidance = async (guidance: Record<string, any>): Promise<{ status: string; message: string }> => {
-    const res = await api.put('/settings/auto-analysis-guidance', guidance);
-    return res.data;
-};
-
-export const getTMRescoreContext = async (projectName: string): Promise<TMRescoreContext> => {
-    const res = await api.get(`/projects/${encodeURIComponent(projectName)}/tmrescore/context`);
-    return res.data;
-};
-
-export interface TMRescoreAnalysisOptions {
-    scope: 'latest_only' | 'merged_versions';
-    threatmodel: File;
-    itemsCsv?: File | null;
-    config?: File | null;
-    countermeasures?: File | null;
-    chainAnalysis?: boolean;
-    prioritize?: boolean;
-    whatIf?: boolean;
-    enrich?: boolean;
-    mitreEnrichment?: boolean;
-    offline?: boolean;
-}
-
-export interface TMRescoreAnalysisProgressHandlers {
-    onUploadProgress?: (event: AxiosProgressEvent) => void;
-    onAnalysisProgress?: (progress: TMRescoreAnalysisProgress) => void;
-    pollIntervalMs?: number;
-}
-
-export const getTMRescoreSyntheticSbomDownloadUrl = (
-    projectName: string,
-    scope: TMRescoreAnalysisOptions['scope'],
-): string => `${API_BASE}/projects/${encodeURIComponent(projectName)}/tmrescore/sbom?scope=${encodeURIComponent(scope)}`;
-
-export const getTMRescoreSyntheticSbomSummary = async (
-    projectName: string,
-    scope: TMRescoreAnalysisOptions['scope'],
-): Promise<TMRescoreSyntheticSbomSummary> => {
-    const res = await api.get(`/projects/${encodeURIComponent(projectName)}/tmrescore/sbom/summary`, {
-        params: { scope },
-    });
-    return res.data;
-};
-
-export const getTMRescoreProjectState = async (
-    projectName: string,
-): Promise<TMRescoreProjectState> => {
-    const res = await api.get(`/projects/${encodeURIComponent(projectName)}/tmrescore/state`);
-    return res.data;
-};
-
 const delay = async (ms: number): Promise<void> => new Promise((resolve) => {
     window.setTimeout(resolve, ms);
 });
-
-export const getTMRescoreAnalysisProgress = async (
-    sessionId: string,
-): Promise<TMRescoreAnalysisProgress> => {
-    const res = await api.get(`/tmrescore/sessions/${encodeURIComponent(sessionId)}/progress`);
-    return res.data;
-};
-
-export const getTMRescoreAnalysisResult = async (
-    sessionId: string,
-): Promise<TMRescoreAnalysisResult> => {
-    const res = await api.get(`/tmrescore/sessions/${encodeURIComponent(sessionId)}/results`);
-    return res.data;
-};
-
-const waitForTMRescoreAnalysisCompletion = async (
-    sessionId: string,
-    initialProgressState: TMRescoreAnalysisProgress,
-    handlers?: TMRescoreAnalysisProgressHandlers,
-): Promise<TMRescoreAnalysisResult> => {
-    if (initialProgressState.status === 'failed') {
-        throw new Error(initialProgressState.error || initialProgressState.message || 'Threat-model analysis failed.');
-    }
-
-    let progressState = initialProgressState;
-    const pollIntervalMs = handlers?.pollIntervalMs ?? 1000;
-    while (!['completed', 'skeptic_gate_failed'].includes(progressState.status)) {
-        await delay(pollIntervalMs);
-        progressState = await getTMRescoreAnalysisProgress(sessionId);
-        if (handlers?.onAnalysisProgress) {
-            handlers.onAnalysisProgress(progressState);
-        }
-        if (progressState.status === 'failed') {
-            throw new Error(progressState.error || progressState.message || 'Threat-model analysis failed.');
-        }
-    }
-
-    return getTMRescoreAnalysisResult(sessionId);
-};
-
-export const resumeTMRescoreAnalysis = async (
-    sessionId: string,
-    state: TMRescoreAnalysisProgress | TMRescoreProjectState,
-    handlers?: TMRescoreAnalysisProgressHandlers,
-): Promise<TMRescoreAnalysisResult> => {
-    if (handlers?.onAnalysisProgress) {
-        handlers.onAnalysisProgress(state);
-    }
-
-    if (['completed', 'skeptic_gate_failed'].includes(state.status)) {
-        return getTMRescoreAnalysisResult(sessionId);
-    }
-
-    return waitForTMRescoreAnalysisCompletion(sessionId, state, handlers);
-};
-
-export const runTMRescoreAnalysis = async (
-    projectName: string,
-    options: TMRescoreAnalysisOptions,
-    handlers?: TMRescoreAnalysisProgressHandlers,
-): Promise<TMRescoreAnalysisResult> => {
-    const formData = new FormData();
-    formData.append('scope', options.scope);
-    formData.append('threatmodel', options.threatmodel);
-    formData.append('chain_analysis', String(options.chainAnalysis ?? true));
-    formData.append('prioritize', String(options.prioritize ?? true));
-    formData.append('what_if', String(options.whatIf ?? false));
-    formData.append('enrich', String(options.enrich ?? false));
-    formData.append('mitre_enrichment', String(options.mitreEnrichment ?? false));
-    formData.append('offline', String(options.offline ?? false));
-    if (options.itemsCsv) {
-        formData.append('items_csv', options.itemsCsv);
-    }
-    if (options.config) {
-        formData.append('config', options.config);
-    }
-    if (options.countermeasures) {
-        formData.append('countermeasures', options.countermeasures);
-    }
-
-    const res = await api.post(`/projects/${encodeURIComponent(projectName)}/tmrescore/analyze`, formData, {
-        onUploadProgress: handlers?.onUploadProgress,
-    });
-    const initialState = res.data as TMRescoreAnalysisResult | TMRescoreAnalysisProgress;
-
-    if ('download_urls' in initialState) {
-        return initialState;
-    }
-
-    if (handlers?.onAnalysisProgress) {
-        handlers.onAnalysisProgress(initialState);
-    }
-
-    if (!initialState.session_id) {
-        throw new Error('TMRescore analysis did not return a session id.');
-    }
-
-    return waitForTMRescoreAnalysisCompletion(initialState.session_id, initialState, handlers);
-};
-
-export const getTMRescoreProposals = async (projectName: string): Promise<TMRescoreProposalSnapshot> => {
-    const res = await api.get(`/projects/${encodeURIComponent(projectName)}/tmrescore/proposals`);
-    return res.data;
-};
-
-// ── Code Analysis ────────────────────────────────────────────────────────────
-
-export interface CodeAnalysisAssessRequest {
-    vuln_id: string;
-    component_name: string;
-    cvss_vector?: string;
-    user_guidance?: string;
-    model?: string;
-    llm_backend?: string;
-    llm_provider?: string;
-    focus_path?: string;
-    dependency_paths?: string[][];
-    project_versions?: string[];
-    /** @deprecated Use project_versions. */
-    affected_product_versions?: string[];
-    debug?: boolean;
-}
-
-export interface CodeAnalysisJobSubmitted {
-    job_id: string;
-    status: 'pending' | 'running';
-    poll_url: string;
-    model?: string | null;
-    llm_backend?: string | null;
-    llm_provider?: string | null;
-    llm?: Record<string, any> | null;
-    configuration?: CodeAnalysisServiceConfiguration | null;
-    backend?: CodeAnalysisBackendInformation | null;
-}
-
-export interface CodeAnalysisActiveAgentStatus {
-    step: string;
-    title: string;
-    agent: string;
-    activity: string;
-    status: string;
-}
-
-export interface CodeAnalysisJobProgress {
-    completed_steps: number;
-    total_steps: number;
-    percent: number;
-    current_step?: string;
-    current_title?: string;
-    current_agent?: string;
-    current_activity?: string;
-    last_completed_step?: string;
-    last_updated_at?: string;
-    active_agents?: CodeAnalysisActiveAgentStatus[];
-    step_statuses?: Record<string, string>;
-    logs?: string[];
-    log?: string[] | string;
-}
-
-export interface CodeAnalysisRepositoryConfiguration {
-    workspace_dir?: string | null;
-    component_count?: number | null;
-    components?: string[];
-    aliases?: string[];
-    default_template_configured?: boolean | null;
-    hot_reload?: boolean | null;
-    [key: string]: any;
-}
-
-export interface CodeAnalysisServiceConfiguration {
-    service_name?: string | null;
-    service_version?: string | null;
-    config_dir?: string | null;
-    repos_config_path?: string | null;
-    repositories?: CodeAnalysisRepositoryConfiguration | Record<string, any> | null;
-    features?: Record<string, boolean | string | number | null>;
-    [key: string]: any;
-}
-
-export interface CodeAnalysisLlmBackendInfo {
-    provider?: string | null;
-    backend?: string | null;
-    host?: string | null;
-    model?: string | null;
-    healthy?: boolean | null;
-    last_error?: string | null;
-    supports_model_override?: boolean | null;
-    [key: string]: any;
-}
-
-export interface CodeAnalysisBackendInformation {
-    llm?: CodeAnalysisLlmBackendInfo | Record<string, any> | null;
-    repositories?: Record<string, any> | null;
-    jobs?: {
-        job_store?: string;
-        execution_model?: string;
-        known_jobs?: number;
-        status_counts?: Record<string, number>;
-        max_concurrent_jobs?: number;
-        running_jobs?: number;
-        queued_jobs?: number;
-        available_slots?: number;
-        [key: string]: any;
-    } | Record<string, any> | null;
-    [key: string]: any;
-}
-
-export interface CodeAnalysisErrorDetails {
-    code: string;
-    retryable?: boolean;
-    diagnostics?: Record<string, string | number | boolean>;
-}
-
-export const codeAnalysisDownloadReport = async (jobId: string): Promise<Blob> => {
-    const response = await api.get(`/code-analysis/jobs/${encodeURIComponent(jobId)}/report`, { responseType: 'blob' });
-    return response.data;
-};
-
-export const codeAnalysisDownloadDiagnostics = async (jobId: string): Promise<Blob> => {
-    const response = await api.get(`/code-analysis/jobs/${encodeURIComponent(jobId)}/diagnostics`, { responseType: 'blob' });
-    return response.data;
-};
-
-export interface CodeAnalysisJobStatus {
-    error_details?: CodeAnalysisErrorDetails | null;
-    job_id: string;
-    status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | string;
-    created_at: string;
-    finished_at?: string;
-    error?: string;
-    progress?: CodeAnalysisJobProgress;
-    request?: Record<string, any>;
-    model?: string | null;
-    llm_backend?: string | null;
-    llm_provider?: string | null;
-    llm?: Record<string, any> | null;
-    logs?: Array<string | Record<string, any>>;
-    configuration?: CodeAnalysisServiceConfiguration | null;
-    backend?: CodeAnalysisBackendInformation | null;
-}
-
-export interface CodeAnalysisAutoSweepStatus {
-    enabled: boolean;
-    code_analysis_configured: boolean;
-    active: boolean;
-    interval_seconds: number;
-    running: boolean;
-    last_started_at?: string | null;
-    last_finished_at?: string | null;
-    last_queued_count?: number | null;
-    last_error?: string | null;
-    last_trigger?: string | null;
-    next_run_at?: string | null;
-}
-
-export interface CodeAnalysisExternalStatus {
-    health?: Record<string, any> | null;
-    health_error?: string | null;
-    jobs: CodeAnalysisJobStatus[];
-    jobs_error?: string | null;
-    configuration?: CodeAnalysisServiceConfiguration | null;
-    backend?: CodeAnalysisBackendInformation | null;
-    busy: boolean;
-    capacity?: number | null;
-    running_jobs?: number | null;
-    queued_jobs?: number | null;
-    available_slots?: number | null;
-}
-
-export interface CodeAnalysisDashboardStatus {
-    overall_state: 'disabled' | 'unavailable' | 'idle' | 'queued' | 'running' | string;
-    updated_at: string;
-    configured: boolean;
-    result_cache?: {
-        schema_version?: string;
-        path?: string;
-        record_count?: number;
-        max_records?: number;
-        retention_days?: number;
-        freshness_days?: number;
-        store_guidance?: boolean;
-    } | null;
-    queue: {
-        capacity: number;
-        running_count?: number;
-        available_slots?: number;
-        mosa_worker_busy: boolean;
-        waiting_for_slot: boolean;
-        counts_by_status: Record<string, number>;
-        counts_by_source: Record<string, number>;
-        active_item?: AnalysisQueueItem | null;
-        active_items?: AnalysisQueueItem[];
-        items: AnalysisQueueItem[];
-    };
-    recent_results?: CodeAnalysisResultRecord[];
-    auto_sweep: CodeAnalysisAutoSweepStatus;
-    external: CodeAnalysisExternalStatus;
-    active_agents: CodeAnalysisActiveAgentStatus[];
-    model?: string | null;
-    model_source: 'queue' | 'settings' | 'health' | 'jobs' | 'result' | 'api' | 'not_reported' | string;
-    llm_backend?: string | null;
-    llm_backend_source: 'queue' | 'settings' | 'health' | 'jobs' | 'not_reported' | string;
-    llm_provider?: string | null;
-    llm_provider_source: 'queue' | 'settings' | 'health' | 'jobs' | 'not_reported' | string;
-}
-
-export interface CodeAnalysisCvssAdjustment {
-    original_score: number;
-    adjusted_score: number;
-    original_vector?: string;
-    adjusted_vector?: string;
-    version?: string;
-    reasons: string[];
-    summary: string;
-    version_context?: Record<string, any>;
-    version_affected: boolean;
-}
-
-export interface CodeAnalysisStepFindings {
-    step: string;
-    title: string;
-    status: string;
-    findings: Record<string, any>;
-    evidence: string[];
-}
-
-export interface CodeAnalysisVersionCheck {
-    ref?: string | null;
-    ref_type?: string | null;
-    ref_role?: string | null;
-    product_version?: string | null;
-    project_version_sources?: Array<{ version: string; path: string; field: string }>;
-    version?: string | null;
-    source?: string | null;
-    affected?: boolean | string | null;
-    notes?: string | null;
-}
-
-export interface CodeAnalysisVersionAnalysis extends Record<string, any> {
-    detected_version?: string | null;
-    version_source?: string | null;
-    affected?: boolean | null;
-    current_workspace_affected?: boolean | null;
-    tracked_ref_affected?: boolean | null;
-    tracked_release_affected?: boolean | null;
-    project_versions?: string[];
-    project_version_refs?: Record<string, string[]>;
-    covered_product_versions?: string[];
-    verified_affected_project_versions?: string[];
-    verified_unaffected_project_versions?: string[];
-    unknown_project_versions?: string[];
-    unmatched_project_versions?: string[];
-    remotes_scanned?: string[];
-    project_version_files?: Array<{ path: string; field: string }>;
-    project_version_sources?: Record<string, Array<{ version: string; path: string; field: string }>>;
-    checked_versions?: CodeAnalysisVersionCheck[];
-}
-
-export interface CodeAnalysisAssessment {
-    application_eligible?: boolean;
-    rescoring_eligible?: boolean;
-    affected: boolean;
-    verdict: string;
-    confidence: string;
-    exposure: string;
-    analysis?: string | null;
-    justification?: string | null;
-    response?: string | null;
-    details?: string | null;
-    dependency_presence?: Record<string, any> | null;
-    advisory_relevance?: Record<string, any> | null;
-    version_analysis?: CodeAnalysisVersionAnalysis | null;
-    researcher_view?: Record<string, any> | null;
-    remediation_view?: Record<string, any> | null;
-    audit_view?: Record<string, any> | null;
-    ticket_text?: string | null;
-    report_markdown?: string | null;
-    adjusted_cvss?: CodeAnalysisCvssAdjustment;
-    executive_summary?: {
-        vulnerability: string;
-        assessment: string;
-        why?: string[];
-    } | null;
-    summary: string;
-    reasoning: string;
-    advisory_sources?: string[];
-    cwe_ids?: string[];
-    cwe_descriptions?: Record<string, string>;
-}
-
-export interface CodeAnalysisComponentResult {
-    component: string;
-    assessment: CodeAnalysisAssessment;
-    versions_checked?: string[];
-}
-
-export interface CodeAnalysisLlmMessage {
-    role: string;
-    content?: any;
-    name?: string;
-    tool_call_id?: string;
-    tool_calls?: Array<Record<string, any>>;
-}
-
-export interface CodeAnalysisLlmConversationTurn {
-    schema_version?: string;
-    component?: string | null;
-    started_at?: string | null;
-    finished_at?: string | null;
-    provider?: string | null;
-    backend?: string | null;
-    host?: string | null;
-    model?: string | null;
-    request?: Record<string, any> | null;
-    messages?: CodeAnalysisLlmMessage[];
-    response?: CodeAnalysisLlmMessage | string | null;
-    usage?: Record<string, any> | null;
-    provider_metrics?: Record<string, any> | null;
-    status?: string | null;
-    error?: string | null;
-}
-
-export interface CodeAnalysisAssessResponse {
-    assessment: CodeAnalysisAssessment;
-    steps: CodeAnalysisStepFindings[];
-    versions_checked?: string[];
-    component_results?: CodeAnalysisComponentResult[];
-    llm_conversation?: CodeAnalysisLlmConversationTurn[];
-}
-
-export interface CodeAnalysisResultSummary {
-    affected?: boolean | null;
-    verdict?: string;
-    confidence?: string;
-    exposure?: string;
-    analysis?: string;
-    justification?: string;
-    response?: string;
-    executive_summary?: {
-        vulnerability?: string;
-        assessment?: string;
-        why?: string[];
-    };
-    summary?: string;
-    reasoning?: string;
-    details?: string;
-    cvss_score?: number | null;
-    cvss_vector?: string | null;
-    original_cvss_score?: number | null;
-    original_cvss_vector?: string | null;
-    application_eligible?: boolean;
-    rescoring_eligible?: boolean;
-    adjusted_cvss_score?: number | null;
-    adjusted_cvss_vector?: string | null;
-    cvss_summary?: string;
-    cvss_reasons?: string[];
-    versions_checked?: string[];
-    component_results?: Array<{
-        component: string;
-        verdict?: string;
-        confidence?: string;
-        exposure?: string;
-        executive_summary?: {
-            vulnerability?: string;
-            assessment?: string;
-            why?: string[];
-        };
-        versions_checked?: string[];
-    }>;
-    step_count?: number;
-}
-
-export interface CodeAnalysisResultRecord {
-    schema_version?: string;
-    analysis_run_id: string;
-    queue_id?: string | null;
-    job_id?: string | null;
-    parent_run_id?: string | null;
-    parent_job_id?: string | null;
-    follow_up_question?: string | null;
-    user_guidance?: string | null;
-    user_guidance_redacted?: boolean;
-    follow_up_user_guidance?: string | null;
-    context_mode?: string | null;
-    project_name?: string | null;
-    project_names?: string[];
-    vuln_id: string;
-    component_name: string;
-    component_names?: string[];
-    scan_target?: string | null;
-    source?: 'manual' | 'automatic' | 'follow-up' | string;
-    submitted_by?: string | null;
-    submitted_at?: string | null;
-    started_at?: string | null;
-    finished_at?: string | null;
-    status?: string | null;
-    model?: string | null;
-    llm_backend?: string | null;
-    llm_provider?: string | null;
-    llm_metadata?: Record<string, any> | null;
-    cvss_vector?: string | null;
-    context_fingerprint?: string | null;
-    context_summary?: Record<string, any> | null;
-    summary?: CodeAnalysisResultSummary;
-    compact_context?: Record<string, any>;
-    result?: CodeAnalysisAssessResponse;
-    recorded_at?: string | null;
-    /** Set by the vulnerability results list: a saved assessment used this run. */
-    used_in_assessment?: boolean;
-}
-
-export type CodeAnalysisAssessmentSourceKind = 'auto' | 'manual' | 'unknown';
-
-export interface CodeAnalysisAssessmentIndexRecord {
-    analysis_run_id: string;
-    vuln_id: string;
-    project_names: string[];
-    component_names: string[];
-    source_kind: CodeAnalysisAssessmentSourceKind;
-}
-
-export interface CodeAnalysisAssessmentIndexResponse {
-    records: CodeAnalysisAssessmentIndexRecord[];
-    summary: {
-        stored_analysis_results: number;
-        usable_assessment_results: number;
-        indexed_assessment_results: number;
-    };
-}
-
-export interface CodeAnalysisBenchmarkRequest {
-    current_team?: string | null;
-    current_state?: string | null;
-    current_justification?: string | null;
-    current_details?: string | null;
-    current_cvss_score?: number | string | null;
-    current_cvss_vector?: string | null;
-}
-
-export interface CodeAnalysisBenchmarkFinding {
-    kind: string;
-    severity: 'info' | 'warning' | 'high' | string;
-    title: string;
-    detail: string;
-}
-
-export interface CodeAnalysisBenchmarkComparison {
-    schema_version: string;
-    comparison_method?: string;
-    evaluator?: {
-        provider?: string;
-        probabilistic?: boolean;
-        available?: boolean;
-        reason?: string;
-        backend?: string | null;
-        host?: string | null;
-        model?: string | null;
-        [key: string]: any;
-    };
-    analysis_run_id?: string | null;
-    queue_id?: string | null;
-    project_name?: string | null;
-    vuln_id?: string | null;
-    component_name?: string | null;
-    compared_at: string;
-    rating: {
-        score: number;
-        max_score: number;
-        grade: string;
-        label: string;
-        tone: 'green' | 'cyan' | 'amber' | 'orange' | 'red' | string;
-    };
-    human: {
-        team?: string | null;
-        state: string;
-        state_family: string;
-        justification: string;
-        cvss_score?: number | null;
-        cvss_vector?: string | null;
-        details_excerpt?: string;
-        has_details?: boolean;
-    };
-    automated: {
-        state: string;
-        state_family: string;
-        justification: string;
-        cvss_score?: number | null;
-        cvss_vector?: string | null;
-        verdict?: string;
-        confidence?: string;
-        exposure?: string;
-        summary_excerpt?: string;
-        reasoning_excerpt?: string;
-        versions_checked?: string[];
-        step_count?: number;
-        source?: string;
-    };
-    deltas: {
-        state_match: boolean;
-        state_family_match: boolean;
-        state_distance: number;
-        justification_match: boolean;
-        cvss_delta?: number | null;
-        cvss_vector_match?: boolean | null;
-        reasoning_overlap?: number | null;
-    };
-    findings: CodeAnalysisBenchmarkFinding[];
-    recommendation: string;
-    reasoning_summary?: string | null;
-}
-
-export const codeAnalysisStartAssessment = async (req: CodeAnalysisAssessRequest): Promise<CodeAnalysisJobSubmitted> => {
-    const res = await api.post('/code-analysis/assess', req);
-    return res.data;
-};
-
-export const codeAnalysisGetJobStatus = async (jobId: string): Promise<CodeAnalysisJobStatus> => {
-    const res = await api.get(`/code-analysis/jobs/${encodeURIComponent(jobId)}`);
-    return res.data;
-};
-
-export const codeAnalysisGetJobResult = async (jobId: string): Promise<CodeAnalysisAssessResponse> => {
-    const res = await api.get(`/code-analysis/jobs/${encodeURIComponent(jobId)}/result`);
-    return res.data;
-};
-
-export const codeAnalysisHealth = async (): Promise<Record<string, any>> => {
-    const res = await api.get('/code-analysis/health');
-    return res.data;
-};
-
-export const codeAnalysisGetPrompts = async (
-    params: { include_values?: boolean; system_only?: boolean } = {},
-): Promise<Record<string, any>> => {
-    const res = await api.get('/code-analysis/prompts', { params });
-    return res.data;
-};
-
-export const codeAnalysisGetAutoSweepStatus = async (): Promise<CodeAnalysisAutoSweepStatus> => {
-    const res = await api.get('/code-analysis/auto-sweep');
-    return res.data;
-};
-
-export const codeAnalysisGetDashboardStatus = async (
-    refresh = false,
-): Promise<CodeAnalysisDashboardStatus> => {
-    const res = refresh
-        ? await api.get('/code-analysis/status', { params: { refresh: true } })
-        : await api.get('/code-analysis/status');
-    return res.data;
-};
-
-export const codeAnalysisRunAutoSweep = async (): Promise<CodeAnalysisAutoSweepStatus> => {
-    const res = await api.post('/code-analysis/auto-sweep/run');
-    return res.data;
-};
-
-export interface CodeAnalysisResultListParams {
-    project_name?: string;
-    vuln_id?: string;
-    component_name?: string | string[];
-    vuln_alias?: string[];
-    source?: string;
-    limit?: number;
-    offset?: number;
-    include_result?: boolean;
-}
-
-export const codeAnalysisListResults = async (
-    params: CodeAnalysisResultListParams = {},
-): Promise<CodeAnalysisResultRecord[]> => {
-    const res = await api.get('/code-analysis/results', { params });
-    return res.data;
-};
-
-export const codeAnalysisGetAssessmentIndex = async (
-    projectName?: string,
-): Promise<CodeAnalysisAssessmentIndexResponse> => {
-    const res = await api.get('/code-analysis/assessment-index', {
-        params: projectName ? { project_name: projectName } : undefined,
-    });
-    return res.data;
-};
-
-export const codeAnalysisGetResult = async (
-    runId: string,
-): Promise<CodeAnalysisResultRecord> => {
-    const res = await api.get(`/code-analysis/results/${encodeURIComponent(runId)}`);
-    return res.data;
-};
-
-export const codeAnalysisDeleteResult = async (
-    runId: string,
-): Promise<{ status: string; analysis_run_id: string }> => {
-    const res = await api.delete(`/code-analysis/results/${encodeURIComponent(runId)}`);
-    return res.data;
-};
-
-export interface CodeAnalysisCleanupRequest {
-    vulnerability_aliases?: string[];
-    component_names?: string[];
-    analysis_run_ids?: string[];
-    remove_assessments?: boolean;
-    remove_runs?: boolean;
-    cancel_active?: boolean;
-}
-
-export interface CodeAnalysisCleanupResponse {
-    status: 'cleaned' | 'partial' | string;
-    scope: {
-        project_name: string;
-        vulnerability_ids: string[];
-        analysis_run_ids: string[];
-    };
-    matched: {
-        assessments: number;
-        mosa_runs: number;
-        agentyzer_jobs: number;
-    };
-    removed: {
-        assessments: number;
-        mosa_runs: number;
-        agentyzer_jobs: number;
-    };
-    removed_assessment_ids: string[];
-    removed_queue_ids: string[];
-    removed_job_ids: string[];
-    skipped_active_ids: string[];
-    warnings: string[];
-    errors: Array<{ artifact: string; id: string; detail: string }>;
-}
-
-export const codeAnalysisCleanupVulnerability = async (
-    projectName: string,
-    vulnId: string,
-    req: CodeAnalysisCleanupRequest,
-): Promise<CodeAnalysisCleanupResponse> => {
-    const res = await api.post(
-        `/projects/${encodeURIComponent(projectName)}/vulnerabilities/${encodeURIComponent(vulnId)}/analysis-cleanup`,
-        req,
-    );
-    return res.data;
-};
-
-export const codeAnalysisCompactResult = async (
-    runId: string,
-): Promise<Record<string, any>> => {
-    const res = await api.post(`/code-analysis/results/${encodeURIComponent(runId)}/compact`);
-    return res.data;
-};
-
-export const codeAnalysisBenchmarkResult = async (
-    runId: string,
-    req: CodeAnalysisBenchmarkRequest,
-): Promise<CodeAnalysisBenchmarkComparison> => {
-    const res = await api.post(`/code-analysis/results/${encodeURIComponent(runId)}/benchmark`, req);
-    return res.data;
-};
-
-export const codeAnalysisListVulnerabilityResults = async (
-    projectName: string,
-    vulnId: string,
-    params: Omit<CodeAnalysisResultListParams, 'project_name' | 'vuln_id'> = {},
-): Promise<CodeAnalysisResultRecord[]> => {
-    const res = await api.get(
-        `/projects/${encodeURIComponent(projectName)}/vulnerabilities/${encodeURIComponent(vulnId)}/analysis-results`,
-        { params },
-    );
-    return res.data;
-};
 
 export interface CodeEvidenceTarget {
     component?: string | null;
@@ -2505,145 +1660,6 @@ export const listCodeEvidence = async (
 
 export const withdrawCodeEvidence = async (evidenceId: string, reason: string): Promise<CodeEvidence> => {
     const res = await api.post(`/code-evidence/${encodeURIComponent(evidenceId)}/withdraw`, { reason });
-    return res.data;
-};
-
-export const codeAnalysisRunAssessment = async (
-    req: CodeAnalysisAssessRequest,
-    onProgress?: (status: CodeAnalysisJobStatus) => void,
-): Promise<CodeAnalysisAssessResponse> => {
-    const job = await codeAnalysisStartAssessment(req);
-    const jobId = job.job_id;
-
-    const poll = async (): Promise<CodeAnalysisAssessResponse> => {
-        const status = await codeAnalysisGetJobStatus(jobId);
-        if (onProgress) onProgress(status);
-
-        if (status.status === 'completed') {
-            return codeAnalysisGetJobResult(jobId);
-        }
-        if (status.status === 'failed') {
-            throw new Error(status.error || 'Code analysis failed.');
-        }
-        return new Promise((resolve, reject) => {
-            setTimeout(() => poll().then(resolve, reject), 2000);
-        });
-    };
-
-    return poll();
-};
-
-// ── Analysis Queue ───────────────────────────────────────────────────────────
-
-export interface AnalysisQueueItem {
-    error_details?: CodeAnalysisErrorDetails | null;
-    queue_id: string;
-    vuln_id: string;
-    component_name: string;
-    project_name?: string | null;
-    cvss_vector?: string;
-    user_guidance?: string;
-    project_versions?: string[];
-    affected_product_versions?: string[];
-    model?: string;
-    llm_backend?: string;
-    llm_provider?: string;
-    llm_metadata?: Record<string, any> | null;
-    parent_run_id?: string | null;
-    parent_job_id?: string | null;
-    follow_up_question?: string | null;
-    follow_up_user_guidance?: string | null;
-    context_mode?: string | null;
-    context_fingerprint?: string | null;
-    context_summary?: Record<string, any> | null;
-    source?: 'manual' | 'automatic' | 'follow-up' | string;
-    submitted_by: string;
-    submitted_at: string;
-    started_at?: string;
-    status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-    position: number;
-    job_id?: string;
-    error?: string;
-    result?: CodeAnalysisAssessResponse;
-    finished_at?: string;
-    progress?: CodeAnalysisJobProgress;
-    logs?: string[];
-    abort_requested?: boolean;
-    abort_error?: string;
-}
-
-export interface AnalysisQueueStatus {
-    updated_at: string;
-    counts_by_status: Record<string, number>;
-    active_count: number;
-    running_count: number;
-    items: AnalysisQueueItem[];
-    auto_sweep: CodeAnalysisAutoSweepStatus;
-}
-
-export const analysisQueueSubmit = async (req: {
-    vuln_id: string;
-    component_name: string;
-    project_name?: string;
-    cvss_vector?: string;
-    user_guidance?: string;
-    project_versions?: string[];
-    /** @deprecated Use project_versions. */
-    affected_product_versions?: string[];
-    model?: string;
-    llm_backend?: string;
-    llm_provider?: string;
-    source?: 'manual' | 'benchmark' | string;
-}): Promise<AnalysisQueueItem> => {
-    const res = await api.post('/analysis-queue/submit', req);
-    return res.data;
-};
-
-export const analysisQueueSubmitFollowUp = async (req: {
-    parent_run_id: string;
-    question: string;
-    component_name?: string;
-    project_name?: string;
-    cvss_vector?: string;
-    user_guidance?: string;
-    model?: string;
-    llm_backend?: string;
-    llm_provider?: string;
-    context_mode?: string;
-}): Promise<AnalysisQueueItem> => {
-    const res = await api.post('/analysis-queue/follow-up', req);
-    return res.data;
-};
-
-export const analysisQueueList = async (
-    params: { offset?: number; limit?: number } = {},
-): Promise<AnalysisQueueItem[]> => {
-    const res = await api.get('/analysis-queue', { params });
-    return res.data;
-};
-
-export const analysisQueueStatus = async (): Promise<AnalysisQueueStatus> => {
-    const res = await api.get('/analysis-queue/status');
-    return res.data;
-};
-
-export const analysisQueueGet = async (queueId: string): Promise<AnalysisQueueItem> => {
-    const res = await api.get(`/analysis-queue/${encodeURIComponent(queueId)}`);
-    return res.data;
-};
-
-export const analysisQueueCancel = async (queueId: string): Promise<{ status: string }> => {
-    const res = await api.delete(`/analysis-queue/${encodeURIComponent(queueId)}`);
-    return res.data;
-};
-
-export const analysisQueueClear = async (statuses?: string[]): Promise<{ status: string; removed: number }> => {
-    const res = await api.post('/analysis-queue/clear', statuses ? { statuses } : {});
-    return res.data;
-};
-
-export const analysisQueueCancelQueued = async (): Promise<{ status: string; cancelled: number }> => {
-    const res = await api.post('/analysis-queue/cancel-queued');
     return res.data;
 };
 
@@ -2972,3 +1988,52 @@ export async function setDefaultView(request: {
 }): Promise<SavedViewDefaults> {
     return (await api.put<SavedViewDefaults>('/views/defaults', request)).data;
 }
+
+export interface CleanupArtifact {
+    id: 'guidance' | 'reports' | 'proposals' | 'diagnostics';
+    path: string;
+    bytes: number;
+    revision: string;
+}
+
+export async function listCleanupArtifacts(): Promise<CleanupArtifact[]> {
+    return (await api.get<{ files: CleanupArtifact[] }>('/settings/workspace-cleanup')).data.files;
+}
+
+export async function removeCleanupArtifact(file: CleanupArtifact): Promise<void> {
+    await api.delete(`/settings/workspace-cleanup/${file.id}`, { params: { revision: file.revision } });
+}
+
+const backupPath = '/settings/instance-backups'
+export interface InstanceCheck {
+    at: string
+    integrity: string
+    completeness: string
+    differences: string[]
+    errors: string[]
+    warnings: string[]
+    stores: Record<string, string>
+    baseline_at?: string
+    excluded?: string[]
+}
+export interface BackupInventory {
+    files: string[]
+    automated: boolean
+    job: { filename: string; state: string; message: string } | null
+    check: InstanceCheck | null
+}
+export interface RestorePreview {
+    filename: string
+    revision: string
+    records: number
+    warnings: string[]
+    refusals: string[]
+}
+export const getInstanceBackups = async () => (await api.get<BackupInventory>(backupPath)).data
+export const createInstanceBackup = async () => (await api.post<{ warnings: string[] }>(backupPath)).data
+export const checkInstance = async (filename?: string) =>
+    (await api.post<InstanceCheck>(backupPath + '/check', { filename })).data
+export const previewInstanceRestore = async (filename: string) =>
+    (await api.post<RestorePreview>(backupPath + '/preview', { filename })).data
+export const confirmInstanceRestore = async ({ filename, revision }: RestorePreview) =>
+    (await api.post(backupPath + '/restore', { filename, revision })).data

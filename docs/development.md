@@ -10,26 +10,23 @@ Paths and commands refer to the repository root unless stated otherwise.
 
 ## Toolchain and CI
 
-mosa requires Python 3.14 or newer. Its development dependencies do not install
-Agentyzer or its LangGraph stack; code analysis is an external HTTP integration.
+mosa requires Python 3.14 or newer.
 Use `uv sync --python 3.15 --dev --frozen` to select Python 3.15 explicitly.
 Use a released Python version; early 3.15 alphas may lack APIs expected by
 current dependencies. If a Pydantic wheel is unavailable for the interpreter,
 the locked `pydantic-core` source build requires Rust 1.88 or newer.
 Local `.python-version` preferences are ignored by Git. Docker images currently
-use Python 3.14.
+use Python 3.15.
 
 The root pytest configuration uses importlib import mode and collects only
-`tests/`. Agentyzer lives in its own repository and is not part of this
-checkout.
+`tests/`.
 
 The CI end-to-end job uses the Playwright container image in
 `.github/workflows/build-publish.yml`. Its image tag must exactly match the
 resolved `@playwright/test` version in `frontend/package-lock.json`; update both
 in the same change. The regular and real-stack suites run Chromium, Firefox, and
 WebKit. CI runs all three engines on Linux. The real-stack check runs independently,
-with a disposable instance, the production frontend, and local Dependency-Track/SSO,
-tmrescore, and Agentyzer mocks. All browser checks gate the image build and upload
+with a disposable instance, the production frontend, and local Dependency-Track/SSO mocks. All browser checks gate the image build and upload
 separate reports and traces. The documentation command captures each image once in Chromium.
 With `CI` set, the regular configuration builds the frontend and serves it
 with `vite preview` to keep server memory use bounded. E2E tests run with two
@@ -63,10 +60,9 @@ workers so jsdom-heavy component tests do not contend past their per-test
 timeouts; validate config changes with
 `cd frontend && npx vitest --run --configLoader native`.
 Frontend dependencies track stable releases compatible with the build and test
-toolchain. The November 2026 refresh uses Vue 3.5.45, Vite 8.3.8, Vitest 5.1.0,
-and jsdom 31. Icons use the maintained `@lucide/vue` package instead of the deprecated
+toolchain. Icons use the maintained `@lucide/vue` package instead of the deprecated
 `lucide-vue-next`; component imports and test mocks must use the new package name.
-TypeScript stays on 6.0.3: the current `vue-tsc` 3.3.14 loads
+TypeScript stays on 6.0.3: the `vue-tsc` 3.x toolchain loads
 `typescript/lib/tsc`, which TypeScript 7's native compiler no longer exports.
 Do not bypass Vue component type checking to upgrade TypeScript, and do not
 take the TypeScript 7 bump in routine dependency updates.
@@ -155,8 +151,7 @@ The [quick start](../README.md#quick-start) is preferred for normal work.
 
 For one-click local startup and backend debugging, use **mosa: Play locally**
 from VS Code's Run and Debug panel. It starts the Dependency-Track mock and
-frontend alongside the `mosa.boot:app` backend. Optional tmrescore and
-Agentyzer integrations are not started by this launcher. The frontend runs on
+frontend alongside the `mosa.boot:app` backend. The frontend runs on
 `localhost:5173`; the README quick start lists the local login URL.
 
 The launchers use `uv run python -m uvicorn`; activating `.venv` is unnecessary.
@@ -168,14 +163,14 @@ repository root, use:
 uv run python -m uvicorn --app-dir test_setup mock_dt:app --host 127.0.0.1 --port 8081
 ```
 
-For the real-stack browser tests, start the two optional integration mocks
-alongside the local stack. Run each command from the repository root in its
-own terminal:
+Set `MOSA_MOCK_DT_MAJOR=4` (default) or `5` when starting the mock. The
+real-stack CI jobs exercise both profiles. The fixtures model the endpoints
+mosa calls, including the shared portfolio findings and analysis token APIs,
+unpaged 4.x and paged 5.x project findings, and findings export formats 1.4
+and 1.5. The contracts follow the upstream [4.14.8](https://github.com/DependencyTrack/dependency-track/tree/4.14.8/src/main/java/org/dependencytrack/resources/v1)
+and [5.2.3](https://github.com/DependencyTrack/dependency-track/tree/5.2.3/apiserver/src/main/java/org/dependencytrack/resources/v1)
+resources.
 
-```bash
-uv run python -m uvicorn --app-dir test_setup mock_tmrescore:app --host 127.0.0.1 --port 8090
-uv run python -m uvicorn --app-dir test_setup mock_code_analysis:app --host 127.0.0.1 --port 8095
-```
 
 When running the backend separately, use:
 
@@ -187,8 +182,6 @@ export MOSA_OIDC_CLIENT_ID=mock_id
 export MOSA_OIDC_CLIENT_SECRET=mock_secret
 export MOSA_OIDC_REDIRECT_URI=http://localhost:5173/auth/callback
 export MOSA_FRONTEND_URL=http://localhost:5173
-export MOSA_TMRESCORE_URL=http://127.0.0.1:8090
-export MOSA_CODE_ANALYSIS_URL=http://127.0.0.1:8095
 export MOSA_SESSION_SECRET_KEY=mosa-dev-only-local-mock-stack-session-key
 export MOSA_SESSION_ALLOW_DEV_KEY=true
 uv run python -m uvicorn mosa.boot:app --reload --host 127.0.0.1 --port 8000

@@ -47,12 +47,6 @@ const highlightedHtml = computed(() => {
       /(\[(?:Team|State|Assessed By|Date|Justification|Rescored|Rescored Vector|Response|Status|Comment|Assigned):\s*[^\]]*\])/g,
       '<span class="hl-tag">$1</span>'
     )
-    // Status tags without colon: [Status: Pending Review]
-    // Already covered above, but catch standalone [TMRescore Proposal Applied] etc.
-    .replace(
-      /(\[(?:TMRescore Proposal Applied)\])/g,
-      '<span class="hl-marker">$1</span>'
-    )
     // Key-value labels at start of line: Reasoning:, Vector:, Score:, Analysis:, etc.
     .replace(
       /^((?:Reasoning|Vector|Score|Suggested state|Justification|Analysis):)/gm,

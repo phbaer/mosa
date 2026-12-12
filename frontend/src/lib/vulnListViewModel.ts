@@ -13,10 +13,8 @@ import {
     finalizeVulnListFacets,
 } from './vulnListFacets'
 import type {
-    AutomaticAssessmentFilter,
     DependencyRelationship,
     ParsedVulnSearchQuery,
-    TMRescoreProposalFilter,
     VulnListItem,
 } from './vulnListIndex'
 import {
@@ -29,16 +27,8 @@ import {
     matchesCompiledLifecycleFilter,
     parseVulnSearchQuery,
     matchesCompiledListFilters,
-    matchesCompiledAutomaticAssessmentSelection,
-    matchesCompiledAutomaticAssessmentFacetSelection,
     matchesCompiledStateFilters,
-    matchesCompiledTMRescoreSelection,
 } from './vulnListIndex'
-import { AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS, AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS } from './automaticAssessmentFilters'
-import type {
-    AutomaticAssessmentOutcome,
-    AutomaticAssessmentRescoreState,
-} from './automaticAssessmentFilters'
 
 export interface VulnListViewFilters {
     originalSeverityFilters?: string[]
@@ -53,10 +43,6 @@ export interface VulnListViewFilters {
     componentFilter?: string
     assigneeFilter?: string
     dependencyFilter: DependencyRelationship[]
-    tmrescoreProposalFilter: TMRescoreProposalFilter[]
-    automaticAssessmentFilter: AutomaticAssessmentFilter[]
-    automaticAssessmentOutcomeFilter: AutomaticAssessmentOutcome[]
-    automaticAssessmentRescoreFilter: AutomaticAssessmentRescoreState[]
     teamAssessmentFilter?: string
     inconsistencyReasonFilter?: InconsistencyReason[]
     versionFilterList: readonly string[]
@@ -99,8 +85,6 @@ export interface VulnListFilterModel extends VulnListStaticStats {
     matchingItems: VulnListItem[]
     dependencyFilterCounts: RelationshipCounts
     dependencyRelationshipCounts: RelationshipCounts
-    tmrescoreProposalCounts: Record<TMRescoreProposalFilter, number>
-    automaticAssessmentCounts: Record<AutomaticAssessmentFilter, number>
     cutoffCount: number
     analysisCounts: Record<string, number>
 }
@@ -190,10 +174,6 @@ export const deriveVulnListResultCounts = (
         components: {},
         team_tags: {},
         canonical_team_tags: {},
-        tmrescore: createTMRescoreCounts(),
-        automatic_assessment: createAutomaticAssessmentCounts(),
-        automatic_assessment_outcome: createAutomaticAssessmentOutcomeCounts(),
-        automatic_assessment_rescore: createAutomaticAssessmentRescoreCounts(),
         assessment_restore: {
             WITH_RESTORE: 0,
             RECOVERABLE: 0,
@@ -249,19 +229,6 @@ export const deriveVulnListResultCounts = (
             incrementResultCount(counts.inconsistency_reason!, reason)
         }
 
-        if (item.hasTmrescoreProposal) counts.tmrescore!.WITH_PROPOSAL++
-        else counts.tmrescore!.WITHOUT_PROPOSAL++
-        if (item.hasAutomaticAssessment) {
-            counts.automatic_assessment!.WITH_AUTOMATIC_ASSESSMENT++
-        } else {
-            counts.automatic_assessment!.WITHOUT_AUTOMATIC_ASSESSMENT++
-        }
-        if (item.automaticAssessmentOutcome) {
-            counts.automatic_assessment_outcome![item.automaticAssessmentOutcome]++
-        }
-        if (item.automaticAssessmentRescore) {
-            counts.automatic_assessment_rescore![item.automaticAssessmentRescore]++
-        }
 
         if (item.assessmentRestoreCount > 0) {
             counts.assessment_restore!.WITH_RESTORE++
@@ -318,33 +285,6 @@ const createAnalysisCounts = (): Record<string, number> => ({
     FALSE_POSITIVE: 0,
     NOT_AFFECTED: 0,
     NEEDS_APPROVAL: 0,
-})
-
-const createTMRescoreCounts = (): Record<TMRescoreProposalFilter, number> => ({
-    WITH_PROPOSAL: 0,
-    WITHOUT_PROPOSAL: 0,
-})
-
-const createAutomaticAssessmentCounts = (): Record<AutomaticAssessmentFilter, number> => ({
-    WITH_AUTOMATIC_ASSESSMENT: 0,
-    WITHOUT_AUTOMATIC_ASSESSMENT: 0,
-})
-
-const createAutomaticAssessmentOutcomeCounts = (): Record<AutomaticAssessmentOutcome, number> => ({
-    AFFECTED: 0,
-    PROBABLY_AFFECTED: 0,
-    NOT_AFFECTED: 0,
-    INCONCLUSIVE: 0,
-})
-
-const createAutomaticAssessmentRescoreCounts = (): Record<AutomaticAssessmentRescoreState, number> => ({
-    CRITICAL: 0,
-    HIGH: 0,
-    MEDIUM: 0,
-    LOW: 0,
-    INFO: 0,
-    NO_RESCORE: 0,
-    UNSCORED: 0,
 })
 
 const createInconsistencyReasonCounts = (): Record<InconsistencyReason, number> => ({
@@ -562,8 +502,6 @@ export const deriveVulnListFilterModel = (
     const filterCounts = cloneFilterCounts(staticStats.filterCounts)
     const dependencyFilterCounts = createRelationshipCounts()
     const dependencyRelationshipCounts = createRelationshipCounts()
-    const tmrescoreProposalCounts = createTMRescoreCounts()
-    const automaticAssessmentCounts = createAutomaticAssessmentCounts()
     const analysisCounts = createAnalysisCounts()
     let cutoffCount = 0
 
@@ -581,10 +519,6 @@ export const deriveVulnListFilterModel = (
         componentFilter: filters.componentFilter,
         assigneeFilter: filters.assigneeFilter,
         dependencyFilter: filters.dependencyFilter,
-        tmrescoreProposalFilter: filters.tmrescoreProposalFilter,
-        automaticAssessmentFilter: filters.automaticAssessmentFilter,
-        automaticAssessmentOutcomeFilter: filters.automaticAssessmentOutcomeFilter,
-        automaticAssessmentRescoreFilter: filters.automaticAssessmentRescoreFilter,
         inconsistencyReasonFilter: filters.inconsistencyReasonFilter,
         versionFilterList: filters.versionFilterList,
         cvssVersionMismatchOnly: filters.cvssVersionMismatchOnly,
@@ -623,29 +557,14 @@ export const deriveVulnListFilterModel = (
             incrementRelationship(dependencyFilterCounts, item.dependencyRelationship)
 
             if (matchesCompiledDependencySelection(item, listFilterInput, true)) {
-                if (item.hasTmrescoreProposal) tmrescoreProposalCounts.WITH_PROPOSAL++
-                else tmrescoreProposalCounts.WITHOUT_PROPOSAL++
+                const matchesAge = matchesCompiledCutoffFilter(item, listFilterInput)
 
-                if (matchesCompiledTMRescoreSelection(item, listFilterInput, true)) {
-                    if (item.hasAutomaticAssessment) automaticAssessmentCounts.WITH_AUTOMATIC_ASSESSMENT++
-                    else automaticAssessmentCounts.WITHOUT_AUTOMATIC_ASSESSMENT++
+                if (listFilterInput.cutoff && matchesAge) {
+                    cutoffCount++
+                }
 
-                    if (!matchesCompiledAutomaticAssessmentSelection(item, listFilterInput, true)) {
-                        continue
-                    }
-                    if (!matchesCompiledAutomaticAssessmentFacetSelection(item, listFilterInput, true)) {
-                        continue
-                    }
-
-                    const matchesAge = matchesCompiledCutoffFilter(item, listFilterInput)
-
-                    if (listFilterInput.cutoff && matchesAge) {
-                        cutoffCount++
-                    }
-
-                    if (matchesAge) {
-                        analysisCounts[item.technicalState] = (analysisCounts[item.technicalState] || 0) + 1
-                    }
+                if (matchesAge) {
+                    analysisCounts[item.technicalState] = (analysisCounts[item.technicalState] || 0) + 1
                 }
             }
         }
@@ -666,8 +585,6 @@ export const deriveVulnListFilterModel = (
         teamTagCounts: computeListTeamCounts(matchingItems),
         dependencyFilterCounts,
         dependencyRelationshipCounts,
-        tmrescoreProposalCounts,
-        automaticAssessmentCounts,
         cutoffCount,
         analysisCounts,
         needsApprovalGroups: staticStats.needsApprovalGroups,
@@ -708,10 +625,6 @@ export const deriveVulnListFacetCounts = (
         ['evidence', { evidenceFilters: [] }],
         ['flags', { flagFilters: [] }],
         ['dependency_relationship', { dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'] }],
-        ['tmrescore', { tmrescoreProposalFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'] }],
-        ['automatic_assessment', { automaticAssessmentFilter: ['WITH_AUTOMATIC_ASSESSMENT', 'WITHOUT_AUTOMATIC_ASSESSMENT'] }],
-        ['automatic_assessment_outcome', { automaticAssessmentOutcomeFilter: AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS.map(option => option.value) }],
-        ['automatic_assessment_rescore', { automaticAssessmentRescoreFilter: AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS.map(option => option.value) }],
         ['cvss_version_mismatch', { cvssVersionMismatchOnly: false }],
         ['not_rescored', { notRescoredOnly: false }],
         ['new_findings', { newFindingsOnly: false }],
@@ -724,7 +637,7 @@ export const deriveVulnListFacetCounts = (
     const parsed = typeof filters.smartSearch === 'string' ? parseVulnSearchQuery(filters.smartSearch) : filters.smartSearch
     const searchOverrides: Partial<Record<keyof TaskVulnGroupListCounts, Partial<ParsedVulnSearchQuery>>> = {
         lifecycle: { lifecycleTerms: [] }, analysis: { analysisTerms: [] },
-        dependency_relationship: { dependencyTerms: [] }, tmrescore: { tmrescoreTerms: [] },
+        dependency_relationship: { dependencyTerms: [] },
         cvss_version_mismatch: { cvssMismatchOnly: false },
         not_rescored: { notRescoredOnly: false },
         new_findings: { newFindingsOnly: false },

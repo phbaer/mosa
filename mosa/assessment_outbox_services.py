@@ -22,7 +22,7 @@ from .assessment_review import (
     with_changes_requests,
 )
 from .local_store import get_database_path
-from .dt_text import export_text
+from .dt_text import export_text, without_agent_labels
 from .sqlite_migration_services import run_sqlite_migrations
 from .startup_progress import report_startup_progress
 
@@ -146,6 +146,8 @@ def same_assessment(left: dict[str, Any] | None, right: dict[str, Any] | None) -
         and (
             left_details == right_details
             or export_text(left_details).strip() == export_text(right_details).strip()
+            or (" (via MCP)]" in left_details
+                and export_text(left_details).strip() == export_text(without_agent_labels(right_details)).strip())
         )
         and bool(left.get("suppressed")) == bool(right.get("suppressed"))
     )
@@ -1090,6 +1092,55 @@ class AssessmentOutboxStore:
         overlay = self.get_overlay(key)
         return int(overlay.get("revision") or 0) if overlay else 0
 
+    def pending_export_rows(
+        self, *, include_texts: bool, update_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Read queue state and latest attribution in one SQLite snapshot."""
+        self._ensure_initialized()
+        texts = """
+            , s.analysis_details,
+              CASE WHEN s.remote_state IS NOT NULL THEN s.remote_details
+                   ELSE COALESCE(s.base_details, s.analysis_details) END AS source_details
+        """ if include_texts else ""
+        selection = "WHERE q.update_id = ?" if update_id is not None else ""
+        with closing(self._connect()) as connection:
+            rows = connection.execute(f"""
+                SELECT q.project_uuid, q.component_uuid, q.vulnerability_uuid,
+                       q.update_id, q.revision, q.created_at AS queued_at, q.updated_at,
+                       q.attempts, q.last_error, COALESCE(s.sync_status, 'pending') AS status,
+                       s.analysis_state, s.suppressed, r.author, r.origin,
+                       COALESCE(s.remote_state, s.base_state) AS source_state,
+                       CASE WHEN s.remote_state IS NOT NULL THEN s.remote_suppressed
+                            ELSE s.base_suppressed END AS source_suppressed
+                       {texts}
+                FROM assessment_outbox q
+                LEFT JOIN assessment_state s USING (project_uuid, component_uuid, vulnerability_uuid)
+                LEFT JOIN assessment_revisions r ON r.revision_id = (
+                    SELECT h.revision_id FROM assessment_revisions h
+                    WHERE h.project_uuid = q.project_uuid AND h.component_uuid = q.component_uuid
+                      AND h.vulnerability_uuid = q.vulnerability_uuid
+                    ORDER BY h.revision_id DESC LIMIT 1
+                )
+                {selection}
+                ORDER BY q.created_at, q.update_id
+            """, (update_id,) if update_id is not None else ()).fetchall()
+        entries = []
+        for row in rows:
+            entry = dict(row)
+            suppressed = entry.pop("suppressed")
+            entry["local"] = {
+                "analysisState": entry.pop("analysis_state"),
+                "isSuppressed": bool(suppressed) if suppressed is not None else None,
+            }
+            source_state = entry.pop("source_state")
+            source = {"analysisState": source_state, "isSuppressed": bool(entry.pop("source_suppressed"))}
+            if include_texts:
+                entry["local"]["analysisDetails"] = entry.pop("analysis_details")
+                source["analysisDetails"] = entry.pop("source_details") or ""
+            entry["source"] = source if source_state is not None else None
+            entries.append(entry)
+        return entries
+
     def list_pending(self) -> list[dict[str, Any]]:
         self._ensure_initialized()
         with self._lock:
@@ -1121,6 +1172,16 @@ class AssessmentOutboxStore:
         except (TypeError, ValueError):
             return True
         return due_at.astimezone(UTC) <= now
+
+    def pending_summary(self) -> dict[str, Any]:
+        self._ensure_initialized()
+        with self._lock:
+            pending = self._pending.values()
+            return {
+                "pending_updates": len(pending),
+                "failed_exports": sum(1 for entry in pending if entry.get("last_error")),
+                "oldest_pending_at": min((entry["created_at"] for entry in pending if entry.get("created_at")), default=None),
+            }
 
     def pending_count(self) -> int:
         self._ensure_initialized()
@@ -1644,6 +1705,20 @@ class AssessmentOutboxStore:
                         ),
                     )
                 self._reload_keys(connection, [key])
+
+    def pending_analysis(self, key: AssessmentKey) -> dict[str, Any] | None:
+        """Fallback for queued findings that have no stored assessment yet."""
+        self._ensure_initialized()
+        with self._lock:
+            pending = self._pending.get(key)
+            if pending is None:
+                return None
+            payload = pending["payload"]
+            return {
+                "analysisState": payload.get("state"),
+                "analysisDetails": payload.get("details"),
+                "isSuppressed": payload.get("suppressed", False),
+            }
 
     def pending_revision(self, key: AssessmentKey) -> int | None:
         """The revision currently queued for a finding, if any."""

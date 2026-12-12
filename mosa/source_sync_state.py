@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Mapping, Optional
 from uuid import uuid4
 
+from .dt_text import without_agent_labels
+
 KIND_FINDINGS = "findings"
 KIND_VULNS = "vulns"
 KIND_BOM = "bom"
@@ -30,6 +32,7 @@ STATUS_SYNCING = "syncing"
 STATUS_SYNCED = "synced"
 STATUS_FAILED = "failed"
 STATUS_GONE = "gone"
+
 
 ORIGIN_DT = "dt"
 ORIGIN_EXPORT_ECHO = "export_echo"
@@ -223,7 +226,9 @@ def classify_analysis_changes(
         recorded = exported_value(component_uuid, vulnerability_uuid)
         if recorded is not None and (
             recorded[0] == state
-            and _text_hash(str(recorded[1] or "").strip()) == details_hash
+            and (_text_hash(str(recorded[1] or "").strip()) == details_hash
+                 or (" (via " in str(recorded[1] or "")
+                     and _text_hash(without_agent_labels(recorded[1]).strip()) == details_hash))
             and bool(recorded[2]) == suppressed
         ):
             result[ORIGIN_EXPORT_ECHO].append(key)

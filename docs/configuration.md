@@ -16,7 +16,7 @@ means the integration or override is disabled.
 
 | Variable | Purpose | Default |
 | :--- | :--- | :--- |
-| `MOSA_DT_API_URL` | Dependency-Track API base URL | `http://localhost:8081`; Compose: `http://dtrack-apiserver:8080` |
+| `MOSA_DT_API_URL` | Dependency-Track API base URL | HTTPS origin of `MOSA_FRONTEND_URL`, otherwise `http://localhost:8081` for local development |
 | `MOSA_DT_API_KEY` | Dependency-Track API key | `change_me` |
 | `MOSA_DT_API_KEY_FILE` | API-key file used when the direct value is unset | unset |
 | `DEPENDENCY_TRACK_URL` / `DEPENDENCY_TRACK_API_KEY` | Deployment aliases | unset |
@@ -36,6 +36,9 @@ means the integration or override is disabled.
 | `MOSA_CYCLONEDX_TICKET_PREFIXES` | Comma-separated project keys of ticket references (`EXP` for `EXP-123`) that CycloneDX VDR exports recognise in assessment texts; the request parameter `ticket_prefixes` overrides it | unset: only recorded ticket fields are exported |
 | `MOSA_ASSESSMENT_SYNC_CONCURRENCY` | Global concurrent background assessment writes to Dependency-Track | `4` |
 | `MOSA_FLAG_SELF_APPROVED_ASSESSMENTS` | Flag approved team decisions authored by the final reviewer, or their Global decision when no team has assessed. Set to `false` to disable. | `true` |
+| `MOSA_SHOW_ASSESSMENT_EMAILS` | Allow signed-in UI users to resolve participant IDs to their recorded SSO email and display `ID (email)` in assessments. Applies to existing assessments. Unknown addresses display as ID only. | `false` |
+| `MOSA_EXPORT_AGENT_LABEL` | Include the named agent in exported MCP attribution. When disabled, the header shows `username (via MCP)`. Local provenance retains the name. | `true` |
+| `MOSA_EXPORT_ASSESSMENT_EMAILS` | Include recorded assessor and reviewer emails beside their IDs in future Dependency-Track analysis writes. Previously exported addresses can remain in Dependency-Track history. | `false` |
 | `MOSA_NON_COMPLIANT_LIFECYCLE` | Lifecycle for flagged approvals. Accepts `incomplete` or `open`. | `incomplete` |
 | `MOSA_ASSESSMENT_STRICT_DT_CONFLICTS` | Perform live Dependency-Track conflict reads before accepting assessment saves | `false` |
 | `MOSA_VERSION_FETCH_CONCURRENCY` | Parallel version fetch limit | `4` |
@@ -51,15 +54,15 @@ means the integration or override is disabled.
 | `MOSA_GROUP_QUERY_CACHE_BYTES` | Approximate per-task filtered-index and facet-cache budget | `8388608` |
 | `MOSA_GROUP_BUILD_WORKERS` | Dedicated CPU workers for grouped snapshot/index construction | `2` |
 | `MOSA_GROUP_BUILD_MAX_PENDING` | Group-build jobs admitted behind active build workers before async backpressure | `4` |
-| `MOSA_GROUP_POSTPROCESS_WORKERS` | Dedicated workers for automatic-analysis planning after a snapshot completes | `1` |
-| `MOSA_GROUP_POSTPROCESS_MAX_PENDING` | Post-processing jobs admitted behind active workers before async backpressure | `2` |
 | `MOSA_GROUP_DETAIL_WORKERS` | Reserved workers for full vulnerability detail hydration | `2` |
 | `MOSA_GROUP_DETAIL_MAX_PENDING` | Detail hydration jobs admitted before async backpressure | `8` |
-| `TEAM_MAPPING_PATH` | Team mapping, organised by team ([format](assessment-model.md#team-mapping-and-analyser-guidance)) | `data/team_mapping.json` |
+| `TEAM_MAPPING_PATH` | Team mapping, organised by team ([format](assessment-model.md#team-mapping)) | `data/team_mapping.json` |
 | `TEAM_GROUPS_PATH` | Nested team-group definitions | `data/team_groups.json` |
 | `MOSA_BOOTSTRAP_SYSADMIN` | Operator-designated system administrator (exact OIDC subject) | unset |
 | `USER_ROLES_PATH` | User directory keyed by OIDC subject | `data/user_roles.json` |
 | `RESCORE_RULES_PATH` | CVSS transition rules | `data/rescore_rules.json` |
+
+Sysadmins can override email and agent-label defaults under **Settings → User roles → Assessment emails**. Saving takes effect for subsequent requests and exports. Refresh an existing assessment view to pick up display changes. The overrides are saved in `assessment_emails.json` alongside the user roles file and included in instance backups.
 
 The settings screen and its upload routes validate a new version of these
 files (and of `MOSA_AUTO_ANALYSIS_GUIDANCE_PATH`) before writing it, then
@@ -73,7 +76,7 @@ See [Backup and restore](backup-and-restore.md).
 | Variable | Purpose | Default |
 | :--- | :--- | :--- |
 | `MOSA_BACKUP_PATH` | Directory for new instance dumps (`python -m mosa.backup export` without `--out`, and scheduled dumps); preferably on another disk | `data/backups` |
-| `MOSA_BACKUP_INTERVAL_SECONDS` | Scheduled dumps in the backend: seconds between dumps; `0` turns them off, positive values below `3600` are raised to `3600` | `0` |
+| `MOSA_BACKUP_INTERVAL_SECONDS` | Scheduled dumps in the backend: seconds between dumps; `0` turns them off, positive values below `3600` are raised to `3600` | `86400` packaged, `0` from source |
 | `MOSA_BACKUP_RETENTION_COUNT` | Scheduled dumps of the label to keep (at least 1) | `7` |
 | `MOSA_BACKUP_INCLUDE_ACCESS_TOKENS` | Include access-token digests in scheduled dumps (they then contain credentials) | `false` |
 | `MOSA_BACKUP_INCLUDE_SOURCE` | Include data read from Dependency-Track in scheduled dumps | `true` |
@@ -102,8 +105,8 @@ See [AI and API access](ai-access.md) for behaviour and limits.
 | `MOSA_SESSION_TTL_HOURS` | Lifetime of a sign-in in whole hours, 1–720. A session is renewed on use once more than half of it has passed; an unused one ends this long after it was issued or last renewed. Logout and [revocation](deployment.md) end it earlier | `12` |
 | `MOSA_SESSION_MAX_AGE_HOURS` | Absolute lifetime of a sign-in in whole hours, from the lifetime above to 2160. Renewal never extends a session past it; the user signs in again | `168` |
 | `MOSA_SESSION_ALLOW_DEV_KEY` | Accept a key starting with `mosa-dev-only-`, the keys committed for the local development stack and the tests. Never set it in a deployment | `false` |
-| `MOSA_DEV_DISABLE_AUTH` | Resolve local requests as `devuser` | `false` |
-| `MOSA_FRONTEND_URL` | Public frontend base URL | `http://localhost:8000`; Compose: `http://localhost/mosa` |
+| `MOSA_DEV_DISABLE_AUTH` | Resolve source-development requests as `devuser`; packaged images reject this setting when enabled | `false` |
+| `MOSA_FRONTEND_URL` | Public frontend base URL | `http://localhost:8000`; Compose requires an explicit HTTPS origin |
 | `MOSA_CONTEXT_PATH` | Application mount path | app `/`; Compose `/mosa` |
 | `MOSA_HTTP_PORT` | Compose nginx host port | `80` |
 | `MOSA_UVICORN_KEEP_ALIVE_SECONDS` | Backend upstream keep-alive timeout | `30` |
@@ -140,44 +143,17 @@ Retired in ADR 0004 step 5: `MOSA_DT_PROJECT_LIST_TTL_SECONDS` (a stored project
 | `MOSA_PROJECT_ARCHIVE_INTERVAL_SECONDS` | Snapshot interval; minimum 60 | `86400` |
 | `MOSA_PROJECT_ARCHIVE_RETENTION_COUNT` | Recent ZIPs retained per project | `30` |
 | `MOSA_PROJECT_ARCHIVE_INCLUDE` | Comma-separated scheduled project names | empty |
-| `MOSA_ARCHIVE_GIT_REMOTE` | Optional archive Git remote | empty |
+| `MOSA_ARCHIVE_GIT_REMOTE` | Dedicated SSH remote for encrypted archives | empty |
+| `MOSA_ARCHIVE_AGE_RECIPIENT` | Native age public recipient required by the publisher | empty |
 | `MOSA_ARCHIVE_GIT_BRANCH` | Archive Git branch | `main` |
 | `MOSA_ARCHIVE_GIT_AUTHOR_NAME` | Commit author name | `mosa Archive Bot` |
 | `MOSA_ARCHIVE_GIT_AUTHOR_EMAIL` | Commit author email | `mosa-archive@example.invalid` |
-| `MOSA_ARCHIVE_GIT_SSH_KEY_FILE` | SSH key inside Git helper | `/ssh/mosa_archive_deploy_key` |
-| `MOSA_ARCHIVE_GIT_KNOWN_HOSTS_FILE` | Known-hosts file inside Git helper | `/ssh/known_hosts` |
+| `MOSA_ARCHIVE_GIT_SSH_KEY_FILE` | Host deploy-key file | `./secrets/mosa_archive_deploy_key` |
+| `MOSA_ARCHIVE_GIT_KNOWN_HOSTS_FILE` | Host known-hosts file | `./secrets/known_hosts` |
 
-## Threat Model And Code Analysis
+## Evidence storage
 
-| Variable | Purpose | Default |
-| :--- | :--- | :--- |
-| `MOSA_TMRESCORE_URL` | tmrescore/vscorer base URL | unset |
-| `MOSA_TMRESCORE_TIMEOUT_SECONDS` | HTTP timeout before polling fallback | `180` |
-| `MOSA_TMRESCORE_CACHE_PATH` | Cached proposal snapshots | `data/tmrescore_proposals.json` |
-| `MOSA_TMRESCORE_TASK_TTL_SECONDS` | Completed/failed task retention | `3600` |
-| `MOSA_CODE_ANALYSIS_URL` | Analyser base URL | unset; code analysis disabled |
-| `MOSA_CODE_ANALYSIS_TIMEOUT_SECONDS` | Analyser HTTP timeout | `300` |
-| `MOSA_CODE_ANALYSIS_STATUS_TIMEOUT_SECONDS` | Dashboard health/jobs timeout | `5` |
-| `MOSA_CODE_ANALYSIS_DASHBOARD_CACHE_SECONDS` | Shared dashboard status snapshot lifetime | `3` |
-| `MOSA_CODE_ANALYSIS_MODEL` | Analyser model hint | unset |
-| `MOSA_CODE_ANALYSIS_LLM_BACKEND` | LLM backend hint | unset |
-| `MOSA_CODE_ANALYSIS_LLM_PROVIDER` | LLM provider hint | unset |
-| `MOSA_JIRA_CREATE_URL` | Jira create-screen URL | unset |
-| `MOSA_ANALYSIS_QUEUE_CAPACITY` | Concurrent mosa queue items | `1` |
-| `MOSA_ANALYSIS_QUEUE_MAX_PENDING` | Maximum pending mosa queue items before new submissions receive HTTP 429 | `1000` |
-| `MOSA_ANALYSIS_QUEUE_TTL_SECONDS` | Completed/failed queue retention | `3600` |
-| `MOSA_CODE_ANALYSIS_RESULTS_PATH` | Result/application SQLite store; also holds the code evidence agents add through MCP ([agent code evidence](analysis-integrations.md#agent-code-evidence)) | `data/code_analysis_results.sqlite` |
-| `MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS` | Maximum stored analyser results; agent code evidence is not counted or pruned | `2000` |
-| `MOSA_CODE_ANALYSIS_RESULTS_RETENTION_DAYS` | Maximum analyser result age; `0` disables. Agent code evidence is kept | `0` |
-| `MOSA_CODE_ANALYSIS_RESULTS_STORE_GUIDANCE` | Persist reviewer/follow-up guidance | `true` |
-| `MOSA_CODE_ANALYSIS_RESULT_FRESHNESS_DAYS` | Maximum dedupe age; `0` uses fingerprints only | `0` |
-| `MOSA_AUTO_CODE_ANALYSIS_ENABLED` | Enable automatic scans | `false` |
-| `MOSA_AUTO_CODE_ANALYSIS_SWEEP_SECONDS` | Automatic sweep interval | `900` |
-| `MOSA_AUTO_ANALYSIS_GUIDANCE_PATH` | Static component guidance | `data/auto_analysis_guidance.json` |
-
-The analyser runs independently of mosa. Configure its repositories, model
-backend, credentials, and concurrency in its own deployment; mosa's Compose
-file and `.env.dist` configure only the HTTP integration above.
+Existing deployments can select the evidence database with `MOSA_CODE_ANALYSIS_RESULTS_PATH`. The default is `data/code_analysis_results.sqlite`.
 
 ### User management
 
@@ -218,3 +194,11 @@ identity provider. When the provider omits email, mosa retains the last known
 address. Email is contact information. Permissions remain keyed by subject.
 The administrator-only browser-session endpoint `GET /api/settings/sso-users`
 lists identities with first and last login timestamps.
+
+### Workspace cleanup
+
+System administrators can open **Settings → Workspace cleanup** to inspect retired integration files in the workspace’s `data/` directory. Each row shows the path, contents category and size. Removing a file requires individual confirmation. Copy any reports, proposals or custom instructions you want to retain before removal.
+
+The inventory recognizes the conventional filenames for analyzer diagnostics, legacy JSON reports, analyzer guidance and threat-model rescore proposals when they match the configured store. It skips symbolic links, hard-linked files, active stores and diagnostics with SQLite sidecars. The shared evidence database, backups and custom paths stay outside the cleanup list. Refresh after an external file change to review the new version before removing it.
+
+Cleanup moves the reviewed file into a private, same-filesystem directory before verifying its identity and deleting it. A mismatch or interrupted cleanup can leave a file under `data/.mosa-cleanup/`. Inspect it offline and recover its contents before removing it.

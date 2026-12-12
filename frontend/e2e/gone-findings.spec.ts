@@ -95,10 +95,6 @@ test.describe('Gone findings', () => {
         await routeMappingTeams(page, {});
         await page.route('**/api/settings/mapping', route => route.fulfill(json({})));
         await page.route('**/api/settings/rescore-rules', route => route.fulfill(json({ transitions: [] })));
-        await page.route('**/api/projects/*/tmrescore/proposals', route => route.fulfill(json({
-            project_name: 'TestProject', session_id: '', scope: 'merged_versions',
-            latest_version: '1.1', analyzed_versions: [], proposals: {},
-        })));
         await page.route('**/api/gone-findings?*', route => route.fulfill(json(goneFindings(acknowledgedBy))));
         await page.route('**/api/gone-findings/acknowledge', async route => {
             const body = route.request().postDataJSON();

@@ -10,6 +10,12 @@ assessments, and review history together so people can make consistent decisions
 and see what needs attention next. mosa is built in the open for anyone who wants
 a clearer, more approachable way to handle software vulnerability reviews.
 
+By default, mosa connects to Dependency-Track at `/api/v1` on the configured frontend HTTPS origin. Set `MOSA_DT_API_URL` for a separate API host or path prefix.
+
+Under **Settings → User roles → Assessment emails**, sysadmins can enable email display in mosa and email export to Dependency-Track independently. Both default to off. MCP assessments use the token owner’s email. Exports can replace the agent name with a generic MCP marker. The User roles page also lists users with an open live-update connection.
+
+**Upgrading an existing installation?** The packaged container keeps seven daily backups and takes a separate backup before starting a new image. Follow the [migration guide for packaged deployments](docs/migration.md).
+
 ![mosa review with the finding backlog, saved assessment rationale, and filtered statistics](docs/screenshots/project-view.png)
 
 Dropdown lists open against their field and wrap long labels. Searchable selectors show a filter
@@ -21,6 +27,8 @@ finds either library for Core. Bare CVE IDs also work as alternatives. Use quote
 keep a phrase together, as in `assignee:"Alice Smith"`.
 
 Filtered statistics show counts for Open, Incomplete, Ready for approval, and Assessed even when the Status dropdown is closed.
+
+The [threat model](docs/threat-model/README.md) covers trust boundaries, verified controls and remaining production risks.
 
 See the [screen guide](docs/screens.md) for more screenshots and walkthroughs.
 
@@ -42,6 +50,7 @@ shadows. Nested panels have darker translucent fills and lighter shadows; see th
 a browser-persisted, off-by-default toggle for the ecosystem
 background image. The interface supports English (UK), German, French and Spanish;
 it starts with a supported browser language and saves manual choices in the browser.
+System administrators can inspect and remove retired integration files under [Settings → Workspace cleanup](docs/configuration.md#workspace-cleanup).
 **My profile** shows your SSO identity and roles, lets you upload a picture, and lets you choose personal backlog team defaults.
 The menu contains user controls, application navigation, and
 **About mosa**. Its two tabs show release notes and the product overview,
@@ -69,17 +78,9 @@ Dependency diagrams use consistently sized components in a bounded, scrollable v
   the assessment for selected findings, or clear stray ones and blocks of
   teams that no longer exist, with a preview before saving
   ([Import and export](docs/import-export.md#cleaning-up-an-inconsistent-assessment)).
-- Optional threat-model rescoring through tmrescore/vscorer and code analysis through Agentyzer.
-- Code-analysis proposals use Agentyzer's compact `assessment.details`, with the
-  human review notice first. Detailed rationale stays in the saved run payload;
-  older responses retain the legacy formatter.
-- Analyser results are applied only when Agentyzer marks them eligible; see
-  [Analysis integrations](docs/analysis-integrations.md#analyser-result-validity).
 - Optional access for AI agents: personal access tokens and an MCP endpoint to
   read vulnerabilities, draft team assessments (including justification) that
-  stay pending review, and add code evidence that a person reviews beside the
-  Agentyzer runs. Agent evidence follows the visible dependency findings,
-  separately from analyser application targets.
+  stay pending review, and add code evidence that a person reviews alongside the affected findings.
 - Local-first: mosa imports from Dependency-Track, works on its own database,
   which is the record for assessments, and exports them back automatically or
   on request. With `MOSA_EXPORT_MODE=disabled`, mosa marks Dependency-Track
@@ -104,10 +105,10 @@ Dependency diagrams use consistently sized components in a bounded, scrollable v
 
 ## Quick Start
 
+Renovate opens dependency update PRs and merges them after CI passes. The dependency rules preserve the Vue type-checker and Forgejo artifact-upload compatibility ranges.
+
 Requirements: Python 3.14+, `uv`, `npm`, `pm2`, and Node.js 26 LTS or a newer
 supported Node.js release (24.15+ still works).
-mosa's Python environment and test suite are independent of Agentyzer, which
-is accessed through the optional code-analysis HTTP integration.
 
 ```bash
 uv sync --dev
@@ -122,8 +123,6 @@ pm2 start ecosystem.config.js --update-env
 | Frontend | http://localhost:5173 |
 | Backend API | http://localhost:8000/api/version |
 | Mock Dependency-Track | http://localhost:8081 |
-| Optional mock tmrescore | http://localhost:8090/ui |
-| Optional mock code analysis | http://localhost:8095 |
 
 In the local mock stack, choose **Continue as system administrator** to manage users in Settings.
 Open `/login`, choose **Sign in with SSO**, then **Continue as reviewer** on the
@@ -138,8 +137,7 @@ pm2 delete mock-dt mosa-backend mosa-frontend
 
 In VS Code, install the Python extension, open **Run and Debug**, select
 **mosa: Play locally**, and press **F5**. This starts the Dependency-Track
-mock, a debuggable backend, and the frontend. Optional tmrescore and Agentyzer
-integrations are not started by this launcher. Open
+mock, a debuggable backend, and the frontend. Open
 http://localhost:5173/login; stop the compound with **Shift+F5**.
 
 For separate backend/frontend processes and authentication overrides, see
@@ -163,14 +161,8 @@ Persistent data lives in `./data`; run one mosa process per data directory,
 which an instance lock enforces. Sign-ins expire after at most 12 hours without use
 and one week in total, logout ends all of a user's sessions, and system administrators can
 revoke a user's sessions; see [Deployment](docs/deployment.md).
-Set the Dependency-Track API URL/key, public frontend URL, OIDC settings, and a
-strong `MOSA_SESSION_SECRET_KEY`. Compose serves mosa under `/mosa` by default;
-`MOSA_HTTP_PORT` controls the host port. Persistent data lives in `./data`;
-run one mosa process per data directory, which instance locks enforce.
+Compose connects to an external Dependency-Track deployment. For local testing, the mock supports the 4.x and 5.x APIs used by mosa. Choose the version with `MOSA_MOCK_DT_MAJOR=4` (default) or `5`.
 
-The published mosa image uses Python 3.14 free threading. Code analysis uses
-a separately deployed Agentyzer service; set `MOSA_CODE_ANALYSIS_URL` to its
-reachable base URL and configure repository mappings in that service.
 See [Deployment](docs/deployment.md) for networking, authentication, runtime
 checks, and release details, and [Configuration](docs/configuration.md) for
 all environment variables.
@@ -194,6 +186,8 @@ Use `uv` from the repository root for Python/backend work and `npm` from
 | Back up the instance (online) | `uv run python -m mosa.backup export` |
 | Check a dump | `uv run python -m mosa.backup verify FILE` (`--deep` also stages it; `inspect FILE` reads only the manifest) |
 | Delete old dumps | `uv run python -m mosa.backup prune data/backups --keep 7` |
+| Verify the running instance after an update | **Settings → Backup and restore** or `uv run python -m mosa.backup check-instance --against FILE` |
+| Restore and restart the packaged instance | **Settings → Backup and restore** or [supervised CLI restore](docs/backup-and-restore.md#supervised-restore) |
 | Restore a dump (backend stopped) | `uv run python -m mosa.backup restore FILE --dry-run`, then without `--dry-run`; `recover --resume\|--abort` after an interruption |
 
 Frontend library specs run in Node by default. Add `// @vitest-environment jsdom`
@@ -202,7 +196,7 @@ to a library spec that needs browser APIs. Component and page tests run in jsdom
 PR CI runs both browser suites on Chromium, Firefox, and WebKit (the engine used by Safari).
 CI splits the regular WebKit suite between two runners alongside Chromium and Firefox.
 The regular suite uses mocked API responses. The integration suite signs in through
-mock SSO and checks code-analysis status and threat-model uploads against a real mosa backend.
+mock SSO and checks project access against a real mosa backend.
 CI's Playwright image must
 match the version in `frontend/package-lock.json`. See
 [Development and testing](docs/development.md) for test fixtures, toolchain
@@ -226,8 +220,7 @@ constraints, and CI conventions.
    The project toolbar’s **History** reopens recently viewed or changed vulnerabilities, including
    findings hidden by the current filters. See [Recent activity](docs/review-workflows.md#recent-activity).
    Use **Changes requested** for assessments a reviewer returned to a team.
-3. Record team assessments, optionally using earlier team assessments,
-   threat-model or code-analysis proposals. Reviewers approve global decisions
+3. Record team assessments, optionally using earlier team assessments and MCP evidence. Reviewers approve global decisions
    and adjust CVSS scores. **Reset to Original** removes saved rescoring on
    the next Global save, including a rescore identical to the source vector;
    **Clear Global assessment…** clears Global fields and Awaiting review
@@ -322,9 +315,7 @@ counts exclude their own category; result totals and bulk actions include all
 filters. **Flags → MCP assessments** selects vulnerabilities with an active team assessment
 submitted through MCP, including approved assessments; combine it with
 the **Awaiting review** quick view for pending submissions. It persists in URLs and saved views
-and applies to Bulk Changes. Specialist controls live under **More filters**; the threat-model and
-automatic-assessment filters sit in its legacy section until their removal in
-2.1.0. Selections persist in shared URLs (retired parameters of saved links are
+and applies to Bulk Changes. Specialist controls live under **More filters**. Selections persist in shared URLs (retired parameters of saved links are
 mapped; see [filters](docs/review-workflows.md#project-review)); Reset returns
 to the default view. Legacy assessments retain a **Legacy** badge.
 
@@ -368,7 +359,7 @@ The team mapping is organised by team: each team lists its aliases, the
 Dependency-Track projects it owns and component selectors (`name`,
 `group:name`, `purl::…`, `project:<project>::<selector>`); one team owns the
 catch-all `*` ([ADR 0012](docs/adr/0012-team-centric-mapping.md),
-[format](docs/assessment-model.md#team-mapping-and-analyser-guidance)). A
+[format](docs/assessment-model.md#team-mapping)). A
 mapped component takes precedence over its mapped ancestors, even across
 alternate dependency paths; independent owners can both appear; a project's
 team owns what no component entry owns. Settings → Team Mapping opens on the
@@ -432,7 +423,6 @@ The implemented list and expanded-card layout is documented in the
 
 ```text
 Browser → Vue SPA → FastAPI → Dependency-Track + local database/outbox
-                           → optional tmrescore and code-analysis services
 AI agent → MCP endpoint (access token) ┘ same assessment rules as the browser;
                                           code evidence is stored, never applied
 ```
@@ -441,7 +431,7 @@ AI agent → MCP endpoint (access token) ┘ same assessment rules as the browse
 | :--- | :--- |
 | `mosa/` | Backend routes, domain logic, integrations, and migrations |
 | `frontend/` | Vue pages, components, API client, and browser tests |
-| `test_setup/` | Mock Dependency-Track, tmrescore, and code-analysis services |
+| `test_setup/` | Mock Dependency-Track and SSO |
 | `tests/` | Backend tests |
 | `data/` | Local mappings, rules, database, and archives |
 | `openapi/` | Integration API specifications |
@@ -485,10 +475,10 @@ Sync menu ([Manual requests](docs/runtime.md#manual-requests)).
 | :--- | :--- |
 | [Assessment model](docs/assessment-model.md) | Lifecycle rules, team ownership, SSVC, original severity, and official evidence |
 | [Review workflows](docs/review-workflows.md) | Search, filters, assessments, gone findings, bulk changes, and project archives |
-| [Analysis integrations](docs/analysis-integrations.md) | Threat-model rescoring, code analysis, live analysis progress, full assessment reports, downloads, and job IDs, follow-ups, and automatic scanning |
-| [Runtime and capacity](docs/runtime.md) | Module map, background tasks, caching, concurrency, and benchmarks |
+| [Runtime and capacity](docs/runtime.md) | Module map, background tasks, caching, concurrency, and backend performance regression checks with CI timing reports |
 | [Development and testing](docs/development.md) | Separate processes, test guidance, toolchain constraints, and CI |
-| [Deployment](docs/deployment.md) | Docker, networking, OIDC, persistent data, and Python runtime images |
+| [Migration guide](docs/migration.md) | Upgrade an existing installation and migrate archive publishing |
+| [Deployment](docs/deployment.md) | Docker, networking, OIDC sign-in and proxy routing diagnostics, persistent data, and Python runtime images |
 | [Configuration](docs/configuration.md) | Environment variables and defaults |
 | [Screen guide](docs/screens.md) | UI walkthrough and screenshots |
 | [Vulnerability card layout](docs/vulnerability-card-layout.md) | Implemented list and expanded-card layout, field semantics, responsive rules, and acceptance criteria |
@@ -497,14 +487,12 @@ Sync menu ([Manual requests](docs/runtime.md#manual-requests)).
 | [CycloneDX inventory and VDR](docs/cyclonedx-export.md) | Downloading the BOM and a VDR with assessments in standard fields per project version, the recommendation derived from the fixed versions Dependency-Track holds, the field mapping, and its limits |
 | [Native vulnerability matcher: investigation](docs/vulnerability-matcher-investigation.md) | How Dependency-Track matches today, vulnerability sources including European ones, matching beyond CPE, the chosen design and its plan ([ADR 0009](docs/adr/0009-native-vulnerability-matcher.md)); not built yet |
 | [Version overrides: design](docs/version-overrides-design.md) | Assessing a vulnerability differently per product version on purpose: one base assessment plus marked exceptions ([ADR 0010](docs/adr/0010-version-overrides.md)); design and plan; the marker is stored and kept by every writer, the rest is not built yet |
-| [AI and API access](docs/ai-access.md) | Access tokens, the MCP endpoint and its tools, write limits, agent code evidence, and the audit log |
+| [AI and API access](docs/ai-access.md) | Access tokens, MCP tools and reference skills, write limits, agent code evidence, and the audit log |
 | [Integration API](docs/integration-api-surface.md) | Integration endpoints and contracts |
 | [Backup and restore](docs/backup-and-restore.md) | The instance dump `mosa.dump/1`: export, verify, restore and recovery, encryption at rest, format, JSON Schemas, versioning, and validation rules |
 | [Architecture decisions](docs/adr/README.md) | Accepted and proposed decisions with their implementation status |
 | [mosa guide](docs/mosa-guide.md) | The name mosa and where it comes from, the logo and its files, wording |
 
-OpenAPI specifications: [tmrescore](openapi/tmrescore-openapi.json) and
-[code analysis](openapi/code-analysis-openapi.json).
 
 This README is the canonical project overview and documentation entry point for
 humans and AI agents. Keep it brief; put detailed behaviour and configuration in

@@ -34,7 +34,6 @@ from .assessment_outbox_services import (
     get_assessment_outbox_path,
     get_legacy_assessment_outbox_path,
 )
-from .code_analysis_diagnostics import get_code_analysis_diagnostics_path
 from .code_analysis_result_services import (
     CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE,
     _legacy_json_path_for_configured_path,
@@ -210,7 +209,7 @@ def resolve_instance_stores(dt_cache_dir: str | None = None) -> InstanceStores:
             FileStore("ssvc_enrichment", _real(get_ssvc_cache_path())),
             FileStore(
                 "code_analysis_diagnostics",
-                _real(get_code_analysis_diagnostics_path()),
+                _real(get_code_analysis_results_path() + ".diagnostics.sqlite"),
             ),
         ),
         legacy_inputs=(

@@ -7,7 +7,7 @@ Paths and commands refer to the repository root unless stated otherwise.
 - [Vulnerabilities And Assessments](#vulnerabilities-and-assessments)
   ([lifecycle decision table](#lifecycle-decision-table))
 - [SSVC And Original Severity](#ssvc-and-original-severity)
-- [Team Mapping And Analyser Guidance](#team-mapping-and-analyser-guidance)
+- [Team Mapping](#team-mapping)
 
 ## Vulnerabilities And Assessments
 
@@ -156,7 +156,7 @@ computes the same with the web client's mirror.
 | :--- | :--- |
 | Findings | The vulnerability's findings Dependency-Track reports now, in every project version, including new findings of a new version and suppressed ones (suppression does not change the lifecycle). Gone findings are not part of the vulnerability ([Gone findings](review-workflows.md#gone-findings)) |
 | Finding state | The finding's analysis state; `NOT_SET` or absent means the finding has no state |
-| Required teams | The vulnerability's team tags from the [team mapping](#team-mapping-and-analyser-guidance), an alias read as its team. The catch-all `*` team (for example Unknown) is a required team like any other; only the tag `Unassigned` is not. With version overrides, the teams owning the scope's findings |
+| Required teams | The vulnerability's team tags from the [team mapping](#team-mapping), an alias read as its team. The catch-all `*` team (for example Unknown) is a required team like any other; only the tag `Unassigned` is not. With version overrides, the teams owning the scope's findings |
 | Team assessed | A **current** block (not `[Historical: yes]`) of that team, or of one of its aliases, compared without case and surrounding space, with a state other than `NOT_SET`, on any finding |
 | General decides | A current `[Team: General]` block with a state other than `NOT_SET`, on any finding: the reviewer's (manual) [Global decision](#the-global-decision). A General block that is `NOT_SET` does not decide. A General decision stands for every required team without a block of its own, pending or approved |
 | Pending review | Any finding's text holds `[Status: Pending Review]` outside its SSVC details. The marker belongs to the finding's whole text, not to one block (accepted, ADR 0014) |
@@ -215,7 +215,7 @@ pending-review marker. **Missing team assessments: ...** names missing coverage
 separately, with aliases collapsed to canonical teams. Neither label implies
 **Ready for approval**: that still requires complete finding/team coverage or
 an applicable General decision. Conflicts and requested changes retain their
-dedicated labels; active analyser work retains its progress label.
+dedicated labels.
 
 Awaiting review is a filter flag, not a lifecycle: it cuts across R1-R5, so
 an Awaiting review vulnerability can be Conflicting, Open, Incomplete or
@@ -239,9 +239,7 @@ The **effective Global decision** of a vulnerability is:
 
 The worst-state order, worst first, is the one order mosa uses for every
 "worst": **Exploitable > In triage > Resolved > Not affected >
-False positive** (then Not set). Repair, the analyser verdicts of Apply Automatic
-Assessments (Affected → Exploitable; Probably affected and Inconclusive →
-In triage; Not affected) and the finding matrix use the same order.
+False positive** (then Not set). Repair and the finding matrix use the same order.
 False positive is the least concerning completed outcome. Not set is excluded
 from deciding team blocks; it remains unassessed, not a safe outcome. This
 same order sorts completed outcomes in work lists; unassessed findings appear
@@ -393,12 +391,7 @@ applied to the original vector, shows both, and leaves the vulnerability
 unselected for review first. Malformed or incomplete original vectors stay
 visible for manual review rather than being rewritten speculatively.
 
-A configured transition owns the vector of the state it covers. Whenever a
-state with a rule is written — by the reviewer, by a code-analysis draft, or by
-a bulk apply — the rule is layered on top of the proposed vector and the base
-metrics of the Dependency-Track vector are restored, so an analyser proposal
-contributes only its extra metrics. States without a transition keep the
-analyser's proposed vector and score unchanged.
+A configured transition owns the vector of the state it covers. For states covered by a rule, assessment writes preserve the base metrics from Dependency-Track.
 
 ### Response
 
@@ -646,9 +639,9 @@ TLS verification stays enabled. For deployments behind a TLS-inspecting proxy,
 configure HTTPX's `SSL_CERT_FILE` with a trusted CA bundle (for example the system
 CA store); do not disable certificate verification.
 
-<a id="team-mapping-and-analyzer-guidance"></a>
+<a id="team-mapping-and-analyser-guidance"></a>
 
-## Team Mapping And Analyser Guidance
+## Team Mapping
 
 `TEAM_MAPPING_PATH` defaults to `data/team_mapping.json` and is edited in
 Settings → Team Mapping ([screen guide](screens.md#settings-team-mapping)).
@@ -810,24 +803,6 @@ team. Unknown teams or groups, empty groups, duplicate members, and cycles are
 rejected when the configuration is saved. Group statistics expand nested
 membership and count each vulnerability once per group, even when it carries
 both parent-team and subteam tags.
-
-Analyser guidance comes from `MOSA_AUTO_ANALYSIS_GUIDANCE_PATH` (default
-`data/auto_analysis_guidance.json`) and uses the same selectors:
-
-```json
-{
-  "components": {
-    "component-name": "extra reviewer context"
-  }
-}
-```
-
-Values may be strings, arrays, or objects with `guidance`/`prompt`. Optional
-`default` or `*` content is prepended. Guidance matches the selected owned scan
-target, applies without restart, and is context only: it cannot establish
-dependency presence, version, reachability, or affectedness without evidence.
-A changed guidance fingerprint makes an automatic result eligible for rescanning.
-
 
 ## Standalone assessment rationale and supporting evidence
 

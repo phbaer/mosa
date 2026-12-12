@@ -589,6 +589,14 @@ def test_tools_are_listed_and_callable_over_http(client, project):
     assert refused["isError"] is True
     assert "'write' scope" in refused["content"][0]["text"]
 
+    resources = _rpc(client, plain, "resources/list", {}).json()["result"]["resources"]
+    for skill, tool in (("vulnerability-triage", "get_vulnerability"), ("assessment-evidence", "preview_assessment")):
+        uri = f"mosa://skills/{skill}"
+        assert any(item["uri"] == uri for item in resources)
+        result = _rpc(client, plain, "resources/read", {"uri": uri}).json()["result"]["contents"][0]
+        assert result["mimeType"] == "text/markdown"
+        assert tool in result["text"]
+
     rules = json.loads(
         _rpc(client, plain, "resources/read", {"uri": "mosa://assessment-rules"})
         .json()["result"]["contents"][0]["text"]
@@ -695,7 +703,7 @@ async def test_add_code_evidence_records_provenance_and_changes_no_assessment(
     )
     assert after["findings"] == before["findings"]
     assert after["assessments"] == before["assessments"]
-    assert after["code_evidence"] == {"agent": 1, "analyzer": 0}
+    assert after["code_evidence"] == {"agent": 1}
     assert await service.get_sync_status(token) == sync_before
     for project_uuid, component_uuid in (("p1", "component-1"), ("p2", "component-2")):
         assert main.cache_manager.get_assessment_overlay(project_uuid, component_uuid, "vuln-1") is None
@@ -781,38 +789,8 @@ async def test_a_reused_idempotency_key_for_other_evidence_is_rejected_and_audit
     assert [r["evidence_id"] for r in stored] == [first["evidence_id"]]
 
 
-def _record_run(run_id, finished_at, report, source="manual"):
-    main.code_analysis_result_store.record_queue_item_result(
-        SimpleNamespace(
-            queue_id=run_id,
-            job_id=f"job-{run_id}",
-            project_name="TestApp",
-            vuln_id="CVE-2026-0001",
-            component_name="library-a",
-            source=source,
-            submitted_by="bob",
-            submitted_at=finished_at,
-            finished_at=finished_at,
-            model="model-x",
-            result=None,
-        ),
-        {
-            "assessment": {
-                "verdict": "Not Affected",
-                "confidence": "high",
-                "report_markdown": report,
-                "executive_summary": {"assessment": "Not reachable."},
-            },
-            "steps": [],
-        },
-    )
-
-
-async def test_list_code_evidence_merges_both_kinds_and_pages(service):
+async def test_list_code_evidence_pages_active_and_withdrawn_evidence(service):
     token = _token()
-    _record_run("run-old", "2000-01-01T00:00:00+00:00", "# Report\n" + "x" * 9000)
-    # The UI does not list benchmark-derived records; neither do the tools.
-    _record_run("run-bench", "2000-01-02T00:00:00+00:00", "# Benchmark", source="benchmark")
     added = await service.add_code_evidence(token, **EVIDENCE)
     withdrawn = await service.add_code_evidence(token, **{**EVIDENCE, "title": "Second"})
     main.code_evidence_store.withdraw(withdrawn["evidence_id"], "rita", "duplicate")
@@ -820,32 +798,26 @@ async def test_list_code_evidence_merges_both_kinds_and_pages(service):
     listed = await service.list_code_evidence(
         token, project="TestApp", vulnerability_id="CVE-2026-0001"
     )
-    assert listed["total"] == 2 and listed["has_more"] is False
-    agent, analyzer = listed["items"]
+    assert listed["total"] == 1 and listed["has_more"] is False
+    agent, = listed["items"]
     assert agent["kind"] == "agent"
     assert agent["evidence_id"] == added["evidence_id"]
     assert agent["body_markdown"].startswith("## Call graph")
     assert agent["author"]["token_id"] == token.token_id
     assert agent["withdrawn"] is None and agent["applications"] == []
-    assert analyzer["kind"] == "analyzer"
-    assert analyzer["analysis_run_id"] == "run-old"
-    assert analyzer["submitted_by"] == "bob" and analyzer["model"] == "model-x"
-    assert analyzer["verdict"] == "Not Affected"
-    assert len(analyzer["report_markdown"]) == 8000
-    assert analyzer["report_truncated"] is True
 
     with_withdrawn = await service.list_code_evidence(
         token, project="TestApp", vulnerability_id="CVE-2026-0001",
         include_withdrawn=True, limit=1, offset=1,
     )
-    assert with_withdrawn["total"] == 3
-    assert with_withdrawn["has_more"] is True
+    assert with_withdrawn["total"] == 2
+    assert with_withdrawn["has_more"] is False
     assert [item["evidence_id"] for item in with_withdrawn["items"]] == [added["evidence_id"]]
 
     counts = (await service.get_vulnerability(
         token, project="TestApp", vulnerability_id="CVE-2026-0001"
     ))["code_evidence"]
-    assert counts == {"agent": 1, "analyzer": 1}
+    assert counts == {"agent": 1}
 
 
 def test_code_evidence_tools_work_over_http(client, project, mock_dt_client, monkeypatch):

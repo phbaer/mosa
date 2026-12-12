@@ -234,10 +234,10 @@ describe('App bootstrap state', () => {
         expect(mocks.streamStart).not.toHaveBeenCalled()
     })
 
-    it('offers a return to the last vulnerability list from code analysis', async () => {
+    it('offers a return to the last vulnerability list from statistics', async () => {
         mocks.getVersion.mockResolvedValue({ version: '1.2.3', build: 'abc123' })
-        mocks.route.path = '/code-analysis'
-        mocks.route.fullPath = '/code-analysis'
+        mocks.route.path = '/statistics'
+        mocks.route.fullPath = '/statistics'
         projectHeaderState.lastProjectName.value = 'Example App'
         projectHeaderState.lastProjectPath.value = '/project/Example%20App?id=CVE-2026-1'
 

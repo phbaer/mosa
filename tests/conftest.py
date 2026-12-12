@@ -96,11 +96,9 @@ def reset_cache_manager(tmp_path, monkeypatch, empty_cache_database):
     cache_dir.mkdir()
     shutil.copyfile(empty_cache_database, cache_dir / DATABASE_FILENAME)
     dt_cache.cache_manager.reset(str(cache_dir))
-    main.code_analysis_result_store.reset()
     yield
     _wait_for_project_loads()
     asyncio.run(dt_cache.cache_manager.close())
-    main.code_analysis_result_store.reset()
 
 
 def _wait_for_project_loads(timeout: float = 5.0) -> None:

@@ -16,7 +16,7 @@ from referencing import Registry, Resource
 FORMAT = "mosa.dump"
 FORMAT_VERSION = 1
 # The highest minor version this reader knows.
-FORMAT_MINOR = 4
+FORMAT_MINOR = 5
 FEATURE_CREDENTIALS = "credentials"
 FEATURE_EVIDENCE_MATERIAL = "evidence-supporting-material"
 KNOWN_FEATURES = frozenset({FEATURE_CREDENTIALS, FEATURE_EVIDENCE_MATERIAL})

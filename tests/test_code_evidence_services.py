@@ -310,20 +310,6 @@ def test_analyzer_retention_never_prunes_evidence(tmp_path, monkeypatch):
     assert len(evidence.list_for_vulnerability("TestApp", ["CVE-2026-0001"])) == 1
 
 
-def test_analyzer_cleanup_route_leaves_evidence_untouched(client):
-    main.app.dependency_overrides[main.get_current_user] = lambda: "testuser"
-    try:
-        _record_run(main.code_analysis_result_store, "run-clean", "2026-01-02T00:00:00+00:00")
-        record, _ = _add(main.code_evidence_store)
-        response = client.post(
-            "/api/projects/TestApp/vulnerabilities/CVE-2026-0001/analysis-cleanup",
-            json={"remove_assessments": True, "remove_runs": True},
-        )
-        assert response.status_code == 200
-        assert main.code_analysis_result_store.get("run-clean") is None
-        assert main.code_evidence_store.get(record["evidence_id"])["withdrawn"] is None
-    finally:
-        main.app.dependency_overrides.pop(main.get_current_user, None)
 
 
 def test_migrations_are_idempotent(tmp_path):

@@ -2,6 +2,7 @@
 user's reads, the breaker on list reads, and the echo filter."""
 
 import dataclasses
+import threading
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -26,12 +27,18 @@ def test_the_app_hands_reads_to_the_interest_and_list_reads_to_the_breaker():
     assert main.source_sync.breaker.observe in main.cache_manager._source_state_listeners
 
 
-def test_opening_a_project_makes_it_watched(client):
+async def test_opening_a_project_makes_it_watched(client):
     # The app's deps, without starting the computation itself.
+    request_thread = threading.get_ident()
+    def read_revision(**kwargs):
+        assert threading.get_ident() != request_thread
+        return {}
+
     deps = dataclasses.replace(
-        main.general_api_route_deps, create_tracked_task=lambda coro: coro.close()
+        main.general_api_route_deps, create_tracked_task=lambda coro: coro.close(),
+        get_grouped_vuln_cache_revision=read_revision,
     )
-    started = start_grouped_vuln_task(
+    started = await start_grouped_vuln_task(
         deps, name="Opened", cve=None, response_mode="summary", user="reader",
     )
     main.tasks.pop(started["task_id"], None)

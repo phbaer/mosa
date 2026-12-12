@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import CodeEvidenceReader from '../CodeEvidenceReader.vue'
-import { agentRow, analyzerRow } from '../../lib/codeEvidence'
+import { agentRow } from '../../lib/codeEvidence'
 import type { CodeEvidence } from '../../lib/api'
 
 const evidence = (overrides: Partial<CodeEvidence> = {}): CodeEvidence => ({
@@ -114,7 +114,7 @@ describe('CodeEvidenceReader', () => {
         wrapper.unmount()
     })
 
-    it('cannot apply withdrawn evidence or an ineligible run', async () => {
+    it('cannot apply withdrawn evidence', async () => {
         const withdrawn = mountReader({
             row: agentRow(evidence({ withdrawn: { at: '2026-07-07T00:00:00Z', by: 'rita', reason: 'duplicate' } })),
         })
@@ -122,25 +122,6 @@ describe('CodeEvidenceReader', () => {
         expect(withdrawn.get('[data-testid="evidence-apply-disabled-reason"]').text()).toContain('Withdrawn')
         expect(withdrawn.get('[data-testid="evidence-withdrawn"]').text()).toContain('rita')
         withdrawn.unmount()
-
-        const record = {
-            analysis_run_id: 'run-1', vuln_id: 'CVE-1', component_name: 'lib-a', source: 'automatic',
-            model: 'model-x', submitted_by: 'bob', finished_at: '2026-07-06T12:00:00Z',
-            summary: { verdict: 'Not Affected' },
-        } as any
-        const run = mountReader({
-            row: analyzerRow(record),
-            result: { assessment: { verdict: 'Not Affected', summary: 'Analyzer summary' }, steps: [] },
-            applicable: false,
-        })
-        expect(run.get('[data-testid="evidence-added-by"]').text()).toBe('Agentyzer run run-1 · model-x · automatic · started by bob')
-        expect(run.get('[data-testid="evidence-apply"]').attributes('disabled')).toBeDefined()
-        expect(run.get('[data-testid="evidence-apply-disabled-reason"]').text()).toContain('not eligible')
-        expect(run.get('[data-testid="evidence-apply-box"]').text()).toContain('its state, justification, and CVSS')
-        await run.get('[data-testid="evidence-reader-more"]').trigger('click')
-        expect(run.find('[data-testid="evidence-remove-run"]').exists()).toBe(true)
-        expect(run.find('[data-testid="evidence-withdraw"]').exists()).toBe(false)
-        run.unmount()
     })
 
     it('offers Withdraw only to a reviewer or the author', async () => {

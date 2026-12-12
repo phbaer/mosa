@@ -14,7 +14,7 @@ import re
 import time
 from typing import Any, Awaitable, Callable, Optional, Protocol
 
-from pydantic import BaseModel, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 from .assessment_model import (
     ANALYSIS_RESPONSES,
@@ -47,7 +47,6 @@ from .assessment_review import (
     strip_changes_requests,
     with_changes_requests,
 )
-from .code_analysis_assessment_services import record_application_eligible
 from .logic import (
     active_assessment_block,
     calculate_aggregated_state,
@@ -140,6 +139,20 @@ class AssessmentFields(BaseModel):
 
 
 class AssessmentRequest(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def reject_retired_run_references(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        instances = value.get("instances")
+        if value.get("analysis_run_ids") or (
+            isinstance(instances, list) and any(
+                isinstance(item, dict) and item.get("analysis_run_ids") for item in instances
+            )
+        ):
+            raise ValueError("Analyzer runs can no longer be applied to assessments")
+        return value
+
     instances: list[dict]
     state: str
     # The assessment as text in mosa's markup. Ignored when ``fields`` is
@@ -173,7 +186,6 @@ class AssessmentRequest(BaseModel):
     # (project, component, vulnerability); never client input.
     _stored_revisions: dict[tuple[str, str, str], int] = PrivateAttr(default_factory=dict)
     comparison_mode: Optional[str] = "MERGE"
-    analysis_run_ids: list[str] = Field(default_factory=list)
     # Agent code evidence a person referenced in this assessment; recorded
     # as applications after the save, with the same scope checks for MCP.
     code_evidence_ids: list[str] = Field(default_factory=list)
@@ -266,7 +278,6 @@ class AssessmentConflictError(AssessmentUseCaseError):
 class AssessmentUseCaseDeps(Protocol):
     cache_manager: Any
     logger: Any
-    code_analysis_result_store: Any
     # Optional: deps without it cannot accept code_evidence_ids.
     code_evidence_store: Any
     get_user_role: Callable[[str], str]
@@ -414,68 +425,6 @@ def accepted_assessment_results(
     return results
 
 
-def record_code_analysis_applications(
-    deps: AssessmentUseCaseDeps,
-    *,
-    payloads: AssessmentPayloads,
-    finalized: list[dict[str, Any]],
-    user: str,
-    workflow_id: str,
-    fallback_run_ids: list[str] | None = None,
-) -> None:
-    store = deps.code_analysis_result_store
-    if store is None:
-        return
-    results_by_uuid = {
-        str(result.get("uuid") or ""): result
-        for result in finalized
-        if result.get("uuid")
-    }
-    try:
-        for instance, payload in payloads:
-            finding_uuid = str(instance.get("finding_uuid") or "").strip()
-            if not finding_uuid:
-                continue
-            run_ids = list(
-                dict.fromkeys(
-                    str(run_id).strip()
-                    for run_id in (
-                        instance.get("analysis_run_ids") or fallback_run_ids or []
-                    )
-                    if str(run_id).strip()
-                )
-            )
-            if not run_ids:
-                continue
-            result = results_by_uuid.get(finding_uuid) or {}
-            status = (
-                "queued"
-                if result.get("queued")
-                else "applied"
-                if result.get("status") == "success"
-                else "failed"
-            )
-            fingerprint = hashlib.sha256(
-                json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
-            ).hexdigest()
-            group_id = str(
-                instance.get("bulk_workflow_group_id")
-                or instance.get("vuln_id")
-                or instance.get("vulnerability_id")
-                or ""
-            )
-            for run_id in run_ids:
-                store.record_application(
-                    analysis_run_id=run_id,
-                    finding_uuid=finding_uuid,
-                    group_id=group_id,
-                    status=status,
-                    applied_by=user,
-                    workflow_id=workflow_id,
-                    payload_fingerprint=fingerprint,
-                )
-    except Exception:
-        deps.logger.exception("Failed to persist code-analysis application provenance")
 
 
 def _code_evidence_store(deps: AssessmentUseCaseDeps) -> Any:
@@ -697,28 +646,6 @@ def _changes_response(req: AssessmentRequest, role: str) -> bool:
     return req.response is not None
 
 
-def _validate_analysis_runs(
-    deps: AssessmentUseCaseDeps,
-    req: AssessmentRequest,
-) -> None:
-    run_ids = set(req.analysis_run_ids)
-    for instance in req.instances:
-        instance_run_ids = instance.get("analysis_run_ids") or []
-        if not isinstance(instance_run_ids, list) or any(
-            not isinstance(run_id, str) for run_id in instance_run_ids
-        ):
-            raise AssessmentValidationError(
-                "analysis_run_ids must be a list of strings"
-            )
-        run_ids.update(instance_run_ids)
-    for run_id in run_ids:
-        store = deps.code_analysis_result_store
-        record = store.get(run_id) if store is not None else None
-        if not record or not record_application_eligible(record):
-            raise AssessmentValidationError(
-                "Analyzer result is unverified or ineligible; "
-                "rerun analysis before applying it."
-            )
 
 
 async def save_assessment(
@@ -839,7 +766,6 @@ async def save_assessment(
     _validate_ssvc_change(req, role)
     _validate_response_change(req, role)
     _validate_version_override_change(req, stored_details)
-    _validate_analysis_runs(deps, req)
     evidence_ids = validate_code_evidence(deps, req, role)
 
     payloads = deps.build_assessment_payloads(req, user, role)
@@ -951,14 +877,6 @@ async def save_assessment(
         await after_persist(payloads)
 
     finalized = accepted_assessment_results(payloads, persisted)
-    record_code_analysis_applications(
-        deps,
-        payloads=payloads,
-        finalized=finalized,
-        user=user,
-        workflow_id=workflow_id,
-        fallback_run_ids=req.analysis_run_ids,
-    )
     record_code_evidence_applications(
         deps,
         evidence_ids=evidence_ids,

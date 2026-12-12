@@ -28,8 +28,6 @@ export default defineConfig({
         use: { ...manual.use, baseURL },
         webServer: [
             service('mock_dt:app --app-dir test_setup', port + 1, '/.well-known/openid-configuration'),
-            service('mock_tmrescore:app --app-dir test_setup', port + 2, '/health'),
-            service('mock_code_analysis:app --app-dir test_setup', port + 3, '/health'),
             service('mosa.boot:app', port, '/api/version', {
                 PYTHONPATH: fileURLToPath(new URL('../', import.meta.url)),
                 MOSA_CONTEXT_PATH: '/',
@@ -41,8 +39,6 @@ export default defineConfig({
                 MOSA_OIDC_CLIENT_ID: 'mock_id',
                 MOSA_OIDC_CLIENT_SECRET: 'mock_secret',
                 MOSA_OIDC_REDIRECT_URI: baseURL + '/auth/callback',
-                MOSA_TMRESCORE_URL: origin(port + 2),
-                MOSA_CODE_ANALYSIS_URL: origin(port + 3),
                 MOSA_SSVC_ENRICHMENT_ENABLED: 'false',
                 MOSA_SESSION_SECRET_KEY: randomBytes(32).toString('hex'),
             }),

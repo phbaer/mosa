@@ -65,13 +65,7 @@ export const buildProjectVulnSearchCompletionOptions = ({
     const dependencyCompletionOptions = dependencyOptions.map(option =>
         createSearchCompletionOption(option.value.toLowerCase(), option.label, 'Dependency'),
     )
-    const tmrescoreOptions = [
-        createSearchCompletionOption('with', 'With proposal', 'TM'),
-        createSearchCompletionOption('without', 'Without proposal', 'TM'),
-    ]
     const hasOptions = [
-        createSearchCompletionOption('tmrescore', 'TM proposal', 'Has'),
-        createSearchCompletionOption('no_tmrescore', 'No TM proposal', 'Has'),
         createSearchCompletionOption('cvss_mismatch', 'CVSS mismatch', 'Has'),
         createSearchCompletionOption('no_rescore', 'No rescore', 'Has'),
         createSearchCompletionOption('new_findings', 'New findings', 'Has'),
@@ -104,9 +98,6 @@ export const buildProjectVulnSearchCompletionOptions = ({
         state: [...lifecycleCompletionOptions, ...analysisCompletionOptions],
         dep: dependencyCompletionOptions,
         dependency: dependencyCompletionOptions,
-        tm: tmrescoreOptions,
-        tmrescore: tmrescoreOptions,
-        proposal: tmrescoreOptions,
         has: hasOptions,
         cvss: cvssOptions,
     }

@@ -65,6 +65,7 @@ def test_defaults_resolve_against_the_working_directory(clean_env):
             "auto_analysis_guidance",
             os.path.join(work, "data", "auto_analysis_guidance.json"),
         ),
+        ("assessment_emails", os.path.join(work, "data", "assessment_emails.json")),
     ]
     assert {item.name: item.path for item in stores.caches} == {
         "grouped_vuln_summary_index": os.path.join(
@@ -124,6 +125,7 @@ def test_every_override_is_resolved(clean_env, monkeypatch, tmp_path):
     assert caches["grouped_vuln_summary_index"] == f"{base}/idx.sqlite"
     assert stores.json_record_path("tmrescore_proposals") == f"{base}/tm.json"
     assert stores.config_path("user_roles") == f"{base}/cfg/ur.json"
+    assert stores.config_path("assessment_emails") == f"{base}/cfg/assessment_emails.json"
     legacy = {item.name: item.path for item in stores.legacy_inputs}
     assert legacy["code_analysis_results_json"] == f"{base}/ca/results.json"
     comparable = stores.as_comparable()

@@ -8,8 +8,6 @@ This directory contains the mock service implementations used by the local pm2 d
   preference. `vuln_definitions.json` includes published dates for the
   Log4Shell and `CVE-2025-NEW-03` demo findings so their cards show publication
   ages.
-- `mock_tmrescore.py` provides the in-memory tmrescore API.
-- `mock_code_analysis.py` provides locally hosted service mocks for analysis integrations.
 
 ## Run the Local Mock Stack
 
@@ -19,13 +17,8 @@ The recommended local workflow is to start the mock services via `pm2` using the
 pm2 start ecosystem.config.js --update-env
 ```
 
-The stack starts the Dependency-Track mock. For tests that use tmrescore or code
-analysis, [start the optional integration mocks](../docs/development.md#split-backend-and-frontend).
-The mock service addresses are:
 
 - Dependency-Track API: `http://127.0.0.1:8081`
-- TMRescore API/UI: `http://127.0.0.1:8090`
-- Code Analysis API: `http://127.0.0.1:8095`
 
 To stop the stack:
 
@@ -68,6 +61,4 @@ a stale `uvicorn` launcher after a checkout was moved or renamed.
 ## Files
 
 - `mock_dt.py`: In-memory Dependency-Track and OIDC mock.
-- `mock_tmrescore.py`: In-memory tmrescore mock.
-- `mock_agentizer.py`: In-memory agentizer mock.
 - `mock_code_analysis.py`: In-memory code analysis mock.

@@ -1,8 +1,7 @@
 import { cardFlags } from './cardFlags'
 import { cutoffMatch, cutoffRangeMatch, normalizeCutoff, normalizeCutoffBasis, normalizeCutoffMode, normalizeCutoffRangeDate, type CutoffBasis, type CutoffMode } from './cutoff'
 import { expandLifecycleSelection } from './projectLifecycleFilters'
-import type { GroupedVuln, InconsistencyReason, TMRescoreProposal } from '../types'
-import type { CodeAnalysisAssessmentIndexRecord } from './api'
+import type { GroupedVuln, InconsistencyReason } from '../types'
 import { ORIGINAL_SEVERITIES } from './ssvc'
 import { evidenceSources } from './evidence'
 import { resolveCanonicalTeamName } from './team-mapping'
@@ -17,29 +16,9 @@ import {
 } from './assessment-helpers'
 import { addTeamCounts, classifyGroup, coversAllTeamsOf } from './group-classifier'
 import type { FilterCounts, TeamCounts } from './group-classifier'
-import {
-    AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS,
-    AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS,
-    type AutomaticAssessmentOutcome,
-    type AutomaticAssessmentRescoreState,
-} from './automaticAssessmentFilters'
 
 export type DependencyRelationship = 'DIRECT' | 'TRANSITIVE' | 'UNKNOWN'
-export type TMRescoreProposalFilter = 'WITH_PROPOSAL' | 'WITHOUT_PROPOSAL'
-export type AutomaticAssessmentFilter = 'WITH_AUTOMATIC_ASSESSMENT' | 'WITHOUT_AUTOMATIC_ASSESSMENT'
-export type AutomaticAssessmentStatus = 'auto' | 'manual' | 'mixed' | 'partial'
-export type AutomaticAssessmentLookup =
-    | ReadonlySet<string>
-    | ReadonlyMap<string, readonly CodeAnalysisAssessmentIndexRecord[]>
-const isAutomaticAssessmentMap = (
-    value: AutomaticAssessmentLookup,
-): value is ReadonlyMap<string, readonly CodeAnalysisAssessmentIndexRecord[]> =>
-    typeof (value as ReadonlyMap<string, readonly CodeAnalysisAssessmentIndexRecord[]>).get === 'function'
 export const DEFAULT_ATTRIBUTION_AGE_DAYS = 28
-const DEFAULT_AUTOMATIC_ASSESSMENT_FILTER: AutomaticAssessmentFilter[] = [
-    'WITH_AUTOMATIC_ASSESSMENT',
-    'WITHOUT_AUTOMATIC_ASSESSMENT',
-]
 
 export interface VulnListItem {
     group: GroupedVuln
@@ -68,11 +47,6 @@ export interface VulnListItem {
     componentSummary: string
     searchableTextLower: string
     dependencyRelationship: DependencyRelationship
-    hasTmrescoreProposal: boolean
-    hasAutomaticAssessment: boolean
-    automaticAssessmentStatus: AutomaticAssessmentStatus | null
-    automaticAssessmentOutcome: AutomaticAssessmentOutcome | null
-    automaticAssessmentRescore: AutomaticAssessmentRescoreState | null
     cvssVersionMismatch: boolean
     notRescored?: boolean
     reopenReasons?: string[]
@@ -120,10 +94,6 @@ export interface VulnListFilterInput {
     componentFilter?: string
     assigneeFilter?: string
     dependencyFilter?: FilterSelection<DependencyRelationship>
-    tmrescoreProposalFilter?: FilterSelection<TMRescoreProposalFilter>
-    automaticAssessmentFilter?: FilterSelection<AutomaticAssessmentFilter>
-    automaticAssessmentOutcomeFilter?: FilterSelection<AutomaticAssessmentOutcome>
-    automaticAssessmentRescoreFilter?: FilterSelection<AutomaticAssessmentRescoreState>
     inconsistencyReasonFilter?: FilterSelection<InconsistencyReason>
     versionFilterList?: readonly string[]
     cvssVersionMismatchOnly?: boolean
@@ -151,16 +121,6 @@ export interface CompiledVulnListFilters {
     smartSearch?: ParsedVulnSearchQuery | string
     dependencyFilter: DependencyRelationship[]
     dependencyFilterSet: Set<DependencyRelationship>
-    tmrescoreProposalFilter: TMRescoreProposalFilter[]
-    tmrescoreProposalFilterSet: Set<TMRescoreProposalFilter>
-    includesTmrescoreProposal: boolean
-    includesNoTmrescoreProposal: boolean
-    automaticAssessmentFilter: AutomaticAssessmentFilter[]
-    automaticAssessmentFilterSet: Set<AutomaticAssessmentFilter>
-    includesAutomaticAssessment: boolean
-    includesNoAutomaticAssessment: boolean
-    automaticAssessmentOutcomeFilterSet: Set<AutomaticAssessmentOutcome>
-    automaticAssessmentRescoreFilterSet: Set<AutomaticAssessmentRescoreState>
     inconsistencyReasonFilterSet: Set<InconsistencyReason>
     teamFiltersLower: string[]
     tagFilterLower: string
@@ -367,7 +327,6 @@ type SmartSearchField =
     | 'lifecycle'
     | 'analysis'
     | 'dependency'
-    | 'tmrescore'
     | 'cvss'
     | 'findings'
     | 'review'
@@ -391,7 +350,6 @@ export interface ParsedVulnSearchQuery {
     lifecycleTerms: string[]
     analysisTerms: string[]
     dependencyTerms: DependencyRelationship[]
-    tmrescoreTerms: TMRescoreProposalFilter[]
     cvssMismatchOnly: boolean
     notRescoredOnly?: boolean
     reopenReasonFilter?: string
@@ -412,7 +370,6 @@ const emptyParsedSearch = (raw = ''): ParsedVulnSearchQuery => ({
     lifecycleTerms: [],
     analysisTerms: [],
     dependencyTerms: [],
-    tmrescoreTerms: [],
     cvssMismatchOnly: false,
     notRescoredOnly: false,
     newFindingsOnly: false,
@@ -482,17 +439,6 @@ const dependencyAlias = (value: string): DependencyRelationship | null => {
     if (normalized === 'DIRECT') return 'DIRECT'
     if (normalized === 'TRANSITIVE' || normalized === 'TRANS') return 'TRANSITIVE'
     if (normalized === 'UNKNOWN' || normalized === 'UNK') return 'UNKNOWN'
-    return null
-}
-
-const parseTmrescoreValue = (value: string): TMRescoreProposalFilter | null => {
-    const normalized = upperKey(value)
-    if (['WITH', 'YES', 'TRUE', 'PROPOSAL', 'PROPOSALS', 'TMRESCORE', 'HAS'].includes(normalized)) {
-        return 'WITH_PROPOSAL'
-    }
-    if (['WITHOUT', 'NO', 'FALSE', 'NONE', 'NO_PROPOSAL', 'NO_PROPOSALS', 'MISSING'].includes(normalized)) {
-        return 'WITHOUT_PROPOSAL'
-    }
     return null
 }
 
@@ -588,25 +534,9 @@ export function parseVulnSearchQuery(query: string): ParsedVulnSearchQuery {
                 }
                 break
             }
-            case 'tm':
-            case 'tmrescore':
-            case 'proposal': {
-                const proposal = parseTmrescoreValue(rawValue)
-                if (proposal) {
-                    pushUnique(parsed.tmrescoreTerms, proposal)
-                    addChip('tmrescore', proposal === 'WITH_PROPOSAL' ? 'TM: with proposal' : 'TM: without proposal', proposal)
-                }
-                break
-            }
             case 'has': {
                 const normalized = upperKey(rawValue)
-                if (['TMRESCORE', 'PROPOSAL', 'PROPOSALS'].includes(normalized)) {
-                    pushUnique(parsed.tmrescoreTerms, 'WITH_PROPOSAL')
-                    addChip('tmrescore', 'Has: tmrescore', 'WITH_PROPOSAL')
-                } else if (['NO_TMRESCORE', 'NO_PROPOSAL', 'NO_PROPOSALS'].includes(normalized)) {
-                    pushUnique(parsed.tmrescoreTerms, 'WITHOUT_PROPOSAL')
-                    addChip('tmrescore', 'Has: no tmrescore', 'WITHOUT_PROPOSAL')
-                } else if (['CVSS_MISMATCH', 'MISMATCH'].includes(normalized)) {
+                if (['CVSS_MISMATCH', 'MISMATCH'].includes(normalized)) {
                     parsed.cvssMismatchOnly = true
                     addChip('cvss', 'Has: CVSS mismatch', 'mismatch')
                 } else if (['NO_RESCORE', 'NO_RESCORING', 'NOT_RESCORED'].includes(normalized)) {
@@ -659,124 +589,9 @@ export function getGroupDependencyRelationship(group: GroupedVuln): DependencyRe
     return 'UNKNOWN'
 }
 
-export function isMeaningfulTMRescoreProposalCandidate(proposal: TMRescoreProposal | null | undefined): boolean {
-    const rescoredVector = proposal?.rescored_vector || null
-    const originalVector = proposal?.original_vector || null
-    const rescoredScore = proposal?.rescored_score
-    const originalScore = proposal?.original_score
-    if (!rescoredVector) return false
-    if (originalVector && rescoredVector === originalVector) return false
-    if (originalVector == null && rescoredScore != null && originalScore != null && rescoredScore === originalScore) {
-        return false
-    }
-    return true
-}
-
-export function isMeaningfulTMRescoreProposal(group: GroupedVuln, proposal: TMRescoreProposal | null | undefined): boolean {
-    if (!isMeaningfulTMRescoreProposalCandidate(proposal)) return false
-    const rescoredVector = proposal?.rescored_vector || null
-    const originalVector = proposal?.original_vector || group.cvss_vector || null
-    return !originalVector || rescoredVector !== originalVector
-}
-
-export function hasTMRescoreProposalForGroup(
-    group: GroupedVuln,
-    proposals: Record<string, TMRescoreProposal> = {},
-): boolean {
-    const candidateIds = [group.id, ...(group.aliases || [])]
-    return candidateIds.some(candidateId => {
-        const normalized = String(candidateId || '').trim().toUpperCase()
-        return normalized.length > 0 && isMeaningfulTMRescoreProposal(group, proposals[normalized])
-    })
-}
-
-export function normalizeVulnIdentifier(value: unknown): string {
-    return lower(value)
-}
-
-export function hasAutomaticAssessmentForGroup(
-    group: GroupedVuln,
-    automaticAssessments: AutomaticAssessmentLookup = new Set(),
-): boolean {
-    if (group.code_assessment_status) return true
-    if (automaticAssessments.size === 0) return false
-    const candidateIds = [group.id, ...(group.aliases || [])]
-    return candidateIds.some(candidateId => {
-        const normalized = normalizeVulnIdentifier(candidateId)
-        return normalized.length > 0 && automaticAssessments.has(normalized)
-    })
-}
-
-const automaticAssessmentRecordsForGroup = (
-    group: GroupedVuln,
-    automaticAssessments: AutomaticAssessmentLookup,
-): CodeAnalysisAssessmentIndexRecord[] => {
-    if (!isAutomaticAssessmentMap(automaticAssessments)) return []
-    const projectNames = new Set(
-        (group.affected_versions || [])
-            .flatMap(version => version.components || [])
-            .map(component => String(component.project_name || '').trim().toLowerCase())
-            .filter(Boolean),
-    )
-    const records = new Map<string, CodeAnalysisAssessmentIndexRecord>()
-    for (const candidateId of [group.id, ...(group.aliases || [])]) {
-        const normalized = normalizeVulnIdentifier(candidateId)
-        if (!normalized) continue
-        for (const record of automaticAssessments.get(normalized) || []) {
-            const recordProjects = new Set(
-                (record.project_names || []).map(value => value.toLowerCase()),
-            )
-            if (
-                projectNames.size > 0
-                && recordProjects.size > 0
-                && [...projectNames].every(project => !recordProjects.has(project))
-            ) {
-                continue
-            }
-            records.set(record.analysis_run_id, record)
-        }
-    }
-    return [...records.values()]
-}
-
-export function automaticAssessmentStatusForGroup(
-    group: GroupedVuln,
-    automaticAssessments: AutomaticAssessmentLookup = new Set(),
-): AutomaticAssessmentStatus | null {
-    if (group.code_assessment_status) return group.code_assessment_status
-    if (!isAutomaticAssessmentMap(automaticAssessments)) {
-        return hasAutomaticAssessmentForGroup(group, automaticAssessments) ? 'auto' : null
-    }
-    const records = automaticAssessmentRecordsForGroup(group, automaticAssessments)
-    if (records.length === 0) return null
-    const expectedComponents = new Set(
-        (group.affected_versions || [])
-            .flatMap(version => version.components || [])
-            .map(component => String(component.component_name || '').trim().toLowerCase())
-            .filter(Boolean),
-    )
-    const coveredComponents = new Set(
-        records.flatMap(record => record.component_names || []).map(value => value.toLowerCase()),
-    )
-    const sourceKinds = new Set(records.map(record => record.source_kind))
-    if (
-        expectedComponents.size > 0
-        && [...expectedComponents].some(component => !coveredComponents.has(component))
-    ) {
-        return 'partial'
-    }
-    const hasAuto = sourceKinds.has('auto')
-    const hasManual = sourceKinds.has('manual') || sourceKinds.has('unknown')
-    if (hasAuto && hasManual) return 'mixed'
-    if (hasAuto) return 'auto'
-    return 'manual'
-}
-
 export function buildVulnListItem(
     group: GroupedVuln,
     teamMapping: Record<string, any>,
-    proposals: Record<string, TMRescoreProposal> = {},
-    automaticAssessments: AutomaticAssessmentLookup = new Set(),
 ): VulnListItem {
     const metadata = group.list_metadata
     const rawTags = (group.tags || []).map(tagToString).filter(Boolean)
@@ -929,11 +744,6 @@ export function buildVulnListItem(
         searchableTextLower,
         dependencyRelationship: metadataDependencyRelationship(metadata?.dependency_relationship)
             ?? getGroupDependencyRelationship(group),
-        hasTmrescoreProposal: hasTMRescoreProposalForGroup(group, proposals),
-        hasAutomaticAssessment: hasAutomaticAssessmentForGroup(group, automaticAssessments),
-        automaticAssessmentStatus: automaticAssessmentStatusForGroup(group, automaticAssessments),
-        automaticAssessmentOutcome: group.automatic_assessment_outcome || null,
-        automaticAssessmentRescore: group.automatic_assessment_rescore || null,
         cvssVersionMismatch: typeof metadata?.cvss_version_mismatch === 'boolean'
             ? metadata.cvss_version_mismatch
             : hasCvssVersionMismatch(group),
@@ -976,10 +786,8 @@ export function buildVulnListItem(
 export function buildVulnListItems(
     groups: GroupedVuln[],
     teamMapping: Record<string, any>,
-    proposals: Record<string, TMRescoreProposal> = {},
-    automaticAssessmentIds: ReadonlySet<string> = new Set(),
 ): VulnListItem[] {
-    return groups.map(group => buildVulnListItem(group, teamMapping, proposals, automaticAssessmentIds))
+    return groups.map(group => buildVulnListItem(group, teamMapping))
 }
 
 const matchesAnyTerm = (terms: readonly string[], values: readonly string[]) =>
@@ -1002,18 +810,6 @@ export function compileVulnListFilters(
     nowMs = Date.now(),
 ): CompiledVulnListFilters {
     const dependencyFilter = normalizeFilterSelection(filters.dependencyFilter)
-    const tmrescoreProposalFilter = normalizeFilterSelection(filters.tmrescoreProposalFilter)
-    const tmrescoreProposalFilterSet = new Set(tmrescoreProposalFilter)
-    const automaticAssessmentFilter = filters.automaticAssessmentFilter == null
-        ? [...DEFAULT_AUTOMATIC_ASSESSMENT_FILTER]
-        : normalizeFilterSelection(filters.automaticAssessmentFilter)
-    const automaticAssessmentFilterSet = new Set(automaticAssessmentFilter)
-    const automaticAssessmentOutcomeFilter = filters.automaticAssessmentOutcomeFilter == null
-        ? AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS.map(option => option.value)
-        : normalizeFilterSelection(filters.automaticAssessmentOutcomeFilter)
-    const automaticAssessmentRescoreFilter = filters.automaticAssessmentRescoreFilter == null
-        ? AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS.map(option => option.value)
-        : normalizeFilterSelection(filters.automaticAssessmentRescoreFilter)
     const inconsistencyReasonFilterSet = new Set(
         normalizeFilterSelection(filters.inconsistencyReasonFilter),
     )
@@ -1034,16 +830,6 @@ export function compileVulnListFilters(
         flagFilterSet: new Set((filters.flagFilters || []).map(v => v.toUpperCase())),
         dependencyFilter,
         dependencyFilterSet: new Set(dependencyFilter),
-        tmrescoreProposalFilter,
-        tmrescoreProposalFilterSet,
-        includesTmrescoreProposal: tmrescoreProposalFilterSet.has('WITH_PROPOSAL'),
-        includesNoTmrescoreProposal: tmrescoreProposalFilterSet.has('WITHOUT_PROPOSAL'),
-        automaticAssessmentFilter,
-        automaticAssessmentFilterSet,
-        includesAutomaticAssessment: automaticAssessmentFilterSet.has('WITH_AUTOMATIC_ASSESSMENT'),
-        includesNoAutomaticAssessment: automaticAssessmentFilterSet.has('WITHOUT_AUTOMATIC_ASSESSMENT'),
-        automaticAssessmentOutcomeFilterSet: new Set(automaticAssessmentOutcomeFilter),
-        automaticAssessmentRescoreFilterSet: new Set(automaticAssessmentRescoreFilter),
         inconsistencyReasonFilterSet,
         teamFiltersLower: (filters.teamFilters || (filters.tagFilter ? [filters.tagFilter] : [])).map(lower),
         tagFilterLower: lower(filters.tagFilter),
@@ -1096,55 +882,6 @@ export function matchesCompiledDependencySelection(
     return filters.dependencyFilterSet.has(item.dependencyRelationship)
 }
 
-export function matchesCompiledTMRescoreSelection(
-    item: VulnListItem,
-    filters: CompiledVulnListFilters,
-    emptyMatches = false,
-): boolean {
-    if (filters.tmrescoreProposalFilterSet.size === 0) return emptyMatches
-    return (filters.includesTmrescoreProposal && item.hasTmrescoreProposal) ||
-        (filters.includesNoTmrescoreProposal && !item.hasTmrescoreProposal)
-}
-
-export function matchesCompiledAutomaticAssessmentSelection(
-    item: VulnListItem,
-    filters: CompiledVulnListFilters,
-    emptyMatches = false,
-): boolean {
-    if (filters.automaticAssessmentFilterSet.size === 0) return emptyMatches
-    return (filters.includesAutomaticAssessment && item.hasAutomaticAssessment) ||
-        (filters.includesNoAutomaticAssessment && !item.hasAutomaticAssessment)
-}
-
-export function matchesCompiledAutomaticAssessmentFacetSelection(
-    item: VulnListItem,
-    filters: CompiledVulnListFilters,
-    emptyMatches = false,
-): boolean {
-    const outcomeRestricted = filters.automaticAssessmentOutcomeFilterSet.size
-        !== AUTOMATIC_ASSESSMENT_OUTCOME_OPTIONS.length
-    const rescoreRestricted = filters.automaticAssessmentRescoreFilterSet.size
-        !== AUTOMATIC_ASSESSMENT_RESCORE_OPTIONS.length
-    if (!outcomeRestricted && !rescoreRestricted) return true
-    if (
-        (outcomeRestricted && filters.automaticAssessmentOutcomeFilterSet.size === 0)
-        || (rescoreRestricted && filters.automaticAssessmentRescoreFilterSet.size === 0)
-    ) return emptyMatches
-    return (
-        !outcomeRestricted
-        || (
-            item.automaticAssessmentOutcome != null
-            && filters.automaticAssessmentOutcomeFilterSet.has(item.automaticAssessmentOutcome)
-        )
-    ) && (
-        !rescoreRestricted
-        || (
-            item.automaticAssessmentRescore != null
-            && filters.automaticAssessmentRescoreFilterSet.has(item.automaticAssessmentRescore)
-        )
-    )
-}
-
 export function matchesSmartSearch(
     item: VulnListItem,
     search: ParsedVulnSearchQuery | string | undefined,
@@ -1186,14 +923,6 @@ export function matchesSmartSearch(
     if (parsed.dependencyTerms.length > 0 && !parsed.dependencyTerms.includes(item.dependencyRelationship)) {
         return false
     }
-    if (parsed.tmrescoreTerms.length > 0) {
-        const matchesProposal =
-            (parsed.tmrescoreTerms.includes('WITH_PROPOSAL') && item.hasTmrescoreProposal) ||
-            (parsed.tmrescoreTerms.includes('WITHOUT_PROPOSAL') && !item.hasTmrescoreProposal)
-        if (!matchesProposal) {
-            return false
-        }
-    }
     if (parsed.cvssMismatchOnly && !item.cvssVersionMismatch) {
         return false
     }
@@ -1222,21 +951,11 @@ export function matchesCompiledListFilters(
         return false
     }
 
-    if (!matchesCompiledTMRescoreSelection(item, filters)) {
-        return false
-    }
     if (filters.originalSeverityFilterSet.size && !filters.originalSeverityFilterSet.has(item.originalSeverity)) return false
     if (filters.ssvcFilterSet.size && !filters.ssvcFilterSet.has(item.group.ssvc_summary?.status || 'UNASSESSED')) return false
     if (filters.evidenceFilterSet.size && !evidenceSources(item.group).some(value => filters.evidenceFilterSet.has(value))) return false
     if (filters.flagFilterSet.size && !cardFlags(item).some(value => filters.flagFilterSet.has(value))) return false
 
-    if (!matchesCompiledAutomaticAssessmentSelection(item, filters)) {
-        return false
-    }
-
-    if (!matchesCompiledAutomaticAssessmentFacetSelection(item, filters)) {
-        return false
-    }
 
     if (
         filters.inconsistencyReasonFilterSet.size > 0

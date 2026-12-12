@@ -30,6 +30,43 @@ version or storage engine. The per-project archive is not a backup.
   - [Versioning](#versioning)
   - [Validation rules](#validation-rules)
 
+## Automatic backup before an update
+
+On startup, the packaged supervisor checks the image identity against a marker on the instance volume. A new image, or the first installation of this feature over existing records or settings, triggers a backup under `MOSA_BACKUP_PATH` before the backend starts migrations. Empty installations and same-image restarts skip the backup. A failed backup or verification stops startup. Correct the reported error and restart to retry.
+
+For compatible databases, look for `mosa-before-upgrade-*.mosa-dump.zip` in **Settings → Backup and restore**. These dumps follow the standard export policy, including omission of access-token digests. The normal scheduled retention policy uses a different filename prefix. Review available disk space and retain rollback copies as long as needed.
+
+For a migration checksum mismatch or legacy JSON inputs, the supervisor instead saves a private `mosa-before-upgrade-*.cold.zip`. This offline archive contains the previous SQLite files and their transaction journals, settings and record files, including any stored token digests. It verifies the archive CRC before publishing it. Keep the backup directory private. The container log names the completed backup.
+
+To recover a cold backup, use an empty private recovery volume configured with the previous image and the original storage paths. While its backend is stopped, inspect `manifest.json`, map each numbered member to its recorded location on that volume, and copy the files there with owner-only permissions. Keep SQLite journals beside their database files. Start the previous image against the recovery volume, verify the records, and export a portable dump if needed. Keep deployment secrets and external Dependency-Track backups separately.
+
+## Supervised restore
+
+A system administrator can open **Settings → Backup and restore**, create a dump or select an existing one, preview its contents and warnings, then confirm **Replace instance and restart**. This briefly takes the API offline. The packaged supervisor rechecks the selected file, stops the backend, applies the journaled offline restore and starts the backend again. Sign in again if required. The panel and CLI show the latest restore outcome.
+
+Run the equivalent command inside the running Compose service. Use the basename of a regular dump in `MOSA_BACKUP_PATH`.
+
+```sh
+docker compose exec mosa /app/.venv/bin/python -m mosa.backup restore --automated --replace FILE.mosa-dump.zip
+docker compose exec mosa /app/.venv/bin/python -m mosa.backup restore-status
+```
+
+The automated workflow supports same-instance restores. For migration overrides, an unavailable API instance or an unfinished journal, use the offline restore and recovery procedures below. Keep the previous files with their reported `.pre-restore-…` suffix until the restored instance is verified.
+
+## Verify the instance after an update
+
+After migrations, every packaged startup initiates a background check. Open **Settings → Backup and restore** for its dated report. **Check instance** reruns it. Select a pre-update dump to compare the records and settings it covers, or leave the selection empty to compare against the saved baseline.
+
+```sh
+# Before the update, capture the current instance inventory.
+docker compose exec mosa /app/.venv/bin/python -m mosa.backup check-instance --checkpoint
+# After the update, check the saved inventory or supply a pre-update dump.
+docker compose exec mosa /app/.venv/bin/python -m mosa.backup check-instance
+docker compose exec mosa /app/.venv/bin/python -m mosa.backup check-instance --against /app/data/backups/FILE.mosa-dump.zip
+```
+
+Integrity checks examine SQLite integrity, foreign keys, migration checksums, portable record schemas and references. Completeness compares record counts and content digests, settings, initialized namespaces and sequence values. The first successful run establishes a baseline and reports completeness as unverified unless a reference dump was supplied. Subsequent runs preserve the baseline until an explicit checkpoint. Review reported differences against expected migrations, syncs and user edits. Keep an independent pre-update backup to detect loss on first deployment or tampering with local baselines. Rebuildable caches, external services and content excluded from the reference dump fall outside this comparison.
+
 ## Implementation Status
 
 | Part | Status |
@@ -116,8 +153,7 @@ Decrypt to a file before `verify` or `inspect`; both need a seekable file.
 
 Two equal ways; use one of them.
 
-**In the backend.** Set `MOSA_BACKUP_INTERVAL_SECONDS` (off at `0`, the
-default; at least 3600). After each interval the backend exports to
+**In the backend.** Packaged deployments default to one backup every 24 hours and retain seven. The timer starts when the backend starts. Set `MOSA_BACKUP_INTERVAL_SECONDS=0` to disable it, including when using host cron. Source runs default to disabled. The shortest enabled interval is one hour. After each interval the backend exports to
 `MOSA_BACKUP_PATH` with the label `MOSA_BACKUP_LABEL`, verifies the new
 file, and keeps the newest `MOSA_BACKUP_RETENTION_COUNT` dumps of that
 label. `MOSA_BACKUP_INCLUDE_ACCESS_TOKENS` and `MOSA_BACKUP_INCLUDE_SOURCE`
@@ -296,7 +332,7 @@ Schema: `mosa/resources/dump-schemas/1/manifest.schema.json`
 | :--- | :--- |
 | `format` | `"mosa.dump"` |
 | `format_version` | `1`; a reader accepts only its major version |
-| `format_minor` | `4` adds account profiles, `3` added SSO users, `2` added evidence supporting material, and `1` added saved views |
+| `format_minor` | `5` adds assessment email settings, `4` added account profiles, `3` added SSO users, `2` added evidence supporting material, and `1` added saved views |
 | `required_features` | Features a reader must know. Known: `"credentials"` (the dump holds access-token digests) |
 | `dump_id` | A UUIDv4 |
 | `created_at` | RFC 3339, UTC |
@@ -369,9 +405,9 @@ Entities are written in this order, each sorted as listed:
 
 ### Settings Files
 
-`config/` holds the five settings files of `mosa/settings_files.py` byte for
+`config/` holds the settings files of `mosa/settings_files.py` byte for
 byte: `team_mapping`, `team_groups`, `user_roles`, `rescore_rules`,
-`auto_analysis_guidance`. A file that does not exist is recorded as absent,
+`auto_analysis_guidance` and `assessment_emails`. A file that does not exist is recorded as absent,
 and a restore leaves it absent: without `user_roles.json` the default assessment role is
 analyst. Export refuses a file that is not JSON; the semantic rules of each
 file only produce warnings on restore, because the source instance ran with

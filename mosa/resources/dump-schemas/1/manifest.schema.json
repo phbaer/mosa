@@ -1606,6 +1606,48 @@
             }
           ]
         },
+        "assessment_emails": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "absent": {
+                  "const": true
+                }
+              },
+              "required": [
+                "absent"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "absent": {
+                  "const": false
+                },
+                "path": {
+                  "const": "config/assessment_emails.json"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "absent",
+                "path",
+                "sha256",
+                "bytes"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
         "auto_analysis_guidance": {
           "oneOf": [
             {

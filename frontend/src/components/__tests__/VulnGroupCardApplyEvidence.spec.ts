@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import VulnGroupCard from '../VulnGroupCard.vue'
-import CodeAnalysisPanel from '../CodeAnalysisPanel.vue'
+import CodeEvidencePanel from '../CodeEvidencePanel.vue'
 
 vi.mock('../../lib/api', async () => {
     const { renderAssessmentFields } = await import('../../lib/__tests__/assessmentFieldsText')
@@ -72,11 +72,11 @@ describe('VulnGroupCard applies agent code evidence', () => {
     })
 
     const applyEvidence = async (wrapper: ReturnType<typeof mountCard>, payload: Record<string, any>) => {
-        if (!wrapper.findComponent(CodeAnalysisPanel).exists()) {
+        if (!wrapper.findComponent(CodeEvidencePanel).exists()) {
             await wrapper.find('.cursor-pointer').trigger('click')
             await flushPromises()
         }
-        wrapper.getComponent(CodeAnalysisPanel).vm.$emit('apply-evidence', { title: 'Parser evidence', ...payload })
+        wrapper.getComponent(CodeEvidencePanel).vm.$emit('apply-evidence', { title: 'Parser evidence', ...payload })
         await flushPromises()
     }
 
@@ -95,7 +95,7 @@ describe('VulnGroupCard applies agent code evidence', () => {
         const wrapper = mountCard()
         await wrapper.find('.cursor-pointer').trigger('click')
         await flushPromises()
-        expect(wrapper.getComponent(CodeAnalysisPanel).props('reportedFindingUuids')).toEqual(['f1'])
+        expect(wrapper.getComponent(CodeEvidencePanel).props('reportedFindingUuids')).toEqual(['f1'])
     })
 
     it('appends standalone rationale and keeps the state unless a suggestion was chosen', async () => {
@@ -107,7 +107,7 @@ describe('VulnGroupCard applies agent code evidence', () => {
         expect(vm.state).toBe('NOT_SET')
         expect(vm.codeEvidenceIds).toEqual(['ev_1'])
         expect(vm.activeDetailTab).toBe('review')
-        expect(wrapper.get('[data-testid="code-analysis-draft-banner"]').text())
+        expect(wrapper.get('[data-testid="evidence-draft-banner"]').text())
             .toContain('Supporting evidence selected. Review the assessment rationale before saving.')
 
         vm.details = 'Our own reasoning.'

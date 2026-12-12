@@ -147,17 +147,17 @@ describe('buildTeamOverview', () => {
             .toEqual(['approved', 'approved'])
     })
 
-    it('shows an analyzer proposal or an unsaved draft but counts the team as missing', () => {
+    it('shows an unsaved draft but counts the team as missing', () => {
         const overview = buildTeamOverview({
             teams: [
-                { team: 'A', state: 'EXPLOITABLE', justification: 'NOT_SET', details: 'Reachable.', source: 'automatic' },
+                { team: 'A', state: 'EXPLOITABLE', justification: 'NOT_SET', details: 'Reachable.', source: 'team' },
                 { team: 'B', state: 'NOT_AFFECTED', justification: 'NOT_SET', details: 'Draft.', source: 'team' },
                 saved('C', 'NOT_AFFECTED'),
             ],
             blocks: [block('C', 'NOT_AFFECTED')],
         })
         expect(overview.rows.map(row => [row.team, row.status, row.source, row.state])).toEqual([
-            ['A', 'missing', 'automatic', 'EXPLOITABLE'],
+            ['A', 'missing', 'draft', 'EXPLOITABLE'],
             ['B', 'missing', 'draft', 'NOT_AFFECTED'],
             ['C', 'submitted', 'saved', 'NOT_AFFECTED'],
         ])

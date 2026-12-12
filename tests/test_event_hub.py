@@ -122,11 +122,15 @@ def test_per_user_cap_leaves_slots_for_other_users():
     assert hub.acquire_connection("anna") is None
     assert hub.acquire_connection("anna") == EventHub.REFUSED_USER
     assert hub.acquire_connection("rita") is None
+    assert hub.connected_users() == ["anna", "rita"]
     assert hub.connection_count == 3
     assert hub.user_connection_count("anna") == 2
 
     hub.release_connection("anna")
     assert hub.user_connection_count("anna") == 1
+    assert hub.connected_users() == ["anna", "rita"]
+    hub.release_connection("anna")
+    assert hub.connected_users() == ["rita"]
     assert hub.acquire_connection("anna") is None
 
 

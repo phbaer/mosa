@@ -138,34 +138,8 @@ def test_update_roles_analyst_forbidden(client):
         assert "Only system administrators" in response.json()["detail"]
 
 
-def test_update_auto_analysis_guidance_sysadmin(client, tmp_path):
-    guidance = {"components": {"keycloak-extension": "Check upstream Keycloak too."}}
-    target = tmp_path / "test_auto_guidance.json"
-
-    with patch("mosa.main.get_user_profile", return_value={"sysadmin": True}):
-        with patch(
-            "mosa.main.get_auto_analysis_guidance_path",
-            return_value=str(target),
-        ):
-            response = client.put(
-                "/api/settings/auto-analysis-guidance",
-                json=guidance,
-            )
-
-            assert response.status_code == 200
-            assert response.json()["status"] == "success"
-    assert json.loads(target.read_text()) == guidance
 
 
-def test_update_auto_analysis_guidance_analyst_forbidden(client):
-    with patch("mosa.main.get_user_profile", return_value={"sysadmin": False}):
-        response = client.put(
-            "/api/settings/auto-analysis-guidance",
-            json={"components": {}},
-        )
-
-        assert response.status_code == 403
-        assert "Only system administrators" in response.json()["detail"]
 
 
 def test_update_team_mapping_analyst_forbidden(client):

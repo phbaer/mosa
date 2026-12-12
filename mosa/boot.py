@@ -146,6 +146,8 @@ class BootApp:
             raise
         except Exception as exc:
             traceback.print_exc()
+            from .backup.maintenance import report_startup
+            report_startup(str(exc))
             self._set_state(
                 "failed",
                 "mosa startup failed. Check the backend logs.",

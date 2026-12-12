@@ -32,7 +32,7 @@ def test_mosa_container_prints_packaged_project_version_before_server_start():
 
     version_lookup = 'open("/app/pyproject.toml", "rb")'
     version_output = "printf 'mosa version: %s (build number: %s)\\n'"
-    server_start = "exec /app/.venv/bin/uvicorn"
+    server_start = "exec /app/.venv/bin/python -m mosa.backup.supervisor /app/.venv/bin/uvicorn"
 
     assert all("ARG BUILD_NUMBER=unknown" in dockerfile for dockerfile in dockerfiles)
     assert all(
@@ -89,7 +89,7 @@ def test_mosa_packaging_and_deployment_exclude_bundled_agentyzer():
     assert metadata["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
     assert "agentyzer" not in workflow.lower()
     assert "agentyzer" not in compose.lower()
-    assert "MOSA_CODE_ANALYSIS_URL: ${MOSA_CODE_ANALYSIS_URL:-}" in compose
+    assert "MOSA_CODE_ANALYSIS_URL" not in compose
     assert 'repository="$REGISTRY/$REGISTRY_USER/mosa"' in workflow
     assert 'tags+=("$VERSION")' in workflow
     assert 'tags+=("latest")' in workflow

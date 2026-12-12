@@ -58,18 +58,13 @@ def build_startup_runtime_details() -> dict[str, dict[str, Any]]:
             "dependency_track": _configured(
                 os.getenv("MOSA_DT_API_URL")
                 or os.getenv("DEPENDENCY_TRACK_URL")
+                or (os.getenv("MOSA_FRONTEND_URL", "").lower().startswith("https://") and "frontend origin")
             ),
             "oidc": _configured(
                 os.getenv("MOSA_OIDC_AUTHORITY")
                 or os.getenv("ISSUER_URL")
             ),
             "dev_disable_auth": os.getenv("MOSA_DEV_DISABLE_AUTH", "false"),
-            "tmrescore": _configured(os.getenv("MOSA_TMRESCORE_URL")),
-            "code_analysis": _configured(os.getenv("MOSA_CODE_ANALYSIS_URL")),
-            "auto_code_analysis": os.getenv(
-                "MOSA_AUTO_CODE_ANALYSIS_ENABLED",
-                "false",
-            ),
         },
     }
 
@@ -106,15 +101,9 @@ class StartupServiceDeps:
     logger: Any
     version: str
     build_commit: str
-    analysis_queue: Any
-    tmrescore_project_cache: dict[str, dict[str, Any]]
-    load_tmrescore_project_cache: Callable[[], dict[str, dict[str, Any]]]
     runtime_details_provider: Callable[[], Mapping[str, Mapping[str, Any]]]
     initialize_cache_manager: Callable[[], Awaitable[None]]
     run_background_sync_loop: Callable[[], Awaitable[None]]
-    run_auto_analysis_sweep_loop: Callable[[], Awaitable[None]]
-    run_analysis_queue_worker: Callable[[], Awaitable[None]]
-    run_analysis_queue_cleanup_loop: Callable[[], Awaitable[None]]
     create_task: Callable[..., asyncio.Task[Any]]
     console_writer: Callable[[str], None] = write_startup_console_line
 
@@ -122,9 +111,6 @@ class StartupServiceDeps:
 @dataclass(frozen=True)
 class StartupRuntimeTasks:
     sync_task: asyncio.Task[Any]
-    auto_analysis_task: asyncio.Task[Any]
-    queue_task: asyncio.Task[Any]
-    queue_cleanup_task: asyncio.Task[Any]
 
 
 def create_tracked_task(
@@ -142,7 +128,6 @@ async def start_application_runtime(
     deps: StartupServiceDeps,
 ) -> StartupRuntimeTasks:
     startup_started_at = time.perf_counter()
-    deps.analysis_queue.reset_runtime_state()
     details = deps.runtime_details_provider()
     for line in build_startup_console_lines(
         version=deps.version,
@@ -166,18 +151,6 @@ async def start_application_runtime(
             format_startup_details(environment_details),
         )
 
-    tmrescore_cache_started_at = time.perf_counter()
-    deps.tmrescore_project_cache.clear()
-    tmrescore_cache = await asyncio.to_thread(deps.load_tmrescore_project_cache)
-    deps.tmrescore_project_cache.update(tmrescore_cache)
-    tmrescore_cache_line = (
-        "mosa startup step completed: tmrescore cache loaded "
-        f"in {(time.perf_counter() - tmrescore_cache_started_at) * 1000:.1f} ms "
-        f"(projects={len(tmrescore_cache)})"
-    )
-    deps.console_writer(tmrescore_cache_line)
-    deps.logger.info(tmrescore_cache_line)
-
     dt_cache_started_at = time.perf_counter()
     await deps.initialize_cache_manager()
     dt_cache_line = (
@@ -195,33 +168,19 @@ async def start_application_runtime(
     deps.logger.info(ready_line)
     return StartupRuntimeTasks(
         sync_task=deps.create_task(deps.run_background_sync_loop()),
-        auto_analysis_task=deps.create_task(deps.run_auto_analysis_sweep_loop()),
-        queue_task=deps.create_task(deps.run_analysis_queue_worker()),
-        queue_cleanup_task=deps.create_task(deps.run_analysis_queue_cleanup_loop()),
     )
 
 
 async def stop_application_runtime(
     runtime_tasks: StartupRuntimeTasks,
-    analysis_queue: Any,
     background_tasks: set[asyncio.Task[Any]],
 ) -> None:
-    analysis_queue.shutdown()
-    runtime_tasks.queue_task.cancel()
-    runtime_tasks.queue_cleanup_task.cancel()
     runtime_tasks.sync_task.cancel()
-    runtime_tasks.auto_analysis_task.cancel()
     for task in tuple(background_tasks):
         task.cancel()
 
     with suppress(asyncio.CancelledError):
-        await runtime_tasks.queue_task
-    with suppress(asyncio.CancelledError):
-        await runtime_tasks.queue_cleanup_task
-    with suppress(asyncio.CancelledError):
         await runtime_tasks.sync_task
-    with suppress(asyncio.CancelledError):
-        await runtime_tasks.auto_analysis_task
 
     for task in tuple(background_tasks):
         with suppress(asyncio.CancelledError):

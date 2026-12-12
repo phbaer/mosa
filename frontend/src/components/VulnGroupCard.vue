@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useAssessmentIdentity } from '../lib/assessmentIdentity'
+
+import { originalSeverityOf, scoreSeverity, parseAttributionTimestamp } from '../lib/vulnListIndex'
 import { cardFlagLabel, workflowFlag } from '../lib/cardFlags'
 import { ref, computed, watch, inject, onMounted, onUnmounted, nextTick, type Component, type Ref } from 'vue'
 import { updateAssessment, getAssessmentDetails, getKnownUsers, deleteAssessment, previewGroupRepair, requestAssessmentChanges } from '../lib/api'
@@ -6,8 +9,8 @@ import type { AssessmentChangesTarget, EarlierAssessment } from '../lib/api'
 import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
 import EarlierAssessments from './EarlierAssessments.vue'
 
-import type { GroupedVuln, AssessmentPayload, AssessmentReopening, TMRescoreProposal } from '../types'
-import { Boxes, Package, ChevronDown, ChevronUp, Shield, RefreshCw, Calculator, ExternalLink, CheckCircle, RotateCcw, Zap, X, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, List, History, AlertTriangle, Loader2 } from '@lucide/vue'
+import type { GroupedVuln, AssessmentPayload, AssessmentReopening } from '../types'
+import { Boxes, Package, ChevronDown, ChevronUp, Shield, RefreshCw, Calculator, ExternalLink, CheckCircle, RotateCcw, X, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, List, History, AlertTriangle, Loader2 } from '@lucide/vue'
 
 import { ANALYSIS_RESPONSE_OPTIONS, parseAssessmentResponse, parseAssessmentBlocks, getAssessmentSyncDraft, parseJustificationFromText, getAssessedTeams, isPendingReview as isPendingReviewHelper, getGroupGlobalDecision, getGroupLifecycle, getGroupTechnicalState, sanitizeAssessmentDetails, normalizeTags, STATE_PRIORITY, assessmentTeamKey, assessmentVariantKey, type AssessmentBlock } from '../lib/assessment-helpers'
 import { AMBIGUOUS_SCOPE, BASE_SCOPE, getAssessmentScopes } from '../lib/assessmentScopes'
@@ -21,7 +24,6 @@ import { hasPendingReviewMarker } from '../lib/assessmentScopes'
 import { buildRescoredVectorForState, normalizeCvssVectorInstance, type CvssVersion } from '../lib/cvssRescore'
 import { buildMergedAssessmentData } from '../lib/mergedAssessmentData'
 import { buildSavedAssessmentResultState, buildSavedOriginalAnalysis, prepareAssessmentSubmission } from '../lib/assessmentSubmission'
-import { isCodeAnalysisApplicable, buildCodeAnalysisGlobalReferenceDraft, codeAnalysisAssessmentState, prepareCodeAnalysisResult, prepareCodeAnalysisResults, type CodeAnalysisComponentRun, type CodeAnalysisTeamDraft } from '../lib/codeAnalysisResult'
 import { unusableEvidenceId } from '../lib/codeEvidence'
 import { calculateScoreFromVector } from '../lib/cvss'
 import { hasGlobalAssessmentData } from '../lib/assessmentCleanup'
@@ -48,7 +50,7 @@ import { mergeReopeningReasons } from '../lib/assessmentReopening'
 import GenericModal from './GenericModal.vue'
 import AssessmentReviewModal from './AssessmentReviewModal.vue'
 import RequestAssessmentChangesDialog from './RequestAssessmentChangesDialog.vue'
-import CodeAnalysisPanel from './CodeAnalysisPanel.vue'
+import CodeEvidencePanel from './CodeEvidencePanel.vue'
 import DetailSection from './DetailSection.vue'
 import SavedAssessmentDecisions from './SavedAssessmentDecisions.vue'
 import { savedDecisionRows } from '../lib/savedDecisionRows'
@@ -56,8 +58,8 @@ import VulnAboutSummary from './VulnAboutSummary.vue'
 import TeamAssessmentOverview from './TeamAssessmentOverview.vue'
 import { buildTeamOverview, resolveTeamAlias, stateLabel as stateLabelOf } from '../lib/teamOverview'
 import { sortVersions } from '../lib/version'
-import type { CodeAnalysisAssessResponse, CodeAnalysisCvssAdjustment } from '../lib/api'
-import { originalSeverityOf, scoreSeverity, parseAttributionTimestamp, type AutomaticAssessmentStatus } from '../lib/vulnListIndex'
+
+const displayIdentity = useAssessmentIdentity()
 
 const props = defineProps<{
     group: GroupedVuln
@@ -66,8 +68,6 @@ const props = defineProps<{
     listVisible?: boolean
     /** Component/module summary is already visible in the review backlog. */
     componentScopeInBacklog?: boolean
-    hasAutomaticAssessment?: boolean
-    automaticAssessmentStatus?: AutomaticAssessmentStatus | null
     activeTeamFilter?: string
     /** Show the context and the assessment form side by side (inspector only). */
     workspace?: boolean
@@ -124,7 +124,6 @@ onUnmounted(() => {
 const user = inject<any>('user', ref({ role: 'ANALYST' }))
 const teamMapping = inject<any>('teamMapping', ref({}))
 const rescoreRules = inject<any>('rescoreRules', ref({ transitions: [] }))
-const tmrescoreProposals = inject<any>('tmrescoreProposals', ref({}))
 const vulnTaskId = inject<Ref<string | null>>('vulnTaskId', ref(null))
 
 const emit = defineEmits([
@@ -216,7 +215,6 @@ const showAllAssessmentTeams = ref(false)
 // team over that choice; a change of the filter or of the vulnerability
 // starts over.
 const teamTabChosen = ref(false)
-const scopedCodeAnalysisAvailable = ref(false)
 // Removed onlyTargetSelectedTeam - team selection now automatically targets team instances
 const updating = ref(false)
 const loadingDetails = ref(false)
@@ -414,7 +412,6 @@ const changeAssessmentState = (value: string) => {
     }
     state.value = value
     formTouched.value = true
-    markSelectedTeamAssessmentManual()
 }
 /** The assessment cleanup: versions of the assessment, kept or cleared per finding. */
 const openCleanupModal = () => {
@@ -507,7 +504,7 @@ const confirmClearAssessment = async (team: string | null) => {
             }
             if (clearedKey === assessmentTeamKey(selectedTeam.value || 'General')) {
                 formTouched.value = false
-                codeAnalysisDraftApplied.value = false
+                evidenceDraftApplied.value = false
             }
         }
         await refreshDetails()
@@ -570,9 +567,8 @@ const teamDrafts = ref<Map<string, AssessmentDraftState>>(new Map())
 const takeoverSources = ref<Map<string, string>>(new Map())
 const refreshCounter = ref(0)
 const formTouched = ref(false)
-const codeAnalysisDraftApplied = ref(false)
-const codeAnalysisDraftSummary = ref('')
-const codeAnalysisRunIds = ref<string[]>([])
+const evidenceDraftApplied = ref(false)
+const evidenceDraftSummary = ref('')
 const codeEvidenceByTeam = ref<Record<string, string[]>>({})
 const codeEvidenceTitles = ref<Record<string, string>>({})
 const requestedEvidenceId = ref('')
@@ -611,11 +607,7 @@ const loadEvidenceSelections = (records: import('../lib/api').CodeEvidence[]) =>
     for (const [team, ids] of Object.entries(byTeam)) if (!dirtyEvidenceTeams.value.has(team)) codeEvidenceByTeam.value[team] = ids
 }
 const removeSelectedEvidence = (id: string) => { codeEvidenceIds.value = codeEvidenceIds.value.filter(value => value !== id) }
-const codeAnalysisProposalRuns = ref<CodeAnalysisComponentRun[]>([])
-const automaticFallbackTeams = ref<Set<string>>(new Set())
 const assessmentSubmitted = ref(false)
-const latestCodeAnalysisCvssAdjustment = ref<CodeAnalysisCvssAdjustment | null>(null)
-const latestCodeAnalysisCvssComponents = ref<string[]>([])
 
 const isInternalUpdate = ref(false)
 const showGeneratedText = ref(false)
@@ -866,12 +858,10 @@ const discardUnsavedDraft = () => {
     teamDrafts.value.clear()
     takeoverSources.value.clear()
     formTouched.value = false
-    codeAnalysisDraftApplied.value = false
-    codeAnalysisDraftSummary.value = ''
-    codeAnalysisRunIds.value = []
+    evidenceDraftApplied.value = false
+    evidenceDraftSummary.value = ''
     codeEvidenceByTeam.value = {}
     dirtyEvidenceTeams.value = new Set()
-    automaticFallbackTeams.value = new Set()
     isManualBaseMode.value = false
     assigneeInput.value = ''
     assigneeSuggestionsVisible.value = false
@@ -929,10 +919,6 @@ const instanceTeams = dependencyInfo.instanceTeams
 const effectiveTags = dependencyInfo.effectiveTags
 const teamRoster = inject<Ref<TeamRosterEntry[]>>('teamRoster', ref([]))
 const teamAliasGroups = computed(() => buildTeamAliasGroups(teamMapping?.value || {}, teamRoster.value))
-const activeTeamScopeAliases = computed(() => activeTeamScope.value
-    ? teamAliasGroups.value[activeTeamScope.value] || []
-    : []
-)
 
 const totalTargeted = computed(() => {
     if (selectedTeam.value) {
@@ -993,86 +979,14 @@ const hasStableRescore = computed(() => {
     return Math.abs(rescored - base) > 0.05
 })
 
-const matchedProposal = computed<TMRescoreProposal | null>(() => {
-    const proposals = tmrescoreProposals?.value || {}
-    const candidateIds = [props.group.id, ...(props.group.aliases || [])]
-    for (const candidateId of candidateIds) {
-        const normalized = String(candidateId || '').trim().toUpperCase()
-        if (normalized && proposals[normalized]) {
-            const proposal = proposals[normalized]
-            const rescoredVector = proposal?.rescored_vector || null
-            const originalVector = proposal?.original_vector || props.group.cvss_vector || null
-            if (rescoredVector && (!originalVector || rescoredVector !== originalVector)) {
-                return proposal
-            }
-        }
-    }
-    return null
-})
-
-const proposalResponseText = (proposal: TMRescoreProposal): string[] => {
-    const responses = proposal.analysis?.response || []
-    if (!Array.isArray(responses)) return []
-    return responses
-        .map((entry: any) => typeof entry === 'string' ? entry : entry?.detail || entry?.title || '')
-        .filter(Boolean)
-}
-
-const codeAnalysisGuidance = computed(() => {
-    const proposal = matchedProposal.value
-    if (!proposal) return ''
-    const parts: string[] = [
-        'TMRescore/vscorer guidance. Treat this as reviewer context and verify it against code evidence.',
-    ]
-    if (proposal.analysis?.detail) {
-        parts.push(`TMRescore reasoning: ${proposal.analysis.detail}`)
-    }
-    if (proposal.analysis?.state) {
-        parts.push(`Suggested analysis state: ${proposal.analysis.state}`)
-    }
-    if (proposal.analysis?.justification) {
-        parts.push(`Suggested justification: ${proposal.analysis.justification}`)
-    }
-    const responses = proposalResponseText(proposal)
-    if (responses.length) {
-        parts.push(`Suggested response: ${responses.join('; ')}`)
-    }
-    if (proposal.original_score != null || proposal.rescored_score != null) {
-        parts.push(`Score guidance: ${proposal.original_score ?? 'unknown'} -> ${proposal.rescored_score ?? 'unknown'}`)
-    }
-    if (proposal.original_vector || proposal.rescored_vector) {
-        parts.push(`Vector guidance: ${proposal.original_vector || 'unknown'} -> ${proposal.rescored_vector || 'unknown'}`)
-    }
-    if (proposal.cwe_descriptions && Object.keys(proposal.cwe_descriptions).length) {
-        parts.push(`CWE guidance: ${JSON.stringify(proposal.cwe_descriptions)}`)
-    }
-    if (proposal.affected_refs?.length) {
-        parts.push(`Affected refs from TMRescore: ${proposal.affected_refs.slice(0, 12).join(', ')}`)
-    }
-    if (proposal.evaluations) {
-        parts.push(`TMRescore evaluations: ${JSON.stringify(proposal.evaluations).slice(0, 1200)}`)
-    }
-    return parts.join('\n')
-})
-
 const cvssVectorEntries = computed(() => {
     const entries: { vector: string, label: string, theme: 'purple' | 'teal' | 'gray', adjusted?: boolean }[] = []
-    const proposal = matchedProposal.value
     // Original/base — always first
     if (props.group.cvss_vector) {
         entries.push({
             vector: props.group.cvss_vector,
             label: 'Original',
             theme: 'gray',
-        })
-    }
-    // Proposed
-    if (proposal?.rescored_vector) {
-        entries.push({
-            vector: proposal.rescored_vector,
-            label: 'Proposed',
-            theme: 'teal',
-            adjusted: !!proposal.rescored_vector_adjusted,
         })
     }
     // Rescored — use pendingVector if the user is editing, otherwise the saved rescored_vector
@@ -1086,168 +1000,13 @@ const cvssVectorEntries = computed(() => {
             adjusted,
         })
     }
-    const codeAnalysisVector = latestCodeAnalysisCvssAdjustment.value?.adjusted_vector
-    if (codeAnalysisVector && codeAnalysisVector !== props.group.cvss_vector && !entries.some(entry => entry.vector === codeAnalysisVector)) {
-        entries.push({
-            vector: codeAnalysisVector,
-            label: 'Analyser',
-            theme: 'purple',
-        })
-    }
     return entries
 })
-
-const codeAnalysisCvssComponentLabel = computed(() => {
-    const values = latestCodeAnalysisCvssComponents.value
-        .map(component => String(component || '').trim())
-        .filter(Boolean)
-    if (!values.length) return ''
-    if (values.length <= 2) return values.join(', ')
-    return `${values.slice(0, 2).join(', ')} +${values.length - 2}`
-})
-
-const hasCodeAnalysisCvssNotes = computed(() => Boolean(
-    latestCodeAnalysisCvssAdjustment.value?.summary ||
-    latestCodeAnalysisCvssAdjustment.value?.reasons?.length ||
-    codeAnalysisCvssComponentLabel.value,
-))
 
 const copyId = () => {
     navigator.clipboard.writeText(props.group.id)
 }
 
-const applyProposal = async () => {
-    const proposal = matchedProposal.value
-    if (!proposal || !proposal.rescored_vector) return
-
-    // A threat-model proposal is reviewer context for the global assessment,
-    // not a synthetic team assessment. Stage it in the normal form and let the
-    // reviewer persist it with the card's save action.
-    await moveToGlobalForm()
-
-    pendingVector.value = proposal.rescored_vector
-    const score = calculateScoreFromVector(proposal.rescored_vector)
-    if (score !== null) pendingScore.value = score
-
-    setCvssInstanceFromVector(proposal.rescored_vector)
-
-    // Populate the analysis details from the proposal reasoning
-    const parts: string[] = []
-    parts.push('[TMRescore Proposal Applied]')
-    if (proposal.analysis?.detail) {
-        parts.push(`Reasoning: ${proposal.analysis.detail}`)
-    }
-    if (proposal.analysis?.state) {
-        parts.push(`Suggested state: ${proposal.analysis.state}`)
-    }
-    if (proposal.analysis?.justification) {
-        parts.push(`Justification: ${proposal.analysis.justification}`)
-    }
-    if (proposal.analysis?.response?.length) {
-        const responses = proposal.analysis.response
-            .map((r: any) => typeof r === 'string' ? r : r.detail || r.title || '')
-            .filter(Boolean)
-        if (responses.length > 0) {
-            parts.push(`Analysis: ${responses.join('; ')}`)
-        }
-    }
-    if (proposal.rescored_vector) {
-        parts.push(`Vector: ${proposal.rescored_vector}`)
-    }
-    if (score !== null) {
-        parts.push(`Score: ${score}`)
-    }
-    details.value = parts.join('\n')
-
-    formTouched.value = true
-}
-
-const handleCodeAnalysisResult = async (
-    result: CodeAnalysisAssessResponse,
-    components: string[],
-    analysisRunIds: string[] = [],
-    persistedTargetTeam?: string,
-) => {
-    const taggedComponents = [...triggeringTaggedComponents.value]
-    if (persistedTargetTeam && components.length === 1 && !taggedComponents.some(component =>
-        component.name.toLocaleLowerCase() === components[0].toLocaleLowerCase()
-    )) {
-        taggedComponents.push({
-            name: components[0],
-            versions: [],
-            tag: persistedTargetTeam,
-        })
-    }
-    const prepared = prepareCodeAnalysisResult(
-        result,
-        components,
-        taggedComponents,
-        currentAssigned.value,
-    )
-
-    if (!prepared.firstTeam || prepared.teamDrafts.length === 0) {
-        await showAlert(
-            'Team Ownership Required',
-            'The analyzed component is not mapped to a team, so this result cannot be staged as an assessment draft.',
-        )
-        return
-    }
-
-    // Let the team watcher finish preserving/restoring the previous form
-    // before installing the analyzer draft. Otherwise its queued update can
-    // replace the newly populated fields after navigation.
-    selectedTeam.value = prepared.firstTeam
-    await nextTick()
-    automaticFallbackTeams.value = new Set([
-        ...automaticFallbackTeams.value,
-        prepared.firstTeam.toLocaleLowerCase(),
-    ])
-
-    for (const draft of prepared.teamDrafts) {
-        const existingDraft = teamDrafts.value.get(draft.team)
-        teamDrafts.value.set(draft.team, {
-            state: draft.state,
-            details: draft.details,
-            justification: draft.justification,
-            assigned: draft.assigned,
-            evidenceReviewed: existingDraft?.evidenceReviewed ?? false,
-            versionCoverageChecked: existingDraft?.versionCoverageChecked ?? false,
-            ticket: existingDraft?.ticket ?? '',
-        })
-    }
-    stageCodeAnalysisGlobalReference()
-
-    const selectedDraft = prepared.teamDrafts.find(draft => draft.team === prepared.firstTeam)
-        || prepared.teamDrafts[0]
-    state.value = selectedDraft.state
-    justification.value = selectedDraft.justification
-    details.value = selectedDraft.details
-    currentAssigned.value = [...selectedDraft.assigned]
-
-    if (prepared.adjustedVector) {
-        pendingVector.value = prepared.adjustedVector
-    }
-    if (prepared.adjustedScore != null) {
-        pendingScore.value = prepared.adjustedScore
-    }
-    applyRescoreRulesForState(prepared.targetState)
-
-    formTouched.value = true
-    codeAnalysisDraftApplied.value = true
-    codeAnalysisDraftSummary.value = ''
-    codeAnalysisRunIds.value = [...analysisRunIds]
-    void revealAssessmentForm()
-}
-
-/**
- * Applies the configured rescore rules on top of an analyzer proposal.
- *
- * States with a configured transition (`NOT_AFFECTED`, `FALSE_POSITIVE`) must
- * end up with the vector the rules define, so the rules run explicitly instead
- * of relying on the state watcher, which is skipped when the state is unchanged.
- * `applyStateRescore` is a no-op for states without a rule, leaving the
- * analyzer's own vector in place.
- */
 const applyRescoreRulesForState = (targetState: string) => {
     if (!isReviewer.value) return
     applyStateRescore(targetState)
@@ -1265,305 +1024,27 @@ const handleApplyCodeEvidence = (payload: { evidenceId: string; title: string; s
         applyRescoreRulesForState(payload.state)
     }
     formTouched.value = true
-    codeAnalysisDraftApplied.value = true
-    codeAnalysisDraftSummary.value = 'Supporting evidence selected. Review the assessment rationale before saving.'
+    evidenceDraftApplied.value = true
+    evidenceDraftSummary.value = 'Supporting evidence selected. Review the assessment rationale before saving.'
     if (!codeEvidenceIds.value.includes(payload.evidenceId)) {
         codeEvidenceIds.value = [...codeEvidenceIds.value, payload.evidenceId]
     }
     setDetailTab('review', true)
 }
 
-const stageCodeAnalysisGlobalReference = (): AssessmentDraftState | null => {
-    const assessments = new Map<string, CodeAnalysisTeamDraft>()
-    for (const block of activeAssessmentBlocks.value) {
-        if (block.team.toLocaleLowerCase() === 'general') continue
-        assessments.set(block.team.toLocaleLowerCase(), {
-            team: block.team,
-            state: block.state,
-            details: block.details || '',
-            justification: block.justification || 'NOT_SET',
-            assigned: block.assigned ? [...block.assigned] : [],
-        })
-    }
-    for (const [team, draft] of teamDrafts.value.entries()) {
-        if (team.toLocaleLowerCase() === 'general') continue
-        assessments.set(team.toLocaleLowerCase(), { team, ...draft })
-    }
-
-    const generalDraftEntry = [...teamDrafts.value.entries()]
-        .find(([team]) => team.toLocaleLowerCase() === 'general')
-    const savedGeneral = activeAssessmentBlocks.value
-        .find(block => block.team.toLocaleLowerCase() === 'general')
-    const activeGlobal = !selectedTeam.value && formTouched.value
-        ? {
-            team: 'General',
-            state: state.value,
-            details: details.value,
-            justification: justification.value,
-            assigned: [...currentAssigned.value],
-        }
-        : null
-    let existingGlobal: CodeAnalysisTeamDraft | null = null
-    if (generalDraftEntry) {
-        existingGlobal = { team: 'General', ...generalDraftEntry[1] }
-    } else if (activeGlobal) {
-        existingGlobal = activeGlobal
-    } else if (savedGeneral) {
-        existingGlobal = {
-            team: 'General',
-            state: savedGeneral.state,
-            details: savedGeneral.details || '',
-            justification: savedGeneral.justification || 'NOT_SET',
-            assigned: savedGeneral.assigned ? [...savedGeneral.assigned] : [],
-        }
-    }
-    const prepared = buildCodeAnalysisGlobalReferenceDraft([...assessments.values()], existingGlobal)
-    if (!prepared) return null
-
-    for (const team of [...teamDrafts.value.keys()]) {
-        if (team.toLocaleLowerCase() === 'general') teamDrafts.value.delete(team)
-    }
-    const staged: AssessmentDraftState = {
-        state: prepared.state,
-        details: prepared.details,
-        justification: prepared.justification,
-        assigned: [...prepared.assigned],
-        evidenceReviewed: generalDraftEntry?.[1].evidenceReviewed ?? (activeGlobal ? evidenceReviewed.value : savedGeneral?.evidenceReviewed) ?? false,
-        versionCoverageChecked: generalDraftEntry?.[1].versionCoverageChecked ?? (activeGlobal ? versionCoverageChecked.value : savedGeneral?.versionCoverageChecked) ?? false,
-        ticket: generalDraftEntry?.[1].ticket ?? (activeGlobal ? ticketReference.value : savedGeneral?.ticket) ?? '',
-    }
-    teamDrafts.value.set('General', staged)
-    return staged
-}
-
-/**
- * Stages the latest analyzer results as fallbacks for teams that do not already
- * have a manual assessment. The reviewer draft then uses the worst effective
- * state across authoritative team assessments and those analyzer fallbacks.
- */
-const handleApplyAllCodeAnalysisResults = async (runs: CodeAnalysisComponentRun[]) => {
-    const activeTeamKey = activeTeamScope.value.toLocaleLowerCase()
-    const scopedRuns = activeTeamKey
-        ? runs.filter(run => triggeringTaggedComponents.value.some(component => (
-            component.name.toLocaleLowerCase() === run.component.toLocaleLowerCase()
-            && component.tag.toLocaleLowerCase() === activeTeamKey
-        )))
-        : runs
-    const prepared = prepareCodeAnalysisResults(scopedRuns, triggeringTaggedComponents.value, currentAssigned.value)
-
-    if (prepared.teamDrafts.length === 0) {
-        await showAlert('No Team Assessments', 'None of the analyzed components is mapped to a team.')
-        return
-    }
-
-    if (activeTeamScope.value) {
-        const scopedDraft = prepared.teamDrafts.find(draft => draft.team.toLocaleLowerCase() === activeTeamKey)
-        if (!scopedDraft) {
-            await showAlert(
-                'No Scoped Team Assessment',
-                `None of the selected analysis results belongs to ${activeTeamScope.value}.`,
-            )
-            return
-        }
-
-        selectedTeam.value = scopedDraft.team
-        await nextTick()
-        automaticFallbackTeams.value = new Set([
-            ...automaticFallbackTeams.value,
-            scopedDraft.team.toLocaleLowerCase(),
-        ])
-        const existingDraft = teamDrafts.value.get(scopedDraft.team)
-        teamDrafts.value.set(scopedDraft.team, {
-            state: scopedDraft.state,
-            details: scopedDraft.details,
-            justification: scopedDraft.justification,
-            assigned: scopedDraft.assigned,
-            evidenceReviewed: existingDraft?.evidenceReviewed ?? false,
-            versionCoverageChecked: existingDraft?.versionCoverageChecked ?? false,
-            ticket: existingDraft?.ticket ?? '',
-        })
-        stageCodeAnalysisGlobalReference()
-        state.value = scopedDraft.state
-        justification.value = scopedDraft.justification
-        details.value = scopedDraft.details
-        currentAssigned.value = [...scopedDraft.assigned]
-        formTouched.value = true
-        codeAnalysisDraftApplied.value = true
-        codeAnalysisRunIds.value = [...prepared.runIds]
-        codeAnalysisDraftSummary.value = [
-            `Applied ${scopedRuns.length} scoped analyser assessment${scopedRuns.length === 1 ? '' : 's'}`,
-            `to ${scopedDraft.team}.`,
-            `Combined state: ${scopedDraft.state.replace(/_/g, ' ')}.`,
-        ].join(' ')
-        void revealAssessmentForm()
-        return
-    }
-
-    // Switch to the global assessment first: the selectedTeam watcher persists the
-    // current form into its own team draft, which would otherwise overwrite the
-    // analyzer drafts written below.
-    await moveToGlobalForm()
-
-    const fallbackTeams: string[] = []
-    const preservedTeams: string[] = []
-    for (const draft of prepared.teamDrafts) {
-        const existingDraft = teamDrafts.value.get(draft.team)
-        const savedBlock = activeAssessmentBlocks.value.find(block => (
-            block.team.toLocaleLowerCase() === draft.team.toLocaleLowerCase()
-        ))
-        const hasTeamAssessment = Boolean(
-            (existingDraft?.state && existingDraft.state !== 'NOT_SET')
-            || (savedBlock?.state && savedBlock.state !== 'NOT_SET'),
-        )
-        if (hasTeamAssessment) {
-            preservedTeams.push(draft.team)
-            continue
-        }
-        teamDrafts.value.set(draft.team, {
-            state: draft.state,
-            details: draft.details,
-            justification: draft.justification,
-            assigned: draft.assigned,
-            evidenceReviewed: existingDraft?.evidenceReviewed ?? false,
-            versionCoverageChecked: existingDraft?.versionCoverageChecked ?? false,
-            ticket: existingDraft?.ticket ?? '',
-        })
-        fallbackTeams.push(draft.team)
-    }
-    automaticFallbackTeams.value = new Set([
-        ...automaticFallbackTeams.value,
-        ...fallbackTeams.map(team => team.toLocaleLowerCase()),
-    ])
-
-    const unmappedRuns = scopedRuns.filter(run => !triggeringTaggedComponents.value.some(component => (
-        component.name.toLocaleLowerCase() === run.component.toLocaleLowerCase()
-        && Boolean(component.tag.trim())
-    )))
-    const unmappedPrepared = prepareCodeAnalysisResults(unmappedRuns, triggeringTaggedComponents.value, currentAssigned.value)
-    const globalReference = stageCodeAnalysisGlobalReference()
-    const effectiveWorst = [
-        globalReference && {
-            state: globalReference.state,
-            justification: globalReference.justification,
-        },
-        ...(unmappedRuns.length ? [{
-            state: unmappedPrepared.globalState,
-            justification: unmappedPrepared.globalJustification,
-        }] : []),
-    ]
-        .filter((assessment): assessment is { state: string, justification: string } => Boolean(assessment?.state && assessment.state !== 'NOT_SET'))
-        .sort((left, right) => (STATE_PRIORITY[left.state] ?? 10) - (STATE_PRIORITY[right.state] ?? 10))[0]
-    if (globalReference) {
-        globalReference.state = effectiveWorst?.state || prepared.globalState
-        globalReference.justification = effectiveWorst?.justification || prepared.globalJustification
-        teamDrafts.value.set('General', globalReference)
-        state.value = globalReference.state
-        justification.value = globalReference.justification
-        details.value = globalReference.details
-    }
-    formTouched.value = true
-
-    if (globalReference && prepared.adjustedVector) {
-        // The pendingVector watcher recalculates the score from the vector.
-        pendingVector.value = prepared.adjustedVector
-        setCvssInstanceFromVector(prepared.adjustedVector)
-    }
-    if (globalReference && prepared.adjustedScore != null) {
-        pendingScore.value = prepared.adjustedScore
-    }
-    // The configured rules own the vector for the states they cover, so they run
-    // after the analyzer proposal and on top of it.
-    if (globalReference) applyRescoreRulesForState(state.value)
-
-    codeAnalysisDraftApplied.value = true
-    codeAnalysisRunIds.value = [...prepared.runIds]
-    codeAnalysisDraftSummary.value = [
-        `Applied ${runs.length} analyser assessment${runs.length === 1 ? '' : 's'}`,
-        `to ${fallbackTeams.length} team${fallbackTeams.length === 1 ? '' : 's'}`,
-        fallbackTeams.length ? `(${fallbackTeams.join(', ')}).` : '',
-        fallbackTeams.length ? 'Analyser proposals fill only teams without a saved assessment.' : '',
-        preservedTeams.length ? `Preserved saved team assessments for ${preservedTeams.join(', ')}.` : '',
-        globalReference
-            ? `The global assessment references those team blocks and uses the effective worst result: ${state.value.replace(/_/g, ' ')}.`
-            : 'The existing global assessment was preserved.',
-        ...(prepared.unmappedComponents.length
-            ? [`No team is mapped for ${prepared.unmappedComponents.join(', ')}.`]
-            : []),
-    ].join(' ')
-    void revealAssessmentForm()
-}
-
-const handleCodeAnalysisResultChange = (result: CodeAnalysisAssessResponse | null, components: string[]) => {
-    const adjustment = isCodeAnalysisApplicable(result) && result?.assessment.rescoring_eligible === true
-        ? result.assessment.adjusted_cvss ?? null : null
-    latestCodeAnalysisCvssAdjustment.value = adjustment
-    latestCodeAnalysisCvssComponents.value = adjustment ? components : []
-}
-
-const handleCodeAnalysisProposalsChange = (runs: CodeAnalysisComponentRun[]) => {
-    codeAnalysisProposalRuns.value = runs.filter(run => isCodeAnalysisApplicable(run.result))
-}
-
-const applySelectedAutomaticProposal = () => {
-    const proposal = selectedAutomaticProposal.value
-    const team = selectedTeam.value
-    if (!proposal || !team) return
-
-    const existingDraft = teamDrafts.value.get(team)
-    teamDrafts.value.set(team, {
-        state: proposal.state,
-        justification: proposal.justification,
-        details: proposal.details,
-        assigned: existingDraft?.assigned || [...currentAssigned.value],
-        evidenceReviewed: existingDraft?.evidenceReviewed ?? evidenceReviewed.value,
-        versionCoverageChecked: existingDraft?.versionCoverageChecked ?? versionCoverageChecked.value,
-        ticket: existingDraft?.ticket ?? ticketReference.value,
-    })
-    stageCodeAnalysisGlobalReference()
-    state.value = proposal.state
-    justification.value = proposal.justification
-    details.value = proposal.details
-    formTouched.value = true
-    codeAnalysisDraftApplied.value = true
-    codeAnalysisRunIds.value = selectedAutomaticProposalRuns.value
-        .map(run => run.runId)
-        .filter((runId): runId is string => Boolean(runId))
-    automaticFallbackTeams.value = new Set([
-        ...automaticFallbackTeams.value,
-        team.toLocaleLowerCase(),
-    ])
-    codeAnalysisDraftSummary.value = `Analyser proposal selected for ${team}. Review it before saving or submitting.`
-}
-
-const markSelectedTeamAssessmentManual = () => {
-    const teamKey = selectedTeam.value.toLocaleLowerCase()
-    if (!teamKey || !automaticFallbackTeams.value.has(teamKey)) return
-    const next = new Set(automaticFallbackTeams.value)
-    next.delete(teamKey)
-    automaticFallbackTeams.value = next
-}
 
 const applyEffectiveAssessmentSummary = async () => {
     const worst = effectiveAssessmentWorst.value
     if (!isReviewer.value || !worst) return
 
-    const reference = buildCodeAnalysisGlobalReferenceDraft(effectiveTeamAssessments.value
-        .filter(assessment => assessment.state !== 'NOT_SET')
-        .map(assessment => ({
-            team: assessment.team,
-            state: assessment.state,
-            justification: assessment.justification,
-            details: assessment.details,
-            assigned: [],
-        })))
-    if (!reference) return
-
+    const teams = effectiveTeamAssessments.value.filter(assessment => assessment.state !== 'NOT_SET')
+        .map(assessment => assessment.team).sort((left, right) => left.localeCompare(right))
     await moveToGlobalForm()
-    state.value = reference.state
-    justification.value = reference.justification
-    details.value = reference.details
+    state.value = worst.state
+    justification.value = worst.justification
+    details.value = `Global state follows the owning-team assessments.\nAssessed Teams: ${teams.join(', ')}`
     formTouched.value = true
-    applyRescoreRulesForState(reference.state)
+    applyRescoreRulesForState(worst.state)
 }
 
 const currentDisplayScore = computed(() => {
@@ -2459,7 +1940,6 @@ const handleUpdate = async (force = false, isApprove = false, resubmit = false) 
                 exploitation_evidence: pendingSsvc.value.exploitation_evidence,
             } } : {}),
             state: finalState,
-            analysis_run_ids: [...codeAnalysisRunIds.value],
             code_evidence_by_team: Object.fromEntries([...dirtyEvidenceTeams.value].map(team => [team, codeEvidenceByTeam.value[team] || []])),
         }
 
@@ -2597,7 +2077,6 @@ const visibleDetailTabs = computed(() => (
 const detailTabStatus = (tab: DetailTab) => {
     if (tab === 'overview') return `${visibleInstances.value.length}/${allInstances.value.length}`
     if (tab === 'analysis') {
-        if (codeAnalysisAvailableForScope.value) return 'Ready'
         if (activeTeamScope.value) {
             return assessmentCompleteForScope.value || pendingReviewForScope.value ? '' : 'Needed'
         }
@@ -2763,44 +2242,6 @@ const useEarlierAssessment = (entry: EarlierAssessment) => {
     }
     formTouched.value = true
 }
-
-const preparedAutomaticProposals = computed(() => prepareCodeAnalysisResults(
-    codeAnalysisProposalRuns.value,
-    triggeringTaggedComponents.value,
-    [],
-))
-const automaticTeamProposals = computed(() => new Map(
-    preparedAutomaticProposals.value.teamDrafts.map(draft => [draft.team.toLocaleLowerCase(), draft]),
-))
-const selectedAutomaticProposal = computed(() => (
-    selectedTeam.value
-        ? automaticTeamProposals.value.get(selectedTeam.value.toLocaleLowerCase()) || null
-        : null
-))
-const selectedAutomaticProposalRuns = computed(() => {
-    const teamKey = selectedTeam.value.toLocaleLowerCase()
-    if (!teamKey) return []
-    return codeAnalysisProposalRuns.value.filter(run => triggeringTaggedComponents.value.some(component => (
-        component.name.toLocaleLowerCase() === run.component.toLocaleLowerCase()
-        && component.tag.toLocaleLowerCase() === teamKey
-    )))
-})
-const selectedAutomaticProposalSummary = computed(() => {
-    const runs = selectedAutomaticProposalRuns.value
-    const worstRun = runs.find(run => codeAnalysisAssessmentState(run.result) === selectedAutomaticProposal.value?.state)
-        || runs[0]
-    if (!worstRun) return ''
-    const summary = worstRun.result.assessment.executive_summary?.assessment
-        || worstRun.result.assessment.summary
-    const coverage = runs.length > 1 ? ` (${runs.length} targets; worst result shown)` : ''
-    return `${worstRun.component}: ${summary}${coverage}`
-})
-const selectedAutomaticProposalRationale = computed(() => selectedAutomaticProposalRuns.value
-    .map(run => run.result.assessment.executive_summary
-        ? ''
-        : `${run.component}: ${run.result.assessment.reasoning || run.result.assessment.summary}`)
-    .filter(Boolean)
-    .join(' '))
 const assessmentComponentsByTeam = computed(() => {
     const componentsByTeam = new Map<string, string[]>()
     for (const component of unscopedDependencyInfo.triggeringTaggedComponents.value) {
@@ -2831,22 +2272,6 @@ const assessmentScopeInstances = computed(() => {
 const selectedAssessmentTeamAliases = computed(() => selectedTeam.value
     ? Object.entries(teamAliasGroups.value).find(([primary]) => canonicalReviewTeam(primary) === canonicalReviewTeam(selectedTeam.value))?.[1] || []
     : [])
-const stringifyAssessmentTicketValue = (value: unknown): string => {
-    if (value == null || value === '') return ''
-    if (typeof value === 'string') return value.trim()
-    if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-    try {
-        return JSON.stringify(value)
-    } catch {
-        return String(value)
-    }
-}
-const selectedTeamTicketText = computed(() => {
-    const ticketTexts = selectedAutomaticProposalRuns.value
-        .map(run => stringifyAssessmentTicketValue(run.result.assessment.ticket_text))
-        .filter(Boolean)
-    return [...new Set(ticketTexts)].join('\n\n---\n\n')
-})
 const copyTextWithFallback = (text: string) => {
     const textarea = document.createElement('textarea')
     textarea.value = text
@@ -2859,45 +2284,27 @@ const copyTextWithFallback = (text: string) => {
     document.body.removeChild(textarea)
     if (!copied) throw new Error('Clipboard copy was not accepted by the browser.')
 }
-const copySelectedTeamTicket = async () => {
-    if (!selectedTeamTicketText.value) return
-    assessmentTicketCopyState.value = 'idle'
-    try {
-        if (navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(selectedTeamTicketText.value)
-        } else {
-            copyTextWithFallback(selectedTeamTicketText.value)
-        }
-        assessmentTicketCopyState.value = 'copied'
-        globalThis.setTimeout(() => {
-            if (assessmentTicketCopyState.value === 'copied') assessmentTicketCopyState.value = 'idle'
-        }, 2000)
-    } catch {
-        assessmentTicketCopyState.value = 'error'
-    }
-}
 
 type EffectiveTeamAssessment = {
     team: string
     state: string
     justification: string
     details: string
-    source: 'team' | 'automatic' | 'missing'
+    source: 'team' | 'missing'
 }
 
 const effectiveTeamAssessments = computed<EffectiveTeamAssessment[]>(() => allAssessmentTeams.value.map(team => {
     const teamKey = team.toLocaleLowerCase()
     const saved = activeAssessmentBlocks.value.find(block => block.team.toLocaleLowerCase() === teamKey)
     const draft = [...teamDrafts.value.entries()].find(([key]) => key.toLocaleLowerCase() === teamKey)?.[1]
-    const isAutomaticFallback = automaticFallbackTeams.value.has(teamKey)
-    const current = !isAutomaticFallback && selectedTeam.value.toLocaleLowerCase() === teamKey && state.value !== 'NOT_SET'
+    const current = selectedTeam.value.toLocaleLowerCase() === teamKey && state.value !== 'NOT_SET'
         ? {
             state: state.value,
             justification: justification.value,
             details: details.value,
         }
         : null
-    const manual = current || (!isAutomaticFallback ? draft : null) || saved
+    const manual = current || draft || saved
     if (manual?.state && manual.state !== 'NOT_SET') {
         return {
             team,
@@ -2908,16 +2315,6 @@ const effectiveTeamAssessments = computed<EffectiveTeamAssessment[]>(() => allAs
         }
     }
 
-    const proposal = automaticTeamProposals.value.get(teamKey)
-    if (proposal?.state && proposal.state !== 'NOT_SET') {
-        return {
-            team,
-            state: proposal.state,
-            justification: proposal.justification,
-            details: proposal.details,
-            source: 'automatic',
-        }
-    }
     return { team, state: 'NOT_SET', justification: 'NOT_SET', details: '', source: 'missing' }
 }))
 // What every team decided, above the Global form (TeamAssessmentOverview).
@@ -3003,17 +2400,10 @@ const pendingReviewForScope = computed(() => activeTeamScope.value
     ? scopedAssessmentProgress.value.pending
     : isPendingReview.value
 )
-const codeAnalysisAvailableForScope = computed(() => activeTeamScope.value
-    ? scopedCodeAnalysisAvailable.value
-    : Boolean(props.hasAutomaticAssessment || props.automaticAssessmentStatus)
-)
-const codeAnalysisComponents = computed(() =>
+const evidenceComponents = computed(() =>
     triggeringTaggedComponents.value.map(c => c.name)
         .map(name => String(name || '').trim())
         .filter(Boolean)
-)
-const codeAnalysisComponentTeams = computed(() =>
-    Object.fromEntries(triggeringTaggedComponents.value.map(c => [c.name, c.tag]))
 )
 const hiddenTeamScopeInstanceCount = computed(() => Math.max(
     0,
@@ -3029,7 +2419,6 @@ const headerWorkflowFlags = computed(() => {
         group: props.group, lifecycle: displayState.value, isPending: isPendingReview.value,
         technicalState: technicalState.value, normalizedTags: normalizedTags.value,
         changesRequestedTeams: changesRequestedTeams.value,
-        hasAutomaticAssessment: Boolean(props.hasAutomaticAssessment || props.automaticAssessmentStatus),
     })
     return flag ? [cardFlagLabel(flag)] : []
 })
@@ -3047,7 +2436,7 @@ const scopedOldestAttributedOnMs = computed(() => {
         .filter((value): value is number => value != null)
     return values.length ? Math.min(...values) : null
 })
-const codeAnalysisProjectName = computed(() => {
+const evidenceProjectName = computed(() => {
     const names = new Set(
         (props.group.affected_versions || [])
             .map(version => String(version.project_name || '').trim())
@@ -3134,12 +2523,10 @@ const applySuccessfulAssessmentUpdate = (success: any, results: any[], finalStat
         responseTouched.value = false
         response.value = parseAssessmentResponse(success.new_details || finalText) || 'NOT_SET'
     }
-    codeAnalysisDraftApplied.value = false
-    codeAnalysisDraftSummary.value = ''
-    codeAnalysisRunIds.value = []
+    evidenceDraftApplied.value = false
+    evidenceDraftSummary.value = ''
     codeEvidenceByTeam.value = {}
     dirtyEvidenceTeams.value = new Set()
-    automaticFallbackTeams.value = new Set()
 }
 
 const handleAssessmentUpdateResults = async (results: any[], finalState: string, finalText: string) => {
@@ -3207,7 +2594,6 @@ const toggleAssessmentTeamScope = () => {
 watch(activeTeamScope, () => {
     teamTabChosen.value = false
     showAllAssessmentTeams.value = false
-    scopedCodeAnalysisAvailable.value = false
     if (activeTeamScope.value) {
         selectedTeam.value = scopedAssessmentTeam.value
     }
@@ -3316,9 +2702,9 @@ const submitRequestChanges = async (rationale: string) => {
 const selectedBlockMetaText = computed(() => {
     const block = selectedBlockMeta.value
     if (!block) return ''
-    const user = block.user && block.user.toLowerCase() !== 'unknown' ? `Assessed by ${block.user}` : ''
+    const user = block.user && block.user.toLowerCase() !== 'unknown' ? `Assessed by ${displayIdentity(block.user)}` : ''
     const date = block.timestamp ? new Date(block.timestamp).toLocaleDateString() : ''
-    const review = block.reviewer ? `Reviewed by ${block.reviewer}${block.reviewedAt ? `, ${new Date(block.reviewedAt).toLocaleString()}` : ' (approval time not recorded)'}` : ''
+    const review = block.reviewer ? `Reviewed by ${displayIdentity(block.reviewer)}${block.reviewedAt ? `, ${new Date(block.reviewedAt).toLocaleString()}` : ' (approval time not recorded)'}` : ''
     return [[user, date].filter(Boolean).join(', '), review].filter(Boolean).join(' · ')
 })
 
@@ -3353,7 +2739,7 @@ const attentionItems = computed(() => {
         assessmentPersistenceStatus.value?.kind === 'error' && 'export',
         isPendingReview.value && 'review',
         (savedDecisionChanged.value || suggestTeamDecision.value) && 'decision',
-        (codeAnalysisDraftApplied.value || (hasUnsavedDraft.value && !savedDecisionChanged.value)) && 'draft',
+        (evidenceDraftApplied.value || (hasUnsavedDraft.value && !savedDecisionChanged.value)) && 'draft',
         !blocked && assessmentVariantCount.value > 1 && 'differences',
         assessmentPersistenceStatus.value && assessmentPersistenceStatus.value.kind !== 'error' && 'export',
     ]
@@ -3432,7 +2818,7 @@ const approvalPreview = computed(() => prepareCurrentSubmission(false, true))
 const approvalFingerprint = computed(() => JSON.stringify({
     id: props.group.id, team: selectedTeam.value, tab: activeDetailTab.value,
     payload: approvalPreview.value.payload, original: originalAnalysis.value,
-    ssvc: [ssvcTouched.value, pendingSsvc.value], runs: [...codeAnalysisRunIds.value],
+    ssvc: [ssvcTouched.value, pendingSsvc.value],
     evidence: [...dirtyEvidenceTeams.value].map(team => [team, codeEvidenceByTeam.value[team] || []]),
     task: vulnTaskId.value, filter: props.activeTeamFilter,
     scoring: [props.group.cvss, props.group.cvss_score, props.group.cvss_vector, props.group.rescored_cvss, props.group.rescored_vector],
@@ -3521,8 +2907,6 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
             :dependencyRelationship="dependencyRelationship"
             :workflowFlags="headerWorkflowFlags"
             :showExpandToggle="!inModal"
-            :hasAutomaticAssessment="props.hasAutomaticAssessment"
-            :automaticAssessmentStatus="props.automaticAssessmentStatus"
             :scoreTitle="assessmentScoreTitle"
             :hasUnsavedDraft="hasUnsavedDraft"
             :instanceCountOverride="visibleInstances.length"
@@ -3632,9 +3016,6 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                         <component
                             :is="tab.icon"
                             :size="13"
-                            :class="{ 'text-blue-300': tab.id === 'analysis' && codeAnalysisAvailableForScope }"
-                            :title="tab.id === 'analysis' && codeAnalysisAvailableForScope ? 'Code-analysis result available' : undefined"
-                            :data-testid="tab.id === 'analysis' && codeAnalysisAvailableForScope ? 'automatic-assessment-badge' : undefined"
                             aria-hidden="true"
                         />
                         <span>{{ tab.label }}</span>
@@ -3845,7 +3226,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                         >
                             <p v-if="!selectedTeam" class="font-semibold">{{ request.team }}</p>
                             <p class="whitespace-pre-wrap break-words">{{ request.rationale }}</p>
-                            <p class="text-amber-200/75">{{ request.reviewer }} · {{ new Date(request.requested_at_ms).toLocaleDateString() }}</p>
+                            <p class="text-amber-200/75">{{ displayIdentity(request.reviewer) }} · {{ new Date(request.requested_at_ms).toLocaleDateString() }}</p>
                         </div>
                         <p v-if="selectedTeam" class="mt-2 text-amber-200/75">Update this assessment and resubmit it for review.</p>
                         <div v-if="withdrawableRequestTeams.length" class="mt-2 flex flex-wrap gap-2">
@@ -3942,7 +3323,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                         <p v-if="savedDecisionChanged" data-testid="review-saved-decision">{{ stateLabelOf(groupGlobalDecision.state) }} → {{ stateLabelOf(state) }}.</p>
                         <div v-if="suggestTeamDecision && effectiveAssessmentWorst" class="flex flex-wrap items-baseline gap-x-3">
                             <span data-testid="review-team-context">
-                                {{ effectiveAssessmentWorst.team }} · {{ stateLabelOf(effectiveAssessmentWorst.state) }}{{ effectiveAssessmentWorst.source === 'automatic' ? ' (analyser proposal)' : '' }}.
+                                {{ effectiveAssessmentWorst.team }} · {{ stateLabelOf(effectiveAssessmentWorst.state) }}.
                                 <template v-if="state !== 'NOT_SET'">Global draft · {{ stateLabelOf(state) }}.</template>
                                 <template v-else>No Global decision selected.</template>
                             </span>
@@ -3950,7 +3331,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                         </div>
                     </div>
                     <div v-else-if="item === 'draft'">
-                        <p v-if="codeAnalysisDraftApplied" data-testid="code-analysis-draft-banner">{{ codeAnalysisDraftSummary || 'Code analysis draft loaded. Review it before saving.' }}</p>
+                        <p v-if="evidenceDraftApplied" data-testid="evidence-draft-banner">{{ evidenceDraftSummary || 'Evidence selected. Review it before saving.' }}</p>
                         <p v-else-if="!selectedTeam || (!ssvcTouched && !responseTouched)" data-testid="assessment-unsaved-draft">
                             Unsaved draft{{ selectedTeam ? ' for ' + selectedTeam : isReviewer ? ' for Global' : '' }}.
                         </p>
@@ -4006,7 +3387,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                     <h3 class="reading-heading mt-7">Approval record</h3>
                     <ul v-if="approvalsInContext.length" class="mt-3 space-y-2 text-sm text-gray-300">
                         <li v-for="record in approvalsInContext" :key="JSON.stringify(record)">
-                            <strong>{{ record.owner }}</strong> · {{ record.withdrawn ? 'Prior approval by' : 'Approved by' }} {{ record.reviewer }}
+                            <strong>{{ record.owner }}</strong> · {{ record.withdrawn ? 'Prior approval by' : 'Approved by' }} {{ displayIdentity(record.reviewer) }}
                             <span v-if="record.at"> · {{ new Date(record.at).toLocaleDateString() }}</span>
                         </li>
                     </ul>
@@ -4092,36 +3473,18 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
             class="space-y-3"
             role="tabpanel"
         >
-            <CodeAnalysisPanel
+            <CodeEvidencePanel
+                :active="activeDetailTab === 'analysis'"
                 :vulnId="group.id"
                 :vulnAliases="group.aliases"
-                :projectName="codeAnalysisProjectName"
-                :cvssVector="group.cvss_vector"
-                :componentNames="codeAnalysisComponents"
+                :projectName="evidenceProjectName"
+                :componentNames="evidenceComponents"
                 :evidenceTargets="visibleInstances.map(instance => ({ component: instance.component_name, finding_uuid: instance.finding_uuid }))"
-                :componentTeams="codeAnalysisComponentTeams"
-                :teamScope="activeTeamScope"
-                :teamScopeAliases="activeTeamScopeAliases"
-                :projectVersions="sortedAffectedProjectVersions"
-                :assessedTeams="assessedTeams"
-                :analysisGuidance="codeAnalysisGuidance"
-                :currentState="state"
-                :currentJustification="justification"
-                :currentDetails="details"
                 :currentTeam="activeTeamScope || selectedTeam || 'General'"
-                :currentCvssScore="pendingScore"
-                :currentCvssVector="pendingVector"
-                :currentAssigned="currentAssigned"
-                :assessmentStatus="props.automaticAssessmentStatus"
                 :isReviewer="isReviewer"
                 :reportedFindingUuids="reportedFindingUuids"
                 :refreshKey="historyRefreshKey"
                 :focusEvidenceId="requestedEvidenceId"
-                @apply-result="handleCodeAnalysisResult"
-                @apply-all-results="handleApplyAllCodeAnalysisResults"
-                @result-change="handleCodeAnalysisResultChange"
-                @scope-results-change="scopedCodeAnalysisAvailable = $event"
-                @proposals-change="handleCodeAnalysisProposalsChange"
                 @apply-evidence="handleApplyCodeEvidence"
                 @evidence-loaded="loadEvidenceSelections"
             />
@@ -4270,7 +3633,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                             <div v-for="block in previousTeamAssessments" :key="block.team" class="mt-2 flex items-start justify-between gap-3 border-t border-amber-700/30 pt-2">
                                 <div class="min-w-0 text-amber-100">
                                     <strong>{{ block.team }}</strong> · {{ block.state.replaceAll('_', ' ') }}
-                                    <span v-if="block.user" class="text-amber-200/60"> · {{ block.user }}</span>
+                                    <span v-if="block.user" class="text-amber-200/60"> · {{ displayIdentity(block.user) }}</span>
                                     <p class="mt-0.5 line-clamp-2 text-amber-200/70">{{ block.details }}</p>
                                 </div>
                                 <button type="button" :data-testid="`use-previous-team-${block.team}`" class="shrink-0 rounded border border-amber-500/40 px-2 py-1 font-semibold text-amber-100 hover:bg-amber-500/15" @click="usePreviousTeamAssessment(block)">Use as draft</button>
@@ -4295,58 +3658,6 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                         </div>
                     </section>
 
-                    <div
-                        v-if="selectedTeam && selectedAutomaticProposal"
-                        data-testid="automatic-assessment-proposal"
-                        class="mb-4 border-l-2 border-cyan-500/70 bg-cyan-950/10 px-3 py-2.5"
-                    >
-                        <div class="flex flex-wrap items-start justify-between gap-3">
-                            <div class="min-w-0 flex-1">
-                                <div class="flex flex-wrap items-center gap-2">
-                                    <span class="text-micro font-bold uppercase tracking-wider text-cyan-300">Analyser proposal</span>
-                                    <span class="text-xs font-bold text-gray-200">{{ selectedAutomaticProposal.state.replaceAll('_', ' ') }}</span>
-                                    <span class="text-micro text-gray-500">{{ selectedAutomaticProposalRuns.length }} target{{ selectedAutomaticProposalRuns.length === 1 ? '' : 's' }}</span>
-                                </div>
-                                <div class="mt-1 text-sm text-gray-400">
-                                    <p v-if="selectedAutomaticProposalSummary" class="mt-1 text-xs leading-relaxed text-gray-300">
-                                        {{ selectedAutomaticProposalSummary }}
-                                    </p>
-                                    <p v-if="selectedAutomaticProposalRationale" class="mt-1 text-xs leading-relaxed text-gray-500">
-                                        <span class="font-semibold text-gray-400">Rationale:</span> {{ selectedAutomaticProposalRationale }}
-                                    </p>
-                                    <p class="mt-1.5 text-micro text-gray-600">
-                                        {{ teamBlockMeta(selectedTeam)?.state && teamBlockMeta(selectedTeam)?.state !== 'NOT_SET'
-                                            ? 'The saved team assessment remains authoritative unless you choose this proposal and save it.'
-                                            : 'Until the team saves an assessment, reviewers use this proposal as the team fallback.' }}
-                                    </p>
-                                </div>
-                            </div>
-                            <div class="flex shrink-0 flex-wrap items-center gap-2">
-                                <button
-                                    v-if="selectedTeamTicketText"
-                                    type="button"
-                                    data-testid="copy-team-ticket"
-                                    class="rounded border border-cyan-700/70 bg-cyan-950/40 px-2.5 py-1.5 text-micro font-bold text-cyan-100 hover:bg-cyan-900/60"
-                                    :class="assessmentTicketCopyState === 'error' ? 'border-amber-600/80 text-amber-200' : ''"
-                                    @click="copySelectedTeamTicket"
-                                >
-                                    {{ assessmentTicketCopyState === 'copied'
-                                        ? 'Ticket copied'
-                                        : assessmentTicketCopyState === 'error'
-                                            ? 'Copy failed'
-                                            : 'Copy ticket' }}
-                                </button>
-                                <button
-                                    type="button"
-                                    data-testid="use-automatic-assessment-proposal"
-                                    class="rounded bg-cyan-700/80 px-2.5 py-1.5 text-micro font-bold text-white hover:bg-cyan-600"
-                                    @click="applySelectedAutomaticProposal"
-                                >
-                                    Use proposal
-                                </button>
-                            </div>
-                        </div>
-                    </div>
                     <div class="review-reading-grid">
                         <!-- Assessment Section (Reviewer Global or Team Selected) -->
                         <div v-if="selectedTeam || isReviewer" class="min-w-0">
@@ -4374,7 +3685,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                                         id="justification-select"
                                         aria-labelledby="justification-label"
                                         :modelValue="justification"
-                                        @update:modelValue="justification = $event; formTouched = true; markSelectedTeamAssessmentManual()"
+                                        @update:modelValue="justification = $event; formTouched = true"
                                         :options="JUSTIFICATION_OPTIONS"
                                         size="sm"
                                     />
@@ -4406,7 +3717,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                                     <textarea
                                         id="analysis-details-textarea"
                                         v-model="details"
-                                        @input="formTouched = true; markSelectedTeamAssessmentManual()"
+                                        @input="formTouched = true"
                                         :placeholder="selectedTeam ? 'Explain the consumer and release scope, exposure, observations, limitations, decision rationale and required action.' : 'Synthesize the team conclusions. Preserve material differences between consumers and justify any severity change.'"
                                         class="w-full p-2 rounded bg-gray-800 border border-gray-600 focus:border-blue-500 h-48 resize-y text-sm"
                                     ></textarea>
@@ -4606,72 +3917,10 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                                         </div>
                                     </div>
 
-                                    <section v-if="cvssVectorEntries.length || matchedProposal || latestCodeAnalysisCvssAdjustment" class="space-y-3">
-                                        <div v-if="matchedProposal" class="flex justify-end">
-                                            <button
-                                                @click="applyProposal"
-                                                class="inline-flex cursor-pointer items-center gap-1 rounded border border-teal-500/40 bg-teal-600/25 px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-teal-200 transition-colors hover:bg-teal-600/45 hover:text-gray-100"
-                                            >
-                                                <Zap :size="10" />
-                                                Use Proposal Draft
-                                            </button>
-                                        </div>
-
                                         <CvssVectorDisplay
                                             v-if="cvssVectorEntries.length"
                                             :vectors="cvssVectorEntries"
                                         />
-
-                                        <div
-                                            v-if="hasCodeAnalysisCvssNotes && latestCodeAnalysisCvssAdjustment"
-                                            class="border-l-2 border-gray-700 pl-3 text-xs leading-relaxed text-gray-400"
-                                        >
-                                            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                                <span class="font-bold uppercase tracking-wider text-gray-500">Analyser notes</span>
-                                                <span v-if="codeAnalysisCvssComponentLabel" class="text-micro font-semibold uppercase tracking-wide text-gray-600">
-                                                    {{ codeAnalysisCvssComponentLabel }}
-                                                </span>
-                                            </div>
-                                            <p v-if="latestCodeAnalysisCvssAdjustment.summary" class="mt-1">
-                                                {{ latestCodeAnalysisCvssAdjustment.summary }}
-                                            </p>
-                                            <ul v-if="latestCodeAnalysisCvssAdjustment.reasons?.length" class="mt-1 list-inside list-disc space-y-0.5 text-gray-500">
-                                                <li v-for="(reason, idx) in latestCodeAnalysisCvssAdjustment.reasons" :key="idx">{{ reason }}</li>
-                                            </ul>
-                                        </div>
-
-                                        <div v-if="matchedProposal" class="border-t border-gray-700/60 pt-3">
-                                            <div class="mb-2 flex items-center justify-between gap-2">
-                                                <h6 class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-teal-300">
-                                                    <Zap :size="12" />
-                                                    Threat Model Proposal
-                                                </h6>
-                                                <div class="flex items-center gap-3 text-xs">
-                                                    <div class="font-bold text-teal-300">
-                                                        {{ matchedProposal.rescored_score ?? 'N/A' }}
-                                                        <span v-if="matchedProposal.rescored_severity" class="ml-1 text-micro uppercase opacity-70">({{ matchedProposal.rescored_severity }})</span>
-                                                    </div>
-                                                    <div v-if="matchedProposal.original_score != null" class="text-gray-500">
-                                                        <span class="text-micro uppercase">from</span>
-                                                        {{ matchedProposal.original_score }}
-                                                        <span v-if="matchedProposal.original_severity" class="ml-1 text-micro uppercase opacity-70">({{ matchedProposal.original_severity }})</span>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <div v-if="matchedProposal.analysis?.detail" class="mt-2 border-t border-teal-800/30 pt-2 text-xs leading-relaxed text-gray-400">
-                                                <span class="mb-0.5 block text-micro font-bold uppercase text-gray-500">Reasoning</span>
-                                                {{ matchedProposal.analysis.detail }}
-                                            </div>
-                                            <div v-if="matchedProposal.analysis?.response?.length" class="mt-2 border-t border-teal-800/30 pt-2 text-xs leading-relaxed text-gray-400">
-                                                <span class="mb-0.5 block text-micro font-bold uppercase text-gray-500">Analysis</span>
-                                                <ul class="list-inside list-disc space-y-0.5">
-                                                    <li v-for="(resp, idx) in matchedProposal.analysis.response" :key="idx">
-                                                        {{ typeof resp === 'string' ? resp : (resp.detail || resp.title || '') }}
-                                                    </li>
-                                                </ul>
-                                            </div>
-                                        </div>
-                                    </section>
                                 </div>
                                 <SsvcCalculator :model-value="pendingSsvc" :summary="savedSsvc" :disabled="updating || loadingDetails"
                                     :cves="[group.id, ...(group.aliases || [])]" :active="reviewVisible"

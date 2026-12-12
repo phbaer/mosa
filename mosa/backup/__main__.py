@@ -5,9 +5,12 @@ Exit codes: 0 done (warnings go to standard error), 1 refused or failed,
 """
 
 import argparse
+import getpass
 import json
 import logging
 import sys
+import time
+from pathlib import Path
 from typing import Any, Sequence
 
 from .errors import DumpError
@@ -54,9 +57,11 @@ def _parser() -> argparse.ArgumentParser:
     )
 
     restore = commands.add_parser(
-        "restore", help="restore a dump into this instance; the backend must be stopped"
+        "restore", help="restore offline or use --automated to stop and restart the backend"
     )
     restore.add_argument("file")
+    restore.add_argument("--automated", action="store_true", help="request a supervised stop, restore and restart; requires --replace")
+    commands.add_parser("restore-status", help="show the latest supervised restore result")
     restore.add_argument("--dry-run", action="store_true", help="check and report; change nothing")
     restore.add_argument("--replace", action="store_true", help="move the target's records aside")
     restore.add_argument("--new-instance", action="store_true", help="no backend has run here yet")
@@ -68,6 +73,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="drop entities and fields of a newer minor format version",
     )
+
+    check = commands.add_parser("check-instance", help="verify the live databases and compare logical data to a baseline")
+    reference = check.add_mutually_exclusive_group()
+    reference.add_argument("--against", help="compare against a verified instance dump")
+    reference.add_argument("--checkpoint", action="store_true", help="save the current verified inventory as the next baseline")
 
     prune = commands.add_parser("prune", help="delete the oldest dumps in a directory")
     prune.add_argument("dir")
@@ -173,6 +183,31 @@ def _restore(args: argparse.Namespace) -> int:
         accept_path_change=args.accept_path_change,
         allow_unknown=args.allow_unknown,
     )
+    if args.automated:
+        from . import maintenance
+        from .export import get_backup_path
+
+        if options != RestoreOptions(replace=True):
+            raise DumpError("restore", "Automated restore requires --replace and supports same-instance restores only")
+        selected = Path(args.file)
+        if selected.parent != Path(".") and selected.absolute().parent != Path(get_backup_path()).absolute():
+            raise DumpError("restore", "Select a file from MOSA_BACKUP_PATH")
+        plan = maintenance.preview(selected.name)
+        print(json.dumps(plan, indent=2), flush=True)
+        if plan["refusals"]:
+            return EXIT_FAILED
+        if args.dry_run:
+            return EXIT_OK
+        job = maintenance.submit(selected.name, plan["revision"], getpass.getuser())
+        print(f"Queued restore {job}", flush=True)
+        while True:
+            result = maintenance.latest(job)
+            if result and result["state"] not in {"queued", "running", "starting"}:
+                print(result["message"])
+                return EXIT_OK if result["state"] == "restored" else EXIT_FAILED
+            if not maintenance.supervised():
+                raise DumpError("restore", "Supervisor stopped. Check restore-status and the service logs")
+            time.sleep(1)
     result = restore_dump(args.file, options=options, dry_run=args.dry_run)
     for warning in result.warnings:
         _print_err(f"Warning: {warning}")
@@ -224,7 +259,24 @@ def _prune(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _restore_status(args):
+    from .maintenance import latest
+
+    print(json.dumps(latest(), indent=2))
+    return EXIT_OK
+
+
+def _check_instance(args):
+    from .instance_check import run_check
+
+    report = run_check(against=args.against, checkpoint=args.checkpoint)
+    print(json.dumps(report, indent=2))
+    return EXIT_FAILED if report["errors"] or report["differences"] else EXIT_OK
+
+
 COMMANDS = {
+    "check-instance": _check_instance,
+    "restore-status": _restore_status,
     "prune": _prune,
     "export": _export,
     "inspect": _inspect,

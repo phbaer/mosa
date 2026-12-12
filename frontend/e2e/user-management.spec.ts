@@ -32,7 +32,8 @@ test('a system administrator can assign review rights and teams independently', 
     await page.getByRole('button', { name: 'Teams', exact: true }).click()
     await page.getByRole('checkbox', { name: 'Core', exact: true }).click()
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'Save Changes' }).click()
+    // The User Roles tab also renders the assessment email panel's own "Save Changes" button.
+    await page.locator('form').filter({ has: page.getByRole('button', { name: 'Add user' }) }).getByRole('button', { name: 'Save Changes' }).click()
     await expect.poll(() => directory).toEqual({ rina: { role: 'REVIEWER', sysadmin: false, teams: ['Core'] } })
     await expect(page.getByRole('button', { name: 'Reviewer', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
@@ -56,7 +57,7 @@ test('find an SSO user by email and assign a team without entering their subject
     await page.getByRole('button', { name: 'Teams', exact: true }).click()
     await page.getByRole('checkbox', { name: 'Core', exact: true }).click()
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'Save Changes' }).click()
+    await page.locator('form').filter({ has: page.getByRole('button', { name: 'Add user' }) }).getByRole('button', { name: 'Save Changes' }).click()
     await expect.poll(() => saved).toEqual({ 'sub-123': { role: 'ANALYST', sysadmin: false, teams: ['Core'] } })
 })
 
@@ -176,7 +177,7 @@ test('combine directory filters and keep edits to hidden users', async ({ page }
     await expect(rows).toContainText('ops@example.test')
     await page.getByRole('searchbox').fill('absent')
     await expect(page.getByText('No users match these filters.')).toBeVisible()
-    await page.getByRole('button', { name: 'Save Changes' }).click()
+    await page.locator('form').filter({ has: page.getByRole('button', { name: 'Add user' }) }).getByRole('button', { name: 'Save Changes' }).click()
     await expect.poll(() => saved.rina).toMatchObject({ sysadmin: true, teams: ['Core'] })
     await page.getByRole('button', { name: 'Reset' }).click()
     await expect(rows).toHaveCount(2)

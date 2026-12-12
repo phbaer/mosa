@@ -8,10 +8,6 @@ const filters = (): FilterState => ({
     sortBy: 'id',
     sortOrder: 'asc',
     dependencyFilter: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'],
-    tmrescoreFilter: ['WITH_PROPOSAL', 'WITHOUT_PROPOSAL'],
-    automaticAssessmentFilter: ['WITH_AUTOMATIC_ASSESSMENT', 'WITHOUT_AUTOMATIC_ASSESSMENT'],
-    automaticAssessmentOutcomeFilter: ['AFFECTED', 'PROBABLY_AFFECTED', 'NOT_AFFECTED', 'INCONCLUSIVE'],
-    automaticAssessmentRescoreFilter: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'NO_RESCORE', 'UNSCORED'],
     idFilter: '',
     tagFilter: '',
     componentFilter: '',
@@ -72,10 +68,6 @@ const mountSidebar = () => mount(StatsSidebar, {
         cacheStatusDetail: null,
         sortOptions: [{ value: 'id', label: 'ID' }],
         dependencyOptions: [],
-        tmrescoreOptions: [],
-        automaticAssessmentOptions: [],
-        automaticAssessmentOutcomeOptions: [],
-        automaticAssessmentRescoreOptions: [],
     },
 })
 

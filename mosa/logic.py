@@ -250,9 +250,12 @@ def global_decision(blocks: List[Dict[str, Any]]) -> Dict[str, Any]:
             key=lambda block: _assessment_team_key(block.get("team")),
         )
         teams: List[str] = []
+        seen_teams: set[str] = set()
         for block in tied:
             name = str(block.get("team") or "").strip()
-            if name and _assessment_team_key(name) not in {_assessment_team_key(t) for t in teams}:
+            key = _assessment_team_key(name)
+            if name and key not in seen_teams:
+                seen_teams.add(key)
                 teams.append(name)
         justification = next(
             (

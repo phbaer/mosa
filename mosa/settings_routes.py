@@ -1,14 +1,17 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
 from dataclasses import dataclass
 from typing import Annotated, Any, Awaitable, Callable, Optional
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile
 
+from .backup_routes import backup_router
+from . import workspace_cleanup
 from .access_token_services import access_token_store
-from .auth import get_session_user
+from . import assessment_emails, auth
 from .rescore_rule_services import rescore_editor_catalog
 from .settings_files import write_settings_file as default_write_settings_file
 from .team_config import (
@@ -24,14 +27,13 @@ class SettingsRouteDeps:
     is_sysadmin: Callable[[str], bool]
     load_team_mapping: Callable[[], dict[str, Any]]
     load_team_groups: Callable[[], dict[str, Any]]
-    load_auto_analysis_guidance: Callable[[], dict[str, Any]]
     load_user_roles: Callable[[], dict[str, Any] | None]
     load_rescore_rules: Callable[[], dict[str, Any] | None]
     get_team_mapping_path: Callable[[], str]
     get_team_groups_path: Callable[[], str]
-    get_auto_analysis_guidance_path: Callable[[], str]
     get_user_roles_path: Callable[[], str]
     get_rescore_rules_path: Callable[[], str]
+    connected_users: Callable[[], list[str]] = list
     # Validates the document of a settings file, then writes it atomically
     # (``mosa.settings_files.write_settings_file``).
     write_settings_file: Callable[..., str] = default_write_settings_file
@@ -304,6 +306,31 @@ def _register_role_routes(
         data = json.dumps(directory, sort_keys=True).encode()
         return '"' + hashlib.sha256(data).hexdigest() + '"'
 
+    @router.get("/settings/assessment-emails")
+    def email_settings(response: Response, user: Annotated[str, Depends(auth.get_session_user)]):
+        _require_sysadmin(deps, user, "Only system administrators can view email settings")
+        values = assessment_emails.settings()
+        response.headers["ETag"] = revision(values)
+        return values
+
+    @router.put("/settings/assessment-emails")
+    async def save_email_settings(
+        payload: dict, response: Response, user: Annotated[str, Depends(auth.get_session_user)],
+        if_match: Annotated[str | None, Header()] = None,
+    ):
+        _require_sysadmin(deps, user, "Only system administrators can modify email settings")
+        errors = assessment_emails.settings_errors(payload)
+        if errors:
+            raise HTTPException(422, errors[0])
+        async with edit_lock:
+            current = await asyncio.to_thread(assessment_emails.settings)
+            if if_match is not None and revision(current) != if_match:
+                raise HTTPException(412, "Email settings changed. Reload before saving.")
+            payload.setdefault("export_agent_label", current["export_agent_label"])
+            await asyncio.to_thread(deps.write_settings_file, "assessment_emails", payload=payload)
+        response.headers["ETag"] = revision(payload)
+        return payload
+
     @router.get("/settings/roles", responses=forbidden_response)
     async def get_roles(user: CurrentUser, response: Response):
         _require_sysadmin(deps, user, "Only system administrators can view roles")
@@ -354,10 +381,10 @@ def _register_role_routes(
             )
 
     @router.get("/settings/sso-users", responses=forbidden_response)
-    async def get_sso_users(user: Annotated[str, Depends(get_session_user)]):
+    async def get_sso_users(user: Annotated[str, Depends(auth.get_session_user)]):
         _require_sysadmin(deps, user, "Only system administrators can view sign-in identities")
         users = await asyncio.to_thread(access_token_store.signed_in_users)
-        return {"users": users, "bootstrap_sysadmin": os.getenv("MOSA_BOOTSTRAP_SYSADMIN") or None}
+        return {"users": users, "connected_users": deps.connected_users(), "bootstrap_sysadmin": os.getenv("MOSA_BOOTSTRAP_SYSADMIN") or None}
 
     @router.get("/known-users")
     async def get_known_users(user: CurrentUser):
@@ -365,72 +392,6 @@ def _register_role_routes(
         if roles is None:
             return []
         return sorted(roles.keys())
-
-
-def _register_auto_analysis_guidance_routes(
-    router: APIRouter,
-    deps: SettingsRouteDeps,
-    forbidden_response: dict[int | str, dict[str, Any]],
-    current_user_dependency: Callable[..., Any],
-) -> None:
-    CurrentUser = Annotated[str, Depends(current_user_dependency)]
-
-    @router.get("/settings/auto-analysis-guidance", responses=forbidden_response)
-    async def get_auto_analysis_guidance(user: CurrentUser):
-        _require_sysadmin(
-            deps,
-            user,
-            "Only system administrators can view auto-analysis guidance",
-        )
-        return deps.load_auto_analysis_guidance()
-
-    @router.post("/settings/auto-analysis-guidance", responses=forbidden_response)
-    async def upload_auto_analysis_guidance(
-        file: Annotated[UploadFile, File(...)],
-        *,
-        user: CurrentUser,
-    ):
-        _require_sysadmin(
-            deps,
-            user,
-            "Only system administrators can modify auto-analysis guidance",
-        )
-        target_path = deps.get_auto_analysis_guidance_path()
-        try:
-            content = await file.read()
-            payload = json.loads(content)
-        except ValueError:
-            return {"status": "error", "message": "Invalid JSON"}
-        except Exception as exc:
-            return {"status": "error", "message": str(exc)}
-        # Stored re-indented, as before, not byte for byte.
-        return await _write(
-            deps,
-            "auto_analysis_guidance",
-            target_path,
-            f"Auto-analysis guidance updated at {target_path}",
-            payload=payload,
-        )
-
-    @router.put("/settings/auto-analysis-guidance", responses=forbidden_response)
-    async def update_auto_analysis_guidance(
-        guidance: dict[str, Any],
-        *,
-        user: CurrentUser,
-    ):
-        _require_sysadmin(
-            deps,
-            user,
-            "Only system administrators can modify auto-analysis guidance",
-        )
-        target_path = deps.get_auto_analysis_guidance_path()
-        return await _write(
-            deps,
-            "auto_analysis_guidance",
-            target_path,
-            f"Auto-analysis guidance updated at {target_path}",
-            payload=guidance,
-        )
 
 
 def _register_rescore_rule_routes(
@@ -496,6 +457,7 @@ def create_settings_router(
     current_user_dependency: Callable[..., Any],
 ) -> APIRouter:
     router = APIRouter()
+    router.include_router(backup_router(deps.is_sysadmin))
 
     _register_mapping_routes(router, deps, forbidden_response, current_user_dependency)
     _register_team_group_routes(
@@ -505,17 +467,35 @@ def create_settings_router(
         current_user_dependency,
     )
     _register_role_routes(router, deps, forbidden_response, current_user_dependency)
-    _register_auto_analysis_guidance_routes(
-        router,
-        deps,
-        forbidden_response,
-        current_user_dependency,
-    )
     _register_rescore_rule_routes(
         router,
         deps,
         forbidden_response,
         current_user_dependency,
     )
+
+    SessionUser = Annotated[str, Depends(auth.get_session_user)]
+
+    @router.get("/settings/workspace-cleanup")
+    async def workspace_files(user: SessionUser):
+        _require_sysadmin(deps, user, "Workspace cleanup requires a system administrator")
+        try:
+            return {"files": await asyncio.to_thread(workspace_cleanup.list_artifacts)}
+        except OSError as exc:
+            raise HTTPException(503, "Unable to inspect the workspace data directory") from exc
+
+    @router.delete("/settings/workspace-cleanup/{artifact_id}", status_code=204)
+    async def remove_workspace_file(artifact_id: str, revision: str, user: SessionUser):
+        _require_sysadmin(deps, user, "Workspace cleanup requires a system administrator")
+        try:
+            await asyncio.to_thread(workspace_cleanup.remove_artifact, artifact_id, revision)
+        except KeyError as exc:
+            raise HTTPException(404, "Unknown workspace artifact") from exc
+        except workspace_cleanup.CleanupConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(503, "Unable to remove the workspace file. Check filesystem permissions.") from exc
+        logging.getLogger(__name__).info("System administrator %s removed workspace artifact %s", user, artifact_id)
+        return Response(status_code=204)
 
     return router

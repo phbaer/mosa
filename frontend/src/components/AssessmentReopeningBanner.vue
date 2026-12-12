@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useAssessmentIdentity } from '../lib/assessmentIdentity'
+
 import type { AssessmentReopening } from '../types'
 
 withDefaults(defineProps<{
@@ -9,6 +11,8 @@ withDefaults(defineProps<{
     historyAvailable?: boolean
 }>(), { pending: false, awaitingLabel: 'Awaiting approval', loading: false, historyAvailable: true })
 defineEmits<{ reload: [] }>()
+
+const displayIdentity = useAssessmentIdentity()
 
 const changeLabel = (entry: AssessmentReopening) => {
     const owner = entry.team.toLowerCase() === 'general' ? 'Global' : entry.team
@@ -35,7 +39,7 @@ const changeLabel = (entry: AssessmentReopening) => {
                 <p class="text-gray-400">
                     <template v-if="entry.author">Changed by {{ entry.author }} · </template>
                     <time :datetime="entry.created_at">{{ new Date(entry.created_at).toLocaleString() }}</time>
-                    <template v-if="entry.reviewer"> · Previous approver: {{ entry.reviewer }}</template>
+                    <template v-if="entry.reviewer"> · Previous approver: {{ displayIdentity(entry.reviewer) }}</template>
                 </p>
             </li>
         </ul>

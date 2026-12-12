@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from . import logic
+from . import assessment_emails, logic
 from .file_io_services import atomic_write_bytes, json_document_bytes
 from .rescore_rule_services import validate_rescore_rule_config
 from .team_group_services import validate_team_group_config
@@ -122,6 +122,7 @@ SETTINGS_FILES: tuple[SettingsFile, ...] = (
         lambda: logic.get_auto_analysis_guidance_path(),
         _object("Auto-analysis guidance JSON must be an object"),
     ),
+    SettingsFile("assessment_emails", assessment_emails.settings_path, assessment_emails.settings_errors),
 )
 
 SETTINGS_FILE_NAMES = tuple(item.name for item in SETTINGS_FILES)

@@ -3,7 +3,6 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import { sourceWritesDisabled } from '../../lib/sourceWritePolicy'
 import VulnGroupCard from '../VulnGroupCard.vue'
-import CodeAnalysisPanel from '../CodeAnalysisPanel.vue'
 import SsvcCalculator from '../SsvcCalculator.vue'
 import defaultRescoreRules from '../../../../data/rescore_rules.json'
 import ssvcModel from '../../../../mosa/resources/ssvc/deployer-1.0.0.json'
@@ -114,21 +113,6 @@ describe('VulnGroupCard', () => {
         ]
     }
 
-    const analyzerResult = (verdict: string, summary: string, reasoning: string, ticketText = '') => ({
-        assessment: {
-            application_eligible: true,
-            rescoring_eligible: false,
-            affected: verdict === 'Affected',
-            verdict,
-            confidence: 'High',
-            exposure: verdict === 'Affected' ? 'reachable' : 'not reachable',
-            summary,
-            reasoning,
-            ...(ticketText ? { ticket_text: ticketText } : {}),
-        },
-        steps: [],
-        versions_checked: ['1.0'],
-    })
 
     beforeEach(() => {
         vi.clearAllMocks()
@@ -560,65 +544,6 @@ describe('VulnGroupCard', () => {
         }))
     })
 
-    it('keeps analysis provenance and adds one global reference to a team code-analysis draft', async () => {
-        const wrapper = mount(VulnGroupCard, {
-            props: { group: mockGroup },
-            global: {
-                provide: { user: { value: { username: 'tester' } } },
-                stubs: { teleport: true },
-            },
-        })
-        await wrapper.find('.cursor-pointer').trigger('click')
-        await flushPromises()
-        const analysisResult = {
-            assessment: {
-                application_eligible: true,
-                rescoring_eligible: false,
-                affected: false,
-                verdict: 'Not Affected',
-                confidence: 'High',
-                exposure: 'none',
-                summary: 'No vulnerable code path was found.',
-                reasoning: 'The vulnerable package is absent.',
-            },
-            steps: [],
-            versions_checked: ['1.0'],
-        }
-
-        await (wrapper.vm as any).handleCodeAnalysisResult(
-            analysisResult,
-            ['lib'],
-            ['automatic-run-1'],
-            'Security',
-        )
-
-        expect((wrapper.vm as any).codeAnalysisRunIds).toEqual(['automatic-run-1'])
-        expect((wrapper.vm as any).codeAnalysisDraftApplied).toBe(true)
-        expect((wrapper.vm as any).selectedTeam).toBe('Security')
-        expect((wrapper.vm as any).activeDetailTab).toBe('review')
-        expect((wrapper.vm as any).state).toBe('NOT_AFFECTED')
-        expect((wrapper.vm as any).details).toContain('No vulnerable code path was found.')
-        expect((wrapper.vm as any).teamDrafts.get('General')).toEqual(expect.objectContaining({
-            state: 'NOT_AFFECTED',
-            justification: 'CODE_NOT_PRESENT',
-            details: expect.stringContaining('Assessed Teams: Security'),
-        }))
-        expect((wrapper.vm as any).teamDrafts.get('General').details)
-            .not.toContain('No vulnerable code path was found.')
-
-        await wrapper.get('[data-testid="assessment-submit-button"]').trigger('click')
-        await flushPromises()
-        await wrapper.findAll('button').find(button => button.text() === 'Submit')?.trigger('click')
-        await flushPromises()
-
-        const payload = vi.mocked(updateAssessment).mock.calls[0]?.[0] as any
-        expect(payload.analysis_run_ids).toEqual(['automatic-run-1'])
-        expect(renderAssessmentFields(payload.fields).match(/\[Team: General\]/g)).toHaveLength(1)
-        expect(renderAssessmentFields(payload.fields).match(/\[Team: Security\]/g)).toHaveLength(1)
-        const globalBlock = renderAssessmentFields(payload.fields).split('--- [Team: Security]')[0]
-        expect(globalBlock).toContain('Assessed Teams: Security')
-        expect(globalBlock).not.toContain('No vulnerable code path was found.')
-    })
 
     it('preserves existing global analysis when applying a selected team update', async () => {
         const groupWithGlobal = {
@@ -677,43 +602,6 @@ describe('VulnGroupCard', () => {
         }))
     })
 
-    it('shows tmrescore proposal inside the global review', async () => {
-        const wrapper = mount(VulnGroupCard, {
-            props: { group: mockGroup },
-            global: {
-                provide: {
-                    user: ref({ role: 'REVIEWER', username: 'tester' }),
-                    tmrescoreProposals: ref({
-                        'CVE-2023-1234': {
-                            original_score: 9.8,
-                            rescored_score: 4.2,
-                            original_vector: mockGroup.cvss_vector,
-                            rescored_vector: 'CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:L/I:L/A:N',
-                            analysis: {
-                                detail: 'Threat model reduces exposure for the reviewed deployment.',
-                                response: ['Network path is constrained.'],
-                            },
-                        },
-                    }),
-                },
-                stubs: { teleport: true },
-            },
-        })
-
-        await wrapper.find('.cursor-pointer').trigger('click')
-        const reviewTab = wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Assessment'))
-        await reviewTab?.trigger('click')
-        await wrapper.vm.$nextTick()
-
-        const rescoring = wrapper.get('[data-testid="global-cvss-rescoring"]')
-        expect(rescoring.findAll('h5').map(heading => heading.text())).toEqual(['CVSS Calculator', 'SSVC · Deployment priority'])
-        const cvssScore = rescoring.get('#cvss-score-input').element
-        const ssvc = rescoring.getComponent(SsvcCalculator).element
-        expect(cvssScore.compareDocumentPosition(ssvc) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-        expect(wrapper.text()).toContain('Threat Model Proposal')
-        expect(wrapper.text()).toContain('Use Proposal Draft')
-        expect(wrapper.text()).toContain('Threat model reduces exposure for the reviewed deployment.')
-    })
 
     it('keeps the short advisory in Context and scope controls with the decision', async () => {
         const wrapper = mount(VulnGroupCard, {
@@ -868,7 +756,7 @@ describe('VulnGroupCard', () => {
         expect(wrapper.text()).toContain('Global Assessment')
     })
 
-    it('shows mapped overview context and enables code analysis for analysts', async () => {
+    it('shows mapped overview context and shows code evidence for analysts', async () => {
         const wrapper = mount(VulnGroupCard, {
             props: { group: mockGroup },
             global: {
@@ -892,133 +780,10 @@ describe('VulnGroupCard', () => {
         await analysisTab?.trigger('click')
         await flushPromises()
 
-        expect(wrapper.get('[data-testid="run-analysis-toggle"]').attributes('disabled')).toBeUndefined()
-        await wrapper.get('[data-testid="run-analysis-toggle"]').trigger('click')
-        expect(wrapper.get('[data-testid="code-analysis-start"]').attributes('disabled')).toBeUndefined()
+        expect(wrapper.find('[data-testid="code-evidence-list"]').exists()).toBe(true)
     })
 
-    it('shows the latest analyzer result as an optional proposal in the team assessment', async () => {
-        const wrapper = mount(VulnGroupCard, {
-            props: { group: mockGroup },
-            global: {
-                provide: {
-                    user: ref({ role: 'ANALYST', username: 'analyst' }),
-                    teamMapping: ref({ lib: ['Security'] }),
-                },
-            },
-        })
 
-        await wrapper.find('.cursor-pointer').trigger('click')
-        wrapper.getComponent(CodeAnalysisPanel).vm.$emit('proposals-change', [{
-            component: 'lib',
-            runId: 'auto-security',
-            result: analyzerResult(
-                'Affected',
-                'Reachable parser use.',
-                'The request path reaches the parser.',
-                'Title: Remediate CVE-2023-1234 in lib',
-            ),
-        }])
-        await wrapper.vm.$nextTick()
-
-        const assessmentTab = wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Assessment'))
-        await assessmentTab?.trigger('click')
-        await wrapper.vm.$nextTick()
-
-        const proposal = wrapper.get('[data-testid="automatic-assessment-proposal"]')
-        expect(wrapper.get('[data-testid="reported-finding-scope"]').text()).toContain('lib')
-        expect(proposal.text()).toContain('Analyser proposal')
-        expect(proposal.text()).toContain('Reachable parser use.')
-        expect(proposal.text()).toContain('The request path reaches the parser.')
-        expect((wrapper.vm as any).state).toBe('NOT_SET')
-
-        await proposal.get('[data-testid="copy-team-ticket"]').trigger('click')
-        await flushPromises()
-        expect(clipboardWriteText).toHaveBeenCalledWith('Title: Remediate CVE-2023-1234 in lib')
-        expect(proposal.get('[data-testid="copy-team-ticket"]').text()).toContain('Ticket copied')
-
-        await proposal.get('[data-testid="use-automatic-assessment-proposal"]').trigger('click')
-        expect((wrapper.vm as any).state).toBe('EXPLOITABLE')
-        expect((wrapper.vm as any).details).toContain('Reachable parser use.')
-        expect((wrapper.vm as any).teamDrafts.get('General')).toEqual(expect.objectContaining({
-            state: 'EXPLOITABLE',
-            details: expect.stringContaining('Assessed Teams: Security'),
-        }))
-        expect(wrapper.get('[data-testid="code-analysis-draft-banner"]').text()).toContain('Analyser proposal selected for Security')
-    })
-
-    it('prefers saved team assessments and uses analyzer proposals only for missing teams in reviewer summary', async () => {
-        const securityComponent = {
-            ...mockComponents[0],
-            analysis_state: 'NOT_AFFECTED',
-            analysis_details: '--- [Team: Security] [State: NOT_AFFECTED] [Assessed By: alice] [Justification: CODE_NOT_PRESENT] ---\nManual Security rationale.',
-        }
-        const runtimeComponent = {
-            ...mockComponents[0],
-            component_name: 'worker',
-            component_uuid: 'c2',
-            finding_uuid: 'f2',
-            tags: ['Runtime'],
-            analysis_state: 'NOT_SET',
-            analysis_details: '',
-        }
-        const wrapper = mount(VulnGroupCard, {
-            props: {
-                group: {
-                    ...mockGroup,
-                    affected_versions: [{
-                        ...mockGroup.affected_versions[0],
-                        components: [securityComponent, runtimeComponent],
-                    }],
-                },
-            },
-            global: {
-                provide: {
-                    user: ref({ role: 'REVIEWER', username: 'reviewer' }),
-                    teamMapping: ref({ lib: ['Security'], worker: ['Runtime'] }),
-                },
-            },
-        })
-
-        await wrapper.find('.cursor-pointer').trigger('click')
-        wrapper.getComponent(CodeAnalysisPanel).vm.$emit('proposals-change', [
-            {
-                component: 'lib',
-                runId: 'auto-security',
-                result: analyzerResult('Affected', 'Automatic Security result.', 'Automatic Security rationale.'),
-            },
-            {
-                component: 'worker',
-                runId: 'auto-runtime',
-                result: analyzerResult('Not Affected', 'Automatic Runtime result.', 'Automatic Runtime rationale.'),
-            },
-        ])
-        await wrapper.vm.$nextTick()
-
-        const assessmentTab = wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Assessment'))
-        await assessmentTab?.trigger('click')
-        await wrapper.vm.$nextTick()
-
-        // The team overview: the saved decision, the analyzer fallback only for a missing team.
-        const summary = wrapper.get('[data-testid="team-assessment-overview"]')
-        const rows = summary.findAll('[data-testid="team-overview-row"]')
-        expect(rows.map(row => row.attributes('data-team'))).toEqual(['Runtime', 'Security'])
-        expect(rows[0]!.attributes('data-status')).toBe('missing')
-        expect(rows[0]!.get('[data-testid="team-overview-state"]').text()).toBe('Not affected · Code not reachable (analyser)')
-        expect(rows[1]!.attributes('data-status')).toBe('submitted')
-        expect(rows[1]!.get('[data-testid="team-overview-state"]').text()).toBe('Not affected · Code not present')
-        expect(summary.get('[data-testid="team-overview-summary"]').text()).toBe('1 of 2 teams has recorded an assessment.')
-        expect(wrapper.get('#analysis-state-select').text()).toMatch(/not set/i)
-        expect(summary.text()).not.toContain('Exploitable')
-        expect(wrapper.find('[data-testid="effective-team-assessment-summary"]').exists()).toBe(false)
-
-        await wrapper.get('[data-testid="use-effective-assessment-summary"]').trigger('click')
-        await wrapper.vm.$nextTick()
-        expect((wrapper.vm as any).state).toBe('NOT_AFFECTED')
-        expect((wrapper.vm as any).details).toContain('Assessed Teams: Runtime, Security')
-        expect((wrapper.vm as any).details).not.toContain('Manual Security rationale.')
-        expect((wrapper.vm as any).details).not.toContain('Automatic Runtime result.')
-    })
 
     it('keeps a reviewer on the Global form they chose, with a team filter and an edited team draft', async () => {
         const runtimeComponent = {
@@ -1128,8 +893,6 @@ describe('VulnGroupCard', () => {
 
         expect(wrapper.get('[data-testid="vulnerability-assessments"]').text()).toContain('lib')
         expect(wrapper.get('[data-testid="vulnerability-assessments"]').text()).not.toContain('worker')
-        expect(wrapper.getComponent(CodeAnalysisPanel).props('teamScope')).toBe('Security')
-        expect(wrapper.getComponent(CodeAnalysisPanel).props('teamScopeAliases')).toEqual(['Sec Alias'])
 
         const assessmentTab = wrapper.findAll('[role="tab"]')
             .find(tab => tab.text().includes('Assessment'))
@@ -1200,48 +963,7 @@ describe('VulnGroupCard', () => {
             .toEqual(['Security'])
     })
 
-    it('keeps automation out of Review and stages proposals without saving', async () => {
-        const wrapper = mount(VulnGroupCard, {
-            props: { group: { ...mockGroup, tags: ['Security', 'automation'] } },
-            global: {
-                provide: {
-                    user: ref({ role: 'REVIEWER', username: 'reviewer' }),
-                    teamMapping: ref({ lib: ['Security'] }),
-                    tmrescoreProposals: ref({
-                        'CVE-2023-1234': {
-                            original_score: 9.8,
-                            rescored_score: 4.2,
-                            original_vector: mockGroup.cvss_vector,
-                            rescored_vector: 'CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:L/I:L/A:N',
-                            analysis: { detail: 'Scoped deployment evidence.' },
-                        },
-                    }),
-                },
-            },
-        })
 
-        await openReviewTab(wrapper)
-        expect(wrapper.findAll('[data-testid="review-team-tab"]').map(tab => tab.text())).not.toContain('Automation')
-
-        await (wrapper.vm as any).applyProposal()
-        await wrapper.vm.$nextTick()
-
-        expect((wrapper.vm as any).selectedTeam).toBe('')
-        expect((wrapper.vm as any).formTouched).toBe(true)
-        expect((wrapper.vm as any).details).toContain('Scoped deployment evidence.')
-        expect(updateAssessment).not.toHaveBeenCalled()
-    })
-
-    it('marks an available analysis on the Code Evidence tab in the inspector', async () => {
-        const wrapper = mount(VulnGroupCard, {
-            props: { group: mockGroup, inModal: true, hasAutomaticAssessment: true },
-        })
-        const codeTab = wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Code Evidence'))!
-        expect(codeTab.find('[data-testid="automatic-assessment-badge"]').exists()).toBe(true)
-        expect(wrapper.find('[data-testid="tmrescore-analysis-badge"]').exists()).toBe(false)
-        await wrapper.setProps({ hasAutomaticAssessment: false })
-        expect(wrapper.find('[data-testid="automatic-assessment-badge"]').exists()).toBe(false)
-    })
 
     const openReviewTab = async (wrapper: ReturnType<typeof mount>) => {
         await wrapper.find('.cursor-pointer').trigger('click')
@@ -2737,27 +2459,6 @@ describe('VulnGroupCard', () => {
             expect(scrollTo.mock.contexts).not.toContain(contextPane(wrapper).element)
         })
 
-        it('keeps Code Evidence open when an analyzer result fills the form', async () => {
-            const wrapper = await mountCard({ teamMapping: { lib: ['Security'] } })
-            await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Code Evidence'))!.trigger('click')
-            expect((wrapper.vm as any).activeDetailTab).toBe('analysis')
-
-            wrapper.getComponent(CodeAnalysisPanel).vm.$emit(
-                'apply-result',
-                analyzerResult('Not Affected', 'No vulnerable code path was found.', 'The parser is not shipped.'),
-                ['lib'],
-                ['run-1'],
-                'Security',
-            )
-            await flushPromises()
-
-            expect((wrapper.vm as any).activeDetailTab).toBe('analysis')
-            expect((wrapper.vm as any).details).toContain('No vulnerable code path was found.')
-            expect(wrapper.get('[data-testid="assessment-attention"]').find('[data-testid="code-analysis-draft-banner"]').exists()).toBe(true)
-            expect(reviewShown(wrapper)).toBe(true)
-            expect(panelShown(wrapper, 'analysis')).toBe(true)
-            expect(scrolledIntoView()).toContain(decisionSection(wrapper).element)
-        })
 
         it('shows the differences in the context pane and keeps the form visible', async () => {
             const wrapper = await mountCard({ group: differingGroup(), role: 'REVIEWER' })

@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { useAssessmentIdentity } from '../lib/assessmentIdentity'
+
 import { computed, ref, watch } from 'vue'
 import { History, RefreshCw } from '@lucide/vue'
 import { getAssessmentHistory } from '../lib/api'
 import type { AssessmentRevision } from '../lib/api'
 import type { Instance } from '../types'
 import { readTeamChangesRequests, stripTeamChangesRequests } from '../lib/assessmentChanges'
+
+const displayIdentity = useAssessmentIdentity()
 
 const props = defineProps<{
     standalone?: boolean
@@ -202,7 +206,7 @@ watch([() => props.refreshKey, () => eligible.value.map(i => [i.project_uuid, i.
                         <span class="font-semibold text-gray-100">
                             {{ ORIGIN_LABELS[entry.origin] || entry.origin }}
                             <span class="font-normal text-gray-400">
-                                {{ entry.author ? `by ${entry.author}` : '' }}
+                                {{ entry.author ? `by ${displayIdentity(entry.author)}` : '' }}
                             </span>
                         </span>
                         <time class="text-gray-500" :datetime="entry.created_at">{{ formatDate(entry.created_at) }}</time>
@@ -227,12 +231,12 @@ watch([() => props.refreshKey, () => eligible.value.map(i => [i.project_uuid, i.
                     </div>
                     <ul v-if="entry.approvals.length || entry.withdrawn_approvals.length" class="mt-2 space-y-1 text-xs" aria-label="Approval history">
                         <li v-for="(approval, index) in entry.approvals" :key="`approved-${index}`" class="text-gray-300" data-testid="history-approval">
-                            {{ approval.team === 'General' ? 'Global' : approval.team }} · Approved by {{ approval.reviewer }}
+                            {{ approval.team === 'General' ? 'Global' : approval.team }} · Approved by {{ displayIdentity(approval.reviewer) }}
                             <time v-if="approval.reviewed_at_ms" :datetime="new Date(approval.reviewed_at_ms).toISOString()"> · {{ formatDate(new Date(approval.reviewed_at_ms).toISOString()) }}</time>
                             <span v-else> · Approval time not recorded</span>
                         </li>
                         <li v-for="(approval, index) in entry.withdrawn_approvals" :key="`withdrawn-${index}`" class="text-amber-200" data-testid="history-withdrawn-approval">
-                            {{ approval.team === 'General' ? 'Global' : approval.team }} · Approval by {{ approval.reviewer }} withdrawn
+                            {{ approval.team === 'General' ? 'Global' : approval.team }} · Approval by {{ displayIdentity(approval.reviewer) }} withdrawn
                             <span v-if="approval.reviewed_at_ms"> (approved {{ formatDate(new Date(approval.reviewed_at_ms).toISOString()) }})</span>
                             · {{ approval.reason }}
                         </li>
@@ -242,7 +246,7 @@ watch([() => props.refreshKey, () => eligible.value.map(i => [i.project_uuid, i.
                             v-for="request in readTeamChangesRequests(entry.analysisDetails)"
                             :key="request.team"
                             class="whitespace-pre-wrap break-words text-xs text-amber-200"
-                        ><strong>{{ request.team }}</strong> · {{ request.reviewer }} · {{ request.rationale }}</p>
+                        ><strong>{{ request.team }}</strong> · {{ displayIdentity(request.reviewer) }} · {{ request.rationale }}</p>
                         <pre
                             class="max-h-64 overflow-auto whitespace-pre-wrap border-l-2 border-gray-700 pl-3 text-xs text-gray-300"
                         >{{ stripTeamChangesRequests(entry.analysisDetails) || '(No assessment text)' }}</pre>

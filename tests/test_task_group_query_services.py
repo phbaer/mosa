@@ -71,10 +71,6 @@ def _query(index: dict, **overrides) -> dict:
         "cvss_mismatch": False,
         "attributed_before_days": None,
         "attribution_mode": "older",
-        "tmrescore": [],
-        "tmrescore_proposal_ids": [],
-        "automatic_assessment": [],
-        "automatic_assessment_ids": [],
         "sort_by": "id",
         "sort_order": "asc",
         "offset": 0,
@@ -186,16 +182,12 @@ def test_card_flag_union_combines_with_status_and_excludes_own_filter_from_facet
     groups[0]["non_compliant_assessment_teams"] = ["Core"]
     groups[1]["list_metadata"].update(lifecycle="INCOMPLETE", changes_requested_teams=["Infra"])
     groups[2]["list_metadata"].update(lifecycle="OPEN", technical_state="NOT_SET", mcp_assessment_teams=["Core"])
-    queue = {groups[2]["id"].lower(): "running"}
     index = query_services.build_task_group_query_index(groups)
-    result = _query(index, flags=["NON_COMPLIANT", "CHANGES_REQUESTED"], queue_states=queue)
+    result = _query(index, flags=["NON_COMPLIANT", "CHANGES_REQUESTED"])
     assert {row["id"] for row in result["items"]} == {group["id"] for group in groups[:2]}
     assert result["counts"]["facets"]["flags"]["MCP_ASSESSMENTS"] == 1
     assert _query(index, flags=["MCP_ASSESSMENTS"])["filtered"] == 1
     assert _query(index, flags=["MCP_ASSESSMENTS", "NON_COMPLIANT"])["filtered"] == 2
-    assert result["counts"]["facets"]["flags"]["ANALYSIS_RUNNING"] == 1
-    assert _query(index, flags=["ANALYSIS_RUNNING"], queue_states=queue)["filtered"] == 1
-    assert _query(index, flags=["ANALYSIS_RUNNING"])["filtered"] == 0
     assert _query(index, flags=["CHANGES_REQUESTED"], lifecycle=["OPEN"])["filtered"] == 0
 
 
@@ -322,13 +314,13 @@ def test_unfiltered_queries_reuse_the_same_sort_order(monkeypatch):
             _query,
             query_index,
             q="",
-            tmrescore_proposal_ids=["CVE-2026-0001"],
+            dynamic_context_key="one",
         )
         second_request = executor.submit(
             _query,
             query_index,
             q="",
-            tmrescore_proposal_ids=["CVE-2026-0002"],
+            dynamic_context_key="two",
         )
         first = first_request.result()
         second = second_request.result()
@@ -410,77 +402,6 @@ def test_exact_team_filter_only_evaluates_indexed_candidates(monkeypatch):
     assert call_count == 10
 
 
-def test_group_window_reuses_dynamic_context_until_metadata_changes(monkeypatch):
-    class ResultStore:
-        revision = 1
-
-        def get_assessment_metadata_revision(self):
-            return self.revision
-
-        def list_assessment_metadata(self, *, project_name=None):
-            return {
-                "records": [],
-                "stored_analysis_results": 0,
-                "usable_assessment_results": 0,
-            }
-
-    store = ResultStore()
-    task = {
-        "status": "completed",
-        "result_mode": "summary",
-        "result": [_group(1)],
-    }
-    deps = SimpleNamespace(
-        code_analysis_result_store=store,
-        logger=SimpleNamespace(warning=lambda *_args, **_kwargs: None),
-        load_team_mapping=lambda: {},
-        load_team_groups=lambda: {},
-    )
-    facet_builds = 0
-    original = general_api_routes._automatic_assessment_filter_facets
-
-    def count_facet_builds(*args, **kwargs):
-        nonlocal facet_builds
-        facet_builds += 1
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(
-        general_api_routes,
-        "_automatic_assessment_filter_facets",
-        count_facet_builds,
-    )
-    options = {
-        "q": "",
-        "lifecycle": [],
-        "inconsistency_reason": [],
-        "analysis": [],
-        "tag": "",
-        "team": "",
-        "vuln_id": "",
-        "component": "",
-        "assignee": "",
-        "dependency": [],
-        "versions": [],
-        "cvss_mismatch": False,
-        "attributed_before_days": None,
-        "attribution_mode": "older",
-        "tmrescore": [],
-        "tmrescore_proposal_ids": [],
-        "automatic_assessment": [],
-        "automatic_assessment_ids": [],
-        "sort_by": "id",
-        "sort_order": "asc",
-        "offset": 0,
-        "limit": 25,
-        "cursor": "",
-    }
-
-    _query_task_group_window(deps, task, options)
-    _query_task_group_window(deps, task, {**options, "q": "finding"})
-    store.revision += 1
-    _query_task_group_window(deps, task, options)
-
-    assert facet_builds == 2
 
 
 def test_query_cache_uses_packed_indices_and_entry_budget(monkeypatch):
@@ -519,40 +440,6 @@ def test_query_cache_evicts_old_entries_over_byte_budget(monkeypatch):
     assert len(query_index["query_cache"]) == 1
 
 
-def test_automatic_assessment_outcome_and_rescore_facets_filter_and_count():
-    groups = [_group(index) for index in range(1, 5)]
-    query_index = query_services.build_task_group_query_index(groups)
-    facets = {
-        "cve-2026-0001": {"outcome": "AFFECTED", "rescore": "LOW"},
-        "cve-2026-0002": {"outcome": "PROBABLY_AFFECTED", "rescore": "HIGH"},
-        "cve-2026-0003": {"outcome": "NOT_AFFECTED", "rescore": "NO_RESCORE"},
-    }
-
-    response = _query(
-        query_index,
-        q="",
-        automatic_assessment_ids=list(facets),
-        automatic_assessment_outcome=["AFFECTED", "PROBABLY_AFFECTED"],
-        automatic_assessment_rescore=["LOW"],
-        automatic_assessment_facets=facets,
-    )
-
-    assert [item["id"] for item in response["items"]] == ["CVE-2026-0001"]
-    assert response["counts"]["all"]["automatic_assessment_outcome"] == {
-        "AFFECTED": 1,
-        "PROBABLY_AFFECTED": 1,
-        "NOT_AFFECTED": 1,
-        "INCONCLUSIVE": 0,
-    }
-    assert response["counts"]["all"]["automatic_assessment_rescore"] == {
-        "CRITICAL": 0,
-        "HIGH": 1,
-        "MEDIUM": 0,
-        "LOW": 1,
-        "INFO": 0,
-        "NO_RESCORE": 1,
-        "UNSCORED": 0,
-    }
 
 
 def test_team_alias_counts_are_grouped_without_duplicate_vulnerabilities():
@@ -762,10 +649,6 @@ def test_group_window_query_enforces_task_ownership_and_returns_local_items():
             "cvss_mismatch": False,
             "attributed_before_days": None,
             "attribution_mode": "older",
-            "tmrescore": [],
-            "tmrescore_proposal_ids": [],
-            "automatic_assessment": [],
-            "automatic_assessment_ids": [],
             "sort_by": "id",
             "sort_order": "asc",
             "offset": 0,

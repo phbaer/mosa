@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import { useAssessmentIdentity } from '../lib/assessmentIdentity'
+
 import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import { GitFork } from '@lucide/vue'
 import { getSsvcExploitation, getSsvcModels } from '../lib/api'
 import { evaluateSsvc, ssvcLabel, ssvcModelId, type SsvcEnrichment, type SsvcModel, type SsvcSelection, type SsvcSummary } from '../lib/ssvc'
+
+const displayIdentity = useAssessmentIdentity()
 
 const props = withDefaults(defineProps<{
     modelValue: SsvcSelection | null; summary?: SsvcSummary; disabled?: boolean;
@@ -158,7 +162,7 @@ function setRationale(value: string) {
             <p v-if="decision?.definition" class="text-xs text-gray-400">{{ decision.definition }}</p>
             <label :for="`${id}-rationale`" class="block text-xs font-semibold text-gray-300">SSVC rationale</label>
             <textarea :id="`${id}-rationale`" :value="modelValue?.rationale || ''" :disabled="disabled" maxlength="4000" rows="2" class="w-full rounded border border-gray-600 bg-gray-900 p-1.5 text-xs" @input="setRationale(($event.target as HTMLTextAreaElement).value)" />
-            <p v-if="summary?.record" class="text-xs text-gray-500">Last assessed by {{ summary.record.assessor }} · {{ summary.record.assessed_at }}</p>
+            <p v-if="summary?.record" class="text-xs text-gray-500">Last assessed by {{ displayIdentity(summary.record.assessor) }} · {{ summary.record.assessed_at }}</p>
             <div class="flex gap-3 text-xs text-blue-300"><a :href="model.documentation" target="_blank" rel="noopener noreferrer">Model documentation ↗</a><a :href="model.calculator" target="_blank" rel="noopener noreferrer">Official calculator ↗</a></div>
         </template>
     </section>

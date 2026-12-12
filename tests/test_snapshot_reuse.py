@@ -261,7 +261,7 @@ async def test_a_save_during_a_build_does_not_leave_that_build_current(service):
     )
     task["status"] = "completed"
 
-    started = start_grouped_vuln_task(
+    started = await start_grouped_vuln_task(
         main.general_api_route_deps,
         name="TestApp", cve=None, response_mode="summary", user="alice",
     )
@@ -314,8 +314,8 @@ async def test_a_discarded_export_keeps_the_snapshot(service):
     assert set(_snapshot_states().values()) == {"IN_TRIAGE"}
 
 
-def _reuse(user="alice"):
-    return start_grouped_vuln_task(
+async def _reuse(user="alice"):
+    return await start_grouped_vuln_task(
         main.general_api_route_deps,
         name="TestApp", cve=None, response_mode="summary", user=user,
     )
@@ -383,12 +383,12 @@ async def test_a_built_but_unfinalized_snapshot_that_missed_a_save_is_not_served
 
     task["status"] = "running"
     await _save_and_patch(_payload("EXPLOITABLE", "Saved during the build."))
-    while_running = _reuse()
+    while_running = await _reuse()
     # Only the flagged task is under test, not the build just started.
     await _finalized(while_running["task_id"])
     main.tasks.pop(while_running["task_id"])
     task.update(status="completed", _task_key_finalized=False)
-    while_unfinalized = _reuse()
+    while_unfinalized = await _reuse()
 
     assert while_running["reused"] is False
     assert while_unfinalized["reused"] is False
@@ -402,14 +402,14 @@ async def test_a_build_that_did_not_know_its_versions_is_marked_by_a_save(
     """Started before the project list was loaded: its key names no versions
     when the save lands."""
     release, p1_read = _hold_p2(mock_dt_client, project)
-    started = _reuse()
+    started = await _reuse()
     await p1_read.wait()
     await asyncio.sleep(0.2)
     await _save_and_patch(_payload("EXPLOITABLE", "Saved during the build."))
     release.set()
     await _finalized(started["task_id"])
 
-    replacement = _reuse("bob")
+    replacement = await _reuse("bob")
     assert replacement["reused"] is False
     await _finalized(replacement["task_id"])
 
@@ -421,7 +421,7 @@ async def test_a_build_that_learned_its_versions_late_is_not_reused_after_saves(
     version added after the list was read): finalization finds versions the
     build did not know at the start and writes since then."""
     release, p1_read = _hold_p2(mock_dt_client, project)
-    started = _reuse()
+    started = await _reuse()
     await p1_read.wait()
     await asyncio.sleep(0.2)
     await main.cache_manager.persist_assessment_updates(
@@ -434,7 +434,7 @@ async def test_a_build_that_learned_its_versions_late_is_not_reused_after_saves(
     task = await _finalized(started["task_id"])
 
     assert task["_assessment_patch_missed"] is True
-    replacement = _reuse("bob")
+    replacement = await _reuse("bob")
     assert replacement["reused"] is False
     await _finalized(replacement["task_id"])
 
@@ -474,7 +474,7 @@ async def test_an_export_does_not_mark_a_running_build(service, mock_dt_client):
     task["status"] = "completed"
 
     assert not task.get("_assessment_patch_missed")
-    assert _reuse()["reused"] is True
+    assert (await _reuse())["reused"] is True
 
 
 def test_the_summary_index_still_follows_every_save():

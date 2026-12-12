@@ -21,7 +21,6 @@ vi.mock('../../lib/api', () => ({
     getTeamMappingTeams: vi.fn(() => Promise.resolve({ format: 'teams', teams: {}, warnings: [] })),
     getTeamMapping: vi.fn(() => Promise.resolve({})),
     getRescoreRules: vi.fn(() => Promise.resolve({ transitions: [] })),
-    getTMRescoreProposals: vi.fn(() => Promise.resolve({ proposals: {} })),
 }))
 
 const replaceRoute = vi.fn<(location: { query: LocationQuery }) => Promise<void>>()

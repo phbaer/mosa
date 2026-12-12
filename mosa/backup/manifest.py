@@ -161,6 +161,8 @@ def check_manifest(
                 },
             },
         }
+    if "assessment_emails" not in manifest["config"]:
+        manifest = {**manifest, "config": {**manifest["config"], "assessment_emails": {"absent": True}}}
     checked.manifest = manifest
 
     for name in schemas.ENTITY_ORDER:

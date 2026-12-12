@@ -28,8 +28,15 @@ def instance(backup_instance):
     schedule.reset_backup_status()
 
 
-def test_interval_is_off_by_default_and_has_a_floor(monkeypatch):
+def test_interval_defaults_overrides_and_floor(monkeypatch):
+    monkeypatch.setattr(schedule.production_security, "PACKAGED", False)
     monkeypatch.delenv("MOSA_BACKUP_INTERVAL_SECONDS", raising=False)
+    assert schedule.get_backup_interval_seconds() == 0
+    monkeypatch.setattr(schedule.production_security, "PACKAGED", True)
+    assert schedule.get_backup_interval_seconds() == 86400
+    monkeypatch.delenv("MOSA_BACKUP_RETENTION_COUNT", raising=False)
+    assert schedule.get_backup_retention_count() == 7
+    monkeypatch.setenv("MOSA_BACKUP_INTERVAL_SECONDS", "0")
     assert schedule.get_backup_interval_seconds() == 0
     monkeypatch.setenv("MOSA_BACKUP_INTERVAL_SECONDS", "60")
     assert schedule.get_backup_interval_seconds() == 3600

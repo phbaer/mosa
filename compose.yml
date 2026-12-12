@@ -2,43 +2,13 @@ services:
   nginx:
     image: nginx:alpine
     ports:
-      - "${MOSA_HTTP_PORT:-80}:80"
+      - "127.0.0.1:${MOSA_HTTP_PORT:-80}:80"
     environment:
       MOSA_CONTEXT_PATH: ${MOSA_CONTEXT_PATH:-/mosa}
     volumes:
       - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
     depends_on:
       - mosa
-      - dtrack-frontend
-      - dtrack-apiserver
-
-  dtrack-apiserver:
-    image: dependencytrack/apiserver:4.14.6
-    environment:
-      - ALPINE_DATABASE_MODE=external
-      - ALPINE_DATABASE_URL=jdbc:postgresql://postgres:5432/dtrack
-      - ALPINE_DATABASE_DRIVER=org.postgresql.Driver
-      - ALPINE_DATABASE_USERNAME=dtrack
-      - ALPINE_DATABASE_PASSWORD=dtrack
-    depends_on:
-      - postgres
-    restart: unless-stopped
-
-  dtrack-frontend:
-    image: dependencytrack/frontend:4.14.6
-    environment:
-      - API_BASE_URL=/api
-    restart: unless-stopped
-
-  postgres:
-    image: postgres:18-alpine
-    environment:
-      - POSTGRES_USER=dtrack
-      - POSTGRES_PASSWORD=dtrack
-      - POSTGRES_DB=dtrack
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-    restart: unless-stopped
 
   mosa:
     build:
@@ -51,13 +21,16 @@ services:
       - path: .env
         required: false
     environment:
-      MOSA_DT_API_URL: ${MOSA_DT_API_URL:-http://dtrack-apiserver:8080}
+      MOSA_DT_API_URL: "${MOSA_DT_API_URL:-${DEPENDENCY_TRACK_URL:-}}"
       MOSA_DT_API_KEY: ${MOSA_DT_API_KEY:-change_me} # Generate this in Dependency-Track and update it.
+      MOSA_SHOW_ASSESSMENT_EMAILS: ${MOSA_SHOW_ASSESSMENT_EMAILS:-false}
+      MOSA_EXPORT_ASSESSMENT_EMAILS: ${MOSA_EXPORT_ASSESSMENT_EMAILS:-false}
+      MOSA_EXPORT_AGENT_LABEL: ${MOSA_EXPORT_AGENT_LABEL:-true}
       MOSA_DT_CACHE_PATH: ${MOSA_DT_CACHE_PATH:-data/dt_cache}
       MOSA_CONTEXT_PATH: ${MOSA_CONTEXT_PATH:-/mosa}
-      MOSA_FRONTEND_URL: ${MOSA_FRONTEND_URL:-http://localhost/mosa}
+      MOSA_FRONTEND_URL: ${MOSA_FRONTEND_URL:?Set the public HTTPS frontend URL}
       MOSA_UVICORN_KEEP_ALIVE_SECONDS: ${MOSA_UVICORN_KEEP_ALIVE_SECONDS:-30}
-      # The packaged deployment defaults to the verified CPython 3.14t image.
+      # The packaged deployment defaults to the verified CPython 3.15t image.
       # The application refuses to serve if the GIL is unexpectedly active.
       MOSA_REQUIRE_FREE_THREADED: "true"
       MOSA_CUTOFF_PRESET_DAYS: ${MOSA_CUTOFF_PRESET_DAYS:-7d,14d,28d}
@@ -67,6 +40,8 @@ services:
       # Set the key, or mount it read-only and name the file with _FILE.
       MOSA_SESSION_SECRET_KEY: ${MOSA_SESSION_SECRET_KEY:-}
       MOSA_SESSION_SECRET_KEY_FILE: ${MOSA_SESSION_SECRET_KEY_FILE:-}
+      MOSA_BACKUP_INTERVAL_SECONDS: ${MOSA_BACKUP_INTERVAL_SECONDS:-86400}
+      MOSA_BACKUP_RETENTION_COUNT: ${MOSA_BACKUP_RETENTION_COUNT:-7}
       MOSA_PROJECT_ARCHIVE_PATH: ${MOSA_PROJECT_ARCHIVE_PATH:-data/project_archives}
       MOSA_PROJECT_ARCHIVE_EXPANDED_ENABLED: ${MOSA_PROJECT_ARCHIVE_EXPANDED_ENABLED:-false}
       MOSA_PROJECT_ARCHIVE_EXPANDED_PATH: ${MOSA_PROJECT_ARCHIVE_EXPANDED_PATH:-data/project_archives_git}
@@ -74,82 +49,25 @@ services:
       MOSA_PROJECT_ARCHIVE_INTERVAL_SECONDS: ${MOSA_PROJECT_ARCHIVE_INTERVAL_SECONDS:-86400}
       MOSA_PROJECT_ARCHIVE_RETENTION_COUNT: ${MOSA_PROJECT_ARCHIVE_RETENTION_COUNT:-30}
       MOSA_PROJECT_ARCHIVE_INCLUDE: ${MOSA_PROJECT_ARCHIVE_INCLUDE:-}
-      MOSA_CODE_ANALYSIS_URL: ${MOSA_CODE_ANALYSIS_URL:-}
-      MOSA_CODE_ANALYSIS_TIMEOUT_SECONDS: ${MOSA_CODE_ANALYSIS_TIMEOUT_SECONDS:-300}
-      MOSA_CODE_ANALYSIS_STATUS_TIMEOUT_SECONDS: ${MOSA_CODE_ANALYSIS_STATUS_TIMEOUT_SECONDS:-5}
-      MOSA_CODE_ANALYSIS_DASHBOARD_CACHE_SECONDS: ${MOSA_CODE_ANALYSIS_DASHBOARD_CACHE_SECONDS:-3}
-      MOSA_ANALYSIS_QUEUE_CAPACITY: ${MOSA_ANALYSIS_QUEUE_CAPACITY:-1}
-      MOSA_ANALYSIS_QUEUE_MAX_PENDING: ${MOSA_ANALYSIS_QUEUE_MAX_PENDING:-1000}
     volumes:
       - ./data:/app/data
-    depends_on:
-      - dtrack-apiserver
     restart: unless-stopped
 
   mosa-archive-git-push:
-    image: alpine/git:latest
+    build: ./scripts/archive-publisher
     profiles:
       - archive-git
-    working_dir: /repo
-    env_file:
-      - path: .env
-        required: false
     environment:
       MOSA_ARCHIVE_GIT_REMOTE: ${MOSA_ARCHIVE_GIT_REMOTE:-}
+      MOSA_ARCHIVE_AGE_RECIPIENT: ${MOSA_ARCHIVE_AGE_RECIPIENT:-}
       MOSA_ARCHIVE_GIT_BRANCH: ${MOSA_ARCHIVE_GIT_BRANCH:-main}
       MOSA_ARCHIVE_GIT_AUTHOR_NAME: ${MOSA_ARCHIVE_GIT_AUTHOR_NAME:-mosa Archive Bot}
       MOSA_ARCHIVE_GIT_AUTHOR_EMAIL: ${MOSA_ARCHIVE_GIT_AUTHOR_EMAIL:-mosa-archive@example.invalid}
-      MOSA_ARCHIVE_GIT_SSH_KEY_FILE: ${MOSA_ARCHIVE_GIT_SSH_KEY_FILE:-/ssh/mosa_archive_deploy_key}
-      MOSA_ARCHIVE_GIT_KNOWN_HOSTS_FILE: ${MOSA_ARCHIVE_GIT_KNOWN_HOSTS_FILE:-/ssh/known_hosts}
     volumes:
-      - archive-git-repo:/repo
+      - archive-publisher-state:/state
       - ./data/project_archives_git:/archive-tree:ro
-      - ./secrets:/ssh:ro
-    entrypoint:
-      - /bin/sh
-      - -lc
-    command:
-      - |
-        set -eu
-
-        if [ -z "$${MOSA_ARCHIVE_GIT_REMOTE:-}" ]; then
-          echo "MOSA_ARCHIVE_GIT_REMOTE is required" >&2
-          exit 1
-        fi
-
-        if [ -z "$$(find /archive-tree -mindepth 1 -maxdepth 1 -print -quit)" ]; then
-          echo "No expanded mosa archive files found in /archive-tree"
-          exit 0
-        fi
-
-        git config --global user.name "$${MOSA_ARCHIVE_GIT_AUTHOR_NAME}"
-        git config --global user.email "$${MOSA_ARCHIVE_GIT_AUTHOR_EMAIL}"
-        git config --global --add safe.directory /repo
-
-        if [ -f "$${MOSA_ARCHIVE_GIT_SSH_KEY_FILE}" ]; then
-          export GIT_SSH_COMMAND="ssh -i $${MOSA_ARCHIVE_GIT_SSH_KEY_FILE} -o UserKnownHostsFile=$${MOSA_ARCHIVE_GIT_KNOWN_HOSTS_FILE} -o StrictHostKeyChecking=yes"
-        fi
-
-        if [ ! -d .git ]; then
-          git clone "$${MOSA_ARCHIVE_GIT_REMOTE}" .
-        fi
-
-        git fetch origin "$${MOSA_ARCHIVE_GIT_BRANCH}" || true
-        git checkout "$${MOSA_ARCHIVE_GIT_BRANCH}" || git checkout -b "$${MOSA_ARCHIVE_GIT_BRANCH}"
-        git pull --ff-only origin "$${MOSA_ARCHIVE_GIT_BRANCH}" || true
-
-        rm -rf project_archives
-        mkdir -p project_archives
-        cp -a /archive-tree/. project_archives/
-
-        git add project_archives
-        if git diff --cached --quiet; then
-          echo "No mosa archive changes to commit"
-          exit 0
-        fi
-        git commit -m "Update mosa project archives"
-        git push origin "$${MOSA_ARCHIVE_GIT_BRANCH}"
+      - ${MOSA_ARCHIVE_GIT_SSH_KEY_FILE:-./secrets/mosa_archive_deploy_key}:/ssh/deploy_key:ro
+      - ${MOSA_ARCHIVE_GIT_KNOWN_HOSTS_FILE:-./secrets/known_hosts}:/ssh/known_hosts:ro
 
 volumes:
-  postgres-data:
-  archive-git-repo:
+  archive-publisher-state:
