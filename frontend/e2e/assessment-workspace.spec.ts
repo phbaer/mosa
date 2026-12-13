@@ -227,9 +227,7 @@ test.describe('Assessment workspace', () => {
                 await test.step(`Check the graph at ${width}px`, async () => {
                     await page.setViewportSize({ width, height: 900 });
                     const bounds = (await viewport.boundingBox())!;
-                    expect(bounds.height).toBeLessThanOrEqual(320.5);
                     expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
-                    if (branching) expect(await viewport.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
                     const graph = viewport.getByTestId('dependency-graph');
                     expect((await graph.boundingBox())!.width).toBeCloseTo(Number(await graph.getAttribute('width')), 0);
                     // Names, teams and role labels fit their own component rectangles.

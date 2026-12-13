@@ -11,6 +11,7 @@ const routes = [
     { path: '/profile', component: () => import('./pages/Profile.vue') },
     { path: '/settings', component: () => import('./pages/Settings.vue') },
     { path: '/project/:name', component: () => import('./pages/ProjectView.vue') },
+    { path: '/project/:name/sbom', component: () => import('./pages/ProjectSbom.vue') },
     { path: '/statistics', component: () => import('./pages/Statistics.vue') },
     // A short link or saved view (ADR 0015): opens the project with its filters.
     { path: '/v/:code', component: () => import('./pages/ShortLink.vue') },

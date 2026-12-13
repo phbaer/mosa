@@ -103,6 +103,7 @@ from .rescore_rule_services import (
     build_rescore_rule_sync_preview,
 )
 from .same_issue import REASON_UNKNOWN_COMPONENT, SameIssueIndex, facts_by_uuid
+from .sbom_hierarchy import build_hierarchy, finding_counts, hierarchy_to_dict
 from .source_write_policy import EXPORT_MODE_DISABLED, get_export_mode
 from .ssvc_enrichment_services import get_service as get_ssvc_enrichment_service
 from .ssvc_services import get_models as get_ssvc_models
@@ -2648,6 +2649,32 @@ def _register_dependency_route(
         if truncated:
             response.headers["X-Mosa-Paths-Truncated"] = "true"
         return paths
+
+    @router.get("/project/{project_uuid}/sbom-hierarchy")
+    async def get_sbom_hierarchy(
+        project_uuid: str,
+        *,
+        client: Annotated[DTClient, Depends(client_dependency)],
+    ):
+        """Dependency tree of the project's BOM, placed by depth from the root."""
+        bom, findings = await asyncio.gather(
+            deps.cache_manager.get_bom(client, project_uuid),
+            deps.cache_manager.get_vulnerabilities(client, project_uuid),
+            return_exceptions=True,
+        )
+        if isinstance(bom, Exception):
+            raise bom
+        # Without findings the tree is still shown, but the counts are unknown.
+        findings_available = isinstance(findings, list)
+        if not bom:
+            return {"root": None, "nodes": [], "findings_available": findings_available}
+
+        def build():
+            counts = finding_counts(bom, findings) if findings_available else None
+            return hierarchy_to_dict(build_hierarchy(bom), counts)
+
+        payload = await asyncio.to_thread(build)
+        return {**payload, "findings_available": findings_available}
 
 
 def cyclonedx_defaults() -> tuple[str, str]:

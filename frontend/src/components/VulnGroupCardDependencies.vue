@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, toRefs, inject, type Ref } from 'vue'
+// The card can render without a router (tests), so the location is read from the
+// app's global $route when it exists.
+const appConfig = getCurrentInstance()?.appContext.config
+const currentFullPath = (): string =>
+  (appConfig?.globalProperties.$route as { fullPath?: string } | undefined)?.fullPath ?? ''
+import { computed, getCurrentInstance, ref, toRefs, inject, type Ref } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import DependencyChainViewer from './DependencyChainViewer.vue'
 import { cutoffDate, cutoffEndMs, findingCutoffDate, isAfterCutoff, type CutoffBasis, type CutoffMode } from '../lib/cutoff'
@@ -51,6 +56,11 @@ const canEditMapping = computed(() => {
   return currentUser?.role === 'REVIEWER'
 })
 const isMappingMode = computed(() => props.mode === 'mapping')
+
+// The SBOM page opens on this project version and searches for the component name.
+// ``from`` is the page the link was opened from, including the open finding and filters.
+const sbomHierarchyLink = (inst: { project_name?: string; project_uuid?: string; component_name: string }) =>
+  `/project/${encodeURIComponent(inst.project_name || '')}/sbom?version=${encodeURIComponent(inst.project_uuid || '')}&q=${encodeURIComponent(inst.component_name)}${currentFullPath() ? `&from=${encodeURIComponent(currentFullPath())}` : ''}`
 const showMappingControls = computed(() => canEditMapping.value && isMappingMode.value)
 
 const getAssignedTeams = (inst: any) => {
@@ -416,6 +426,12 @@ const isChainExpanded = (id: string) => {
                   <ChevronDown :size="10" :class="isChainExpanded(getComponentKey('d', inst)) ? 'rotate-180' : ''" class="transition-transform" />
                   chains
                 </button>
+                <router-link
+                  v-if="inst.project_name && inst.project_uuid"
+                  :to="sbomHierarchyLink(inst)"
+                  class="text-micro text-blue-500 hover:text-blue-400 font-semibold shrink-0"
+                  title="Show this component in the SBOM hierarchy"
+                >hierarchy</router-link>
               </div>
             </div>
           </div>
@@ -452,6 +468,12 @@ const isChainExpanded = (id: string) => {
                   <ChevronDown :size="10" :class="isChainExpanded(getComponentKey('t', inst)) ? 'rotate-180' : ''" class="transition-transform" />
                   chains
                 </button>
+                <router-link
+                  v-if="inst.project_name && inst.project_uuid"
+                  :to="sbomHierarchyLink(inst)"
+                  class="text-micro text-blue-500 hover:text-blue-400 font-semibold shrink-0"
+                  title="Show this component in the SBOM hierarchy"
+                >hierarchy</router-link>
               </div>
             </div>
           </div>

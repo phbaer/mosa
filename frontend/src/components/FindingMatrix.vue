@@ -141,7 +141,7 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
         <div
             data-testid="finding-matrix-scroll" role="region" aria-label="Components by product version"
             tabindex="0"
-            class="isolate max-h-[26rem] w-full min-w-0 max-w-full overflow-auto overscroll-contain rounded border border-gray-700/70 focus-visible:outline focus-visible:outline-blue-400"
+            class="isolate w-full min-w-0 max-w-full overflow-x-auto rounded border border-gray-700/70 focus-visible:outline focus-visible:outline-blue-400"
         >
             <table class="w-full border-collapse text-left text-xs">
                 <caption class="sr-only">Components by project versions with the assessment state of each finding</caption>
@@ -232,11 +232,9 @@ const cellOf = (row: (typeof matrix.value.rows)[number], version: string) => row
                                 <span v-else class="text-gray-700" title="No finding reported for this component in this product version; affectedness is unknown">–</span>
                             </td>
                         </tr>
-                        <tr v-if="expandedRows.has(row.key)" class="border-t border-gray-800/60 bg-gray-950/40" data-testid="finding-matrix-chains">
+                        <tr v-if="expandedRows.has(row.key)" class="border-t border-gray-800/60" data-testid="finding-matrix-chains">
                             <td :colspan="matrix.versions.length + 1" class="px-3 py-2">
-                                <div class="max-w-full overflow-x-auto">
-                                    <VulnGroupCardDependencies :instances="row.instances" :embedded="true" :showTitle="false" />
-                                </div>
+                                <VulnGroupCardDependencies :instances="row.instances" :embedded="true" :showTitle="false" />
                             </td>
                         </tr>
                     </template>

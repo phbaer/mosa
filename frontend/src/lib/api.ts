@@ -27,6 +27,7 @@ import { notifyAuthExpired } from './authSession';
 import { readStreamLines } from './streamLines';
 import type { SsvcEnrichment, SsvcModel } from './ssvc';
 import { EVIDENCE_UPDATED_EVENT, evidenceSourcesFromLookup, type EvidenceUpdate } from './evidence';
+import type { SbomHierarchy } from './sbom-hierarchy';
 
 export async function getSsvcExploitation(cves: string[], refresh = false): Promise<SsvcEnrichment> {
     const params = new URLSearchParams();
@@ -1370,6 +1371,16 @@ export const getDependencyChains = async (
 ): Promise<{ paths: string[], truncated: boolean }> => {
     const res = await api.get(`/project/${project_uuid}/component/${component_uuid}/dependency-chains`);
     return { paths: res.data, truncated: res.headers?.['x-mosa-paths-truncated'] === 'true' };
+};
+
+export const getSbomHierarchy = async (
+    project_uuid: string,
+    maxNodes?: number,
+): Promise<SbomHierarchy> => {
+    const res = await api.get(`/project/${encodeURIComponent(project_uuid)}/sbom-hierarchy`, {
+        params: maxNodes === undefined ? undefined : { max_nodes: maxNodes },
+    });
+    return res.data;
 };
 
 export const getAssessmentDetails = async (instances: any[]) => {

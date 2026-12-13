@@ -121,6 +121,32 @@ total findings (with new findings inline), and affected versions group at the
 right of the team-tag footer. The detected date follows the visible findings. The selected card has one uniform frame around its entire
 edge, using the active theme's action colour.
 
+## SBOM Hierarchy
+
+The project header links to **SBOM hierarchy** (`/project/<name>/sbom`). It shows
+the dependency tree of one project version's BOM, chosen from the version list
+of the project. Each component sits under the parent that reached it first, at
+its shortest distance from the project root.
+
+The tree sits in a frosted box. It opens with the first two levels shown; **Show**
+sets how many levels are visible, or all of them. A branch can still be folded or
+unfolded on its own. A component with more than one parent shows how many others
+depend on it.
+
+The search field filters the tree by name, version, package URL or ref. The filter
+applies after a short pause in typing, and a spinner shows while it is pending. The result
+keeps each match and the components above it, so the path to every match stays
+visible. While a search is active, folding does not apply.
+
+A component on a finding card has a **hierarchy** link next to its chains. It opens
+the SBOM view on that finding's version with the component name in the search.
+The page has a **Back to <project>** link at the top.
+
+Components the root cannot reach are listed below the tree and are filtered by the
+same search. A BOM without a root component shows no tree. The page lists every
+component; nothing is cut off. The tree comes from
+`GET /api/project/{project_uuid}/sbom-hierarchy`.
+
 ## Vulnerability Review Details
 
 The **Changes requested** quick view and status toggle isolate open reviewer

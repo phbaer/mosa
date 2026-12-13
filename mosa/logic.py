@@ -25,6 +25,7 @@ from .assessment_review import (
     with_changes_requests,
 )
 from .assessment_scopes import Scope, ScopeView, assessment_scopes
+from .dependency_graph import DependencyGraph, upward_paths
 from .finding_keys import finding_key
 from .severity_services import SEVERITIES, original_severity
 from .ssvc_services import DETAILS as SSVC_DETAILS
@@ -418,18 +419,7 @@ def build_parent_map(bom: dict[str, Any]) -> dict[str, list[str]]:
     """
     Builds a map of child_ref -> list of parent_refs from BOM.
     """
-    parent_map = {}
-    if not bom or "dependencies" not in bom:
-        return {}
-
-    for dep in bom["dependencies"]:
-        parent_ref = dep.get("ref")
-        for child_ref in dep.get("dependsOn", []):
-            if child_ref not in parent_map:
-                parent_map[child_ref] = []
-            parent_map[child_ref].append(parent_ref)
-
-    return parent_map
+    return {child: list(parents) for child, parents in DependencyGraph.from_bom(bom).parents.items()}
 
 
 class DisjointSet:
@@ -949,38 +939,7 @@ class BOMAnalysisCache:
         if cached is not None:
             return cached
 
-        # Keep only the active path. Caching the rendered string at every
-        # ancestor takes quadratic space on a long dependency chain.
-        path = []
-        visiting = set()
-        stack = [(ref, False)]
-        paths = set()
-        truncated = False
-        # Cyclic graphs can contain exponentially many walks to no root.
-        remaining = max(10000, 4 * len(self.parent_map)) if max_paths is not None else None
-        while stack:
-            current, leaving = stack.pop()
-            if leaving:
-                visiting.remove(current)
-                path.pop()
-                continue
-            if remaining is not None:
-                if remaining <= 0 or len(paths) >= max_paths:
-                    truncated = True
-                    break
-                remaining -= 1
-            if current in visiting:
-                continue
-            visiting.add(current)
-            path.append(self._get_component_name(current))
-            stack.append((current, True))
-            parents = self._get_parent_refs(current)
-            if parents:
-                stack.extend((parent, False) for parent in reversed(parents))
-            else:
-                paths.add(" -> ".join(path))
-
-        result = (tuple(sorted(paths)), truncated)
+        result = upward_paths(self.parent_map, ref, self._get_component_name, max_paths)
         self.path_cache[cache_key] = result
         return result
 

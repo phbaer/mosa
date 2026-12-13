@@ -1926,6 +1926,11 @@ watch(currentUserRole, (role) => {
                     :can-acknowledge="projectHeaderState.isReviewer.value"
                 />
                 <CycloneDxExportMenu :project-name="($route.params.name as string)" />
+                <router-link
+                    :to="`/project/${encodeURIComponent($route.params.name as string)}/sbom?from=${encodeURIComponent($route.fullPath)}`"
+                    aria-label="SBOM hierarchy"
+                    class="inline-flex h-10 items-center rounded-xl border border-gray-600/50 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-gray-100"
+                >SBOM</router-link>
                 <SourceSyncMenu
                     v-if="projectHeaderState.isReviewer.value"
                     :project-name="($route.params.name as string)"

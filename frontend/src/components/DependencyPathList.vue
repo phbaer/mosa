@@ -420,7 +420,7 @@ const edgePath = (edge: GraphEdge) => {
 
       <div
         data-testid="dependency-viewport"
-        class="max-h-80 max-w-full overflow-auto overscroll-contain rounded-md border border-slate-800/70 bg-slate-900/45 p-2"
+        class="max-w-full overflow-x-auto overscroll-x-contain"
         tabindex="0"
         role="region"
         aria-label="Dependency graph, scroll to explore"
