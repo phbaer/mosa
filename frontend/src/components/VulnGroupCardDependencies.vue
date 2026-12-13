@@ -277,7 +277,7 @@ const partitionByRelationship = (instances: Array<{
   return { direct, transitive, unknown }
 }
 
-const getUniqueComponentInstances = (instances: { component_name: string; component_purl?: string | null; component_version: string; component_uuid: string; project_uuid: string; project_name: string; dependency_chains?: string[] }[]) => {
+const getUniqueComponentInstances = (instances: { component_name: string; component_purl?: string | null; component_version: string; component_uuid: string; project_uuid: string; project_name: string; dependency_chains?: string[]; dependency_chains_truncated?: boolean }[]) => {
   const seen = new Set<string>()
   return instances.filter(i => {
     const key = i.component_uuid
@@ -297,6 +297,7 @@ const getViewerSourcesForComponent = (componentName: string, componentVersion: s
       componentUuid: i.component_uuid,
       projectName: i.project_name,
       paths: i.dependency_chains,
+      truncated: i.dependency_chains_truncated,
     }))
 }
 

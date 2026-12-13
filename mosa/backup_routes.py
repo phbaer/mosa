@@ -49,8 +49,7 @@ def backup_router(is_sysadmin):
 
     @router.get("")
     def inventory(user=Depends(admin)):
-        return {"files": maintenance.list_files(), "automated": maintenance.supervised(),
-                "job": maintenance.latest(), "check": instance_check.last_check()}
+        return maintenance.inventory()
 
     @router.post("")
     async def create(user=Depends(admin)):

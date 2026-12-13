@@ -3,9 +3,7 @@ import json
 import os
 import threading
 import time
-from datetime import datetime, timezone
-from pathlib import Path
-from types import SimpleNamespace
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -54,7 +52,7 @@ def test_grouped_vuln_task_status_hides_shared_access_metadata(client):
         "id": task_id,
         "status": "completed",
         "result": [],
-        "completed_at": datetime.now(timezone.utc),
+        "completed_at": datetime.now(UTC),
     }
 
     try:
@@ -81,7 +79,16 @@ def test_grouped_vuln_task_events_stream_status_without_result(client):
     }
 
     try:
+        with patch.object(main.event_hub, "max_connections_per_user", 1):
+            assert main.event_hub.try_acquire_connection("testuser")
+            try:
+                refused = client.get(f"/api/tasks/{task_id}/events")
+                assert refused.status_code == 429
+                assert refused.headers["retry-after"] == "30"
+            finally:
+                main.event_hub.release_connection("testuser")
         response = client.get(f"/api/tasks/{task_id}/events")
+        assert main.event_hub.user_connection_count("testuser") == 0
     finally:
         main.tasks.pop(task_id, None)
 
@@ -154,6 +161,13 @@ def test_grouped_vuln_task_start_reuses_matching_access_controlled_snapshot(
                 "/api/tasks/group-vulns?name=SharedProject&response_mode=summary"
             )
             owners = set(main.tasks[task_id]["_owners"])
+            with patch.object(main.build_capacity, "limit", 1):
+                joined = client.post("/api/tasks/group-vulns?name=SharedProject&response_mode=summary")
+                assert joined.json() == {"task_id": task_id, "reused": True}
+                busy = client.post("/api/tasks/group-vulns?name=AnotherProject")
+                assert busy.status_code == 429 and busy.headers["Retry-After"] == "1"
+                assert client.get("/api/statistics").status_code == 429
+                assert list(main.tasks) == [task_id]
             release.set()
             for _ in range(50):
                 if main.tasks[task_id].get("_task_key_finalized") is True:
@@ -299,7 +313,7 @@ def test_assessment_restore_preview_and_apply(client, mock_dt_client):
             assert apply_response.json()["summary"]["attempted"] == 1
 
         mock_dt_client.update_analysis.assert_not_called()
-        kwargs = main.cache_manager._load_pending_updates()[0]["payload"]
+        kwargs = main.cache_manager.assessment_outbox.list_pending()[0]["payload"]
         assert kwargs["project_uuid"] == "project-1"
         assert kwargs["component_uuid"] == "component-1"
         assert kwargs["vulnerability_uuid"] == "vuln-1"
@@ -446,7 +460,7 @@ def test_bulk_reopen_non_compliant_global(client, mock_dt_client, monkeypatch):
         })
         assert response.status_code == 200
         assert response.json()["summary"]["attempted"] == 1
-        pending = main.cache_manager._load_pending_updates()[0]["payload"]
+        pending = main.cache_manager.assessment_outbox.list_pending()[0]["payload"]
         assert pending["state"] == "NOT_SET" and not pending["details"]
         assert client.post(path + "/preview", json={"task_id": task_id}).json()["items"] == []
 
@@ -591,7 +605,7 @@ def test_rescore_rule_sync_preview_and_apply(client, mock_dt_client):
             assert apply_response.json()["summary"]["attempted"] == 1
 
         mock_dt_client.update_analysis.assert_not_called()
-        kwargs = main.cache_manager._load_pending_updates()[0]["payload"]
+        kwargs = main.cache_manager.assessment_outbox.list_pending()[0]["payload"]
         assert "CR:L/IR:L/AR:L" in kwargs["details"]
         assert "Preserve the assessment explanation." in kwargs["details"]
         assert kwargs["justification"] == "CODE_NOT_REACHABLE"
@@ -699,6 +713,7 @@ def test_get_task_groups_filters_sorts_and_windows(client):
             {
                 "id": "CVE-2026-C",
                 "title": "Gamma finding",
+                "rescored_cvss": None,
                 "cvss_score": 7.1,
                 "tags": ["TeamA"],
                 "aliases": ["GHSA-query"],
@@ -730,7 +745,6 @@ def test_get_task_groups_filters_sorts_and_windows(client):
                 "order": "desc",
                 "offset": 0,
                 "limit": 1,
-                "tmrescore_proposal_ids": "GHSA-query",
                 "attributed_before_days": 1,
                 "attribution_mode": "older",
             },
@@ -748,6 +762,9 @@ def test_get_task_groups_filters_sorts_and_windows(client):
     assert data["next_cursor"]
     assert data["result_mode"] == "summary"
     assert [item["id"] for item in data["items"]] == ["CVE-2026-C"]
+    assert data["items"][0]["rescored_cvss"] is None
+    assert data["items"][0]["cvss_score"] == 7.1
+    assert data["items"][0]["list_metadata"]["is_pending"] is False
     assert data["counts"]["all"]["total"] == 3
     assert data["counts"]["all"]["lifecycle"]["OPEN"] == 2
     assert data["counts"]["all"]["lifecycle"]["ASSESSED"] == 1
@@ -1125,7 +1142,7 @@ def test_get_task_group_details_window_returns_full_groups(client):
                             {
                                 "component_name": "library-a",
                                 "analysis_state": "NOT_SET",
-                                "analysis_details": "Full reviewer notes",
+                                "analysis_details": "Reviewer notes — überprüft\n依存関係",
                                 "dependency_chains": ["root > library-a"],
                             }
                         ],
@@ -1163,7 +1180,7 @@ def test_get_task_group_details_window_returns_full_groups(client):
     assert data["filtered"] == 1
     assert [item["id"] for item in data["items"]] == ["CVE-2026-DETAIL-A"]
     full_component = data["items"][0]["affected_versions"][0]["components"][0]
-    assert full_component["analysis_details"] == "Full reviewer notes"
+    assert full_component["analysis_details"] == "Reviewer notes — überprüft\n依存関係"
     assert full_component["dependency_chains"] == ["root > library-a"]
 
 
@@ -1650,7 +1667,7 @@ def test_assessment_update(client, mock_dt_client):
 
     # The request returns after the durable local outbox commit.
     mock_dt_client.update_analysis.assert_not_called()
-    call_kwargs = main.cache_manager._load_pending_updates()[0]["payload"]
+    call_kwargs = main.cache_manager.assessment_outbox.list_pending()[0]["payload"]
     assert call_kwargs["project_uuid"] == "puuid"
     assert call_kwargs["state"] == "NOT_AFFECTED"
     # Details now includes the appended user tag
@@ -1889,7 +1906,7 @@ def test_spa_routing(client):
     assert response.status_code == 200
 
 
-def test_assessment_changes_review_api_uses_the_complete_task_group(client):
+def test_assessment_changes_review_api_uses_the_complete_task_group(client, monkeypatch):
     team = "Team A"
     group_id = "CVE-REVIEW"
     task_id = "assessment-review-task"
@@ -1902,9 +1919,9 @@ def test_assessment_changes_review_api_uses_the_complete_task_group(client):
         "id": group_id, "tags": [team],
         "affected_versions": [{"project_uuid": "p1", "components": instances}],
     }
-    main.tasks[task_id] = {
+    monkeypatch.setitem(main.tasks, task_id, {
         "_owner": "testuser", "status": "completed", "result": [group],
-    }
+    })
     saved = client.post("/api/assessment", json={
         "instances": instances, "team": team, "state": "NOT_AFFECTED",
         "details": "The vulnerable code is unreachable.",
@@ -1914,10 +1931,15 @@ def test_assessment_changes_review_api_uses_the_complete_task_group(client):
     body = {"task_id": task_id, "group_id": group_id, "team": team,
             "rationale": "Check the version with optional plugins.", "revisions": revisions}
     url = "/api/assessments/request-changes"
-    with patch("mosa.main.get_user_role", return_value="ANALYST"):
-        assert client.post(url, json=body).status_code == 403
     with patch("mosa.main.get_user_role", return_value="REVIEWER"):
         assert client.post(url, json={**body, "revisions": {"f1": revisions["f1"]}}).status_code == 422
+        outside = client.post("/api/assessment", json={
+            "instances": [{**instances[0], "component_uuid": "unrelated"}],
+            "state": "NOT_AFFECTED", "approve": True,
+            "review_task_id": task_id, "review_group_id": group_id,
+        })
+        assert outside.status_code == 422
+        assert "Reload the vulnerability" in outside.json()["detail"]
         response = client.post(url, json=body)
         assert response.status_code == 200, response.text
         assert {item["uuid"] for item in response.json()} == {"f1", "f2"}
@@ -1940,12 +1962,16 @@ def test_explicit_approval_records_reviewer_and_time_through_the_http_api(client
     }
     instance = {'project_uuid': 'p-review', 'component_uuid': 'c-review',
                 'vulnerability_uuid': 'v-review', 'finding_uuid': 'f-review', 'tags': ['Security']}
+    cursor = main.event_hub.current_seq()
     with patch('mosa.main.get_user_role', return_value='ANALYST'):
         saved = client.post('/api/assessment', json={
             'instances': [instance], 'team': 'Security', 'state': 'NOT_AFFECTED',
             'details': 'The vulnerable code is not shipped.', 'justification': 'CODE_NOT_PRESENT',
         })
     assert saved.status_code == 200, saved.text
+    events = [event.envelope["data"] for event in main.event_hub.events_after(cursor)
+              if event.type == "assessments.changed"]
+    assert events == [{"product": None, "project_uuids": ["p-review"], "keys_count": 1, "origin": "local"}]
     before = main.cache_manager.get_assessment_fields('p-review', 'c-review', 'v-review')
     with patch('mosa.main.get_user_role', return_value='REVIEWER'):
         approved = client.post('/api/assessment', json={
@@ -1966,6 +1992,7 @@ def test_explicit_approval_records_reviewer_and_time_through_the_http_api(client
     assert all(block['reviewed_by'] == 'testuser' for block in blocks.values())
     assert blocks['Security']['assessed_at_ms'] == before['teams'][0]['assessed_at_ms']
     assert history.json()[0]['origin'] == 'assessment-approval'
+    assert history.json()[0]['new_approvals'] == history.json()[0]['approvals']
     assert history.json()[0]['author'] == 'testuser'
     assert {approval['team'] for approval in history.json()[0]['approvals']} == {'Security', 'General'}
     with patch('mosa.main.get_user_role', return_value='ANALYST'):
@@ -1977,6 +2004,9 @@ def test_explicit_approval_records_reviewer_and_time_through_the_http_api(client
     assert changed.status_code == 200, changed.text
     history = client.get('/api/assessments/history', params={**params, 'limit': 1})
     assert history.status_code == 200
+    # Global approval was already present just outside this one-revision window.
+    assert [item['team'] for item in history.json()[0]['approvals']] == ['General']
+    assert history.json()[0]['new_approvals'] == []
     withdrawn = history.json()[0]['withdrawn_approvals']
     assert len(withdrawn) == 1
     assert withdrawn[0]['team'] == 'Security'

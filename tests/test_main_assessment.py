@@ -54,7 +54,7 @@ def test_reviewer_save_records_assessor_without_claiming_approval(override_deps,
         assert resp.json()[0]["queued"] is True
 
         mock_client.update_analysis.assert_not_called()
-        queued_payload = main.cache_manager._load_pending_updates()[0]["payload"]
+        queued_payload = main.cache_manager.assessment_outbox.list_pending()[0]["payload"]
 
         # Check details has username in the team block header
         assert "Original details" in queued_payload["details"]
@@ -149,7 +149,7 @@ def test_update_assessment_analyst_pending_flag(override_deps, mock_client):
         assert resp.status_code == 200
 
         mock_client.update_analysis.assert_not_called()
-        queued_payload = main.cache_manager._load_pending_updates()[0]["payload"]
+        queued_payload = main.cache_manager.assessment_outbox.list_pending()[0]["payload"]
 
         # Check details has username AND Pending Review flag
         assert "Analyst details" in queued_payload["details"]
@@ -183,7 +183,7 @@ def test_update_assessment_analyst_cannot_rescore(override_deps, mock_client):
         assert resp.status_code == 200
 
         mock_client.update_analysis.assert_not_called()
-        queued_payload = main.cache_manager._load_pending_updates()[0]["payload"]
+        queued_payload = main.cache_manager.assessment_outbox.list_pending()[0]["payload"]
 
         # Verify rescoring tags are STRIPPED or ignored by the backend
         assert "[Rescored: 9.9]" not in queued_payload["details"]
@@ -224,72 +224,9 @@ def test_update_assessment_replaces_duplicate_pending_update(
         assert resp2.json()[0]["status"] == "success"
         assert resp2.json()[0]["queued"] is True
 
-    pending = main.cache_manager._load_pending_updates()
+    pending = main.cache_manager.assessment_outbox.list_pending()
     assert len(pending) == 1
     assert "Second update" in pending[0]["payload"]["details"]
-
-
-def test_update_assessment_rejects_stale_local_revision(
-    override_deps,
-    mock_client,
-):
-    client = TestClient(main.app)
-    instance = {
-        "project_uuid": "p1",
-        "component_uuid": "c1",
-        "vulnerability_uuid": "v1",
-        "finding_uuid": "f1",
-    }
-    first = {
-        "instances": [instance],
-        "state": "IN_TRIAGE",
-        "details": "First update",
-        "original_analysis": {
-            "f1": {
-                "analysisState": "NOT_SET",
-                "analysisDetails": "",
-                "mosaRevision": 0,
-            }
-        },
-    }
-
-    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
-        first_response = client.post("/api/assessment", json=first)
-        stale_response = client.post(
-            "/api/assessment",
-            json={
-                **first,
-                "state": "NOT_AFFECTED",
-                "details": "Stale update",
-            },
-        )
-
-    assert first_response.status_code == 200
-    assert first_response.json()[0]["revision"] == 1
-    assert stale_response.status_code == 409
-    conflict = stale_response.json()["conflicts"][0]
-    assert conflict["current"]["mosaRevision"] == 1
-    assert conflict["current"]["mosaSyncStatus"] == "pending"
-    assert "First update" in conflict["current"]["analysisDetails"]
-    assert mock_client.get_analysis.await_count == 0
-    assert mock_client.update_analysis.await_count == 0
-
-
-
-
-@pytest.mark.parametrize("run_ids", ["invalid-run", [{"run": "invalid-run"}], 42])
-def test_invalid_instance_run_ids_return_validation_error(override_deps, mock_client, run_ids):
-    payload = {
-        "instances": [{
-            "project_uuid": "p1", "component_uuid": "c1", "vulnerability_uuid": "v1",
-            "finding_uuid": "f1", "analysis_run_ids": run_ids,
-        }],
-        "state": "NOT_AFFECTED", "details": "Invalid provenance",
-    }
-    with patch.object(main.cache_manager, "persist_assessment_updates", new_callable=AsyncMock) as persist:
-        response = TestClient(main.app).post("/api/assessment", json=payload)
-    assert response.status_code == 422
-    persist.assert_not_called()
 
 
 
@@ -310,7 +247,7 @@ def test_the_response_is_saved_validated_and_returned_as_a_field(override_deps, 
              "response": "MAYBE_LATER"},
         ):
             assert client.post("/api/assessment", json=bad).status_code == 422
-        assert main.cache_manager._load_pending_updates() == []
+        assert main.cache_manager.assessment_outbox.list_pending() == []
 
         saved = client.post("/api/assessment", json=payload)
         assert saved.status_code == 200
@@ -384,5 +321,16 @@ def test_a_stale_save_of_a_dependency_track_shaped_finding_is_rejected(
         )
 
     assert first_response.status_code == 200
+    assert first_response.json()[0]["revision"] == 1
     assert stale_response.status_code == 409
-    assert stale_response.json()["conflicts"][0]["current"]["mosaRevision"] == 1
+    assert stale_response.json()["status"] == "conflict"
+    conflict = stale_response.json()["conflicts"][0]
+    assert conflict["finding_uuid"] == instance["finding_uuid"]
+    assert conflict["current"]["mosaRevision"] == 1
+    assert conflict["current"]["mosaSyncStatus"] == "pending"
+    assert "First update" in conflict["current"]["analysisDetails"]
+    assert mock_client.get_analysis.await_count == 0
+    assert mock_client.update_analysis.await_count == 0
+    stored = main.cache_manager.get_assessment_overlay("p1", "c1", "v1")
+    assert stored["analysisDetails"] == conflict["current"]["analysisDetails"]
+    assert stored["mosaRevision"] == 1

@@ -123,11 +123,14 @@ describe('AssessmentHistory', () => {
         vi.mocked(api.getAssessmentHistory).mockResolvedValue([
             revision({ revision: 2, approvals: [approval], created_at: '2026-11-18T08:00:00Z' }),
             revision({ revision: 1, approvals: [approval], created_at: '2026-11-17T08:00:00Z' }),
+            revision({ revision: 0, approvals: [{ ...approval, reviewer: 'earlier' }], new_approvals: [],
+                created_at: '2026-11-16T08:00:00Z' }),
         ])
         const wrapper = mount(AssessmentHistory, { props: { standalone: true, instances: [instance('1.0')] } })
         await flushPromises()
         const entries = wrapper.findAll('[data-testid="assessment-history-entry"]')
-        expect(entries).toHaveLength(2)
+        expect(entries).toHaveLength(3)
+        expect(entries[2]!.find('[data-testid="history-approval"]').exists()).toBe(false)
         expect(entries[0]!.find('[data-testid="history-approval"]').exists()).toBe(false)
         expect(entries[1]!.get('[data-testid="history-approval"]').text()).toContain('Approved by rita')
     })

@@ -2,12 +2,9 @@
 
 import sqlite3
 from contextlib import closing
-from types import SimpleNamespace
 
 import pytest
 
-from mosa import main
-from mosa.code_analysis_result_services import CodeAnalysisResultStore
 from mosa.code_evidence_services import (
     MAX_ACTIVE_PER_VULNERABILITY,
     CodeEvidenceError,
@@ -84,26 +81,25 @@ def _add(store, *, token_id="tok_1", key=None, components=None, project="TestApp
 
 def test_migration_applies_to_an_existing_results_database(tmp_path):
     path = tmp_path / "results.sqlite"
-    results = CodeAnalysisResultStore(path_provider=lambda: str(path))
-    assert results.status()["record_count"] == 0
+    store = CodeEvidenceStore(path_provider=lambda: str(path))
+    assert store.list_for_vulnerability("TestApp", ["CVE-2026-0001"]) == []  # opens the database and runs its migrations
     with closing(sqlite3.connect(path)) as connection:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"code_evidence", "code_evidence_vuln_ids", "code_evidence_applications"} <= tables
 
     # A database migrated up to 0003 gains the tables on the next connect.
-    from mosa.code_analysis_result_services import get_code_analysis_result_migrations_path
+    from mosa.code_evidence_paths import (
+        get_code_evidence_migrations_path,
+    )
 
     earlier = tmp_path / "earlier_migrations"
     earlier.mkdir()
-    for migration in sorted(get_code_analysis_result_migrations_path().glob("*.sql")):
+    for migration in sorted(get_code_evidence_migrations_path().glob("*.sql")):
         if int(migration.name.split("_")[0]) < 4:
             (earlier / migration.name).write_text(migration.read_text())
     old = tmp_path / "old.sqlite"
     with closing(sqlite3.connect(old)) as connection:
         run_sqlite_migrations(connection, namespace="code_analysis_results", migrations_path=earlier)
-        connection.execute(
-            "INSERT INTO code_analysis_results (analysis_run_id, payload_json) VALUES ('kept', '{}')"
-        )
         connection.commit()
         with pytest.raises(sqlite3.OperationalError):
             connection.execute("SELECT * FROM code_evidence").fetchall()
@@ -111,7 +107,9 @@ def test_migration_applies_to_an_existing_results_database(tmp_path):
     assert evidence.list_for_vulnerability("TestApp", ["CVE-2026-0001"]) == []
     with closing(sqlite3.connect(old)) as connection:
         assert connection.execute("SELECT COUNT(*) FROM code_evidence").fetchone()[0] == 0
-        assert connection.execute("SELECT analysis_run_id FROM code_analysis_results").fetchall() == [("kept",)]
+        assert connection.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'code_analysis_results'"
+        ).fetchone()[0] == 0
 
 
 def test_add_get_and_list_with_aliases(store):
@@ -276,53 +274,19 @@ def test_applications_are_recorded(store):
         store.record_application(evidence_id=record["evidence_id"], finding_uuid="f", status="bogus", applied_by="bob")
 
 
-def _record_run(results, run_id, finished_at):
-    results.record_queue_item_result(
-        SimpleNamespace(
-            queue_id=run_id,
-            job_id=f"job-{run_id}",
-            project_name="TestApp",
-            vuln_id="CVE-2026-0001",
-            component_name="library-a",
-            source="manual",
-            submitted_at=finished_at,
-            finished_at=finished_at,
-            result=None,
-        ),
-        {"assessment": {"verdict": "Not Affected"}, "steps": []},
-    )
-
-
-def test_analyzer_retention_never_prunes_evidence(tmp_path, monkeypatch):
-    path = str(tmp_path / "results.sqlite")
-    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS", "1")
-    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_RETENTION_DAYS", "1")
-    results = CodeAnalysisResultStore(path_provider=lambda: path)
-    evidence = CodeEvidenceStore(path_provider=lambda: path)
-    record, _ = _add(evidence)
-    with closing(sqlite3.connect(path)) as connection:
-        connection.execute("UPDATE code_evidence SET created_at = '2001-01-01T00:00:00+00:00'")
-        connection.commit()
-    for index in range(3):
-        _record_run(results, f"run-{index}", f"2026-01-0{index + 1}T00:00:00+00:00")
-    assert len(results.list(project_name="TestApp")) <= 1
-    assert evidence.get(record["evidence_id"]) is not None
-    assert len(evidence.list_for_vulnerability("TestApp", ["CVE-2026-0001"])) == 1
-
-
-
-
 def test_migrations_are_idempotent(tmp_path):
     path = tmp_path / "results.sqlite"
     store = CodeEvidenceStore(path_provider=lambda: str(path))
     _add(store)
     with closing(sqlite3.connect(path)) as connection:
-        from mosa.code_analysis_result_services import get_code_analysis_result_migrations_path
+        from mosa.code_evidence_paths import (
+            get_code_evidence_migrations_path,
+        )
 
         run_sqlite_migrations(
             connection,
             namespace="code_analysis_results",
-            migrations_path=get_code_analysis_result_migrations_path(),
+            migrations_path=get_code_evidence_migrations_path(),
         )
     assert len(store.list_for_vulnerability("TestApp", ["CVE-2026-0001"])) == 1
 
@@ -336,7 +300,10 @@ def test_standalone_summary_is_optional_and_rejects_assessment_markup():
 
 
 def test_attachment_versions_package_integrity_and_archive_round_trip(store, tmp_path):
-    import hashlib, io, json, zipfile
+    import hashlib
+    import io
+    import json
+    import zipfile
     record, _ = _add(store, assessment_summary='Authenticated input reaches the parser.')
     evidence_id = record['evidence_id']
     first = store.add_attachment(evidence_id, filename='report.md', content=b'# Original report', description='Staging result', uploaded_by='alice', media_type='text/markdown')
@@ -351,9 +318,14 @@ def test_attachment_versions_package_integrity_and_archive_round_trip(store, tmp
     with zipfile.ZipFile(io.BytesIO(store.evidence_package(evidence_id))) as package:
         manifest = json.loads(package.read('manifest.json'))
         assert package.read('assessment-summary.txt') == b'Authenticated input reaches the parser.'
+        assert set(manifest['files']) == set(package.namelist()) - {'manifest.json'}
         for name, info in manifest['files'].items():
             data = package.read(name)
-            assert hashlib.sha256(data).hexdigest() == info['sha256']
+            assert info == {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
+        metadata = json.loads(package.read('evidence.json'))
+        assert metadata['attachments'] == [first, second]
+        for item, content in [(first, b'# Original report'), (second, b'# Updated')]:
+            assert package.read(f"attachments/{item['attachment_id']}/report.md") == content
     portable = store.export_project_records('TestApp')
     restored = CodeEvidenceStore(path_provider=lambda: str(tmp_path / 'restored.sqlite'))
     assert restored.import_project_records(portable, dry_run=True)['added'] == 1
@@ -371,8 +343,41 @@ def test_attachment_versions_package_integrity_and_archive_round_trip(store, tmp
         restored.import_project_records(portable)
 
 
+def test_package_reads_one_snapshot_during_a_concurrent_upload(store, monkeypatch):
+    import io
+    import json
+    import zipfile
+
+    record, _ = _add(store)
+    key = record['evidence_id']
+    with closing(sqlite3.connect(store._path())) as db:
+        db.execute('PRAGMA journal_mode=WAL')
+    writer = CodeEvidenceStore(path_provider=store.path_provider)
+    read = store._get_locked
+
+    def upload_after_metadata(connection, evidence_id):
+        metadata = read(connection, evidence_id)
+        writer.add_attachment(key, filename='new.txt', content=b'Later', uploaded_by='alice')
+        writer.record_application(evidence_id=key, finding_uuid='finding-1', status='applied',
+                                  applied_by='alice', team='Core', assessment_revision=2)
+        return metadata
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, '_get_locked', upload_after_metadata)
+        with zipfile.ZipFile(io.BytesIO(store.evidence_package(key))) as package:
+            metadata = json.loads(package.read('evidence.json'))
+            assert metadata['attachments'] == metadata['applications'] == []
+            assert not any(name.startswith('attachments/') for name in package.namelist())
+    with zipfile.ZipFile(io.BytesIO(store.evidence_package(key))) as package:
+        metadata = json.loads(package.read('evidence.json'))
+        assert metadata['applications'][0]['assessment_revision'] == 2
+        attachment = metadata['attachments'][0]
+        assert package.read(f"attachments/{attachment['attachment_id']}/new.txt") == b'Later'
+
+
 def test_attachment_limits_paths_withdrawal_and_corruption(store):
     import json
+
     from mosa.code_evidence_services import MAX_ATTACHMENT_BYTES
     record, _ = _add(store)
     key = record['evidence_id']

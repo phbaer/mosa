@@ -1,6 +1,7 @@
 """Read-only checks on live stores with a compact, explicitly dated baseline."""
 import io
 import json
+import logging
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ from ..instance_stores import resolve_instance_stores, try_lock_exclusive, unloc
 from ..version import BUILD_COMMIT, VERSION
 from .entities import ENTITIES
 from .errors import DumpError
+from .evidence_audit import snapshot_summary
 from .export import export_dump, read_stable, summarize
 from .sqlite_target import integrity_problems
 from .verify import config_warnings, verify_dump
@@ -92,8 +94,16 @@ def run_check(*, against=None, checkpoint=False):
                 report["stores"][store.name] = "ok"
             # The export machinery validates migration checksums, entity schemas,
             # references and sequences against consistent per-store snapshots.
+            def inspect_snapshot(source, manifest):
+                try:
+                    report["evidence"] = snapshot_summary(source, manifest)
+                except Exception:
+                    # An optional diagnostic cannot invalidate an integrity check.
+                    logging.getLogger(__name__).exception("Evidence history scan unavailable")
+
             with _DiscardStream() as sink:
-                exported = export_dump(out="-", stdout=sink, include_access_tokens=True, stores=stores)
+                exported = export_dump(out="-", stdout=sink, include_access_tokens=True,
+                                       stores=stores, inspect_snapshot=inspect_snapshot)
             report["warnings"] = exported.warnings + summarize(config_warnings(
                 {item.name: read_stable(item.path) for item in stores.config}
             ))

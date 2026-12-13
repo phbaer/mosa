@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from mosa.project_archive_reader import load_project_archive
 from mosa.project_archive_services import (
     ARCHIVE_SCHEMA_VERSION,
     ProjectArchiveChecksumError,
@@ -10,11 +11,10 @@ from mosa.project_archive_services import (
     ProjectArchiveValidationError,
     apply_project_archive,
     export_project_archive,
-    load_project_archive,
+    list_project_archives,
     preview_project_archive,
 )
 from mosa.source_write_policy import SourceWritesDisabled
-
 
 PROJECT = {
     "uuid": "source-project-1",
@@ -190,8 +190,18 @@ async def create_archive(tmp_path: Path, cache=None):
 
 
 @pytest.mark.asyncio
-async def test_export_project_archive_contains_manifest_and_version_files(tmp_path):
+async def test_export_project_archive_contains_manifest_and_version_files(tmp_path, monkeypatch):
     _deps, result = await create_archive(tmp_path)
+    from mosa.bundle_io import ZipBundleReader
+
+    reads = []
+    read = ZipBundleReader.read_bytes
+    with monkeypatch.context() as patch:
+        patch.setattr(ZipBundleReader, "read_bytes",
+                      lambda reader, name: reads.append(name) or read(reader, name))
+        assert list_project_archives(str(Path(result["archive_path"]).parent))[0]["version_count"] == 1
+        assert reads == ["manifest.json"]
+
     archive = load_project_archive(result["archive_path"])
 
     manifest = archive["manifest"]
@@ -208,6 +218,18 @@ async def test_export_project_archive_contains_manifest_and_version_files(tmp_pa
     )
     assert "analysisComments" not in version["assessments"][0]["analysis"]
     assert "analysis_comments" not in version["assessments"][0]["analysis"]
+
+    monkeypatch.setattr("mosa.project_archive_reader.MAX_RECORD", 1)
+    with pytest.raises(ProjectArchiveValidationError, match="version exceeds"):
+        load_project_archive(result["archive_path"])
+
+    original = Path(result["archive_path"])
+    before = original.read_bytes()
+    monkeypatch.setattr("mosa.project_archive_services._utc_now_iso", lambda _: result["created_at"])
+    with pytest.raises(ProjectArchiveValidationError):
+        await create_archive(tmp_path)
+    assert original.read_bytes() == before
+    assert not list(tmp_path.glob(".tmp-*"))
 
 
 @pytest.mark.asyncio
@@ -389,6 +411,7 @@ async def test_apply_project_archive_update_touches_existing_versions(tmp_path):
 @pytest.mark.asyncio
 async def test_project_archive_preserves_files_and_origin_when_finding_ids_change(tmp_path):
     from dataclasses import replace
+
     from mosa.code_evidence_services import CodeEvidenceStore, normalize_evidence_input
     source = CodeEvidenceStore(path_provider=lambda: str(tmp_path / 'source.sqlite'))
     record, _ = source.add(project_name='ArchiveApp', vuln_id='CVE-2026-0001', vuln_ids=['CVE-2026-0001'], scope='findings', targets=[{

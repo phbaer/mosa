@@ -91,13 +91,6 @@ describe('VulnGroupCard applies agent code evidence', () => {
         vi.clearAllMocks()
     })
 
-    it('tells the evidence panel which findings are reported now', async () => {
-        const wrapper = mountCard()
-        await wrapper.find('.cursor-pointer').trigger('click')
-        await flushPromises()
-        expect(wrapper.getComponent(CodeEvidencePanel).props('reportedFindingUuids')).toEqual(['f1'])
-    })
-
     it('appends standalone rationale and keeps the state unless a suggestion was chosen', async () => {
         const wrapper = mountCard()
         await applyEvidence(wrapper, { evidenceId: 'ev_1', summary: RATIONALE })
@@ -158,25 +151,63 @@ describe('VulnGroupCard applies agent code evidence', () => {
         expect(payload.code_evidence_by_team.General).toEqual(['ev_1', 'ev_2'])
     })
 
-    it('removes the explicit selection without changing rationale text', async () => {
+    it('warns about incomplete links without retrying an accepted revision', async () => {
         const wrapper = mountCard()
-        await applyEvidence(wrapper, { evidenceId:'ev_1', summary:RATIONALE })
+        await applyEvidence(wrapper, { evidenceId: 'ev_1', summary: RATIONALE })
         const vm = wrapper.vm as any
         vm.state = 'IN_TRIAGE'
         await flushPromises()
-        await wrapper.get('button[aria-label="Remove supporting evidence Parser evidence"]').trigger('click')
+        vi.mocked(updateAssessment).mockResolvedValueOnce([{
+            status: 'success', uuid: 'f1', revision: 3, new_state: 'IN_TRIAGE',
+            new_details: RATIONALE, evidence_provenance_incomplete: true,
+        }])
+        await save(wrapper)
+        expect(wrapper.text()).toContain('Assessment saved with incomplete evidence history')
+        expect(vm.formTouched).toBe(false)
+        await wrapper.findAll('button').find(button => button.text() === 'Close')!.trigger('click')
+        await flushPromises()
+        expect(updateAssessment).toHaveBeenCalledTimes(1)
+        wrapper.unmount()
+    })
+
+    it('saves a removal without changing the saved rationale, even across a refresh', async () => {
+        const wrapper = mountCard()
+        const saved = JSON.parse(JSON.stringify(group))
+        Object.assign(saved.affected_versions[0].components[0], {
+            analysis_state: 'IN_TRIAGE',
+            analysis_details: `--- [Team: General] [State: IN_TRIAGE] [Assessed By: rita] ---\n${RATIONALE}`,
+        })
+        await wrapper.setProps({ group: saved })
+        await wrapper.find('.cursor-pointer').trigger('click')
+        await flushPromises()
+        const vm = wrapper.vm as any
+        const records = [{ evidence_id: 'ev_1', title: 'Parser evidence', applications: [
+            { team: 'General', finding_uuid: 'f1', assessment_revision: 1, selected: true },
+        ] }]
+        vm.loadEvidenceSelections(records)
+        await flushPromises()
+        expect(vm.formTouched).toBe(false)
+        const remove = () => wrapper.get('button[aria-label="Remove supporting evidence Parser evidence"]').trigger('click')
+        await remove()
+        vm.discardUnsavedDraft()
+        await flushPromises()
+        expect(vm.codeEvidenceIds).toEqual(['ev_1'])
+        await remove()
+        vm.loadEvidenceSelections(records)
         expect(vm.details).toBe(RATIONALE)
         expect(vm.codeEvidenceIds).toEqual([])
+        expect(vm.canApplyAssessment).toBe(true)
         await save(wrapper)
         expect((vi.mocked(updateAssessment).mock.calls[0]?.[0] as any).code_evidence_by_team.General).toEqual([])
     })
 
-    it('opens supporting evidence inside DTVP without inserting a reference in the rationale', async () => {
+    it('opens supporting evidence for the reported finding without inserting a reference', async () => {
         const wrapper = mountCard()
         await applyEvidence(wrapper, { evidenceId:'ev_1', summary:RATIONALE })
         await wrapper.get('[data-testid="assessment-supporting-evidence"] button.text-cyan-300').trigger('click')
         await flushPromises()
         const vm = wrapper.vm as any
+        expect(wrapper.getComponent(CodeEvidencePanel).props('reportedFindingUuids')).toEqual(['f1'])
         expect(vm.requestedEvidenceId).toBe('ev_1')
         expect(vm.activeDetailTab).toBe('analysis')
         expect(vm.details).toBe(RATIONALE)
@@ -192,7 +223,7 @@ describe('VulnGroupCard applies agent code evidence', () => {
         vm.selectedTeam = ''
         await flushPromises()
         expect(vm.codeEvidenceIds).toEqual([])
-        expect(vm.codeEvidenceByTeam['TEAM-A']).toEqual(['ev_team'])
+        expect(vm.evidenceChanges).toEqual({ 'TEAM-A': ['ev_team'] })
     })
 
     it('drops withdrawn evidence after a rejected save and keeps the draft', async () => {

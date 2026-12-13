@@ -1,9 +1,26 @@
 {
+    "inputs": [
+        {
+            "id": "mockWorkloadDirectory",
+            "type": "promptString",
+            "description": "Workload bundle directory (contains workload.json) for the mock Dependency-Track",
+            "default": "${workspaceFolder}/test_setup/workloads/heavy"
+        }
+    ],
     "compounds": [
         {
             "name": "mosa: Play locally",
             "configurations": [
                 "mosa: Mock Dependency-Track",
+                "mosa: Backend",
+                "mosa: Frontend"
+            ],
+            "stopAll": true
+        },
+        {
+            "name": "mosa: Play locally (workload)",
+            "configurations": [
+                "mosa: Mock Dependency-Track (workload)",
                 "mosa: Backend",
                 "mosa: Frontend"
             ],
@@ -49,6 +66,18 @@
             "cwd": "${workspaceFolder}/test_setup",
             "env": {
                 "PYTHONUNBUFFERED": "1"
+            }
+        },
+        {
+            "name": "mosa: Mock Dependency-Track (workload)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "uv run python -m uvicorn mock_dt:app --host 127.0.0.1 --port 8081",
+            "cwd": "${workspaceFolder}/test_setup",
+            "env": {
+                "PYTHONUNBUFFERED": "1",
+                "MOSA_MOCK_DT_MAJOR": "5",
+                "MOSA_MOCK_DT_WORKLOAD": "${input:mockWorkloadDirectory}"
             }
         },
         {

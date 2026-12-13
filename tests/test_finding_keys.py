@@ -1,6 +1,5 @@
 """mosa's finding key: Dependency-Track's matrix, else the same composite."""
 
-from mosa.code_analysis_result_services import CodeAnalysisResultStore
 from mosa.finding_keys import (
     composite_finding_key,
     finding_key,
@@ -28,20 +27,7 @@ def test_the_key_of_a_grouped_finding_fills_old_snapshots():
     assert composite_finding_key("p1", "", "v1") is None
 
 
-def test_keys_stored_by_older_versions_read_in_todays_form(tmp_path):
+def test_keys_stored_by_older_versions_read_in_todays_form():
     assert stored_finding_key("finding:p1:c1:v1") == "p1:c1:v1"
     assert stored_finding_key("p1:c1:v1") == "p1:c1:v1"
 
-    store = CodeAnalysisResultStore(path_provider=lambda: str(tmp_path / "results.sqlite"))
-    # The automatic-assessment workflow recorded this form before findings
-    # had a key of their own.
-    store.record_application(
-        analysis_run_id="run-1",
-        finding_uuid="finding:p1:c1:v1",
-        group_id="CVE-2026-1",
-        status="applied",
-        applied_by="rita",
-        workflow_id="automatic-assessments",
-    )
-    [application] = store.list_applications(analysis_run_ids=["run-1"])
-    assert application["finding_uuid"] == "p1:c1:v1"

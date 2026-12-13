@@ -1,19 +1,14 @@
 import asyncio
-import threading
-from typing import Any, Awaitable, Callable
-
-from fastapi import HTTPException
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from .app_info_routes import AppInfoRouteDeps
 from .assessment_services import (
     AssessmentServiceDeps,
-    apply_assessment_payloads,
     build_assessment_payloads,
     collect_assessment_conflicts,
     fetch_current_assessment_analyses,
-    finalize_assessment_results,
 )
-from .dt_client import DTClient
 from .frontend_routes import FrontendRouteDeps
 from .general_api_routes import GeneralApiRouteDeps
 from .grouped_vuln_services import GroupedVulnServiceDeps
@@ -26,11 +21,11 @@ from .grouped_vuln_services import (
 from .logic import calculate_statistics, group_vulnerabilities, load_team_mapping
 from .project_archive_routes import ProjectArchiveRouteDeps
 from .project_archive_services import ProjectArchiveServiceDeps
-from .vulnerability_support_services import sort_projects_by_version
+from .query_execution_services import JobCapacity
 from .settings_routes import SettingsRouteDeps
-from .startup_services import StartupServiceDeps
-from .startup_services import build_startup_runtime_details
+from .startup_services import StartupServiceDeps, build_startup_runtime_details
 from .startup_services import create_tracked_task as create_tracked_task_impl
+from .vulnerability_support_services import sort_projects_by_version
 
 
 def build_grouped_vuln_service_deps(
@@ -157,18 +152,6 @@ def build_general_api_route_deps(
             req,
             user,
             role,
-        ),
-        apply_assessment_payloads=(
-            lambda client, payloads, progress_callback=None: apply_assessment_payloads(
-                assessment_service_deps,
-                client,
-                payloads,
-                progress_callback=progress_callback,
-            )
-        ),
-        finalize_assessment_results=lambda api_results: finalize_assessment_results(
-            assessment_service_deps,
-            api_results,
         ),
         get_bom_analysis_cache_cls=get_bom_analysis_cache_cls,
         default_dependency_chain_limit=default_dependency_chain_limit,
@@ -306,6 +289,7 @@ def build_project_archive_service_deps(
 def build_project_archive_route_deps(
     *,
     archive_tasks: dict[str, dict[str, Any]],
+    review_capacity: JobCapacity,
     service_deps: ProjectArchiveServiceDeps,
     logger: Any,
     background_tasks: set[asyncio.Task[Any]],
@@ -316,6 +300,7 @@ def build_project_archive_route_deps(
 ) -> ProjectArchiveRouteDeps:
     return ProjectArchiveRouteDeps(
         archive_tasks=archive_tasks,
+        review_capacity=review_capacity,
         service_deps=service_deps,
         logger=logger,
         get_user_role=get_user_role,

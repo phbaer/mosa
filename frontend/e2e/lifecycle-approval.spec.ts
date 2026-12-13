@@ -751,9 +751,10 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
 test('assessment history names previous approvers and withdrawal causes', async ({ page }) => {
     await mockShell(page, pendingGlobal);
     const approval = { team: 'General', reviewer: 'rita', reviewed_at_ms: 1794900000000 };
+    let pending = true;
     await page.route('**/api/assessments/history**', route => route.fulfill({
         status: 200, contentType: 'application/json', body: JSON.stringify([
-            { revision: 3, analysisState: 'IN_TRIAGE', analysisDetails: PENDING_TEXT,
+            { revision: 3, evidence_provenance_incomplete: pending, analysisState: 'IN_TRIAGE', analysisDetails: PENDING_TEXT,
                 isSuppressed: false, origin: 'individual-assessment', author: 'alice',
                 created_at: '2026-11-18T10:00:00Z', approvals: [],
                 withdrawn_approvals: [{ ...approval, reason: 'Assessment changed: rationale.' }] },
@@ -768,6 +769,12 @@ test('assessment history names previous approvers and withdrawal causes', async 
     await expect(withdrawn).toContainText('Assessment changed: rationale.');
     await expect(inspector.getByTestId('history-approval')).toContainText('Approved by rita');
     await expect(inspector.getByTestId('assessment-history-entry')).toHaveCount(2);
+    const warning = inspector.getByTestId('history-evidence-pending');
+    await expect(warning).toContainText('Evidence links pending for revision 3');
+    pending = false;
+    await inspector.getByRole('button', { name: 'Reload history' }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(inspector.getByTestId('history-approval')).toHaveCount(1);
 });
 
 

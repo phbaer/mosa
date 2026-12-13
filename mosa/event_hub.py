@@ -18,9 +18,10 @@ import json
 import secrets
 import threading
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Callable
+from datetime import UTC, datetime
+from typing import Any
 
 AUDIENCE_ALL = "all"
 AUDIENCE_REVIEWER = "reviewer"
@@ -40,8 +41,8 @@ class ServerEvent:
 
 def _iso(value: datetime) -> str:
     if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def format_frame(event_id: str, event_type: str, data: Any) -> str:
@@ -58,7 +59,7 @@ class EventHub:
         max_connections: int = 200,
         max_connections_per_user: int = 20,
         boot_id: str | None = None,
-        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.boot_id = boot_id or secrets.token_hex(8)
         self.buffer_size = max(1, int(buffer_size))

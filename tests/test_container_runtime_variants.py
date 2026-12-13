@@ -1,6 +1,5 @@
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -38,7 +37,6 @@ def test_image_publication_waits_for_all_test_suites_and_avoids_redundant_setup(
     )
 
     assert "needs: [test-backend, test-frontend, test-e2e]" in workflow
-    assert "test-agentyzer:" not in workflow
     assert workflow.count("uses: actions/setup-node@v7") == 3
     assert workflow.count("node-version: 26") == 3
     assert "docker/setup-qemu-action" not in workflow

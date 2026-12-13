@@ -198,6 +198,26 @@ describe('the response of the Global assessment in the form', () => {
         wrapper.unmount()
     })
 
+    it('drops cached team edits and the global response when the card changes group', async () => {
+        const wrapper = await mountCard(GENERAL)
+        const vm = wrapper.vm as any
+        vm.selectedTeam = ''
+        await wrapper.vm.$nextTick()
+        responseSelect(wrapper).vm.$emit('update:modelValue', 'ROLLBACK')
+        vm.details = 'previous group draft'
+        vm.selectedTeam = 'Security'
+        await wrapper.vm.$nextTick()
+        expect(vm.teamDrafts.get('General').details).toBe('previous group draft')
+
+        await wrapper.setProps({ group: { ...group(GENERAL), id: 'another-group' } as any })
+        vm.selectedTeam = ''
+        await flushPromises()
+        expect(vm.response).toBe('NOT_SET')
+        expect(vm.details).not.toContain('previous group draft')
+        expect(vm.hasUnsavedDraft).toBe(false)
+        wrapper.unmount()
+    })
+
     it('keeps an unsaved choice across team tabs and does not send it with a team save', async () => {
         const wrapper = await mountCard(`[Response: UPDATE]\n\n${GENERAL}\n\n${SECURITY}`)
         const vm = wrapper.vm as any

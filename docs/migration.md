@@ -23,7 +23,9 @@ Deploy the new image using the same data volume. Sign in through the public HTTP
 
 In **Settings → Backup and restore**, select the verified pre-upgrade portable dump and choose **Check instance**. Review integrity, completeness and any differences before resuming writes. See [post-update verification](backup-and-restore.md#verify-the-instance-after-an-update).
 
-Retired integration files can be reviewed individually under **Settings → Workspace cleanup**. The SQLite database that holds MCP evidence is still in use. See [Workspace cleanup](configuration.md#workspace-cleanup).
+Files this version does not use, such as leftovers of the retired integrations, are listed under **Settings → Workspace cleanup**, where each can be removed individually. See [Workspace cleanup](configuration.md#workspace-cleanup).
+
+The upgrade drops the tables of the retired code-analysis results (migration `code_analysis_results` 6). Their rows are not kept by the new version, so the pre-upgrade backup above is the only copy of them.
 
 If recovery is necessary, stop the upgraded instance and restore the pre-upgrade backup into an isolated instance running the previous image. Verify its projects and export queue before switching traffic back. See [Backup and restore](backup-and-restore.md).
 

@@ -94,6 +94,7 @@ describe('useTaskGroupWindows', () => {
             offset: 0,
             limit: 2,
             generation: expect.any(Number),
+            view_id: expect.any(String),
         }, {
             signal: expect.any(AbortSignal),
         })
@@ -184,6 +185,7 @@ describe('useTaskGroupWindows', () => {
             order: 'asc',
             limit: 25,
             generation: expect.any(Number),
+            view_id: expect.any(String),
             offset: 0,
             include_counts: false,
         }, {
@@ -216,6 +218,7 @@ describe('useTaskGroupWindows', () => {
             limit: 1,
             include_counts: true,
             generation: expect.any(Number),
+            view_id: expect.any(String),
         }, {
             signal: expect.any(AbortSignal),
         })
@@ -321,6 +324,7 @@ describe('useTaskGroupWindows', () => {
             limit: 1,
             include_counts: false,
             generation: expect.any(Number),
+            view_id: expect.any(String),
         }, {
             signal: expect.any(AbortSignal),
         })
@@ -389,6 +393,8 @@ describe('useTaskGroupWindows', () => {
         await mount().loadWindow({ reset: true })
 
         const generations = vi.mocked(api.getTaskVulnGroups).mock.calls.map(call => call[1]?.generation as number)
+        const views = vi.mocked(api.getTaskVulnGroups).mock.calls.map(call => call[1]?.view_id)
+        expect(new Set(views).size).toBe(2)
         expect(generations).toHaveLength(2)
         expect(generations[1]).toBeGreaterThan(generations[0]!)
     })
@@ -416,6 +422,7 @@ describe('useTaskGroupWindows', () => {
 
         const calls = vi.mocked(api.getTaskVulnGroups).mock.calls
         expect(calls).toHaveLength(2)
+        expect(calls[1]![1]!.view_id).toBe(calls[0]![1]!.view_id)
         expect(calls[1]![1]!.generation as number).toBeGreaterThan(calls[0]![1]!.generation as number)
         expect(groups.value.map(item => item.id)).toEqual(['CVE-1'])
         expect(taskWindows.windowError.value).toBe('')

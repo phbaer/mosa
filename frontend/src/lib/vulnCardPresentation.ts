@@ -52,6 +52,6 @@ export const analysisStateColour = (state: string) => {
 
 export const workflowFlagClass = (flag: string) => flag === 'Review needed'
   ? 'text-violet-300'
-  : ['Analysis running', 'Analysis queued', 'Result ready', 'MCP assessments'].includes(flag)
+  : flag === 'MCP assessments'
     ? 'text-cyan-300'
     : 'text-amber-300'

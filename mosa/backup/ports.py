@@ -2,8 +2,9 @@
 (``sqlite_source``, ``sqlite_target``) own the storage details; another
 storage engine implements the same ports without changing the format."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any, Iterator, Protocol
+from typing import Any, Protocol
 
 
 @dataclass(frozen=True)

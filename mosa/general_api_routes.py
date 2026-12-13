@@ -7,92 +7,77 @@ import os
 import re
 import threading
 import uuid
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Annotated, Any, Awaitable, Callable, Literal, Optional
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field, field_validator
-
-from .ssvc_services import (
-    get_models as get_ssvc_models,
-    summarize_group as summarize_ssvc_group,
-)
-from .ssvc_enrichment_services import get_service as get_ssvc_enrichment_service
-from .evidence_services import evidence_sources
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
 
 from .access_token_services import forwardable_bearer
+from .assessment_emails import for_export
+from .assessment_outbox_services import AssessmentRevisionConflictError, assessment_key
+from .assessment_restore_services import (
+    refresh_group_restore_metadata,
+    update_component_restore_metadata,
+)
+from .assessment_review import MAX_REVIEW_RATIONALE
+from .assessment_snapshot_services import (
+    assessment_group_instances,
+    assessment_identity_key,
+    find_assessment_group_ids,
+    get_or_build_assessment_group_index,
+)
+from .assessment_use_cases import (
+    AssessmentConflictError,
+    AssessmentPermissionError,
+    AssessmentRequest,
+    AssessmentUseCaseError,
+    AssessmentValidationError,
+    assessment_save_scope,
+    clean_up_assessment,
+    delete_assessment,
+    request_assessment_changes,
+    save_assessment,
+)
+from .assessment_use_cases import (
+    accepted_assessment_results as _accepted_assessment_results,
+)
+from .bulk_workflow_routes import (
+    BulkWorkflowFilters,
+    BulkWorkflowRequest,
+    register_bulk_workflow_routes,
+)
+from .bulk_workflows.assessment_restore import (
+    build_assessment_restore_payloads as workflow_assessment_restore_payloads,
+)
+from .bulk_workflows.assessment_restore import (
+    build_assessment_restore_preview as workflow_assessment_restore_preview,
+)
+from .bulk_workflows.base import CHANGED_SINCE_PREVIEW, BulkWorkflowContext
+from .bulk_workflows.persistence import persist_bulk_changes
 from .cyclonedx_export import (
     DEFAULT_ASSESSMENT_SOURCE,
     DEFAULT_PROPERTY_PREFIX,
     valid_property_prefix,
     valid_ticket_prefix,
 )
-from .same_issue import REASON_UNKNOWN_COMPONENT, SameIssueIndex, facts_by_uuid
+from .dt_client import DTClient
+from .dt_text import export_text
+from .event_routes import progress_stream
+from .evidence_services import evidence_sources
 from .finding_lifecycle_services import (
     ORIGIN_CARRIED_OVER_BY_ALIAS,
     ORIGIN_CARRIED_OVER_BY_SAME_ISSUE,
     alias_map,
-    vuln_ids_by_uuid,
     alias_proposal,
     describe_gone_findings,
     earlier_assessments,
+    vuln_ids_by_uuid,
 )
 from .gone_component_names import resolve_gone_component_names
-from .project_archive_services import get_project_archive_path
-from .team_mapping import normalize_team_values
-from .version import get_app_version
-from .assessment_outbox_services import AssessmentRevisionConflictError, assessment_key
-from .assessment_review import MAX_REVIEW_RATIONALE
-from .assessment_use_cases import (
-    AssessmentConflictError,
-    AssessmentPermissionError,
-    AssessmentRequest,
-    AssessmentValidationError,
-    accepted_assessment_results as _accepted_assessment_results,
-    clean_up_assessment,
-    delete_assessment,
-    request_assessment_changes,
-    save_assessment,
-)
-from .assessment_restore_services import (
-    refresh_group_restore_metadata,
-    update_component_restore_metadata,
-)
-from .assessment_snapshot_services import (
-    assessment_group_index_matches,
-    assessment_identity_key,
-    build_assessment_group_index,
-    find_assessment_group_ids,
-)
-from .bulk_workflows.assessment_restore import (
-    build_assessment_restore_payloads as workflow_assessment_restore_payloads,
-    build_assessment_restore_preview as workflow_assessment_restore_preview,
-)
-from .bulk_workflows.non_compliant_approvals import reopen_non_compliant_workflow
-from .bulk_workflows.assessment_repair import create_assessment_repair_workflow
-from .bulk_workflows.base import (
-    CHANGED_SINCE_PREVIEW,
-    BulkWorkflowContext,
-    BulkWorkflowRegistry,
-    build_preview_token,
-    diff_items,
-    preview_as_shown,
-    group_fingerprints,
-)
-from .bulk_workflows.team_assessment_restore import (
-    create_team_assessment_restore_workflow,
-)
-from .team_assessment_restore_services import (
-    RestoreSourceError,
-    RestoreSourceStore,
-    read_assessment_history,
-    read_dependency_track_vdr,
-)
-from .ports import AssessmentHistorySource
-from . import team_assessment_restore_services
-from .dt_client import DTClient
 from .grouped_vuln_services import (
     build_grouped_vuln_statistics_rollup,
     summarize_grouped_vulnerabilities,
@@ -106,26 +91,40 @@ from .logic import (
     score_to_severity,
     without_historical_blocks,
 )
+from .project_archive_services import get_project_archive_path
+from .query_execution_services import (
+    JobCapacity,
+    QueryCapacityError,
+    QuerySupersededError,
+)
 from .rescore_rule_services import (
     RescoreRuleError,
     build_rescore_rule_sync_payloads,
     build_rescore_rule_sync_preview,
 )
-from .query_execution_services import QueryCapacityError, QuerySupersededError
-from .first_seen import cutoff_range_start_ms, normalize_cutoff
-from .assessment_emails import for_export
-from .dt_text import export_text
+from .same_issue import REASON_UNKNOWN_COMPONENT, SameIssueIndex, facts_by_uuid
 from .source_write_policy import EXPORT_MODE_DISABLED, get_export_mode
+from .ssvc_enrichment_services import get_service as get_ssvc_enrichment_service
+from .ssvc_services import get_models as get_ssvc_models
+from .ssvc_services import summarize_group as summarize_ssvc_group
+from .task_access import completed_task_full_groups as _completed_task_full_groups
+from .task_access import task_for_user as _task_for_user
+from .task_group_query_services import (
+    TASK_SNAPSHOT_REFRESH_LOCK as _TASK_SNAPSHOT_REFRESH_LOCK,
+)
 from .task_group_query_services import (
     get_or_build_task_group_query_index,
+    invalidate_patched_index,
     query_task_groups,
     split_query_values,
 )
 from .team_group_services import (
-    team_values,
     canonical_team_group_structure,
     resolve_team_groups,
+    team_values,
 )
+from .team_mapping import normalize_team_values
+from .version import get_app_version
 
 
 class AssessmentDetailsRequest(BaseModel):
@@ -176,7 +175,7 @@ class ExportDiscardRequest(BaseModel):
 class AssessmentDeletionRequest(BaseModel):
     instances: list[dict]
     # A team name, "General", or omitted/null for the whole assessment.
-    team: Optional[str] = None
+    team: str | None = None
 
 
 class AssessmentChangesRequest(BaseModel):
@@ -194,98 +193,22 @@ class AssessmentCleanupRequest(BaseModel):
     # "apply": give them the assessment of ``source``; "clear": remove theirs.
     action: Literal["apply", "clear"]
     # A team name, "General", or omitted/null for the whole assessment.
-    team: Optional[str] = None
+    team: str | None = None
     # The finding whose stored assessment is kept (for "apply").
-    source: Optional[dict] = None
+    source: dict | None = None
     # "project|component|vulnerability" to the revision a preview showed.
-    revisions: Optional[dict[str, int]] = None
+    revisions: dict[str, int] | None = None
     dry_run: bool = False
 
 
 class ExportRequest(BaseModel):
     # Omit to export everything that is due.
-    update_ids: Optional[list[str]] = None
+    update_ids: list[str] | None = None
 
 
 class AssessmentRestoreRequest(BaseModel):
     task_id: str
-    group_ids: Optional[list[str]] = None
-
-
-class BulkWorkflowFilters(BaseModel):
-    original_severity: list[str] = Field(default_factory=list)
-    ssvc: list[str] = Field(default_factory=list)
-    evidence: list[str] = Field(default_factory=list)
-    flags: list[str] = Field(default_factory=list)
-    q: str = ""
-    lifecycle: list[str] = Field(default_factory=list)
-    inconsistency_reason: list[str] = Field(default_factory=list)
-    analysis: list[str] = Field(default_factory=list)
-    tag: str = ""
-    team: str = ""
-    teams: list[str] = Field(default_factory=list)
-    team_assessment: Literal["ANY", "MISSING", "DOCUMENTED"] = "ANY"
-    id: str = ""
-    product_component: str = ""
-    component: str = ""
-    assignee: str = ""
-    dependency: list[str] = Field(default_factory=list)
-    versions: list[str] = Field(default_factory=list)
-    cvss_mismatch: bool = False
-    not_rescored: bool = False
-    new_findings: bool = False
-    reopen_reason: Literal["", "assessment_changed", "assessment_cleared", "team_removed", "changes_requested", "resubmitted", "unknown"] = ""
-    reopened: bool = False
-    awaiting_review: bool = False
-    changes_requested: bool = False
-    mcp_assessments: bool = False
-    non_compliant: bool = False
-    cutoff: str = ""
-    cutoff_mode: Literal["before", "after", "between"] = "before"
-    # Empty: published, or attributed for the retired attribution-age filter.
-    cutoff_basis: Literal["", "published", "attributed"] = ""
-    cutoff_start: str = ""
-    cutoff_end: str = ""
-    # Retired (ADR 0015): read as ``cutoff=<N>d`` when no cutoff is given.
-    attributed_before_days: Optional[int] = None
-    attribution_mode: str = "older"
-
-    @field_validator("cutoff")
-    @classmethod
-    def _valid_cutoff(cls, value: str) -> str:
-        return normalize_cutoff(value)
-
-    @field_validator("cutoff_start", "cutoff_end")
-    @classmethod
-    def _valid_cutoff_range_date(cls, value: str) -> str:
-        if value:
-            cutoff_range_start_ms(value)
-        return value
-    # One vulnerability group, by its exact id: a workflow run for that
-    # vulnerability only (the card's Repair…). The other filters still apply.
-    group_id: str = ""
-
-
-class BulkWorkflowRequest(BaseModel):
-    task_id: str
-    filters: BulkWorkflowFilters = Field(default_factory=BulkWorkflowFilters)
-    # An uploaded input (``POST /bulk-workflows/sources``) for a workflow
-    # that reads one.
-    source_id: Optional[str] = None
-
-
-class BulkWorkflowApplyRequest(BulkWorkflowRequest):
-    group_ids: list[str] = Field(default_factory=list)
-    preview_token: str
-    # Per selected group, the fingerprint of its preview item as the preview
-    # showed it (``group_fingerprints`` of the preview response).
-    group_fingerprints: dict[str, str] = Field(default_factory=dict)
-    # The preview items the fingerprints were taken from: a refused apply
-    # reports which fields of a selected group changed (never used to write).
-    group_items: dict[str, dict[str, Any]] = Field(default_factory=dict)
-    # Selected groups whose new findings (added by a new project version)
-    # are to be synchronized too. Nothing is copied onto them otherwise.
-    include_new_findings: list[str] = Field(default_factory=list)
+    group_ids: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -297,7 +220,7 @@ class GeneralApiRouteDeps:
     get_dt_client_cls: Callable[[], type]
     create_tracked_task: Callable[[Any], Any]
     process_grouped_vulns_task: Callable[
-        [str, str, Optional[str], DTClient, str], Awaitable[None]
+        [str, str, str | None, DTClient, str], Awaitable[None]
     ]
     sort_projects_by_version: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
     load_team_mapping: Callable[[], dict[str, Any]]
@@ -321,10 +244,6 @@ class GeneralApiRouteDeps:
     build_assessment_payloads: Callable[
         [AssessmentRequest, str, str], list[tuple[dict, dict]]
     ]
-    apply_assessment_payloads: Callable[..., Awaitable[list[dict[str, Any]]]]
-    finalize_assessment_results: Callable[
-        [list[dict[str, Any]]], Awaitable[list[dict[str, Any]]]
-    ]
     get_bom_analysis_cache_cls: Callable[[], type]
     default_dependency_chain_limit: int
     service_unavailable_response: dict[int | str, dict[str, Any]]
@@ -333,16 +252,19 @@ class GeneralApiRouteDeps:
     code_evidence_store: Any = None
     # A user's read of a product renews its interest for the background sync
     # (``ProductInterest.touch``; ADR 0004, "Interest and leases").
-    note_interest: Callable[[str, Optional[str]], None] = lambda *_args: None
+    note_interest: Callable[[str, str | None], None] = lambda *_args: None
     get_grouped_vuln_cache_revision: Callable[..., Any] = lambda **_kwargs: None
     run_group_build: Callable[..., Awaitable[Any]] = asyncio.to_thread
+    build_capacity: JobCapacity | None = None
+    review_capacity: JobCapacity = field(default_factory=lambda: JobCapacity(4))
     group_query_executor: Any = None
     detail_executor: Any = None
     task_event_hub: Any = None
+    publish_local_save: Callable[[list[tuple[str, str, str]]], None] | None = None
     # The team mapping as stored (``logic.load_team_mapping_document``): it
     # lists every team, also one without entries, for team groups and
     # aliases. ``None`` reads them from ``load_team_mapping``.
-    load_team_mapping_document: Optional[Callable[[], dict[str, Any]]] = None
+    load_team_mapping_document: Callable[[], dict[str, Any]] | None = None
 
 
 def _team_document(deps: Any, team_mapping: dict[str, Any]) -> dict[str, Any]:
@@ -352,29 +274,7 @@ def _team_document(deps: Any, team_mapping: dict[str, Any]) -> dict[str, Any]:
     return load() if callable(load) else team_mapping
 
 
-_TASK_SNAPSHOT_REFRESH_LOCK = threading.RLock()
-# Reading findings' assessment history for a restore: one source request per
-# finding, a few at a time.
-HISTORY_SOURCE_MAX_FINDINGS = 20000
-HISTORY_SOURCE_CONCURRENCY = 6
 TASK_EVENT_LOG_TAIL = 20
-
-
-def _task_for_user(
-    deps: GeneralApiRouteDeps,
-    task_id: str,
-    user: str,
-) -> dict[str, Any] | None:
-    task = deps.tasks.get(task_id)
-    if not isinstance(task, dict):
-        return None
-    owners = task.get("_owners")
-    if task.get("_owner") != user and (
-        not isinstance(owners, set) or user not in owners
-    ):
-        return None
-    task["_last_accessed_at"] = datetime.now(timezone.utc)
-    return task
 
 
 def _public_task_status(
@@ -399,7 +299,7 @@ def _grouped_vuln_task_key(
     deps: GeneralApiRouteDeps,
     *,
     name: str,
-    cve: Optional[str],
+    cve: str | None,
     response_mode: str,
 ) -> tuple[str, str, str, str, str]:
     cache_revision = deps.get_grouped_vuln_cache_revision(name=name)
@@ -436,11 +336,17 @@ def _finalize_grouped_vuln_task_key(
             or len(task_key) != 5
         ):
             return
-        revision_text = json.dumps(
-            deps.get_grouped_vuln_cache_revision(name=task_key[0]),
-            sort_keys=True,
-            default=str,
-        )
+    # Revision reads can load the entire project list. Publish only if the
+    # registry still contains this build when the worker finishes reading.
+    revision_text = json.dumps(
+        deps.get_grouped_vuln_cache_revision(name=task_key[0]),
+        sort_keys=True,
+        default=str,
+    )
+    with _TASK_SNAPSHOT_REFRESH_LOCK:
+        if (deps.tasks.get(task_id) is not task or task.get("_task_key") != task_key
+                or task.get("status") != "completed"):
+            return
         covered_at_start = _task_project_uuids(task)
         task["_task_key"] = (
             task_key[0],
@@ -466,7 +372,7 @@ def _finalize_grouped_vuln_task_key(
             logger.info(
                 "Grouped snapshot of %s: built in %.1f s (task %s)",
                 task_key[0] or "all projects",
-                (datetime.now(timezone.utc) - created_at).total_seconds(),
+                (datetime.now(UTC) - created_at).total_seconds(),
                 task_id,
             )
 
@@ -564,7 +470,7 @@ def _claim_reusable_grouped_vuln_task(
                 task["_owners"] = owners
             owners.add(user)
             task["_reuse_count"] = int(task.get("_reuse_count") or 0) + 1
-            task["_last_accessed_at"] = datetime.now(timezone.utc)
+            task["_last_accessed_at"] = datetime.now(UTC)
             return task
     return None
 
@@ -711,18 +617,6 @@ def _refresh_group_rescoring_metadata(group: dict[str, Any]) -> None:
     effective_score = best_score if best_score is not None else group.get("cvss_score")
     if effective_score is not None:
         group["severity"] = score_to_severity(float(effective_score))
-
-
-def _get_or_build_assessment_group_index(
-    task: dict[str, Any],
-    key: str,
-    groups: list[dict[str, Any]],
-) -> dict[str, Any]:
-    index = task.get(key)
-    if not assessment_group_index_matches(index, groups):
-        index = build_assessment_group_index(groups)
-        task[key] = index
-    return index
 
 
 def _prepare_grouped_task_replacements(
@@ -876,7 +770,7 @@ def _refresh_grouped_vuln_task_snapshots_locked(
     flag_running: bool = True,
 ) -> int:
     refreshed = 0
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     by_finding_uuid, by_identity = _build_assessment_payload_lookup(payloads)
 
     changed_projects = {
@@ -916,7 +810,7 @@ def _refresh_grouped_vuln_task_snapshots_locked(
             ] = {}
 
             if isinstance(full_result, list):
-                full_index = _get_or_build_assessment_group_index(
+                full_index = get_or_build_assessment_group_index(
                     task,
                     "_assessment_full_group_index",
                     full_result,
@@ -939,7 +833,7 @@ def _refresh_grouped_vuln_task_snapshots_locked(
                 isinstance(partial_full_result, list)
                 and partial_full_result is not full_result
             ):
-                partial_index = _get_or_build_assessment_group_index(
+                partial_index = get_or_build_assessment_group_index(
                     task,
                     "_assessment_partial_group_index",
                     partial_full_result,
@@ -963,7 +857,7 @@ def _refresh_grouped_vuln_task_snapshots_locked(
                 and not partial_replacements
                 and isinstance(result, list)
             ):
-                result_index = _get_or_build_assessment_group_index(
+                result_index = get_or_build_assessment_group_index(
                     task,
                     "_assessment_result_group_index",
                     result,
@@ -1040,7 +934,7 @@ def _refresh_grouped_vuln_task_snapshots_locked(
                     partial_replacements,
                 )
 
-            task.pop("_group_query_index", None)
+            invalidate_patched_index(task)
             task["updated_at"] = now
             refreshed += 1
             break
@@ -1055,7 +949,7 @@ async def start_grouped_vuln_task(
     deps: GeneralApiRouteDeps,
     *,
     name: str,
-    cve: Optional[str],
+    cve: str | None,
     response_mode: str,
     user: str,
     token: str | None = None,
@@ -1082,7 +976,7 @@ async def start_grouped_vuln_task(
         return {"task_id": reusable_task["id"], "reused": True}
 
     task_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     read_seq = getattr(_ASSESSMENT_WRITE_TRACKER, "assessment_write_seq", None)
     with _TASK_SNAPSHOT_REFRESH_LOCK:
         # Recheck under the registry lock so simultaneous requests cannot
@@ -1095,7 +989,7 @@ async def start_grouped_vuln_task(
         if reusable_task is not None:
             _log_grouped_snapshot_choice(deps, name, reusable_task, None)
             return {"task_id": reusable_task["id"], "reused": True}
-        deps.tasks[task_id] = {
+        task_record = {
             "id": task_id,
             "_owner": user,
             "_owners": {user},
@@ -1116,6 +1010,10 @@ async def start_grouped_vuln_task(
             "log": ["Starting..."],
         }
 
+        if deps.build_capacity is not None:
+            deps.build_capacity.acquire(user)
+        deps.tasks[task_id] = task_record
+
     async def task_wrapper():
         settings = deps.dt_settings_cls()
         client_cls = deps.get_dt_client_cls()
@@ -1132,12 +1030,37 @@ async def start_grouped_vuln_task(
                 client,
                 response_mode,
             )
-            _finalize_grouped_vuln_task_key(deps, task_id)
+            await asyncio.to_thread(_finalize_grouped_vuln_task_key, deps, task_id)
 
     _log_grouped_snapshot_choice(
         deps, name, None, "; ".join(dict.fromkeys(reasons)) or "no snapshot yet"
     )
-    deps.create_tracked_task(task_wrapper())
+    work = task_wrapper()
+    try:
+        job = deps.create_tracked_task(work)
+    except BaseException:
+        work.close()
+        deps.tasks.pop(task_id, None)
+        if deps.build_capacity is not None:
+            deps.build_capacity.release(user)
+        raise
+    if deps.build_capacity is not None:
+        def finish_build(done: asyncio.Task) -> None:
+            # Even cancellation before the coroutine starts returns its slot.
+            deps.build_capacity.release(user)
+            if done.cancelled() or done.exception() is not None:
+                # A failed client setup or finalization cannot remain joinable.
+                if deps.tasks.get(task_id) is task_record:
+                    now = datetime.now(UTC)
+                    task_record.update(status="failed", message="Project build interrupted. Please retry.",
+                                       updated_at=now, completed_at=now)
+                    if deps.task_event_hub is not None:
+                        deps.task_event_hub.notify(task_id)
+                if not done.cancelled():
+                    deps.logger.error("Project build %s interrupted (%s)", task_id,
+                                      type(done.exception()).__name__)
+
+        job.add_done_callback(finish_build)
     return {"task_id": task_id, "reused": False}
 
 
@@ -1164,13 +1087,25 @@ def _log_grouped_snapshot_choice(
         )
 
 
-def refresh_grouped_vuln_task_snapshots(
-    tasks: dict[str, Any],
+async def refresh_after_save(
+    deps: GeneralApiRouteDeps,
     payloads: list[tuple[dict[str, Any], dict[str, Any]]],
-    team_mapping: dict[str, Any],
-) -> int:
-    """Apply accepted assessment changes to the live task snapshots."""
-    return _refresh_grouped_vuln_task_snapshots(tasks, payloads, team_mapping)
+) -> None:
+    """Publish local saves after patching snapshots, never on a detail read."""
+    if not payloads:
+        return
+
+    def refresh():
+        _refresh_grouped_vuln_task_snapshots(deps.tasks, payloads, deps.load_team_mapping())
+        publish = getattr(deps, "publish_local_save", None)
+        if publish is not None:
+            publish([key for instance, _ in payloads if (key := assessment_key(instance))])
+
+    try:
+        await asyncio.to_thread(refresh)
+    except Exception:
+        # The write already committed. Reporting a failed save could cause a retry.
+        deps.logger.exception("Failed to refresh snapshots or publish local assessment changes")
 
 
 def refresh_task_snapshots_for_assessments(
@@ -1308,7 +1243,7 @@ def _register_project_routes(
 ) -> None:
     @router.get("/projects", responses=deps.service_unavailable_response)
     async def search_projects(
-        name: Optional[str] = None,
+        name: str | None = None,
         *,
         client: Annotated[DTClient, Depends(client_dependency)],
         user: Annotated[str, Depends(current_user_dependency)],
@@ -1316,7 +1251,7 @@ def _register_project_routes(
         try:
             return await deps.cache_manager.get_projects(client, name or "")
         except Exception as exc:
-            deps.logger.error("Error fetching projects from Dependency-Track: %s", exc)
+            deps.logger.error("Error fetching projects from Dependency-Track: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=503,
                 detail="Dependency-Track unavailable for project search. Please check DT server settings.",
@@ -1332,7 +1267,7 @@ def _register_task_routes(
     async def start_group_vulns_task(
         name: str,
         request: Request,
-        cve: Optional[str] = None,
+        cve: str | None = None,
         response_mode: str = Query("full", pattern="^(full|summary)$"),
         include_completed: bool = False,
         *,
@@ -1374,6 +1309,7 @@ def _register_task_routes(
     @router.get("/tasks/{task_id}/events")
     async def stream_task_events(
         task_id: str,
+        request: Request,
         *,
         user: Annotated[str, Depends(current_user_dependency)],
     ):
@@ -1425,14 +1361,7 @@ def _register_task_routes(
                 if next_version == version:
                     yield "\n"
 
-        return StreamingResponse(
-            event_stream(),
-            media_type="application/x-ndjson",
-            headers={
-                "Cache-Control": "no-cache",
-                "X-Accel-Buffering": "no",
-            },
-        )
+        return progress_stream(request, user, current_user_dependency, event_stream())
 
     @router.get("/tasks/{task_id}/groups")
     async def get_task_groups(
@@ -1478,9 +1407,10 @@ def _register_task_routes(
         limit: int = Query(100, ge=1, le=1000),
         include_counts: bool = True,
         generation: int = Query(0, ge=0),
+        view_id: str = Query("", max_length=64, pattern=r"^[a-zA-Z0-9_-]*$"),
         *,
         user: Annotated[str, Depends(current_user_dependency)],
-    ):
+    ) -> dict[str, Any]:
         task = _task_for_user(deps, task_id, user)
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
@@ -1550,7 +1480,8 @@ def _register_task_routes(
                 response = await deps.group_query_executor.run(
                     _query_task_group_window,
                     *query_args,
-                    key=(user, task_id, "groups"),
+                    probe_cache=True, owner=user,
+                    key=(user, task_id, "groups", view_id),
                     generation=generation,
                 )
         except QuerySupersededError as exc:
@@ -1618,9 +1549,10 @@ def _register_task_routes(
         limit: int = Query(100, ge=1, le=1000),
         include_counts: bool = True,
         generation: int = Query(0, ge=0),
+        view_id: str = Query("", max_length=64, pattern=r"^[a-zA-Z0-9_-]*$"),
         *,
         user: Annotated[str, Depends(current_user_dependency)],
-    ):
+    ) -> dict[str, Any]:
         task = _task_for_user(deps, task_id, user)
         if not task:
             raise HTTPException(status_code=404, detail="Task not found")
@@ -1687,7 +1619,8 @@ def _register_task_routes(
                     _query_task_group_window,
                     *query_args,
                     hydrate_full=True,
-                    key=(user, task_id, "group-details"),
+                    probe_cache=True, owner=user,
+                    key=(user, task_id, "group-details", view_id),
                     generation=generation,
                 )
         except QuerySupersededError as exc:
@@ -1725,7 +1658,7 @@ def _register_task_routes(
 
         if deps.detail_executor is None:
             return await asyncio.to_thread(hydrate_group_detail)
-        return await deps.detail_executor.run(hydrate_group_detail)
+        return await deps.detail_executor.run(hydrate_group_detail, wait_for_capacity=False)
 
     @router.get("/tasks/{task_id}/statistics")
     async def get_task_statistics(
@@ -1754,10 +1687,20 @@ def _register_statistics_route(
     current_user_dependency: Callable[..., Any],
     client_dependency: Callable[..., Any],
 ) -> None:
-    @router.get("/statistics", responses=deps.service_unavailable_response)
+    async def reserve_statistics_slot(user: str = Depends(current_user_dependency)):
+        if deps.build_capacity is not None:
+            deps.build_capacity.acquire(user)
+        try:
+            yield
+        finally:
+            if deps.build_capacity is not None:
+                deps.build_capacity.release(user)
+
+    @router.get("/statistics", responses=deps.service_unavailable_response,
+                dependencies=[Depends(reserve_statistics_slot)])
     async def get_statistics(
-        name: Optional[str] = None,
-        cve: Optional[str] = None,
+        name: str | None = None,
+        cve: str | None = None,
         *,
         client: Annotated[DTClient, Depends(client_dependency)],
         user: Annotated[str, Depends(current_user_dependency)],
@@ -1765,7 +1708,7 @@ def _register_statistics_route(
         try:
             projects = await deps.cache_manager.get_projects(client, name or "")
         except Exception as exc:
-            deps.logger.error("Error fetching projects from Dependency-Track: %s", exc)
+            deps.logger.error("Error fetching projects from Dependency-Track: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=503,
                 detail="Dependency-Track unavailable when fetching statistics. Please verify DT server is reachable.",
@@ -1816,46 +1759,13 @@ def _register_statistics_route(
         return await deps.run_group_build(aggregate)
 
 
-def _completed_task_full_groups(
-    deps: GeneralApiRouteDeps,
-    task_id: str,
-    user: str,
-) -> list[dict[str, Any]]:
-    task = _task_for_user(deps, task_id, user)
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-    if task.get("status") != "completed":
-        raise HTTPException(status_code=409, detail="Task is not completed")
-
-    full_result = task.get("_full_result")
-    if isinstance(full_result, list):
-        return full_result
-    result = task.get("result")
-    if isinstance(result, list) and task.get("result_mode") != "summary":
-        return result
-    raise HTTPException(status_code=409, detail="Full task result is unavailable")
-
-
-def _assessment_group_instances(group: dict[str, Any]) -> list[dict[str, Any]]:
-    return [
-        {
-            **component,
-            "project_uuid": component.get("project_uuid") or version.get("project_uuid"),
-            "project_version": component.get("project_version") or version.get("project_version"),
-            "tags": component.get("tags") or group.get("tags") or [],
-        }
-        for version in group.get("affected_versions") or []
-        for component in version.get("components") or []
-    ]
-
-
 def _assessment_review_scope(
     deps: GeneralApiRouteDeps, task_id: str, group_id: str, user: str
 ) -> list[dict[str, Any]]:
     groups = _completed_task_full_groups(deps, task_id, user)
     for group in groups:
         if group.get("id") == group_id:
-            return _assessment_group_instances(group)
+            return assessment_group_instances(group)
     raise HTTPException(status_code=404, detail="Vulnerability not found")
 
 
@@ -1865,67 +1775,12 @@ def _assessment_approval_scope(
     """Include related findings even when a legacy approval names a subset."""
     if req.approve and deps.get_user_role(user).upper() != "REVIEWER":
         raise AssessmentPermissionError("Only reviewers can approve an assessment")
-    submitted = {assessment_key(instance) for instance in req.instances}
     scope: list[dict[str, Any]] | None = None
     if req.review_task_id or req.review_group_id:
         if not req.review_task_id or not req.review_group_id:
             raise AssessmentValidationError("Name both the review task and vulnerability")
         scope = _assessment_review_scope(deps, req.review_task_id, req.review_group_id, user)
-        if not submitted or None in submitted or not submitted <= {
-            assessment_key(instance) for instance in scope
-        }:
-            raise AssessmentValidationError("Reload the vulnerability before saving its review")
-        if not req.approve:
-            return scope
-    if not req.approve:
-        return None
-    related = {assessment_key(instance): instance for instance in req.instances}
-    if scope is not None:
-        related.update({
-            key: instance for instance in scope
-            if (key := assessment_key(instance)) is not None
-        })
-    found_group = scope is not None
-    identities = {key for key in submitted if key is not None}
-    for task in list(deps.tasks.values()):
-        if not isinstance(task, dict) or task.get("status") != "completed":
-            continue
-        full_result = task.get("_full_result")
-        if isinstance(full_result, list):
-            groups = full_result
-            index_name = "_assessment_full_group_index"
-        elif task.get("result_mode") != "summary" and isinstance(task.get("result"), list):
-            groups = task["result"]
-            index_name = "_assessment_result_group_index"
-        else:
-            continue
-        index = _get_or_build_assessment_group_index(task, index_name, groups)
-        for group_id in find_assessment_group_ids(index, (), identities):
-            group = groups[index["positions"][group_id]]
-            found_group = True
-            related.update({
-                key: instance for instance in _assessment_group_instances(group)
-                if (key := assessment_key(instance)) is not None
-            })
-    if not found_group:
-        manager = deps.cache_manager
-        outbox = getattr(manager, "assessment_outbox", None)
-        if outbox is not None:
-            projects = {key[0] for key in submitted if key is not None}
-            cached = manager.get_cached_project_versions()
-            requested_names = {
-                item.get("name") for item in cached if item.get("uuid") in projects
-            } - {None, ""}
-            projects.update(
-                item["uuid"] for item in cached
-                if item.get("uuid") and item.get("name") in requested_names
-            )
-            if outbox.has_changes_requests(projects):
-                raise AssessmentValidationError(
-                    "Reload the full vulnerability before approving; the project has review requests"
-                )
-    return list(related.values())
-
+    return assessment_save_scope(req, scope, deps.tasks, deps.cache_manager)
 
 
 def _team_alias_map(team_mapping: dict[str, Any]) -> dict[str, str]:
@@ -1967,8 +1822,12 @@ def _stable_query_context_digest(*values: Any) -> str:
 def _task_group_query_context(
     deps: GeneralApiRouteDeps,
     task: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    group_index = get_or_build_task_group_query_index(task)
+    *,
+    cache_only: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    group_index = get_or_build_task_group_query_index(task, cache_only=cache_only)
+    if group_index is None:
+        return None
     rescore_rules = _configured_rescore_rules(deps)
     load_team_mapping = getattr(deps, "load_team_mapping", None)
     team_mapping = load_team_mapping() if callable(load_team_mapping) else {}
@@ -1981,16 +1840,21 @@ def _task_group_query_context(
         team_document,
         team_group_config,
     )
-    cache_key = (id(group_index), config_digest)
+    cache_key = (group_index.setdefault("_context_token", object()), config_digest)
     context_lock = task.setdefault("_group_query_context_lock", threading.RLock())
 
-    with context_lock:
+    # Avoid holding up unrelated cache hits behind a context rebuild.
+    if not context_lock.acquire(blocking=not cache_only):
+        return None
+    try:
         cached = task.get("_group_query_context")
         if (
             isinstance(cached, dict)
             and cached.get("cache_key") == cache_key
         ):
             return group_index, cached
+        if cache_only:
+            return None
 
         try:
             team_groups = resolve_team_groups(
@@ -2021,7 +1885,8 @@ def _task_group_query_context(
         for row in group_index['rows']:
             group = row['group']
             reasons = []
-            for version in group.get('affected_versions', []):
+            versions = group.get('affected_versions', []) if reopenings_by_key else ()
+            for version in versions:
                 for component in version.get('components', []):
                     key = (version.get('project_uuid'), component.get('component_uuid'), component.get('vulnerability_uuid'))
                     for reason in reopenings_by_key.get(key, []):
@@ -2045,9 +1910,13 @@ def _task_group_query_context(
             ]
             codes = sorted({reason['reason_code'] for reason in reasons})
             row['fields']['reopen_reasons'] = codes
-            group.setdefault('list_metadata', {})['reopen_reasons'] = codes
             row['fields']['reopened'] = bool(reasons)
-            group.setdefault('list_metadata', {})['reopened'] = bool(reasons)
+            # Do not write live reopening state into shared snapshot groups.
+            metadata = group.get('list_metadata') or {}
+            row.setdefault('source', group)
+            row['group'] = {**group, 'list_metadata': {
+                **metadata, 'reopen_reasons': codes, 'reopened': bool(reasons),
+            }}
 
         # These fields are populated after the static query index is built.
         group_index['counts']['reopened'] = sum(bool(row['fields']['reopened']) for row in group_index['rows'])
@@ -2066,6 +1935,8 @@ def _task_group_query_context(
         }
         task["_group_query_context"] = context
         return group_index, context
+    finally:
+        context_lock.release()
 
 
 def _query_task_group_window(
@@ -2074,8 +1945,12 @@ def _query_task_group_window(
     query_options: dict[str, Any],
     *,
     hydrate_full: bool = False,
-) -> dict[str, Any]:
-    group_index, context = _task_group_query_context(deps, task)
+    cache_only: bool = False,
+) -> dict[str, Any] | None:
+    resolved = _task_group_query_context(deps, task, cache_only=cache_only)
+    if resolved is None:
+        return None
+    group_index, context = resolved
     options = dict(query_options)
     options["team_aliases"] = context["team_aliases"]
     options["team_groups"] = context["team_groups"]
@@ -2083,8 +1958,11 @@ def _query_task_group_window(
     options["dynamic_context_key"] = context["dynamic_context_key"]
     response = query_task_groups(
         group_index,
+        cache_only=cache_only,
         **options,
     )
+    if response is None:
+        return None
     if hydrate_full:
         full_by_id = task.get("_full_result_by_id") or {}
         response["items"] = [
@@ -2221,18 +2099,6 @@ def _filter_bulk_workflow_task_groups(
     return filtered_groups
 
 
-def _bulk_workflow_registry(
-    load_rescore_rules_or_raise: Callable[[], dict[str, Any]],
-) -> BulkWorkflowRegistry:
-    return BulkWorkflowRegistry(
-        [
-            create_assessment_repair_workflow(load_rescore_rules_or_raise),
-            reopen_non_compliant_workflow,
-            create_team_assessment_restore_workflow(),
-        ]
-    )
-
-
 def _bulk_workflow_context(
     deps: GeneralApiRouteDeps,
     req: BulkWorkflowRequest,
@@ -2271,19 +2137,11 @@ async def _apply_bulk_workflow_payloads(
     author: str | None = None,
     progress_callback: Callable[[int, int, dict[str, Any]], Any] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    persisted, payloads, changed = await _persist_local_assessment_payloads(
-        deps, payloads, author=author
+    persisted, payloads, changed = await persist_bulk_changes(
+        deps.cache_manager, payloads, author=author
     )
 
-    try:
-        await asyncio.to_thread(
-            _refresh_grouped_vuln_task_snapshots,
-            deps.tasks,
-            payloads,
-            deps.load_team_mapping(),
-        )
-    except Exception:
-        deps.logger.exception("Failed to refresh grouped task snapshots after bulk workflow")
+    await refresh_after_save(deps, payloads)
 
     finalized = _accepted_assessment_results(payloads, persisted)
     if progress_callback is not None:
@@ -2301,778 +2159,18 @@ async def _apply_bulk_workflow_payloads(
     return finalized, outcome
 
 
-async def _persist_local_assessment_payloads(
-    deps: GeneralApiRouteDeps,
-    payloads: list[tuple[dict[str, Any], dict[str, Any]]],
-    *,
-    author: str | None = None,
-) -> tuple[
-    list[dict[str, Any]], list[tuple[dict[str, Any], dict[str, Any]]], int
-]:
-    """Persist bulk payloads; returns what was stored, the payloads it was
-    stored for, and how many were left out as changed since the preview.
-
-    A payload carrying ``expected_revision`` is written only while its
-    finding still has that revision. One that no longer has it is left out
-    and the rest is written: a bulk write never replaces a save made after
-    its preview.
-    """
-    # A payload may name its own origin (a carried assessment keeps the
-    # carry's origin, as when applied one by one); the rest are the
-    # workflow's. One write per origin.
-    by_origin: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
-    for item in payloads:
-        by_origin.setdefault(str(item[1].pop("origin", None) or "bulk-workflow"), []).append(item)
-    if len(by_origin) > 1:
-        all_persisted: list[dict[str, Any]] = []
-        all_written: list[tuple[dict[str, Any], dict[str, Any]]] = []
-        all_changed = 0
-        for origin, items in by_origin.items():
-            persisted, written, changed = await _persist_local_assessment_payloads(
-                deps, [(i, {**p, "origin": origin}) for i, p in items], author=author
-            )
-            all_persisted += persisted
-            all_written += written
-            all_changed += changed
-        return all_persisted, all_written, all_changed
-    origin = next(iter(by_origin), "bulk-workflow")
-    expected: dict[tuple[str, str, str], int] = {}
-    for _instance, payload in payloads:
-        revision = payload.pop("expected_revision", None)
-        key = assessment_key(payload)
-        if revision is not None and key is not None:
-            expected[key] = int(revision)
-    persist = getattr(deps.cache_manager, "persist_assessment_updates", None)
-    if callable(persist):
-        remaining = list(payloads)
-        changed = 0
-        # Each conflict removes one payload, so this ends.
-        while True:
-            try:
-                # The reviewer who applied the workflow is the author of each change.
-                persisted = await persist(
-                    [payload for _instance, payload in remaining],
-                    replace=True,
-                    origin=origin,
-                    author=author,
-                    **({"expected_revisions": expected} if expected else {}),
-                )
-            except AssessmentRevisionConflictError as exc:
-                kept = [item for item in remaining if assessment_key(item[1]) != exc.key]
-                if len(kept) == len(remaining):
-                    raise
-                changed += len(remaining) - len(kept)
-                remaining = kept
-                if not remaining:
-                    return [], [], changed
-                continue
-            return persisted, remaining, changed
-
-    raw_payloads = [payload for _instance, payload in payloads]
-    bulk_queue = getattr(deps.cache_manager, "queue_analysis_updates", None)
-    if callable(bulk_queue):
-        update_ids = await bulk_queue(raw_payloads, replace=True)
-        return [
-            {
-                "id": update_id,
-                "revision": 0,
-                "payload": payload,
-            }
-            for update_id, payload in zip(update_ids, raw_payloads)
-        ], payloads, 0
-    raise RuntimeError("Assessment cache does not support durable updates")
-
-
-def _create_bulk_workflow_task(
-    deps: GeneralApiRouteDeps,
-    *,
-    kind: str,
-    source_task_id: str,
-    workflow_id: str,
-    user: str,
-) -> dict[str, Any]:
-    task_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc)
-    message = f"Queued bulk workflow {kind}."
-    task = {
-        "id": task_id,
-        "kind": f"bulk_workflow_{kind}",
-        "source_task_id": source_task_id,
-        "workflow_id": workflow_id,
-        "created_by": user,
-        "_owner": user,
-        "status": "pending",
-        "message": message,
-        "progress": 0,
-        "created_at": now,
-        "updated_at": now,
-        "result": None,
-        "log": [message],
-    }
-    deps.tasks[task_id] = task
-    return task
-
-
-def _update_bulk_workflow_task(
-    task: dict[str, Any],
-    *,
-    status: str | None = None,
-    message: str | None = None,
-    progress: int | None = None,
-    result: Any = None,
-    error: str | None = None,
-    error_detail: Any = None,
-    append_log: bool = True,
-) -> None:
-    now = datetime.now(timezone.utc)
-    if status is not None:
-        task["status"] = status
-    if message is not None:
-        task["message"] = message
-        if append_log:
-            task.setdefault("log", []).append(message)
-    if progress is not None:
-        task["progress"] = progress
-    if result is not None:
-        task["result"] = result
-    if error is not None:
-        task["error"] = error
-    if error_detail is not None:
-        task["error_detail"] = error_detail
-    task["updated_at"] = now
-    if status in {"completed", "failed"}:
-        task["completed_at"] = now
-
-
-def _bulk_workflow_task_error(exc: Exception) -> str:
-    if isinstance(exc, HTTPException):
-        return str(exc.detail)
-    return str(exc) or exc.__class__.__name__
-
-
-def check_preview(
-    plugin: Any,
-    req: BulkWorkflowApplyRequest,
-    filter_payload: dict[str, Any],
-    preview: dict[str, Any],
-    verb: str,
-) -> list[str]:
-    """The selected groups, if the preview still holds for them. The
-    task, filters and file must be those of the preview; each selected
-    group must still be selectable and unchanged since the preview
-    showed it. Other groups may have changed (the background sync writes
-    all the time): they are not checked."""
-    expected = build_preview_token(
-        plugin,
-        task_id=req.task_id,
-        filter_payload=filter_payload,
-    )
-    if req.preview_token != expected:
-        raise HTTPException(
+def _assessment_error_response(error: AssessmentUseCaseError) -> JSONResponse:
+    """Preserve the comparison data the editor needs to reconcile a stale save."""
+    if isinstance(error, AssessmentConflictError):
+        return JSONResponse(
             status_code=409,
-            detail=f"Bulk workflow preview is stale; reload it before {verb}.",
+            content={"status": "conflict", "conflicts": error.conflicts},
         )
-    selected = list(dict.fromkeys(req.group_ids))
-    selectable = set(plugin.selectable_ids(preview))
-    current = group_fingerprints(preview)
-    given = req.group_fingerprints or {}
-    changed = [
-        group_id
-        for group_id in selected
-        if group_id not in selectable
-        or given.get(group_id) is None
-        or current.get(group_id) != given[group_id]
-    ]
-    if changed:
-        now_items = {
-            str(item.get("group_id") or item.get("id") or ""): item
-            for item in preview.get("items") or []
-        }
-        seen_items = req.group_items or {}
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "preview_changed",
-                "message": (
-                    f"{len(changed)} selected group(s) changed since the preview; "
-                    f"reload it before {verb}."
-                ),
-                "changed_groups": changed,
-                # Per changed group, the fields that differ from the item the
-                # preview showed (empty when the request did not send items).
-                "changes": {
-                    group_id: diff_items(seen_items.get(group_id), now_items.get(group_id))
-                    for group_id in changed
-                    if group_id in seen_items or group_id in now_items
-                },
-            },
-        )
-    return selected
-
-
-def _bulk_workflow_error_detail(exc: Exception) -> dict[str, Any] | None:
-    """The structured part of an error (e.g. the groups that changed since
-    the preview), for the client to act on."""
-    if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
-        return exc.detail
-    return None
-
-
-def _register_bulk_workflow_routes(
-    router: APIRouter,
-    deps: GeneralApiRouteDeps,
-    current_user_dependency: Callable[..., Any],
-    client_dependency: Callable[..., Any],
-) -> None:
-    def require_reviewer(user: str) -> None:
-        if deps.get_user_role(user).upper() != "REVIEWER":
-            raise HTTPException(status_code=403, detail="Reviewer role required")
-
-    def load_rescore_rules_or_raise() -> dict[str, Any]:
-        rules = deps.load_rescore_rules()
-        if not rules:
-            raise HTTPException(status_code=409, detail="Rescore rules are not configured")
-        return rules
-
-    registry = _bulk_workflow_registry(load_rescore_rules_or_raise)
-    # Uploaded inputs of workflows that read one; memory only, per user.
-    source_store = RestoreSourceStore()
-
-    def resolve_source(plugin: Any, req: BulkWorkflowRequest, user: str) -> Any:
-        if plugin.source_kind is None:
-            return None
-        if not req.source_id:
-            raise HTTPException(
-                status_code=409,
-                detail="This bulk workflow needs an uploaded export; upload it first.",
-            )
-        source = source_store.get(user, req.source_id)
-        if source is None:
-            raise HTTPException(
-                status_code=404, detail="Uploaded export not found; upload it again"
-            )
-        return source
-
-    def token_filters(req: BulkWorkflowRequest, source: Any) -> dict[str, Any]:
-        filters = req.filters.model_dump()
-        if source is None:
-            return filters
-        # Another file gives another token: a preview of one file cannot be
-        # applied with another.
-        return {**filters, "source_sha256": source.sha256}
-
-    async def workflow_context(
-        plugin: Any, req: BulkWorkflowRequest, user: str
-    ) -> tuple[BulkWorkflowContext, Any]:
-        source = resolve_source(plugin, req, user)
-        context = await asyncio.to_thread(
-            _bulk_workflow_context,
-            deps,
-            req,
-            user,
-            plugin.id,
-            source,
-        )
-        return context, source
-
-    async def prepare_preview_response(
-        plugin: Any,
-        req: BulkWorkflowRequest,
-        user: str,
-    ) -> dict[str, Any]:
-        context, source = await workflow_context(plugin, req, user)
-        preview = await asyncio.to_thread(plugin.preview, context)
-        return {
-            "task_id": req.task_id,
-            "workflow": plugin.metadata(),
-            "preview_token": build_preview_token(
-                plugin,
-                task_id=req.task_id,
-                filter_payload=token_filters(req, source),
-            ),
-            "group_fingerprints": group_fingerprints(preview),
-            "selectable_group_ids": plugin.selectable_ids(preview),
-            **preview,
-        }
-
-    async def prepare_apply_response(
-        plugin: Any,
-        req: BulkWorkflowApplyRequest,
-        user: str,
-        client: DTClient,
-        progress_callback: Callable[[int, int, dict[str, Any]], Any] | None = None,
-    ) -> dict[str, Any]:
-        context, source = await workflow_context(plugin, req, user)
-        # The check is against the preview as shown (see preview_as_shown).
-        shown = await asyncio.to_thread(plugin.preview, preview_as_shown(context))
-        selected = check_preview(plugin, req, token_filters(req, source), shown, "applying")
-        payloads, skipped = await asyncio.to_thread(
-            plugin.build_payloads,
-            context,
-            selected,
-        )
-        finalized, outcome = await _apply_bulk_workflow_payloads(
-            deps,
-            client,
-            payloads,
-            author=user,
-            progress_callback=progress_callback,
-        )
-        summary = {
-            "selected_groups": len(selected),
-            "attempted": len(payloads),
-            **outcome,
-            **skipped,
-        }
-        if CHANGED_SINCE_PREVIEW in outcome and CHANGED_SINCE_PREVIEW in skipped:
-            summary[CHANGED_SINCE_PREVIEW] = (
-                outcome[CHANGED_SINCE_PREVIEW] + skipped[CHANGED_SINCE_PREVIEW]
-            )
-        return {
-            "task_id": req.task_id,
-            "workflow": plugin.metadata(),
-            "summary": summary,
-            "results": finalized,
-        }
-
-    async def prepare_document(
-        plugin: Any,
-        req: BulkWorkflowApplyRequest,
-        user: str,
-    ) -> str:
-        if plugin.document_builder is None:
-            raise HTTPException(
-                status_code=409, detail="This bulk workflow does not provide a document"
-            )
-        context, source = await workflow_context(plugin, req, user)
-        shown = await asyncio.to_thread(plugin.preview, preview_as_shown(context))
-        selected = check_preview(plugin, req, token_filters(req, source), shown, "exporting")
-        return await asyncio.to_thread(
-            plugin.build_document,
-            context,
-            selected,
-        )
-
-    @router.post("/bulk-workflows/sources")
-    async def upload_bulk_workflow_source(
-        file: Annotated[UploadFile, File(...)],
-        *,
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        """Read an export for a workflow that needs one; held in memory only."""
-        require_reviewer(user)
-        limit = team_assessment_restore_services.TEAM_RESTORE_MAX_UPLOAD_BYTES
-        content = await file.read(limit + 1)
-        if len(content) > limit:
-            raise HTTPException(
-                status_code=413,
-                detail=f"The export is larger than {limit // (1024 * 1024)} MiB.",
-            )
-        try:
-            source = await asyncio.to_thread(read_dependency_track_vdr, content)
-        except RestoreSourceError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        source_id = source_store.put(user, source)
-        return {
-            "source_id": source_id,
-            "summary": source.summary(),
-            "entries": len(source.entries),
-            "team_blocks": source.team_blocks,
-        }
-
-    @router.post("/bulk-workflows/sources/history-task")
-    async def start_history_source(
-        req: BulkWorkflowRequest,
-        request: Request,
-        *,
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        """Read the assessment history of every finding in view from the
-        source, as the input of a restore; a polled task. The result is the
-        same as an upload's."""
-        require_reviewer(user)
-        groups = _filter_bulk_workflow_task_groups(deps, req.task_id, req.filters, user)
-        findings = [
-            {**instance, "vuln_id": group.get("id")}
-            for group in groups
-            for version in group.get("affected_versions") or []
-            for instance in version.get("components") or []
-            if isinstance(instance, dict)
-            and all(instance.get(key) for key in ("project_uuid", "component_uuid", "vulnerability_uuid"))
-        ]
-        if len(findings) > HISTORY_SOURCE_MAX_FINDINGS:
-            raise HTTPException(
-                status_code=413,
-                detail=(
-                    f"{len(findings)} findings are in view; read the history of at most "
-                    f"{HISTORY_SOURCE_MAX_FINDINGS} at a time (filter first)."
-                ),
-            )
-        settings = deps.dt_settings_cls()
-        token = forwardable_bearer(request.headers.get("Authorization"))
-        cookies = dict(request.cookies)
-        operation = _create_bulk_workflow_task(
-            deps, kind="source", source_task_id=req.task_id, workflow_id="", user=user,
-        )
-
-        async def run() -> None:
-            _update_bulk_workflow_task(
-                operation, status="running",
-                message=f"Reading the history of {len(findings)} findings...", progress=5,
-            )
-            try:
-                client_cls = deps.get_dt_client_cls()
-                async with client_cls(
-                    settings.api_url, api_key=settings.api_key, token=token or "", cookies=cookies,
-                ) as client:
-                    if not isinstance(client, AssessmentHistorySource):
-                        raise HTTPException(
-                            status_code=422, detail="The source keeps no assessment history."
-                        )
-                    limit = asyncio.Semaphore(HISTORY_SOURCE_CONCURRENCY)
-                    done = 0
-                    failed = 0
-
-                    async def read(instance: dict[str, Any]):
-                        nonlocal done, failed
-                        async with limit:
-                            try:
-                                history = await client.get_assessment_history(
-                                    instance["project_uuid"],
-                                    instance["component_uuid"],
-                                    instance["vulnerability_uuid"],
-                                )
-                            except Exception:
-                                failed += 1
-                                history = []
-                        done += 1
-                        if done % 50 == 0 or done == len(findings):
-                            _update_bulk_workflow_task(
-                                operation,
-                                message=f"Read the history of {done} of {len(findings)} findings.",
-                                progress=5 + int(90 * done / max(1, len(findings))),
-                                append_log=done == len(findings),
-                            )
-                        return instance, history
-
-                    histories = await asyncio.gather(*(read(item) for item in findings))
-                source = read_assessment_history(
-                    list(histories),
-                    read_at=datetime.now(timezone.utc).isoformat(),
-                    failed=failed,
-                )
-                source_id = source_store.put(user, source)
-                _update_bulk_workflow_task(
-                    operation, status="completed", message="The history is read.", progress=100,
-                    result={
-                        "source_id": source_id,
-                        "summary": source.summary(),
-                        "entries": len(source.entries),
-                        "team_blocks": source.team_blocks,
-                    },
-                )
-            except Exception as exc:
-                deps.logger.exception("Reading the assessment history failed")
-                _update_bulk_workflow_task(
-                    operation, status="failed", message="Reading the history failed.",
-                    progress=100, error=_bulk_workflow_task_error(exc),
-                )
-
-        deps.create_tracked_task(run())
-        return {"task_id": operation["id"]}
-
-    @router.post("/bulk-workflows/summary")
-    async def bulk_workflow_summary(
-        req: BulkWorkflowRequest,
-        *,
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        require_reviewer(user)
-        # Resolving the task also rejects unknown or unfinished ones.
-        _completed_task_full_groups(deps, req.task_id, user)
-        workflows = [
-            {
-                **plugin.metadata(),
-                "candidate_count": None,
-                "summary": {},
-            }
-            for plugin in registry.all()
-        ]
-        return {
-            "task_id": req.task_id,
-            "workflows": workflows,
-        }
-
-    @router.post("/bulk-workflows/{workflow_id}/preview")
-    async def preview_bulk_workflow(
-        workflow_id: str,
-        req: BulkWorkflowRequest,
-        *,
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        require_reviewer(user)
-        plugin = registry.get(workflow_id)
-        if plugin is None:
-            raise HTTPException(status_code=404, detail="Bulk workflow not found")
-        return await prepare_preview_response(plugin, req, user)
-
-    @router.post("/bulk-workflows/{workflow_id}/apply")
-    async def apply_bulk_workflow(
-        workflow_id: str,
-        req: BulkWorkflowApplyRequest,
-        *,
-        client: Annotated[DTClient, Depends(client_dependency)],
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        require_reviewer(user)
-        plugin = registry.get(workflow_id)
-        if plugin is None:
-            raise HTTPException(status_code=404, detail="Bulk workflow not found")
-        return await prepare_apply_response(plugin, req, user, client)
-
-    @router.post("/bulk-workflows/{workflow_id}/document")
-    async def build_bulk_workflow_document(
-        workflow_id: str,
-        req: BulkWorkflowApplyRequest,
-        *,
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        require_reviewer(user)
-        plugin = registry.get(workflow_id)
-        if plugin is None:
-            raise HTTPException(status_code=404, detail="Bulk workflow not found")
-        document = await prepare_document(plugin, req, user)
-        return PlainTextResponse(
-            document,
-            media_type="text/markdown",
-            headers={
-                "Content-Disposition": (
-                    f'attachment; filename="{plugin.id}-tickets.md"'
-                )
-            },
-        )
-
-    @router.get("/bulk-workflows/tasks/{operation_id}")
-    async def get_bulk_workflow_task(
-        operation_id: str,
-        *,
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        require_reviewer(user)
-        operation = _task_for_user(deps, operation_id, user)
-        if not operation or not str(operation.get("kind", "")).startswith(
-            "bulk_workflow_"
-        ):
-            raise HTTPException(status_code=404, detail="Bulk workflow task not found")
-        return {
-            key: value
-            for key, value in operation.items()
-            if not str(key).startswith("_")
-        }
-
-    @router.post("/bulk-workflows/{workflow_id}/preview-task")
-    async def start_bulk_workflow_preview(
-        workflow_id: str,
-        req: BulkWorkflowRequest,
-        *,
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        require_reviewer(user)
-        plugin = registry.get(workflow_id)
-        if plugin is None:
-            raise HTTPException(status_code=404, detail="Bulk workflow not found")
-        _completed_task_full_groups(deps, req.task_id, user)
-        resolve_source(plugin, req, user)  # reject a missing upload up front
-        operation = _create_bulk_workflow_task(
-            deps,
-            kind="preview",
-            source_task_id=req.task_id,
-            workflow_id=workflow_id,
-            user=user,
-        )
-
-        async def run_preview() -> None:
-            _update_bulk_workflow_task(
-                operation,
-                status="running",
-                message="Preparing bulk workflow preview...",
-                progress=10,
-            )
-            try:
-                result = await prepare_preview_response(plugin, req, user)
-                _update_bulk_workflow_task(
-                    operation,
-                    status="completed",
-                    message="Bulk workflow preview is ready.",
-                    progress=100,
-                    result=result,
-                )
-            except Exception as exc:
-                deps.logger.exception("Bulk workflow preview failed")
-                _update_bulk_workflow_task(
-                    operation,
-                    status="failed",
-                    message="Bulk workflow preview failed.",
-                    progress=100,
-                    error=_bulk_workflow_task_error(exc),
-                )
-
-        deps.create_tracked_task(run_preview())
-        return {"task_id": operation["id"]}
-
-    @router.post("/bulk-workflows/{workflow_id}/apply-task")
-    async def start_bulk_workflow_apply(
-        workflow_id: str,
-        req: BulkWorkflowApplyRequest,
-        request: Request,
-        *,
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        require_reviewer(user)
-        plugin = registry.get(workflow_id)
-        if plugin is None:
-            raise HTTPException(status_code=404, detail="Bulk workflow not found")
-        _completed_task_full_groups(deps, req.task_id, user)
-        resolve_source(plugin, req, user)  # reject a missing upload up front
-        settings = deps.dt_settings_cls()
-        token = forwardable_bearer(request.headers.get("Authorization"))
-        cookies = dict(request.cookies)
-        operation = _create_bulk_workflow_task(
-            deps,
-            kind="apply",
-            source_task_id=req.task_id,
-            workflow_id=workflow_id,
-            user=user,
-        )
-
-        async def run_apply() -> None:
-            _update_bulk_workflow_task(
-                operation,
-                status="running",
-                message="Applying selected bulk workflow changes...",
-                progress=10,
-            )
-            try:
-                progress_counts = {"succeeded": 0, "failed": 0}
-                last_progress = 10
-
-                def update_progress(
-                    completed: int,
-                    total: int,
-                    result: dict[str, Any],
-                ) -> None:
-                    nonlocal last_progress
-                    outcome_key = (
-                        "succeeded"
-                        if result.get("status") == "success"
-                        else "failed"
-                    )
-                    progress_counts[outcome_key] += 1
-                    progress = 20 + int(70 * completed / max(1, total))
-                    if progress <= last_progress and completed < total:
-                        return
-                    last_progress = progress
-                    _update_bulk_workflow_task(
-                        operation,
-                        message=(
-                            f"Submitted {completed} of {total} assessment updates "
-                            f"({progress_counts['succeeded']} succeeded, "
-                            f"{progress_counts['failed']} awaiting durable fallback)."
-                        ),
-                        progress=progress,
-                        append_log=(completed == total or progress % 10 == 0),
-                    )
-
-                client_cls = deps.get_dt_client_cls()
-                async with client_cls(
-                    settings.api_url,
-                    api_key=settings.api_key,
-                    token=token or "",
-                    cookies=cookies,
-                ) as client:
-                    result = await prepare_apply_response(
-                        plugin,
-                        req,
-                        user,
-                        client,
-                        progress_callback=update_progress,
-                    )
-                _update_bulk_workflow_task(
-                    operation,
-                    status="completed",
-                    message="Bulk workflow changes were applied.",
-                    progress=100,
-                    result=result,
-                )
-            except Exception as exc:
-                deps.logger.exception("Bulk workflow apply failed")
-                _update_bulk_workflow_task(
-                    operation,
-                    status="failed",
-                    message="Bulk workflow apply failed.",
-                    progress=100,
-                    error=_bulk_workflow_task_error(exc),
-                    error_detail=_bulk_workflow_error_detail(exc),
-                )
-
-        deps.create_tracked_task(run_apply())
-        return {"task_id": operation["id"]}
-
-    @router.post("/bulk-workflows/{workflow_id}/document-task")
-    async def start_bulk_workflow_document(
-        workflow_id: str,
-        req: BulkWorkflowApplyRequest,
-        *,
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        require_reviewer(user)
-        plugin = registry.get(workflow_id)
-        if plugin is None:
-            raise HTTPException(status_code=404, detail="Bulk workflow not found")
-        if plugin.document_builder is None:
-            raise HTTPException(
-                status_code=409,
-                detail="This bulk workflow does not provide a document",
-            )
-        _completed_task_full_groups(deps, req.task_id, user)
-        resolve_source(plugin, req, user)  # reject a missing upload up front
-        operation = _create_bulk_workflow_task(
-            deps,
-            kind="document",
-            source_task_id=req.task_id,
-            workflow_id=workflow_id,
-            user=user,
-        )
-
-        async def run_document() -> None:
-            _update_bulk_workflow_task(
-                operation,
-                status="running",
-                message="Building the ticket document...",
-                progress=10,
-            )
-            try:
-                result = await prepare_document(plugin, req, user)
-                _update_bulk_workflow_task(
-                    operation,
-                    status="completed",
-                    message="Ticket document is ready.",
-                    progress=100,
-                    result=result,
-                )
-            except Exception as exc:
-                deps.logger.exception("Bulk workflow document export failed")
-                _update_bulk_workflow_task(
-                    operation,
-                    status="failed",
-                    message="Ticket document export failed.",
-                    progress=100,
-                    error=_bulk_workflow_task_error(exc),
-                    error_detail=_bulk_workflow_error_detail(exc),
-                )
-
-        deps.create_tracked_task(run_document())
-        return {"task_id": operation["id"]}
+    if isinstance(error, AssessmentPermissionError):
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    if isinstance(error, AssessmentValidationError):
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    raise error
 
 
 def _register_assessment_routes(
@@ -3109,11 +2207,6 @@ def _register_assessment_routes(
         client: Annotated[DTClient, Depends(client_dependency)],
         user: Annotated[str, Depends(current_user_dependency)],
     ):
-        deps.logger.info(
-            "Fetching assessment details for %d instances (User: %s)",
-            len(req.instances),
-            user,
-        )
         gathered_results = await deps.fetch_current_assessment_analyses(
             req,
             client,
@@ -3131,11 +2224,7 @@ def _register_assessment_routes(
                 "error": None,
             }
             if isinstance(result, Exception):
-                deps.logger.error(
-                    "Error fetching analysis for %s: %s",
-                    instance.get("finding_uuid"),
-                    result,
-                )
+                deps.logger.error("Assessment detail read failed (%s)", type(result).__name__)
                 result_item["error"] = str(result)
             else:
                 result_item["analysis"] = result
@@ -3192,30 +2281,14 @@ def _register_assessment_routes(
             raise HTTPException(status_code=403, detail="Reviewer role required")
         scope = _assessment_review_scope(deps, req.task_id, req.group_id, user)
 
-        async def refresh(payloads: list[tuple[dict[str, Any], dict[str, Any]]]) -> None:
-            try:
-                await asyncio.to_thread(
-                    _refresh_grouped_vuln_task_snapshots,
-                    deps.tasks, payloads, deps.load_team_mapping(),
-                )
-            except Exception:
-                deps.logger.exception("Failed to refresh assessment review snapshots")
-
         try:
             return await request_assessment_changes(
                 deps, scope, team=req.team, rationale=req.rationale, user=user,
                 revisions=req.revisions, withdraw=req.action == "withdraw",
-                after_persist=refresh,
+                after_persist=lambda payloads: refresh_after_save(deps, payloads),
             )
-        except AssessmentConflictError as exc:
-            return JSONResponse(
-                status_code=409,
-                content={"status": "conflict", "conflicts": exc.conflicts},
-            )
-        except AssessmentPermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except AssessmentValidationError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except AssessmentUseCaseError as exc:
+            return _assessment_error_response(exc)
 
     @router.post("/assessment/delete")
     async def delete_assessment_route(
@@ -3226,38 +2299,16 @@ def _register_assessment_routes(
         """Delete one team's assessment of the given findings, or all of it.
         The deletion is exported like any other change."""
 
-        async def refresh_task_snapshots(
-            payloads: list[tuple[dict[str, Any], dict[str, Any]]],
-        ) -> None:
-            try:
-                await asyncio.to_thread(
-                    _refresh_grouped_vuln_task_snapshots,
-                    deps.tasks,
-                    payloads,
-                    deps.load_team_mapping(),
-                )
-            except Exception:
-                deps.logger.exception(
-                    "Failed to refresh task snapshots after assessment deletion"
-                )
-
         try:
             results = await delete_assessment(
                 deps,
                 req.instances,
                 team=req.team,
                 user=user,
-                after_persist=refresh_task_snapshots,
+                after_persist=lambda payloads: refresh_after_save(deps, payloads),
             )
-        except AssessmentConflictError as exc:
-            return JSONResponse(
-                status_code=409,
-                content={"status": "conflict", "conflicts": exc.conflicts},
-            )
-        except AssessmentPermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except AssessmentValidationError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except AssessmentUseCaseError as exc:
+            return _assessment_error_response(exc)
         deps.logger.info(
             "%s deleted %s for %d finding(s)",
             user,
@@ -3277,21 +2328,6 @@ def _register_assessment_routes(
         Global assessment, or the whole assessment. With ``dry_run`` nothing
         is written and every finding's before and after is returned."""
 
-        async def refresh_task_snapshots(
-            payloads: list[tuple[dict[str, Any], dict[str, Any]]],
-        ) -> None:
-            try:
-                await asyncio.to_thread(
-                    _refresh_grouped_vuln_task_snapshots,
-                    deps.tasks,
-                    payloads,
-                    deps.load_team_mapping(),
-                )
-            except Exception:
-                deps.logger.exception(
-                    "Failed to refresh task snapshots after assessment cleanup"
-                )
-
         try:
             results = await clean_up_assessment(
                 deps,
@@ -3302,17 +2338,10 @@ def _register_assessment_routes(
                 user=user,
                 revisions=req.revisions,
                 dry_run=req.dry_run,
-                after_persist=refresh_task_snapshots,
+                after_persist=lambda payloads: refresh_after_save(deps, payloads),
             )
-        except AssessmentConflictError as exc:
-            return JSONResponse(
-                status_code=409,
-                content={"status": "conflict", "conflicts": exc.conflicts},
-            )
-        except AssessmentPermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except AssessmentValidationError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except AssessmentUseCaseError as exc:
+            return _assessment_error_response(exc)
         if not req.dry_run:
             deps.logger.info(
                 "%s cleaned up %s for %d finding(s) (%s)",
@@ -3380,7 +2409,7 @@ def _register_assessment_routes(
                 status_code=409,
                 detail="Assessment export to Dependency-Track is disabled by configuration",
             )
-        before = await asyncio.to_thread(deps.cache_manager.list_export_queue)
+        outbox = deps.cache_manager.assessment_outbox
         requested = (
             None if req.update_ids is None else {str(value) for value in req.update_ids}
         )
@@ -3390,58 +2419,17 @@ def _register_assessment_routes(
             "all" if requested is None else len(requested),
         )
 
-        def considered(queue: list[dict], chosen: set[str] | None) -> list[dict]:
-            return [
-                item for item in queue if chosen is None or item["update_id"] in chosen
-            ]
-
-        selected_ids = {
-            item["update_id"] for item in considered(before, requested)
-        }
+        selection = await asyncio.to_thread(outbox.export_selection, requested)
         attempted = await deps.cache_manager.flush_pending_updates(
-            client, update_ids=selected_ids, manual=True
+            client, update_ids=set(selection), manual=True
         )
-        after = await asyncio.to_thread(deps.cache_manager.list_export_queue)
-        deferred = [
-            item["update_id"] for item in after
-            if item["update_id"] in selected_ids
-            and item["update_id"] not in attempted
-        ]
+        result = await asyncio.to_thread(outbox.export_result, selection, attempted)
         deps.logger.info(
             "Manual export: %d source write(s) attempted, %d deferred while "
             "project synchronization is busy",
-            len(attempted), len(deferred),
+            len(attempted), len(result["deferred"]),
         )
-        exported = dropped = 0
-        for item in considered(before, requested):
-            overlay = deps.cache_manager.get_assessment_overlay(
-                item["project_uuid"],
-                item["component_uuid"],
-                item["vulnerability_uuid"],
-            ) or {}
-            if overlay.get("mosaRevision") != item["revision"]:
-                continue  # changed again meanwhile; still in the queue
-            if overlay.get("mosaSyncStatus") == "synced":
-                exported += 1
-            elif overlay.get("mosaSyncStatus") == "inactive":
-                dropped += 1
-        return {
-            # The source now holds the value.
-            "exported": exported,
-            # The source no longer has the finding; the assessment is kept.
-            "dropped": dropped,
-            "remaining": len(after),
-            "failed": [
-                {
-                    "update_id": item["update_id"],
-                    "status": item["status"],
-                    "error": item["last_error"],
-                }
-                for item in considered(after, requested)
-                if item["update_id"] in attempted and item["status"] == "error"
-            ],
-            "deferred": deferred,
-        }
+        return result
 
     @router.post("/export/discard")
     async def discard_exports(
@@ -3468,9 +2456,7 @@ def _register_assessment_routes(
         )
         return {
             "discarded": len(keys),
-            "remaining": len(
-                await asyncio.to_thread(deps.cache_manager.list_export_queue)
-            ),
+            "remaining": await asyncio.to_thread(deps.cache_manager.assessment_outbox.pending_count),
         }
 
     @router.get("/assessments/history")
@@ -3617,59 +2603,17 @@ def _register_assessment_routes(
         client: Annotated[DTClient, Depends(client_dependency)],
         user: Annotated[str, Depends(current_user_dependency)],
     ):
-        deps.logger.info(
-            "Update assessment request from %s for %d instances",
-            user,
-            len(req.instances),
-        )
-        deps.logger.info(
-            "State: %s, Suppressed: %s, Force: %s, Original Analysis Provided: %s",
-            req.state,
-            req.suppressed,
-            req.force,
-            bool(req.original_analysis),
-        )
-
-        async def refresh_task_snapshots(
-            payloads: list[tuple[dict[str, Any], dict[str, Any]]],
-        ) -> None:
-            try:
-                refreshed_tasks = await asyncio.to_thread(
-                    _refresh_grouped_vuln_task_snapshots,
-                    deps.tasks,
-                    payloads,
-                    deps.load_team_mapping(),
-                )
-                if refreshed_tasks:
-                    deps.logger.info(
-                        "Refreshed %d grouped vulnerability task snapshot(s) "
-                        "after assessment update",
-                        refreshed_tasks,
-                    )
-            except Exception:
-                deps.logger.exception(
-                    "Failed to refresh grouped vulnerability task snapshots "
-                    "after assessment update"
-                )
-
         try:
             return await save_assessment(
                 deps,
                 req,
                 user=user,
                 client=client,
-                after_persist=refresh_task_snapshots,
+                after_persist=lambda payloads: refresh_after_save(deps, payloads),
                 approval_instances=_assessment_approval_scope(deps, req, user),
             )
-        except AssessmentConflictError as exc:
-            return JSONResponse(
-                status_code=409,
-                content={"status": "conflict", "conflicts": exc.conflicts},
-            )
-        except AssessmentPermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except AssessmentValidationError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except AssessmentUseCaseError as exc:
+            return _assessment_error_response(exc)
 
 
 def _register_dependency_route(
@@ -3679,6 +2623,7 @@ def _register_dependency_route(
 ) -> None:
     @router.get("/project/{project_uuid}/component/{component_uuid}/dependency-chains")
     async def get_dependency_chains(
+        response: Response,
         project_uuid: str,
         component_uuid: str,
         limit: Annotated[
@@ -3692,11 +2637,17 @@ def _register_dependency_route(
             return []
         def resolve_paths():
             processor = deps.get_bom_analysis_cache_cls()(bom, deps.load_team_mapping())
-            return processor.get_dependency_paths(component_uuid, component_name="", max_paths=limit)
+            return processor.get_dependency_paths(
+                component_uuid, component_name="", max_paths=limit, return_truncated=True,
+            )
 
         if deps.detail_executor is None:
-            return await asyncio.to_thread(resolve_paths)
-        return await deps.detail_executor.run(resolve_paths)
+            paths, truncated = await asyncio.to_thread(resolve_paths)
+        else:
+            paths, truncated = await deps.detail_executor.run(resolve_paths, wait_for_capacity=False)
+        if truncated:
+            response.headers["X-Mosa-Paths-Truncated"] = "true"
+        return paths
 
 
 def cyclonedx_defaults() -> tuple[str, str]:
@@ -3764,7 +2715,7 @@ def _register_cyclonedx_routes(
                 ticket_prefixes=tickets,
             )
         except Exception as exc:
-            deps.logger.error("CycloneDX export of %s failed: %s", project_uuid, exc)
+            deps.logger.error("CycloneDX export of %s failed: %s", project_uuid, type(exc).__name__)
             raise HTTPException(
                 status_code=503,
                 detail="The project could not be read from Dependency-Track "
@@ -3946,7 +2897,6 @@ def _register_gone_findings_routes(
     def stored_aliases(project_uuid: str) -> dict[str, set[str]]:
         """The ids of each vulnerability, from what is stored of the
         project version: its findings and its vulnerability records."""
-        manager = deps.cache_manager
         try:
             return alias_map(DTClient.vulnerability_ids, *stored_sources(project_uuid))
         except Exception:
@@ -4021,7 +2971,7 @@ def _register_gone_findings_routes(
             request.project_uuid,
             [(item.component_uuid, item.vulnerability_uuid) for item in request.findings],
             by=user if request.acknowledged else None,
-            at=datetime.now(timezone.utc).isoformat(),
+            at=datetime.now(UTC).isoformat(),
         )
         return {"changed": changed}
 
@@ -4078,7 +3028,7 @@ def _register_gone_findings_routes(
             other,
             reason=reason,
             by=user if request.confirmed else None,
-            at=datetime.now(timezone.utc).isoformat(),
+            at=datetime.now(UTC).isoformat(),
         )
         return {"changed": changed, "reason": reason}
 
@@ -4165,8 +3115,7 @@ def _register_gone_findings_routes(
             "suppressed": proposal["suppressed"],
         }
         try:
-            # Written only while the other finding has the record this was
-            # proposed for.
+            # Neither the source decision nor the target may change during carry-over.
             persisted = await manager.persist_assessment_updates(
                 [payload],
                 replace=True,
@@ -4177,22 +3126,15 @@ def _register_gone_findings_routes(
                 ),
                 author=user,
                 expected_revisions={
-                    alias_key: int((alias_record or {}).get("revision") or 0)
+                    gone_key: int((record or {}).get("revision") or 0),
+                    alias_key: int((alias_record or {}).get("revision") or 0),
                 },
             )
         except AssessmentRevisionConflictError:
             raise HTTPException(
                 status_code=409, detail="The other finding was saved meanwhile; reload"
             ) from None
-        try:
-            await asyncio.to_thread(
-                _refresh_grouped_vuln_task_snapshots,
-                deps.tasks,
-                [(instance, payload)],
-                deps.load_team_mapping(),
-            )
-        except Exception:
-            deps.logger.exception("Failed to refresh grouped task snapshots after an alias apply")
+        await refresh_after_save(deps, [(instance, payload)])
         return {"kind": proposal["kind"], "results": persisted}
 
     @router.get("/gone-findings")
@@ -4237,8 +3179,11 @@ def create_general_api_router(
     _register_assessment_routes(
         router, deps, current_user_dependency, client_dependency
     )
-    _register_bulk_workflow_routes(
-        router, deps, current_user_dependency, client_dependency
+    register_bulk_workflow_routes(
+        router, deps, current_user_dependency, client_dependency,
+        build_context=_bulk_workflow_context,
+        apply_payloads=_apply_bulk_workflow_payloads,
+        filtered_groups=_filter_bulk_workflow_task_groups,
     )
     _register_dependency_route(router, deps, client_dependency)
     _register_gone_findings_routes(

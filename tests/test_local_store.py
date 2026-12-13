@@ -1,9 +1,9 @@
 """The local database stores source data losslessly and imports the former
 JSON cache exactly once."""
 
-from contextlib import closing
 import json
 import sqlite3
+from contextlib import closing
 from unittest.mock import AsyncMock
 
 import pytest

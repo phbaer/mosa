@@ -26,16 +26,17 @@ import os
 import re
 import sqlite3
 import threading
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Optional
+from typing import Any
 
 from .assessment_model import PENDING_REVIEW_MARKER, parse_assessment
 from .assessment_outbox_services import AssessmentKey, source_matches_base
-from .sqlite_migration_services import run_sqlite_migrations
 from .same_issue import REASON_UNKNOWN_COMPONENT
+from .sqlite_migration_services import run_sqlite_migrations
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +100,7 @@ def get_finding_lifecycle_migrations_path() -> Path:
 # -- pure helpers ------------------------------------------------------------
 
 
-def component_identity(component: Mapping[str, Any]) -> Optional[str]:
+def component_identity(component: Mapping[str, Any]) -> str | None:
     """What stays the same when the source recreates a component: its
     package URL without the version, else its name; lower case."""
     purl = (component.get("purl") or "").strip().lower()
@@ -123,10 +124,10 @@ class BomIndex:
 
     refs: set[str] = field(default_factory=set)
     identities: set[str] = field(default_factory=set)
-    components: dict[str, dict[str, Optional[str]]] = field(default_factory=dict)
+    components: dict[str, dict[str, str | None]] = field(default_factory=dict)
 
 
-def index_bom(bom: Any) -> Optional[BomIndex]:
+def index_bom(bom: Any) -> BomIndex | None:
     """The components of a CycloneDX BOM, nested ones included.
 
     Dependency-Track's ``bom-ref`` of a component is its UUID. ``None`` when
@@ -160,7 +161,7 @@ def index_bom(bom: Any) -> Optional[BomIndex]:
     return index
 
 
-def _text(value: Any) -> Optional[str]:
+def _text(value: Any) -> str | None:
     return str(value) if isinstance(value, str) and value else None
 
 
@@ -188,9 +189,9 @@ def _same_component_in(index: BomIndex, row: Mapping[str, Any]) -> bool:
 
 def cpe_change(
     component_uuid: str,
-    before: Optional[BomIndex],
-    now: Optional[BomIndex],
-) -> Optional[str]:
+    before: BomIndex | None,
+    now: BomIndex | None,
+) -> str | None:
     """"CPE changed from … to …" when a component is in both BOMs with the
     same name, version and package URL and only its CPE differs; else
     ``None``. A changed CPE makes NVD findings match differently."""
@@ -215,14 +216,14 @@ def cpe_change(
 class ReportedFinding:
     component_uuid: str
     vulnerability_uuid: str
-    vuln_id: Optional[str]
-    component_name: Optional[str]
-    component_version: Optional[str]
-    component_purl: Optional[str]
-    component_identity: Optional[str]
+    vuln_id: str | None
+    component_name: str | None
+    component_version: str | None
+    component_purl: str | None
+    component_identity: str | None
 
 
-def reported_finding(finding: Mapping[str, Any]) -> Optional[ReportedFinding]:
+def reported_finding(finding: Mapping[str, Any]) -> ReportedFinding | None:
     """The identity of a finding as read, or ``None`` without UUIDs."""
     component = finding.get("component") or {}
     vulnerability = finding.get("vulnerability") or {}
@@ -263,7 +264,7 @@ class ReportedIndex:
                 self.by_vuln_id.setdefault(_vuln_id_key(item.vuln_id), []).append(item)
 
     def of_vulnerability(
-        self, vulnerability_uuid: str, vuln_id: Optional[str]
+        self, vulnerability_uuid: str, vuln_id: str | None
     ) -> list[ReportedFinding]:
         """Reported findings of the same vulnerability: the same UUID, or the
         same identifier, in read order."""
@@ -284,7 +285,7 @@ class ReportedIndex:
 def classify_gone(
     gone_rows: Iterable[Mapping[str, Any]],
     reported: ReportedIndex,
-    bom: Optional[BomIndex],
+    bom: BomIndex | None,
 ) -> dict[tuple[str, str], tuple[str, list[str]]]:
     """Why each finding went, with its successors' component UUIDs.
 
@@ -345,7 +346,7 @@ def is_blank_value(value: Mapping[str, Any] | None) -> bool:
 
 def choose_carry_over(
     values: list[dict[str, Any]],
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     """The value several earlier records agree on; ``None`` when they differ.
 
     A pending-review marker mosa added is not a difference.
@@ -404,7 +405,7 @@ class FindingLifecycleStore:
     def backfill_once(
         self,
         rows: Callable[[], Iterable[tuple[str, dict[str, Any], str]]],
-    ) -> Optional[int]:
+    ) -> int | None:
         """Record the findings stored before this record existed, once.
 
         ``rows`` yields ``(project_uuid, finding, read_at)`` for every stored
@@ -446,10 +447,10 @@ class FindingLifecycleStore:
     def backfill_untracked_records_once(
         self,
         records: Callable[[], Iterable[tuple[AssessmentKey, Mapping[str, Any]]]],
-        component_of: Callable[[str, str], Optional[Mapping[str, Any]]],
+        component_of: Callable[[str, str], Mapping[str, Any] | None],
         *,
         at: str,
-    ) -> Optional[int]:
+    ) -> int | None:
         """Make a gone row, once, for every followed assessment record that
         has none: its finding went before findings were tracked.
 
@@ -542,7 +543,7 @@ class FindingLifecycleStore:
                 self._presence[project_uuid] = cached
             return {key: dict(row) for key, row in cached.items()}
 
-    def gone_row(self, key: AssessmentKey) -> Optional[dict[str, Any]]:
+    def gone_row(self, key: AssessmentKey) -> dict[str, Any] | None:
         """The record of a finding that is gone; ``None`` while reported or
         unknown. Cheap: answered from the per-project cache."""
         self._ensure_initialized()
@@ -556,7 +557,7 @@ class FindingLifecycleStore:
                 return None
             return dict(row)
 
-    def last_read(self, project_uuid: str) -> Optional[dict[str, Any]]:
+    def last_read(self, project_uuid: str) -> dict[str, Any] | None:
         self._ensure_initialized()
         with self._lock, closing(self._connect()) as connection:
             row = connection.execute(
@@ -656,7 +657,7 @@ class FindingLifecycleStore:
         self,
         project_uuid: str,
         rows: Iterable[dict[str, Any]],
-        summary: Optional[dict[str, Any]] = None,
+        summary: dict[str, Any] | None = None,
     ) -> None:
         """Write changed finding rows and the read's summary in one
         transaction."""
@@ -716,7 +717,7 @@ class FindingLifecycleStore:
         project_uuid: str,
         findings: Iterable[tuple[str, str]],
         *,
-        by: Optional[str],
+        by: str | None,
         at: str,
     ) -> int:
         """Acknowledge gone findings of a project for everyone (``by`` set),
@@ -751,8 +752,8 @@ class FindingLifecycleStore:
         finding: tuple[str, str],
         other: tuple[str, str],
         *,
-        reason: Optional[str],
-        by: Optional[str],
+        reason: str | None,
+        by: str | None,
         at: str,
     ) -> bool:
         """Record that a person confirmed ``finding`` to be the same issue as
@@ -836,7 +837,7 @@ class FindingLifecycleStore:
     def fill_components(
         self,
         project_uuid: str,
-        components: Mapping[str, Mapping[str, Optional[str]]],
+        components: Mapping[str, Mapping[str, str | None]],
     ) -> int:
         """Record what became known of components a project's rows lack:
         name, version, package URL and identity. Only rows without a name
@@ -992,9 +993,9 @@ def plan_gone(
     records: Mapping[AssessmentKey, Mapping[str, Any]],
     *,
     read_at: str,
-    last_seen_at: Optional[str],
-    bom: Callable[[], Optional[BomIndex]],
-    previous_bom: Callable[[], Optional[BomIndex]] = lambda: None,
+    last_seen_at: str | None,
+    bom: Callable[[], BomIndex | None],
+    previous_bom: Callable[[], BomIndex | None] = lambda: None,
 ) -> None:
     """Mark what a read no longer has as gone, with a reason, and
     look again at the reasons of what went before.
@@ -1009,9 +1010,9 @@ def plan_gone(
     a replacement: ``replaced`` needs a BOM without the old component.
     Without a BOM such a finding is ``undetermined``.
     """
-    read_boms: dict[str, Optional[BomIndex]] = {}
+    read_boms: dict[str, BomIndex | None] = {}
 
-    def current_bom() -> Optional[BomIndex]:
+    def current_bom() -> BomIndex | None:
         if "now" not in read_boms:
             read_boms["now"] = bom()
         return read_boms["now"]
@@ -1132,7 +1133,7 @@ def plan_gone(
     unmatched = sum(1 for key in newly if reasons[key][0] == REASON_NO_LONGER_MATCHED)
     look = "now" in read_boms or unmatched >= CAUSE_BOM_COUNT
 
-    def cause_of(component_uuid: str) -> Optional[str]:
+    def cause_of(component_uuid: str) -> str | None:
         if not look:
             return None
         if "before" not in read_boms:
@@ -1189,7 +1190,7 @@ class CarryOver:
     origin: str
     # What is known of a candidate's component that its finding row lacks
     # (name, version, package URL, identity), by candidate.
-    components: dict[AssessmentKey, dict[str, Optional[str]]] = field(
+    components: dict[AssessmentKey, dict[str, str | None]] = field(
         default_factory=dict
     )
     # Every candidate had the target's component name, version and package
@@ -1226,7 +1227,7 @@ def _record_value(state: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _same_name(left: Optional[str], right: Optional[str]) -> bool:
+def _same_name(left: str | None, right: str | None) -> bool:
     return bool(left and right) and left.strip().lower() == right.strip().lower()
 
 
@@ -1237,7 +1238,7 @@ def identity_from_findings(row: Mapping[str, Any]) -> bool:
 
 
 def same_component_version(
-    row: Mapping[str, Any], target: "ReportedFinding"
+    row: Mapping[str, Any], target: ReportedFinding
 ) -> bool:
     """The gone finding's component is the target's: same name and version,
     and the same package URL. Without a package URL on either side, only a
@@ -1286,8 +1287,8 @@ def plan_carry_over(
     rows: Mapping[tuple[str, str], Mapping[str, Any]],
     *,
     unrecorded_per_vulnerability: Mapping[str, int],
-    bom: Callable[[], Optional[BomIndex]],
-    previous_bom: Callable[[], Optional[BomIndex]] = lambda: None,
+    bom: Callable[[], BomIndex | None],
+    previous_bom: Callable[[], BomIndex | None] = lambda: None,
 ) -> CarryPlan:
     """Which assessments the findings in ``targets`` take over from records
     of findings that are gone.
@@ -1393,7 +1394,7 @@ def plan_carry_over(
         absent = [key for key in unknown if key[1] not in index.refs]
         if not absent:
             continue
-        components: dict[AssessmentKey, dict[str, Optional[str]]] = {}
+        components: dict[AssessmentKey, dict[str, str | None]] = {}
         unnamed: list[AssessmentKey] = []
         for key in absent:
             if row_of(key).get("component_name"):
@@ -1510,8 +1511,8 @@ def follow_findings_plan(
     started_at: datetime,
     lifecycle: FindingLifecycleStore,
     outbox: Any,
-    bom: Callable[[], Optional[BomIndex]],
-    previous_bom: Callable[[], Optional[BomIndex]] = lambda: None,
+    bom: Callable[[], BomIndex | None],
+    previous_bom: Callable[[], BomIndex | None] = lambda: None,
 ) -> FollowPlan:
     """Follow one read of a project's findings.
 
@@ -1588,8 +1589,8 @@ def record_carry_over(
 
     def ensure_row(
         candidate: AssessmentKey,
-        successor: Optional[str],
-        component: Mapping[str, Optional[str]],
+        successor: str | None,
+        component: Mapping[str, str | None],
     ) -> tuple[str, str]:
         finding = (candidate[1], candidate[2])
         if finding not in rows:
@@ -1770,10 +1771,10 @@ def plan_recreated_reviews(
     project_uuid: str,
     rows: Mapping[tuple[str, str], Mapping[str, Any]],
     records: Mapping[AssessmentKey, Mapping[str, Any]],
-    reported: "ReportedIndex",
+    reported: ReportedIndex,
     carried_last: set[AssessmentKey],
     *,
-    kept: Optional[dict[str, int]] = None,
+    kept: dict[str, int] | None = None,
 ) -> list[tuple[AssessmentKey, dict[str, Any], int]]:
     """Carries onto a recreated component that an earlier build marked for
     review: the value to take back without the marker, and the revision it
@@ -1808,7 +1809,7 @@ def plan_recreated_reviews(
 
     def approved_origin(
         key: AssessmentKey, component: Any, marked: tuple, seen: set
-    ) -> Optional[str]:
+    ) -> str | None:
         """``None`` when ``key``, whose value compares as ``marked``, was
         carried from records of the same component holding that value
         without the marker, directly or through earlier recreations;
@@ -1876,15 +1877,15 @@ class _RowComponent:
     row: Mapping[str, Any]
 
     @property
-    def component_name(self) -> Optional[str]:
+    def component_name(self) -> str | None:
         return self.row.get("component_name")
 
     @property
-    def component_version(self) -> Optional[str]:
+    def component_version(self) -> str | None:
         return self.row.get("component_version")
 
     @property
-    def component_purl(self) -> Optional[str]:
+    def component_purl(self) -> str | None:
         return self.row.get("component_purl")
 
 
@@ -1961,9 +1962,9 @@ def describe_gone_findings(
     lifecycle: FindingLifecycleStore,
     outbox: Any,
     project_uuid: str,
-    aliases: Optional[Mapping[str, set[str]]] = None,
+    aliases: Mapping[str, set[str]] | None = None,
     same_issue: Any = None,
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     """The gone findings of a project version with the last read, for
     display. ``None`` when mosa has no record of the version's findings.
 
@@ -1989,7 +1990,7 @@ def describe_gone_findings(
             if row.get("component_identity"):
                 reported_by_identity.setdefault(_identity_key(row), []).append(row)
 
-    def record_of(row: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    def record_of(row: Mapping[str, Any]) -> dict[str, Any] | None:
         return outbox.get_overlay(
             (project_uuid, row["component_uuid"], row["vulnerability_uuid"])
         )
@@ -2099,7 +2100,7 @@ def describe_gone_findings(
 
 
 def vuln_ids_by_uuid(
-    reference_of: Callable[[Any], Optional[tuple[str, str]]], *sources: Iterable[Any]
+    reference_of: Callable[[Any], tuple[str, str] | None], *sources: Iterable[Any]
 ) -> dict[str, str]:
     """Each vulnerability UUID to its id, from the source's findings and
     vulnerability records; ``reference_of`` reads one item (the source
@@ -2130,7 +2131,7 @@ def alias_map(
     return result
 
 
-def _alias_ids(vuln_id: Any, aliases: Optional[Mapping[str, set[str]]]) -> set[str]:
+def _alias_ids(vuln_id: Any, aliases: Mapping[str, set[str]] | None) -> set[str]:
     key = str(vuln_id or "").strip().upper()
     if not key or not aliases:
         return set()
@@ -2146,12 +2147,12 @@ def _identity_key(row: Mapping[str, Any]) -> tuple[str, str]:
 
 def _reported_alias(
     row: Mapping[str, Any],
-    record: Optional[Mapping[str, Any]],
+    record: Mapping[str, Any] | None,
     reported_by_component: Mapping[str, list[dict[str, Any]]],
-    aliases: Optional[Mapping[str, set[str]]],
-    record_of: Callable[[Mapping[str, Any]], Optional[dict[str, Any]]],
-    reported_by_identity: Optional[Mapping[tuple[str, str], list[dict[str, Any]]]] = None,
-) -> Optional[dict[str, Any]]:
+    aliases: Mapping[str, set[str]] | None,
+    record_of: Callable[[Mapping[str, Any]], dict[str, Any] | None],
+    reported_by_identity: Mapping[tuple[str, str], list[dict[str, Any]]] | None = None,
+) -> dict[str, Any] | None:
     """The gone finding's vulnerability under another id, still reported on
     the same component, or on a component of the same identity and version
     (one the source recreated), with its assessment and whether this
@@ -2189,10 +2190,10 @@ def _reported_alias(
 
 def _same_issue_of(
     row: Mapping[str, Any],
-    record: Optional[Mapping[str, Any]],
+    record: Mapping[str, Any] | None,
     index: Any,
-    record_of: Callable[[Mapping[str, Any]], Optional[dict[str, Any]]],
-) -> Optional[dict[str, Any]]:
+    record_of: Callable[[Mapping[str, Any]], dict[str, Any] | None],
+) -> dict[str, Any] | None:
     """The reported finding a gone finding is probably the same issue as
     (see ``same_issue``), with why, its assessment, whether a person
     confirmed it, and what applying would write. A guess, not an alias."""
@@ -2249,8 +2250,8 @@ def _same_issue_of(
 
 def _alias_disagreements(
     reported_by_component: Mapping[str, list[dict[str, Any]]],
-    aliases: Optional[Mapping[str, set[str]]],
-    record_of: Callable[[Mapping[str, Any]], Optional[dict[str, Any]]],
+    aliases: Mapping[str, set[str]] | None,
+    record_of: Callable[[Mapping[str, Any]], dict[str, Any] | None],
 ) -> list[dict[str, Any]]:
     """Reported findings of one vulnerability under two ids on one component
     whose assessments have different states."""
@@ -2285,10 +2286,10 @@ def _alias_disagreements(
 
 
 def alias_proposal(
-    record: Optional[Mapping[str, Any]],
-    alias_record: Optional[Mapping[str, Any]],
-    team_mapping: Optional[Mapping[str, Any]] = None,
-) -> Optional[dict[str, Any]]:
+    record: Mapping[str, Any] | None,
+    alias_record: Mapping[str, Any] | None,
+    team_mapping: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
     """What applying a gone finding's assessment to its reported alias would
     write, for a person to confirm; ``None`` when there is nothing to apply.
 
@@ -2350,7 +2351,7 @@ ATTENTION_CARRY_OVER = (CARRY_CONFLICT, CARRY_UNDETERMINED)
 RISKY_STATES = ("EXPLOITABLE", "IN_TRIAGE")
 
 
-def is_risky(record: Optional[Mapping[str, Any]]) -> bool:
+def is_risky(record: Mapping[str, Any] | None) -> bool:
     """The assessment says the finding was, or may be, a real issue: an
     exploitable or in-triage state, or a ticket in any block."""
     if record is None or record.get("sync_status") in ("superseded", "cancelled"):
@@ -2360,7 +2361,7 @@ def is_risky(record: Optional[Mapping[str, Any]]) -> bool:
     return bool(record_tickets(record))
 
 
-def record_tickets(record: Optional[Mapping[str, Any]]) -> list[str]:
+def record_tickets(record: Mapping[str, Any] | None) -> list[str]:
     """The ticket keys of an assessment's blocks, in order, each once."""
     if record is None:
         return []
@@ -2379,7 +2380,7 @@ def record_tickets(record: Optional[Mapping[str, Any]]) -> list[str]:
 
 
 def needs_attention(
-    row: Mapping[str, Any], record: Optional[Mapping[str, Any]]
+    row: Mapping[str, Any], record: Mapping[str, Any] | None
 ) -> bool:
     """A gone finding whose assessment did not carry over and still holds a
     value (nobody else will apply it), or one whose assessment says it was,
@@ -2409,7 +2410,7 @@ MASS_MIN_SHARE_COUNT = 10
 
 def mass_disappearance(
     went: Mapping[str, Any], reported_after: int
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     """The notice for a read in which many findings went no longer matched,
     or ``None``."""
     count = int(went.get(REASON_NO_LONGER_MATCHED) or 0)
@@ -2470,7 +2471,7 @@ def gone_trend(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 def earlier_assessments(
     rows: Mapping[tuple[str, str], Mapping[str, Any]],
-    record_of: Callable[[Mapping[str, Any]], Optional[Mapping[str, Any]]],
+    record_of: Callable[[Mapping[str, Any]], Mapping[str, Any] | None],
     vulnerability_uuid: str,
     alias_ids: Iterable[str] = (),
 ) -> list[dict[str, Any]]:

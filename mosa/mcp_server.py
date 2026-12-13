@@ -7,7 +7,7 @@ Streamable HTTP transport in access-token authentication.
 Every write made here is recorded with analyst authority, whatever the
 token owner's role, names the token it came through, and is written to the
 audit log. A team assessment is marked pending review and cannot approve or
-change SSVC. Code evidence is stored beside the analyzer results and changes
+change SSVC. Code evidence changes
 no assessment at all: a person decides whether to use it. Text supplied by
 the agent is data, never structure.
 """
@@ -16,12 +16,12 @@ import asyncio
 import json
 import re
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from importlib.resources import files
-from typing import Any, AsyncIterator, Awaitable, Callable
+from typing import Any
 
-from .finding_keys import instance_finding_key
 from .access_token_services import (
     SCOPE_READ,
     SCOPE_WRITE,
@@ -44,19 +44,21 @@ from .assessment_use_cases import (
     save_assessment,
     validate_code_evidence,
 )
-from .general_api_routes import (
-    hydrate_task_group_detail,
-    query_task_group_window,
-    refresh_grouped_vuln_task_snapshots,
-    start_grouped_vuln_task,
-    task_for_user,
-)
 from .code_evidence_services import (
     CodeEvidenceError,
     normalize_evidence_input,
     resolve_targets,
 )
+from .finding_keys import instance_finding_key
+from .general_api_routes import (
+    hydrate_task_group_detail,
+    query_task_group_window,
+    refresh_after_save,
+    start_grouped_vuln_task,
+    task_for_user,
+)
 from .logic import STATE_PRIORITY, global_decision, parse_assessment_blocks
+from .query_execution_services import QueryCapacityError
 
 AGENT_ROLE = "ANALYST"
 ANALYSIS_STATES = tuple(STATE_PRIORITY)
@@ -172,13 +174,16 @@ class McpToolService:
         joining the shared computation the web UI uses."""
         route_deps = self.deps.route_deps
         name = await self._resolve_project(project)
-        started = await start_grouped_vuln_task(
-            route_deps,
-            name=name,
-            cve=None,
-            response_mode="summary",
-            user=token.username,
-        )
+        try:
+            started = await start_grouped_vuln_task(
+                route_deps,
+                name=name,
+                cve=None,
+                response_mode="summary",
+                user=token.username,
+            )
+        except QueryCapacityError as exc:
+            raise McpToolError(str(exc)) from exc
         deadline = time.monotonic() + self.deps.task_wait_seconds
         while True:
             task = task_for_user(route_deps, started["task_id"], token.username)
@@ -813,19 +818,6 @@ class McpToolService:
         route_deps = self.deps.route_deps
         author = f"{token.username} (via {agent_label(token)})"
 
-        async def refresh_snapshots(payloads: list[tuple[dict, dict]]) -> None:
-            try:
-                await asyncio.to_thread(
-                    refresh_grouped_vuln_task_snapshots,
-                    route_deps.tasks,
-                    payloads,
-                    route_deps.load_team_mapping(),
-                )
-            except Exception:
-                self.deps.logger.exception(
-                    "Failed to refresh task snapshots after MCP assessment save"
-                )
-
         client = await self.deps.get_dt_client()
         request, suppressed = self._request(
             targets,
@@ -843,7 +835,7 @@ class McpToolService:
                 user=author,
                 role=AGENT_ROLE,
                 client=client,
-                after_persist=refresh_snapshots,
+                after_persist=lambda payloads: refresh_after_save(route_deps, payloads),
                 workflow_id="mcp-assessment",
                 suppressed_by_finding=suppressed,
             )
@@ -880,11 +872,13 @@ class McpToolService:
             raise
 
         revisions = {result["uuid"]: result["revision"] for result in results}
+        incomplete = any(result.get("evidence_provenance_incomplete") for result in results)
         await self._audit(
             token,
             action="save_assessment",
             outcome="success",
             target={**audit_target, "revisions": revisions},
+            detail="Evidence links incomplete" if incomplete else "",
         )
         return {
             "project": task.get("_project_name"),
@@ -896,6 +890,7 @@ class McpToolService:
             "assessed_by": author,
             "revisions": revisions,
             "export": "queued",
+            **({"evidence_provenance_incomplete": True} if incomplete else {}),
         }
 
 
@@ -1035,6 +1030,7 @@ class McpToolService:
         replaces_attachment_id: str | None = None,
     ) -> dict[str, Any]:
         import base64
+
         from .code_evidence_services import MAX_ATTACHMENT_BYTES
         self._require_scope(token, SCOPE_WRITE)
         task = await self._project_task(token, project)

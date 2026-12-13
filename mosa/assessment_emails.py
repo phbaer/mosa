@@ -8,7 +8,6 @@ from pathlib import Path
 from .access_token_services import ENABLED_VALUES, access_token_store
 from .dt_text import ACTOR, AGENT_SUFFIX, HEADER, without_agent_labels
 
-
 ENV = {"display": "MOSA_SHOW_ASSESSMENT_EMAILS", "export": "MOSA_EXPORT_ASSESSMENT_EMAILS"}
 
 

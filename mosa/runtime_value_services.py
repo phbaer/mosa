@@ -1,6 +1,6 @@
 import os
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 
 def get_env_int_with_floor(
@@ -23,7 +23,7 @@ def get_env_int_with_floor(
         return default
 
 
-def parse_iso_timestamp(value: Optional[str]) -> Optional[float]:
+def parse_iso_timestamp(value: str | None) -> float | None:
     if not value:
         return None
     try:

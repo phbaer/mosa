@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "name": "heavy",
+  "description": "Heavy manual-test workload: a large monolith with cycles and orphans, a deep chain, a configuration matrix, and an empty project.",
+  "seed": 20261213,
+  "anchor": "2026-01-01T00:00:00Z",
+  "vulnerabilities": {
+    "count": 40000,
+    "sources": {"NVD": 6, "GITHUB": 3, "OSV": 2, "INTERNAL": 1},
+    "severities": {"CRITICAL": 1, "HIGH": 3, "MEDIUM": 4, "LOW": 3, "INFO": 1, "UNASSIGNED": 1},
+    "cvss_v3_ratio": 0.8,
+    "description_ratio": 0.8,
+    "recommendation_ratio": 0.5,
+    "published_ratio": 0.95,
+    "published_from": "2015-01-01",
+    "published_to": "2026-06-30"
+  },
+  "projects": [
+    {
+      "name": "Heavy Monolith",
+      "version": "1.0.0",
+      "components": 25000,
+      "direct_dependencies": 400,
+      "max_depth": 40,
+      "branching": 4,
+      "cycles": 150,
+      "orphan_ratio": 0.02,
+      "findings": 100000,
+      "suppressed_ratio": 0.08,
+      "detail_ratio": 0.4,
+      "detail_size": 400,
+      "comment_ratio": 0.1
+    },
+    {
+      "name": "Heavy Monolith",
+      "version": "2.0.0",
+      "components": 10000,
+      "direct_dependencies": 200,
+      "max_depth": 12,
+      "branching": 3,
+      "findings": 40000
+    },
+    {
+      "name": "Deep Chain",
+      "version": "1.0.0",
+      "components": 3000,
+      "direct_dependencies": 1,
+      "max_depth": 800,
+      "branching": 1,
+      "cycles": 5,
+      "findings": 3000
+    },
+    {
+      "name": "Configuration Matrix",
+      "version": "1.0.0",
+      "components": 300,
+      "direct_dependencies": 20,
+      "max_depth": 4,
+      "branching": 2,
+      "cycles": 2,
+      "orphan_ratio": 0.15,
+      "purl_ratio": 0.5,
+      "findings": 2000,
+      "suppressed_ratio": 0.3,
+      "detail_ratio": 0.5,
+      "comment_ratio": 0.3,
+      "attribution_ages_days": [0, 1, 30, 400, 1200]
+    },
+    {
+      "name": "Empty Project",
+      "version": "1.0.0"
+    }
+  ]
+}

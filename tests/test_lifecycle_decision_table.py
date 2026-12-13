@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from mosa.assessment_use_cases import approval_blocker
+from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 from mosa.logic import (
     STATE_ORDER,
     calculate_aggregated_state,
@@ -18,7 +19,6 @@ from mosa.logic import (
     with_derived_global_block,
     with_review_provenance,
 )
-from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 from mosa.task_group_query_services import (
     build_task_group_query_index,
     query_task_groups,

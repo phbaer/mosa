@@ -1,6 +1,6 @@
 [project]
 name = "mosa"
-version = "2.0.1"
+version = "2.0.2"
 authors = ["phbaer <git@ph.baer.one>"]
 urls = { "Homepage" = "https://baer.one", "Main repo" = "https://git.baer.one/phbaer/dtvp", "GitHub" = "https://github.com/phbaer/dtvp", "Mastodon" = "https://baer.im/@phbaer" }
 description = "mosa (mosa Inspects Vulnerabilities and Evaluates Risks): vulnerability assessment and review for Dependency-Track findings"
@@ -31,6 +31,7 @@ dev = [
     "git-cliff>=2.7.0",
     "cyclonedx-bom>=7.2.2",
     "cyclonedx-python-lib[json-validation]>=11.12.0",
+    "ruff>=0.17.7",
 ]
 
 [tool.pytest.ini_options]
@@ -38,7 +39,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = "."
 testpaths = ["tests"]
-addopts = "--import-mode=importlib --cov=. --cov-report=term-missing --cov-report=html"
+addopts = "--import-mode=importlib"
 
 [tool.coverage.run]
 omit = [
@@ -57,3 +58,20 @@ exclude_lines = [
     "raise AssertionError",
     "raise NotImplementedError",
 ]
+
+[tool.ruff]
+target-version = "py315"
+
+[tool.ruff.lint]
+# pyflakes, bugbear, pyupgrade, isort, and syntax errors.
+select = ["E9", "F", "B", "UP", "I"]
+# B008: FastAPI reads Depends() and Query() in parameter defaults.
+# B905: zip(strict=...) would make unequal lengths raise where they are
+#       silently truncated today; add it per call site, not wholesale.
+ignore = ["B008", "B905"]
+
+[tool.ruff.lint.per-file-ignores]
+# Pytest fixtures are passed as parameters with the fixture's own name.
+"tests/**" = ["F811"]
+# The lambdas run inside timed() before the `del store` at the end.
+"scripts/benchmark_assessment_store.py" = ["F821", "B023"]

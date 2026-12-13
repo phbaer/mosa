@@ -30,7 +30,7 @@ The gateway binds to loopback. Terminate TLS in a host reverse proxy, forward th
 Deployment rules:
 
 - `./data` mounts at `/app/data`; mappings, roles, rules, the local database,
-  proposals, and archives survive container restarts. `data/dt_cache` holds
+  and archives survive container restarts. `data/dt_cache` holds
   the database (`mosa.sqlite3`), which includes local assessments not yet
   exported: back it up, and do not clear it as if it were a cache.
 - Back up with the instance dump while the backend runs:
@@ -48,15 +48,15 @@ Deployment rules:
   queue. Record the date and the duration. Run the scratch instance in its
   own working directory, or set every path to scratch values:
   `MOSA_DT_CACHE_PATH`, `MOSA_CODE_ANALYSIS_RESULTS_PATH`,
-  `MOSA_TMRESCORE_CACHE_PATH`, `MOSA_GROUPED_VULN_SUMMARY_INDEX_PATH`,
-  `MOSA_SSVC_CACHE_PATH` and the settings paths. The results and proposals
+  `MOSA_GROUPED_VULN_SUMMARY_INDEX_PATH`,
+  `MOSA_SSVC_CACHE_PATH` and the settings paths. The results
   otherwise resolve to `data/` in the working directory, the production
   files; the restore then stops with T1 because the running backend holds
   that directory's lock.
 - Run one mosa process per data directory. Before it opens a database the
   backend takes an exclusive lock (`flock`) on
   `data/dt_cache/.mosa-instance.lock` and on `.mosa-instance.lock` in every
-  other directory holding its record databases, proposals file or caches
+  other directory holding its record databases or caches
   (by default `data/`); a second backend, or a restore, using any of those
   directories fails at startup with a message naming the lock. The lock needs a local filesystem
   or a Docker volume; do not put the data directory on NFS. The backend

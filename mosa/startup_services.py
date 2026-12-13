@@ -4,9 +4,10 @@ import platform
 import socket
 import sys
 import time
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Coroutine, Mapping
+from typing import Any
 
 
 def _configured(value: str | None) -> str:

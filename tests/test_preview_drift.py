@@ -10,6 +10,7 @@ These tests drive that same refresh path."""
 import pytest
 from fastapi import HTTPException
 
+from mosa.bulk_workflow_routes import BulkWorkflowApplyRequest, check_preview
 from mosa.bulk_workflows.assessment_repair import build_assessment_repair_preview
 from mosa.bulk_workflows.base import (
     BulkWorkflowContext,
@@ -17,11 +18,7 @@ from mosa.bulk_workflows.base import (
     diff_items,
     group_fingerprints,
 )
-from mosa.general_api_routes import (
-    BulkWorkflowApplyRequest,
-    _refresh_grouped_vuln_task_snapshots,
-    check_preview,
-)
+from mosa.general_api_routes import _refresh_grouped_vuln_task_snapshots
 from tests.test_bulk_workflows import _FORMER_RECORD, _repair_group
 
 TEAMS = {"TeamB": "TeamB", "TeamC": "TeamC"}

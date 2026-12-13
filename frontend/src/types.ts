@@ -97,6 +97,7 @@ export interface Instance {
     is_suppressed: boolean;
     is_direct_dependency?: boolean | null;
     dependency_chains?: string[];
+    dependency_chains_truncated?: boolean;
     justification?: string;
     tags?: string[];
     owner_mapping_keys?: string[];

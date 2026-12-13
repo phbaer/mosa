@@ -1,21 +1,21 @@
-"""Recognize retired workspace files without traversing user directories."""
+"""List files in the workspace ``data/`` directory that this version does not use.
+
+A file is in use when this version resolves it: a store, setting, cache, legacy
+input or lock, or a SQLite side file of one. Mosa's own ``.mosa-*`` files are
+in use too. Directories, links and hard links are never listed. A listed file
+is removed only if it is still the reviewed file (same identity, size and
+modification time) when it is moved aside.
+"""
 import hashlib
 import os
 import secrets
 import stat
 from contextlib import contextmanager
-from pathlib import Path
 
 from .instance_stores import resolve_instance_stores, try_lock_exclusive
 
-
-# Registry key and conventional basename. Never accept a client-supplied path.
-ARTIFACTS = {
-    "proposals": ("json:tmrescore_proposals", "tmrescore_proposals.json"),
-    "guidance": ("config:auto_analysis_guidance", "auto_analysis_guidance.json"),
-    "reports": ("legacy:code_analysis_results_json", "code_analysis_results.json"),
-    "diagnostics": ("cache:code_analysis_diagnostics", "code_analysis_results.sqlite.diagnostics.sqlite"),
-}
+SIDE_SUFFIXES = ("-wal", "-shm", "-journal")
+INTERNAL_PREFIX = ".mosa-"
 
 
 class CleanupConflict(Exception):
@@ -35,12 +35,32 @@ def _workspace_directory():
         os.close(fd)
 
 
-def _candidate(key, fd, paths):
-    registry_key, name = ARTIFACTS[key]
-    path = str(Path.cwd() / "data" / name)
-    if paths.get(registry_key) != path or any(
-        other != registry_key and value == path for other, value in paths.items()
-    ):
+def _owned_paths(stores):
+    """Real paths of every file this version resolves, with SQLite side files."""
+    paths = [store.path for store in stores.sqlite_records]
+    paths += [item.path for item in (*stores.config, *stores.caches, *stores.legacy_inputs)]
+    paths += [stores.lock_path, stores.export_lock_path, stores.registry_path]
+    paths += [*stores.journals(), *stores.instance_lock_paths()]
+    owned = set()
+    for path in paths:
+        real = os.path.realpath(path)
+        owned.add(real)
+        owned.update(real + suffix for suffix in SIDE_SUFFIXES)
+    return owned
+
+
+def _listable_name(name):
+    return bool(name) and name not in (".", "..") and "/" not in name and "\0" not in name
+
+
+def _candidate(name, fd, owned):
+    if not _listable_name(name) or name.startswith(INTERNAL_PREFIX):
+        return None
+    path = os.path.realpath(os.path.join(os.getcwd(), "data", name))
+    if path in owned:
+        return None
+    # The side file of a database that is still there belongs to it.
+    if any(name.endswith(suffix) and os.path.lexists(path[: -len(suffix)]) for suffix in SIDE_SUFFIXES):
         return None
     try:
         info = os.stat(name, dir_fd=fd, follow_symlinks=False)
@@ -48,12 +68,7 @@ def _candidate(key, fd, paths):
         return None
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         return None
-    if key == "diagnostics" and any(
-        os.path.lexists(path + suffix) for suffix in ("-shm", "-wal", "-journal")
-    ):
-        return None
-    revision = _revision(info)
-    return {"id": key, "path": f"data/{name}", "bytes": info.st_size, "revision": revision}
+    return {"id": name, "path": f"data/{name}", "bytes": info.st_size, "revision": _revision(info)}
 
 
 def _revision(info):
@@ -92,34 +107,28 @@ def _remove_reviewed_file(fd, name, revision):
         os.close(opened)
 
 
-def _paths(stores):
-    paths = stores.as_comparable()
-    paths.update({f"legacy:{item.name}": item.path for item in stores.legacy_inputs})
-    return paths
-
-
 def list_artifacts():
-    paths = _paths(resolve_instance_stores())
+    owned = _owned_paths(resolve_instance_stores())
     with _workspace_directory() as fd:
         if fd is None:
             return []
-        return [row for key in ARTIFACTS if (row := _candidate(key, fd, paths))]
+        return [row for name in sorted(os.listdir(fd)) if (row := _candidate(name, fd, owned))]
 
 
-def remove_artifact(key, revision):
-    if key not in ARTIFACTS:
-        raise KeyError(key)
+def remove_artifact(name, revision):
+    if not _listable_name(name):
+        raise KeyError(name)
     stores = resolve_instance_stores()
     lock = try_lock_exclusive(stores.export_lock_path)
     if lock is None:
         raise CleanupConflict("Workspace maintenance is in progress. Refresh and retry.")
     try:
         with _workspace_directory() as fd:
-            row = _candidate(key, fd, _paths(stores)) if fd is not None else None
+            row = _candidate(name, fd, _owned_paths(stores)) if fd is not None else None
             if row is None or row["revision"] != revision:
                 raise CleanupConflict("The file changed or is no longer available. Refresh the list.")
             try:
-                _remove_reviewed_file(fd, ARTIFACTS[key][1], revision)
+                _remove_reviewed_file(fd, name, revision)
             except FileNotFoundError as exc:
                 raise CleanupConflict("The file has already been removed.") from exc
     finally:

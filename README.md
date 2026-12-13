@@ -28,6 +28,12 @@ keep a phrase together, as in `assignee:"Alice Smith"`.
 
 Filtered statistics show counts for Open, Incomplete, Ready for approval, and Assessed even when the Status dropdown is closed.
 
+Grouped searches [wait briefly in arrival order](docs/runtime.md#runtime-behaviour) during bursts.
+[Bulk](mosa/bulk_workflow_routes.py) and [archive](mosa/project_archive_routes.py) operations share a separate per-user and process limit.
+Under load, cached pages can bypass the filtering backlog. Grouped list
+and detail pages use direct JSON serialization. See the [HTTP measurements](docs/runtime.md#container-review-benchmark).
+API requests carry timing and request IDs even during startup. For slow requests,
+assessment saves, reviewer jobs, exports, conflicts and overload, see [container request diagnostics](docs/runtime.md#request-diagnostics).
 The [threat model](docs/threat-model/README.md) covers trust boundaries, verified controls and remaining production risks.
 
 See the [screen guide](docs/screens.md) for more screenshots and walkthroughs.
@@ -73,7 +79,8 @@ Dependency diagrams use consistently sized components in a bounded, scrollable v
 
 - [User management](docs/configuration.md#user-management) with automatic SSO registration, a live user directory grouped into OIDC-managed and preconfigured users and filterable by role, team, and sign-in status, independent reviewer and system administrator permissions and optional team defaults for the review backlog. [Settings](docs/screens.md#settings) includes searchable team group cards, compact team and group multi-select dropdowns and a CVSS rule editor with named metrics and values.
 - Team and global assessments, CVSS rescoring, the analysis response, SSVC prioritization, and exploitation evidence.
-- Bulk assessment repair, audit-backed recovery, and project archive import/export.
+- Only open cards track viewport changes. Reviewer cards check for available repairs when opened.
+- Bulk assessment repair, audit-backed recovery, and [project archive import/export](docs/review-workflows.md#project-archives) with streamed upload storage, incremental ZIP export and version-by-version import. Each successful import preview can be applied once.
 - An assessment cleanup for inconsistent vulnerabilities: keep one version of
   the assessment for selected findings, or clear stray ones and blocks of
   teams that no longer exist, with a preview before saving
@@ -97,6 +104,11 @@ Dependency diagrams use consistently sized components in a bounded, scrollable v
   carried over to its successor, pending review.
 - MCP drafts validate every argument and can select supporting evidence for their team; evidence packages include readable, printable appendices.
 - [Standalone assessment rationale](docs/adr/0018-standalone-assessments-and-supporting-evidence.md), internal evidence associations, versioned supporting files and downloadable evidence packages.
+  You can save the removal of supporting evidence without rewriting the rationale.
+  Each evidence ZIP captures the report, file versions and use history in one database snapshot.
+  mosa [retries incomplete evidence links](docs/runtime.md#evidence-link-recovery)
+  after a restart and during operation. Pending links survive instance backups.
+  Reconcile the saved revision [before handoff](docs/validation.md#w2-and-w5-evidence-handoff).
 - Mock services for local development and testing.
 
 [Quick start](#quick-start) · [Deployment](#docker-deployment) ·
@@ -139,6 +151,8 @@ In VS Code, install the Python extension, open **Run and Debug**, select
 **mosa: Play locally**, and press **F5**. This starts the Dependency-Track
 mock, a debuggable backend, and the frontend. Open
 http://localhost:5173/login; stop the compound with **Shift+F5**.
+To load a large synthetic project instead, select **mosa: Play locally (workload)**
+([synthetic workloads](test_setup/README.md#synthetic-workloads)).
 
 For separate backend/frontend processes and authentication overrides, see
 [Development and testing](docs/development.md).
@@ -175,17 +189,25 @@ Use `uv` from the repository root for Python/backend work and `npm` from
 | Task | Command |
 | :--- | :--- |
 | Run mosa Python tests | `uv run pytest` |
+| Run a focused backend test | `uv run pytest -q tests/test_query_execution_services.py` |
+| Generate backend coverage as in CI | `uv run pytest --cov=. --cov-report=term-missing --cov-report=html` |
 | Run frontend unit tests | `cd frontend && npm run test:unit -- --run` |
 | Run focused frontend tests | `cd frontend && npm run test:unit -- --run ProjectView` |
 | Build the frontend | `cd frontend && npm run build` |
+| Run [targeted review workflows](docs/validation.md#automated-checks) | `uv run --frozen python scripts/validate_workflows.py` (add `--workflow W3` for review only, `--docker` for the cached browser image) |
 | Run browser tests | `cd frontend && npm run test:ui` |
 | Run real-stack browser tests locally | [Start the integration mocks](docs/development.md#split-backend-and-frontend), then `cd frontend && npm run test:ui:real-stack` |
 | Capture documentation screenshots in Chromium | `cd frontend && npm run test:ui:docs` |
+| [Benchmark HTTP review in Docker (add `--mixed` for archive and bulk work or `--profile` for timings)](docs/runtime.md#container-review-benchmark) | `uv run python scripts/benchmark_container.py --users 4` |
+| [Benchmark concurrent review](docs/runtime.md#mixed-review-benchmark) | `uv run python scripts/benchmark_mixed_review.py --rounds 20` |
+| [Benchmark product size](docs/runtime.md#product-size-benchmark) | `uv run python scripts/benchmark_product.py --components 100000 --findings 50000` |
 | Benchmark grouped queries | `uv run python scripts/benchmark_group_queries.py` |
 | Benchmark the assessment record | `uv run python scripts/benchmark_assessment_store.py --assessments 50000` |
+| [Summarize a synthetic workload bundle](test_setup/README.md#inspect-a-bundle) | `uv run python test_setup/mock_workload.py summarize test_setup/workloads/heavy` |
 | Back up the instance (online) | `uv run python -m mosa.backup export` |
 | Check a dump | `uv run python -m mosa.backup verify FILE` (`--deep` also stages it; `inspect FILE` reads only the manifest) |
 | Delete old dumps | `uv run python -m mosa.backup prune data/backups --keep 7` |
+| View available backups and latest [evidence history check](docs/backup-and-restore.md#backup-panel-and-cli) | **Settings → Backup and restore** or `uv run python -m mosa.backup inventory` |
 | Verify the running instance after an update | **Settings → Backup and restore** or `uv run python -m mosa.backup check-instance --against FILE` |
 | Restore and restart the packaged instance | **Settings → Backup and restore** or [supervised CLI restore](docs/backup-and-restore.md#supervised-restore) |
 | Restore a dump (backend stopped) | `uv run python -m mosa.backup restore FILE --dry-run`, then without `--dry-run`; `recover --resume\|--abort` after an interruption |
@@ -221,7 +243,10 @@ constraints, and CI conventions.
    findings hidden by the current filters. See [Recent activity](docs/review-workflows.md#recent-activity).
    Use **Changes requested** for assessments a reviewer returned to a team.
 3. Record team assessments, optionally using earlier team assessments and MCP evidence. Reviewers approve global decisions
-   and adjust CVSS scores. **Reset to Original** removes saved rescoring on
+   and adjust CVSS scores. Switching team tabs preserves unsaved assessment fields
+   within the same vulnerability group. [Automatic rescoring](docs/assessment-model.md)
+   skips incomplete base vectors and mismatched CVSS versions.
+   **Reset to Original** removes saved rescoring on
    the next Global save, including a rescore identical to the source vector;
    **Clear Global assessment…** clears Global fields and Awaiting review
    while keeping all team assessments, even without a saved General block;
@@ -233,7 +258,8 @@ constraints, and CI conventions.
    stays beside its new assessment. Reviewers can [request changes to a
    team assessment](docs/review-workflows.md#requesting-changes) with a
    rationale. The team's technical decision stays visible while approval
-   waits for its resubmission.
+   waits for its resubmission. Switching tasks or vulnerabilities closes
+   the change request dialog.
 4. Use **Bulk Changes** to reopen non-compliant approvals, apply automatic assessments, run the combined
    repair (synchronization, former-team assessments kept as historical, CVSS
    restore, the SSVC record and response the findings agree on, rescoring), or restore lost team assessments from a
@@ -241,6 +267,9 @@ constraints, and CI conventions.
    restore project data. Bulk Changes looks at the whole project unless you
    set list filters yourself; its scope line shows and switches it. Reviewers
    run the same repair for one vulnerability with **Repair…** on its card.
+   A bulk apply skips findings edited since preview and reports how many
+   changed. Other eligible findings still commit. An individual alias transfer
+   requires both the source and destination revisions to remain current.
 
 | Lifecycle | Meaning |
 | :--- | :--- |
@@ -266,10 +295,19 @@ flag for non-compliant ones. Flagged vulnerabilities appear as **Incomplete** by
 `MOSA_NON_COMPLIANT_LIFECYCLE=open` to show them as **Open**. Configure flagging with `MOSA_FLAG_SELF_APPROVED_ASSESSMENTS`.
 Approval uses an inline confirmation: review the Global decision and scope,
 then confirm after a short pause. Edits cancel confirmation; stale revisions
-require a fresh review. **Use worst for Global** sits beside approval and only
+require a fresh review. For findings without a client revision, mosa checks
+for changes since the server read them during the save. [Workflow W4](docs/validation.md#automated-checks)
+covers concurrent saves and approval conflicts. Switching tasks or
+vulnerabilities cancels an open save preview. **Use worst for Global** only
 fills the draft; **Save draft** remains separate.
 On desktop, detail tabs share a row with equal-height action buttons. **More actions** sits at the right edge.
 The **History** tab shows previous approvers and recorded withdrawal reasons.
+Carried-forward approvals do not appear as new sign-offs at the history cutoff.
+If a revision shows pending evidence links, use **Reload history** after
+[automatic recovery](docs/runtime.md#evidence-link-recovery) and check the
+associations before handoff. Operators can [audit historical evidence links](docs/backup-and-restore.md#audit-historical-evidence-links)
+in an instance dump, including revisions outside the History window. This
+optional check is outside the [validation baseline](docs/validation.md#w2-and-w5-evidence-handoff).
 Above the tabs’ content, **Needs attention** gives priority to approval blockers
 and requested changes. A reopened assessment shows what changed, who changed it,
 and when. **More filters** finds reopened assessments by reason.
@@ -291,6 +329,8 @@ missing), **Awaiting review** (every assessment submitted and not yet approved,
 including a team's submission while other teams are still open, and proposals
 saved pending review; `awaiting_review=true`), **Conflicting**, **New findings**
 and **All**. Analysts start with Needs my assessment, reviewers with Awaiting review.
+When nothing matches, **Clear filters** shows all findings. **Reset** returns
+to the saved or role default, which may have no matches.
 Untouched defaults follow role changes; custom status choices stay selected.
 Conflicting findings retain their badge and require repair before approval;
 **Clean up…** on the banner makes the findings agree.
@@ -438,22 +478,33 @@ AI agent → MCP endpoint (access token) ┘ same assessment rules as the browse
 | `docs/` | Detailed guides, references, diagrams, and screenshots |
 | `skills/` | Agent entry points that route back to this README |
 
+[Per-user limits](docs/runtime.md#runtime-behaviour) keep one signed-in
+user from filling a multi-slot query or project build queue across tabs.
+Completed snapshots share a configurable retention budget. On containers with a visible cgroup v2 memory limit, new project jobs back off under memory pressure.
+Dependency and alias chains use iterative traversal. Complex dependency walks can return a truncated result.
 Grouped tasks serve filtered summary windows and hydrate full details on demand.
-Assessment saves commit to the local SQLite database first and are exported to
-Dependency-Track in the background, or on request in manual export mode. The
+Summary builds reuse parsed assessments and restore metadata, and calculate approval scopes once per group.
+Cutoff dates and alias selection use linear passes through the findings and aliases.
+Searches share evidence and flag totals until the snapshot or evidence revision changes.
+After a save, the next search reuses unchanged rows and rebuilds counts from a consistent snapshot.
+Assessment saves commit to SQLite without copying the entire pending queue.
+A [per-project gate](mosa/project_exchange.py) coordinates findings reads
+with outbox exports to Dependency-Track in the background, or on request in manual export mode. The
 background refresh of open projects also reads the affected version ranges of
 their vulnerabilities, from which the CycloneDX VDR derives a recommendation;
 an export itself only reads the local database. Task registries are process-local: the supplied deployment
 uses one backend worker; horizontal scaling requires shared task storage.
 
-[Runtime and capacity](docs/runtime.md) documents the key modules, caching,
+[Runtime and capacity](docs/runtime.md) documents the modules responsible for review scope, caching,
 concurrency, access boundaries, benchmarks, and sizing guidance.
 [ADR 0004](docs/adr/0004-background-sync-and-event-stream.md) (accepted, in
 progress) moves every Dependency-Track read into a background scheduler and
 announces changes to clients on one event stream. The stream exists:
 `GET /api/events` tells clients about project-list, assessment, export,
 cache-refresh, and Dependency-Track state changes
-([Event channel](docs/runtime.md#event-channel)). Every read of a project
+([Event channel](docs/runtime.md#event-channel)). Local assessment saves
+notify connected clients after refreshing the open project snapshots.
+Every read of a project
 version is recorded in its sync state, with content digests:
 `GET /api/sync/versions?product=&changed_since=` and `GET /api/sync/status`
 ([Sync state](docs/runtime.md#sync-state)). The browser announces the
@@ -474,6 +525,7 @@ Sync menu ([Manual requests](docs/runtime.md#manual-requests)).
 | Guide | Contents |
 | :--- | :--- |
 | [Assessment model](docs/assessment-model.md) | Lifecycle rules, team ownership, SSVC, original severity, and official evidence |
+| [Device cybersecurity review assurance](docs/validation.md) | Proposed EU and US quality assessment, [site checks and test coverage](docs/validation.md#coverage-and-independent-checks), reproducible workflow checks and [future SBOM intake and matching](docs/validation.md#future-sbom-intake-and-matching) |
 | [Review workflows](docs/review-workflows.md) | Search, filters, assessments, gone findings, bulk changes, and project archives |
 | [Runtime and capacity](docs/runtime.md) | Module map, background tasks, caching, concurrency, and backend performance regression checks with CI timing reports |
 | [Development and testing](docs/development.md) | Separate processes, test guidance, toolchain constraints, and CI |

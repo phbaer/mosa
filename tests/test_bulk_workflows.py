@@ -1,9 +1,14 @@
 import json
 from pathlib import Path
 
-import pytest
-from mosa.ssvc_services import SsvcInput, new_record, read_record, write_record
-
+from mosa.assessment_model import parse_assessment, render_assessment
+from mosa.assessment_snapshot_services import build_assessment_group_index
+from mosa.bulk_workflows.assessment_repair import (
+    _apply_payloads,
+    build_assessment_repair_payloads,
+    build_assessment_repair_preview,
+    create_assessment_repair_workflow,
+)
 from mosa.bulk_workflows.base import (
     BulkWorkflowContext,
     BulkWorkflowPlugin,
@@ -14,16 +19,6 @@ from mosa.bulk_workflows.incomplete_sync import (
     build_incomplete_sync_payloads,
     build_incomplete_sync_preview,
 )
-from mosa.assessment_model import parse_assessment, render_assessment
-from mosa.bulk_workflows.assessment_repair import (
-    _apply_payloads,
-    build_assessment_repair_payloads,
-    build_assessment_repair_preview,
-    create_assessment_repair_workflow,
-)
-from mosa.rescore_rule_services import build_rescore_rule_sync_preview
-from mosa.code_analysis_assessment_services import assessment_status_for_group
-from mosa.assessment_snapshot_services import build_assessment_group_index
 from mosa.general_api_routes import (
     BulkWorkflowFilters,
     _filter_bulk_workflow_groups,
@@ -31,11 +26,11 @@ from mosa.general_api_routes import (
     _refresh_grouped_vuln_task_snapshots,
 )
 from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.ssvc_services import SsvcInput, new_record, read_record, write_record
 from mosa.task_group_query_services import (
     build_task_group_query_index,
     get_or_build_task_group_query_index,
 )
-
 
 _HUMAN_REVIEW_PREFIX = (
     "HUMAN REVIEW REQUIRED: Read and manually verify this assessment; "
@@ -125,7 +120,7 @@ def test_task_snapshot_refresh_is_copy_on_write():
     )
 
 
-def test_task_snapshot_refresh_does_not_scan_unrelated_indexed_groups():
+def test_task_snapshot_refresh_does_not_scan_unrelated_indexed_groups(monkeypatch):
     class UnscannableVersions(list):
         def __iter__(self):
             raise AssertionError("unrelated group was scanned")
@@ -199,6 +194,22 @@ def test_task_snapshot_refresh_does_not_scan_unrelated_indexed_groups():
     assert task["_full_result"][1] is unrelated
     assert task["_full_result"][0] is not target
     assert "_group_query_index" not in task
+    from mosa import task_group_query_services as queries
+
+    before = task["_previous_query_rows"]
+    extracted = []
+    extract = queries._group_list_fields
+
+    def track(group):
+        extracted.append(group["id"])
+        return extract(group)
+
+    monkeypatch.setattr(queries, "_group_list_fields", track)
+    after = get_or_build_task_group_query_index(task)["rows"]
+    assert extracted == [target["id"]]
+    assert after[1]["fields"] is not before[1]["fields"]
+    assert after[0]["group"] is not before[0]["group"]
+    assert "_previous_query_rows" not in task
 
 
 def test_bulk_workflow_registry_and_preview_token_are_deterministic():
@@ -663,33 +674,7 @@ def _rescore_rules():
 
 
 
-def test_code_assessment_status_distinguishes_source_and_component_coverage():
-    group = _automatic_group()
-    automatic = [
-        _automatic_record("run-auto-api", "owned-api", "Not Affected"),
-        _automatic_record("run-auto-worker", "owned-worker", "Not Affected"),
-    ]
-    manual = [
-        _automatic_record(
-            "run-manual-api", "owned-api", "Not Affected", source="manual"
-        ),
-        _automatic_record(
-            "run-manual-worker", "owned-worker", "Not Affected", source="manual"
-        ),
-    ]
 
-    assert assessment_status_for_group(group, automatic) == "auto"
-    assert assessment_status_for_group(group, manual) == "manual"
-    assert assessment_status_for_group(group, [automatic[0], manual[1]]) == "mixed"
-    assert assessment_status_for_group(group, [manual[0]]) == "partial"
-    unclassified = _automatic_record(
-        "run-unclassified", "owned-api", "Not Affected", source=""
-    )
-    unclassified["context_summary"]["components"] = [
-        {"project_name": "ExampleApp", "component_name": "owned-api"},
-        {"project_name": "ExampleApp", "component_name": "owned-worker"},
-    ]
-    assert assessment_status_for_group(group, [unclassified]) == "manual"
 
 
 

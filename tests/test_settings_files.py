@@ -6,7 +6,7 @@ import stat
 
 import pytest
 
-from mosa import file_io_services, tmrescore_cache_services
+from mosa import file_io_services
 from mosa.settings_files import (
     SETTINGS_FILE_NAMES,
     SETTINGS_FILES,
@@ -37,10 +37,6 @@ def settings_paths(tmp_path, monkeypatch):
         "team_groups": ("TEAM_GROUPS_PATH", directory / "team_groups.json"),
         "user_roles": ("USER_ROLES_PATH", directory / "user_roles.json"),
         "rescore_rules": ("RESCORE_RULES_PATH", directory / "rescore_rules.json"),
-        "auto_analysis_guidance": (
-            "MOSA_AUTO_ANALYSIS_GUIDANCE_PATH",
-            directory / "auto_analysis_guidance.json",
-        ),
     }
     for variable, path in paths.values():
         monkeypatch.setenv(variable, str(path))
@@ -53,7 +49,6 @@ def test_registry_lists_every_settings_file_in_order(settings_paths):
         "team_groups",
         "user_roles",
         "rescore_rules",
-        "auto_analysis_guidance",
         "assessment_emails",
     )
     for item in SETTINGS_FILES:
@@ -72,12 +67,6 @@ def test_registry_lists_every_settings_file_in_order(settings_paths):
         ),
         ("user_roles", {"alice": "REVIEWER"}, {"alice": ["REVIEWER"]}, "must be a string"),
         ("rescore_rules", VALID_RESCORE_RULES, {"transitions": []}, "metric_rules"),
-        (
-            "auto_analysis_guidance",
-            {"components": {}},
-            "text",
-            "Auto-analysis guidance JSON must be an object",
-        ),
     ],
 )
 def test_each_validator(settings_paths, name, valid, invalid, message):
@@ -155,20 +144,3 @@ def test_write_json_format_is_unchanged(tmp_path):
     target = tmp_path / "file.json"
     file_io_services.write_json(str(target), {"b": 1, "a": "ü"})
     assert target.read_text() == json.dumps({"b": 1, "a": "ü"}, indent=2)
-
-
-def test_tmrescore_cache_is_written_atomically(tmp_path, monkeypatch):
-    target = tmp_path / "proposals" / "tmrescore_proposals.json"
-    monkeypatch.setenv("MOSA_TMRESCORE_CACHE_PATH", str(target))
-    cache = {"b": {"x": 1}, "a": {"y": [1, 2]}}
-    tmrescore_cache_services.save_tmrescore_project_cache(cache)
-    assert target.read_bytes() == json.dumps(cache, indent=2, sort_keys=True).encode()
-    assert tmrescore_cache_services.serialize_tmrescore_cache(cache) == target.read_bytes()
-
-    monkeypatch.setattr(
-        os, "replace", lambda *_a, **_k: (_ for _ in ()).throw(OSError("full"))
-    )
-    with pytest.raises(OSError):
-        tmrescore_cache_services.save_tmrescore_project_cache({"c": {}})
-    assert json.loads(target.read_bytes()) == cache
-    assert [path.name for path in target.parent.iterdir()] == [target.name]

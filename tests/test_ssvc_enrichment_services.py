@@ -5,7 +5,11 @@ import httpx
 import pytest
 
 from mosa.ssvc_enrichment_services import (
-    SOURCES, SsvcEnrichmentService, parse_kev, parse_vulnrichment, verify_evidence,
+    SOURCES,
+    SsvcEnrichmentService,
+    parse_kev,
+    parse_vulnrichment,
+    verify_evidence,
 )
 from mosa.ssvc_services import SsvcInput, new_record, preserve_record, write_record
 

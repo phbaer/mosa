@@ -1,6 +1,5 @@
 import re
-from typing import Any, Optional
-
+from typing import Any
 
 ASSESSMENT_RESTORE_REASON_MISSING_RESCORING_VECTOR = "MISSING_RESCORING_VECTOR"
 ASSESSMENT_RESTORE_STATUS_RECOVERABLE = "recoverable"
@@ -43,7 +42,7 @@ def _analysis_comments(analysis: dict[str, Any] | None) -> list[Any]:
     return []
 
 
-def _parse_score(value: Any) -> Optional[float]:
+def _parse_score(value: Any) -> float | None:
     if value is None:
         return None
     try:

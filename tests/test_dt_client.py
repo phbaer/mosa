@@ -1,6 +1,11 @@
 import asyncio
 import json
+from unittest.mock import patch
+
+import httpx
 import pytest
+import respx
+
 from mosa.dt_client import (
     DTClient,
     DTSettings,
@@ -8,9 +13,6 @@ from mosa.dt_client import (
     get_client,
 )
 from mosa.source_write_policy import SourceWritesDisabled
-from unittest.mock import patch
-import respx
-import httpx
 
 
 @pytest.fixture
@@ -752,6 +754,7 @@ async def test_a_cancelled_read_leaves_no_analysis_request_unawaited(dt_client, 
 
 async def test_dependency_track_email_export_is_reversible(dt_client, respx_mock, monkeypatch, tmp_path):
     import json
+
     from mosa import assessment_emails
     from mosa.settings_files import write_settings_file
 

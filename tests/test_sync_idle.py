@@ -4,7 +4,7 @@ users"); when someone comes back, one project-list read, then only what
 changed."""
 
 from mosa.product_interest import ProductInterest
-from tests.test_source_sync import _finding, _marked, _scheduler
+from tests.test_source_sync import _marked, _scheduler
 from tests.test_unchanged_read import Assessed
 
 TTL = 900

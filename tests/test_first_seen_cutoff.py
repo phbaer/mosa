@@ -1,6 +1,6 @@
 """The cutoff of the project review, per date basis (ADR 0015)."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 
 import pytest
 from pydantic import ValidationError
@@ -15,7 +15,10 @@ from mosa.first_seen import (
 from mosa.general_api_routes import BulkWorkflowFilters, _filter_bulk_workflow_groups
 from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 from mosa.logic import group_vulnerabilities
-from mosa.task_group_query_services import build_task_group_query_index, query_task_groups
+from mosa.task_group_query_services import (
+    build_task_group_query_index,
+    query_task_groups,
+)
 
 JAN = "2026-01-10T08:00:00Z"
 JUN = "2026-06-01T08:00:00Z"
@@ -120,6 +123,18 @@ def test_each_basis_has_its_dates():
         _ms(JAN), _ms(JAN), [_ms(JAN)],
     ]
     assert set(dates) == {"published", "attributed"}
+
+def test_cutoff_dates_keep_distinct_dates_in_encounter_order():
+    late, early, middle = 1_800_000_000_002, 1_800_000_000_000, 1_800_000_000_001
+    group = {"affected_versions": [{
+        "project_version": "1.0",
+        "components": [{"component_name": str(i), "attributed_on": value}
+                       for i, value in enumerate([late, early, late, middle, None, None])],
+    }]}
+    dates = annotate_first_seen(group)["cutoff_dates"]["attributed"]
+    assert dates == {"by_version": {"1.0": [early, late, [late, early, middle]]},
+                     "unknown": ["1.0"]}
+
 
 def test_a_finding_without_a_date_is_unknown_per_basis():
     unpublished = annotate_first_seen(_groups()[4])["cutoff_dates"]

@@ -127,7 +127,7 @@ aggregate state follows these rules:
   (case-insensitive), plus any number of historical blocks; historical blocks
   are merged only when they are the same record (team, decision, text,
   assessor, reviewer, date, ticket, rescoring).
-  Code-analysis assessment drafts keep evidence in the owning-team blocks and
+  Drafts that use code evidence keep it in the owning-team blocks and
   maintain one General block that references those teams and takes their worst
   effective state. An independently authored General assessment is preserved;
   team evidence is never copied into it. Generated General summaries from older
@@ -383,7 +383,12 @@ pending across team tabs, can be discarded, and is replaced by a subsequent
 CVSS edit or a new Global state with a rescoring rule. A reset alone keeps
 team assessments and their derived Global decision; it creates no General
 assessment. Team-tab navigation does not apply Global rescoring rules.
-Vectors preserve their original CVSS version and base metrics. A rescored
+Vectors preserve their original CVSS version and base metrics. The editor
+uses the same rule preview for automatic changes and manual synchronization.
+It skips the proposal when the supplied base lacks required metrics, versions
+differ, or neither a source nor a manually entered vector is available.
+The browser and backend tests share [CVSS examples](../tests/fixtures/cvss_rescore.json)
+for both shipped transitions and rejected inputs. A rescored
 vector stored in a different CVSS version than Dependency-Track supplies (for
 example a CVSS 3.1 rescore of a vulnerability that only has a CVSS 2.0 vector)
 cannot contribute its extra metrics: the rescoring repair proposes the rule

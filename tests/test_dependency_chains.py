@@ -1,7 +1,9 @@
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from mosa.main import app, get_client
+
+import pytest
 from fastapi.testclient import TestClient
+
+from mosa.main import app, get_client
 
 client = TestClient(app)
 
@@ -34,7 +36,7 @@ def test_get_dependency_chains_success(mock_dt_client, mock_bom_analysis_cache):
     mock_processor = MagicMock()
     mock_processor.get_target_ref.return_value = "ref1"
     mock_processor.comp_map = {"ref1": {"name": "comp1"}}
-    mock_processor.get_dependency_paths.return_value = ["Root -> B -> comp1"]
+    mock_processor.get_dependency_paths.return_value = (["Root -> B -> comp1"], False)
     mock_bom_analysis_cache.return_value = mock_processor
 
     response = client.get("/api/project/proj1/component/comp1/dependency-chains")
@@ -49,6 +51,7 @@ def test_get_dependency_chains_success(mock_dt_client, mock_bom_analysis_cache):
         "comp1",
         component_name="",
         max_paths=100,
+        return_truncated=True,
     )
 
 
@@ -78,16 +81,22 @@ def test_get_dependency_chains_limit_query(mock_dt_client, mock_bom_analysis_cac
     mock_processor = MagicMock()
     mock_processor.get_target_ref.return_value = "ref1"
     mock_processor.comp_map = {"ref1": {"name": "comp1"}}
-    mock_processor.get_dependency_paths.return_value = ["Root -> B -> comp1"]
+    mock_processor.get_dependency_paths.return_value = (["Root -> B -> comp1"], True)
     mock_bom_analysis_cache.return_value = mock_processor
 
-    response = client.get("/api/project/proj1/component/comp1/dependency-chains?limit=10")
+    response = client.get(
+        "/api/project/proj1/component/comp1/dependency-chains?limit=10",
+        headers={"Origin": "http://localhost:5173"},
+    )
 
     assert response.status_code == 200
+    assert response.headers["X-Mosa-Paths-Truncated"] == "true"
+    assert "X-Mosa-Paths-Truncated" in response.headers["Access-Control-Expose-Headers"]
     data = response.json()
     assert data == ["Root -> B -> comp1"]
     mock_processor.get_dependency_paths.assert_called_with(
         "comp1",
         component_name="",
         max_paths=10,
+        return_truncated=True,
     )

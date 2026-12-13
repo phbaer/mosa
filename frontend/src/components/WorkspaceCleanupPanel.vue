@@ -56,7 +56,7 @@ onMounted(refresh)
             <li v-for="file in files" :key="file.id" class="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div class="min-w-0">
                     <p class="break-all font-mono text-sm">{{ file.path }}</p>
-                    <p class="text-sm text-gray-400">{{ t('settings.cleanup.' + file.id) }} · {{ new Intl.NumberFormat(locale, { style: 'unit', unit: 'byte', unitDisplay: 'short' }).format(file.bytes) }}</p>
+                    <p class="text-sm text-gray-400">{{ t('settings.cleanup.unused') }} · {{ new Intl.NumberFormat(locale, { style: 'unit', unit: 'byte', unitDisplay: 'short' }).format(file.bytes) }}</p>
                 </div>
                 <button type="button" class="inline-flex items-center gap-2 rounded border border-red-400/50 px-3 py-1.5 text-red-300" :aria-label="t('settings.cleanup.remove') + ' ' + file.path" :disabled="busy || !!error" @click="remove(file)">
                     <Trash2 :size="15" /> {{ t('settings.cleanup.remove') }}

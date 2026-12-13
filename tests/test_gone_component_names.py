@@ -4,17 +4,16 @@ from local sources, once."""
 import os
 from contextlib import closing
 
+import pytest
+
 from mosa import gone_component_names
-from mosa.bundle_io import sha256_hex, stable_json_bytes
+from mosa.bundle_io import ZipBundleWriter, sha256_hex, stable_json_bytes
 from mosa.finding_lifecycle_services import FindingLifecycleStore
 from mosa.gone_component_names import resolve_gone_component_names
 from mosa.project_archive_services import (
     ARCHIVE_FILE_SUFFIX,
     ARCHIVE_SCHEMA_VERSION,
-    _write_zip_file,
 )
-
-import pytest
 
 LIB = {"name": "lib-a", "version": "1.0", "purl": "pkg:npm/lib-a@1.0"}
 
@@ -76,7 +75,9 @@ def _archive(directory, name, project_uuid, *, findings=(), bom=None):
     }
     files["manifest.json"] = stable_json_bytes(manifest)
     path = os.path.join(directory, f"{name}{ARCHIVE_FILE_SUFFIX}")
-    _write_zip_file(path, files)
+    with open(path, "wb") as handle, ZipBundleWriter(handle) as writer:
+        for member, data in files.items():
+            writer.write_member(member, data)
     return path
 
 
@@ -189,9 +190,9 @@ def test_an_archive_is_parsed_once_for_every_project_and_reads_are_bounded(tmp_p
     _archive(str(archives), "named", "p1", bom={"components": [{"bom-ref": "c1", **LIB}]})
     os.utime(os.path.join(str(archives), f"named{ARCHIVE_FILE_SUFFIX}"), (900, 900))
     reads = []
-    real = gone_component_names.load_project_archive
+    real = gone_component_names.ProjectArchiveReader
     monkeypatch.setattr(
-        gone_component_names, "load_project_archive",
+        gone_component_names, "ProjectArchiveReader",
         lambda path: reads.append(os.path.basename(path)) or real(path),
     )
     store = _store(tmp_path, "c1")

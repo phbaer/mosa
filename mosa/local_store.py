@@ -14,10 +14,11 @@ import os
 import re
 import sqlite3
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from .sqlite_migration_services import run_sqlite_migrations
 from .startup_progress import report_startup_progress
@@ -765,7 +766,7 @@ class LocalStore:
     ) -> Iterable[tuple[DocumentRef, Any]]:
         def load(path: str) -> Any:
             try:
-                with open(path, "r", encoding="utf-8") as handle:
+                with open(path, encoding="utf-8") as handle:
                     return json.load(handle)
             except Exception as exc:
                 counts["skipped"] += 1

@@ -3,9 +3,33 @@
 import asyncio
 import logging
 
-from mosa.source_sync import P0_REQUEST, Schedule, TokenBucket, _LOW_PRIORITY, plan_version
+from mosa.source_sync import (
+    _LOW_PRIORITY,
+    P0_REQUEST,
+    TokenBucket,
+)
 from tests.test_portfolio_pass import BulkSource, _imported
 from tests.test_source_sync import Source, _scheduler
+
+
+class PausedSource(Source):
+    """Hold both sync workers in the findings phase until resumed or cancelled."""
+
+    def __init__(self):
+        super().__init__()
+        self.entered = asyncio.Queue()
+        self.release = asyncio.Event()
+
+    async def get_vulnerabilities(self, project_uuid, cve=None):
+        self.entered.put_nowait(project_uuid)
+        await self.release.wait()
+        return await super().get_vulnerabilities(project_uuid, cve)
+
+    async def start(self, scheduler):
+        await scheduler.run_cycle(self, wait=False)
+        async with asyncio.timeout(3):
+            await self.entered.get()
+            await self.entered.get()
 
 
 async def test_a_sync_records_where_its_time_went(tmp_path, caplog):
@@ -35,19 +59,12 @@ async def test_progress_is_published_at_most_twice_a_second(tmp_path):
 
 async def test_progress_shows_the_running_versions_and_their_phase(tmp_path):
     scheduler, manager, hub, clock = _scheduler(tmp_path)
-    release = asyncio.Event()
-
-    class Slow(Source):
-        async def get_vulnerabilities(self, project_uuid, cve=None):
-            await release.wait()
-            return await super().get_vulnerabilities(project_uuid, cve)
-
-    await scheduler.run_cycle(Slow(), wait=False)
-    await asyncio.sleep(0.05)
+    source = PausedSource()
+    await source.start(scheduler)
     progress = scheduler.progress()
     assert {entry["uuid"] for entry in progress["running"]} == {"a1", "b1"}
     assert {entry["phase"] for entry in progress["running"]} == {"findings"}
-    release.set()
+    source.release.set()
     await scheduler.drain()
     assert scheduler.progress()["running"] == []
     await manager.close()
@@ -56,12 +73,7 @@ async def test_progress_shows_the_running_versions_and_their_phase(tmp_path):
 async def test_cancel_stops_running_syncs_without_a_failure(tmp_path):
     scheduler, manager, hub, clock = _scheduler(tmp_path)
 
-    class Hanging(Source):
-        async def get_vulnerabilities(self, project_uuid, cve=None):
-            await asyncio.Event().wait()
-
-    await scheduler.run_cycle(Hanging(), wait=False)
-    await asyncio.sleep(0.05)
+    await PausedSource().start(scheduler)
     assert scheduler.running == {"a1", "b1"}
 
     result = scheduler.cancel(["running"], by="rita")
@@ -208,16 +220,11 @@ async def test_after_a_cancel_the_last_progress_shows_what_is_left(tmp_path):
     waiting". The last progress event must match the state once settled."""
     scheduler, manager, hub, clock = _scheduler(tmp_path, concurrency=2)
 
-    class Hanging(Source):
-        async def get_vulnerabilities(self, project_uuid, cve=None):
-            await asyncio.Event().wait()
-
-    source = Hanging()
+    source = PausedSource()
     source.projects += [
         {"uuid": f"x{i}", "name": "Extra", "version": str(i), "active": True} for i in range(5)
     ]
-    await scheduler.run_cycle(source, wait=False)
-    await asyncio.sleep(0.05)
+    await source.start(scheduler)
     scheduler.request_reads([f"x{i}" for i in range(5)], by="rita")
     scheduler.plan()
     assert len(scheduler.running) == 2 and scheduler.queue
@@ -241,27 +248,18 @@ async def test_cancel_pauses_until_a_request_or_resume(tmp_path):
     the due versions were planned again on the next tick."""
     scheduler, manager, hub, clock = _scheduler(tmp_path, concurrency=2)
 
-    class Hanging(Source):
-        hang = True
-
-        async def get_vulnerabilities(self, project_uuid, cve=None):
-            if self.hang:
-                await asyncio.Event().wait()
-            return await super().get_vulnerabilities(project_uuid, cve)
-
-    source = Hanging()
+    source = PausedSource()
     source.projects += [
         {"uuid": f"x{i}", "name": "Extra", "version": str(i), "active": True} for i in range(5)
     ]
-    await scheduler.run_cycle(source, wait=False)
-    await asyncio.sleep(0.05)
+    await source.start(scheduler)
     waiting = len(scheduler.queue)
     assert len(scheduler.running) == 2 and waiting == 5
 
     result = scheduler.cancel(by="rita")
     await scheduler.drain()
     assert result["waiting"] == waiting and result["paused"] is True
-    source.hang = False
+    source.release.set()
     source.calls.clear()
 
     for _ in range(10):  # several ticks, past the plan and list intervals

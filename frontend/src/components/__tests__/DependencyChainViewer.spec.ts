@@ -24,12 +24,13 @@ describe('DependencyChainViewer', () => {
     })
 
     it('auto-loads chains on mount', async () => {
-        vi.mocked(getDependencyChains).mockResolvedValue(['A->B', 'C->D'])
+        vi.mocked(getDependencyChains).mockResolvedValue({ paths: ['A->B', 'C->D'], truncated: true })
 
         const wrapper = mount(DependencyChainViewer, { props: defaultProps })
         await flushPromises()
 
         expect(getDependencyChains).toHaveBeenCalledWith('p1', 'c1')
+        expect(wrapper.text()).toContain('Dependency paths are incomplete')
         expect(wrapper.find('[data-testid="path-list"]').text()).toContain('2 paths')
     })
 
@@ -41,6 +42,22 @@ describe('DependencyChainViewer', () => {
 
         expect(getDependencyChains).not.toHaveBeenCalled()
         expect(wrapper.find('[data-testid="path-list"]').text()).toContain('1 paths')
+    })
+
+    it('combines embedded paths with bounded requests for the remaining releases', async () => {
+        const sources = Array.from({ length: 6 }, (_, index) => ({
+            projectUuid: String(index), componentUuid: 'component', projectName: 'Product',
+            paths: index ? [] : ['first'], truncated: index === 0
+        }))
+        vi.mocked(getDependencyChains).mockImplementation(async project => ({
+            paths: [project], truncated: false
+        }))
+        const wrapper = mount(DependencyChainViewer, { props: { projectName: 'Product', sources } })
+        expect(getDependencyChains).toHaveBeenCalledTimes(1)
+        await flushPromises()
+        expect(getDependencyChains).toHaveBeenCalledTimes(5)
+        expect(wrapper.text()).toContain('6 paths')
+        expect(wrapper.text()).toContain('Dependency paths are incomplete')
     })
 
     it('handles API errors', async () => {
@@ -62,7 +79,7 @@ describe('DependencyChainViewer', () => {
     })
 
     it('shows empty state', async () => {
-        vi.mocked(getDependencyChains).mockResolvedValue([])
+        vi.mocked(getDependencyChains).mockResolvedValue({ paths: [], truncated: false })
 
         const wrapper = mount(DependencyChainViewer, { props: defaultProps })
         await flushPromises()
@@ -71,7 +88,7 @@ describe('DependencyChainViewer', () => {
     })
 
     it('does not reload if paths are provided later via prop', async () => {
-        vi.mocked(getDependencyChains).mockResolvedValue(['A'])
+        vi.mocked(getDependencyChains).mockResolvedValue({ paths: ['A'], truncated: false })
         const wrapper = mount(DependencyChainViewer, { props: defaultProps })
         await flushPromises()
 

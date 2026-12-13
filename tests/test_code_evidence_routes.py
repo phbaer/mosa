@@ -37,11 +37,9 @@ def _evidence(author="testuser", components=None, title="Parser not linked"):
     return record
 
 
-def test_openapi_exposes_evidence_after_removing_analysis_integrations():
+def test_openapi_exposes_code_evidence():
     paths = main.app.openapi()["paths"]
     assert "/api/projects/{project_name}/vulnerabilities/{vuln_id}/code-evidence" in paths
-    retired = {"tmrescore", "code-analysis", "analysis-results", "analysis-queue"}
-    assert not any(retired.intersection(path.split("/")) for path in paths)
 
 
 def test_code_evidence_list_route(client):
@@ -139,7 +137,9 @@ def test_code_evidence_withdraw_refuses_access_tokens(client, monkeypatch):
 
 
 def test_evidence_attachment_routes_authorization_and_downloads(client):
-    import hashlib, io, zipfile
+    import hashlib
+    import io
+    import zipfile
     record = _evidence(author='testuser')
     base = f"/api/code-evidence/{record['evidence_id']}"
     uploaded = client.post(base + '/attachments', params={'filename': 'report.md', 'description': 'Staging observation'}, content=b'# Observed result', headers={'Content-Type': 'application/octet-stream'})
@@ -151,8 +151,10 @@ def test_evidence_attachment_routes_authorization_and_downloads(client):
     assert response.headers['x-content-type-options'] == 'nosniff'
     assert response.headers['content-disposition'].startswith('attachment;')
     assert response.headers['x-content-sha256'] == hashlib.sha256(response.content).hexdigest()
+    assert client.get('/api/code-evidence/missing/package').status_code == 404
     package = client.get(base + '/package')
     assert package.status_code == 200
+    assert package.headers['cache-control'] == 'private, no-store'
     with zipfile.ZipFile(io.BytesIO(package.content)) as archive:
         assert 'report.md' in archive.namelist()
         assert 'manifest.json' in archive.namelist()

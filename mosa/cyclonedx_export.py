@@ -32,8 +32,9 @@ import copy
 import json
 import re
 import uuid
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from cvss import CVSS2, CVSS3, CVSS4
 from cvss.exceptions import CVSSError

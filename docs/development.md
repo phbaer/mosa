@@ -19,7 +19,28 @@ Local `.python-version` preferences are ignored by Git. Docker images currently
 use Python 3.15.
 
 The root pytest configuration uses importlib import mode and collects only
-`tests/`.
+`tests/`. Local pytest runs skip coverage by default. Start with the file or
+test that exercises your change, then run related integration tests. Use
+`--durations=10` to see expensive setup and test calls. CI requests coverage
+explicitly. See the [command reference](../README.md#command-reference).
+
+When fixing a regression, extend an existing scenario if it already sets up
+the relevant state. Keep rule permutations in small table-driven tests and
+reserve full component or browser setups for interactions that need them.
+Before removing a test, identify where its observable outcome is still checked,
+especially for permissions, concurrent edits and recovery.
+
+For common changes, start with one of these checks. Run Python commands
+at the repository root and npm commands in `frontend/`.
+
+| Change | First check |
+| --- | --- |
+| Query admission or cancellation | `uv run pytest -q tests/test_query_execution_services.py` |
+| Assessment persistence or export | `uv run pytest -q tests/test_dt_cache.py tests/test_export.py` |
+| Container diagnostics | `uv run pytest -q tests/test_request_diagnostics.py` |
+| File uploads | `uv run pytest -q tests/test_settings_uploads.py tests/test_project_archive_routes.py` |
+| Repair controls | `npm run test:unit -- --run VulnGroupCard -t 'offers Repair'` |
+| Shared frontend rules | `npm run test:unit -- --run --project lib` |
 
 The CI end-to-end job uses the Playwright container image in
 `.github/workflows/build-publish.yml`. Its image tag must exactly match the
@@ -170,6 +191,12 @@ unpaged 4.x and paged 5.x project findings, and findings export formats 1.4
 and 1.5. The contracts follow the upstream [4.14.8](https://github.com/DependencyTrack/dependency-track/tree/4.14.8/src/main/java/org/dependencytrack/resources/v1)
 and [5.2.3](https://github.com/DependencyTrack/dependency-track/tree/5.2.3/apiserver/src/main/java/org/dependencytrack/resources/v1)
 resources.
+
+To test with a large or unusual project, start the mock with a synthetic workload
+bundle. Use **mosa: Play locally (workload)** in VS Code or set
+`MOSA_MOCK_DT_WORKLOAD` to a bundle directory. The bundle format, the
+repository's example bundle and the coverage check are described in
+[Synthetic workloads](../test_setup/README.md#synthetic-workloads).
 
 
 When running the backend separately, use:

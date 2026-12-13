@@ -160,7 +160,7 @@ describe('ProjectView.vue', () => {
         expect(wrapper.text()).toContain('No vulnerabilities found')
     })
 
-    it('does not load code-analysis history while the vulnerability search completes', async () => {
+    it('keeps the list empty while the vulnerability search completes', async () => {
         let resolveSearch: ((groups: any[]) => void) | undefined
         vi.mocked(getGroupedVulns).mockImplementation(() => new Promise((resolve) => {
             resolveSearch = resolve

@@ -7,12 +7,10 @@ the request that opened the stream, so a revoked or expired access token, or a
 different user, ends the stream with an ``auth`` frame, and a role change
 switches the reviewer filter in place.
 
-A browser session cookie is a stateless JWT without expiry, so re-reading it
-proves nothing new: a logout in another browser or an expired session does not
-end the stream here. ``EventRouteDeps.session_valid`` is the hook for
-server-side session state; until that exists it accepts every session. The
-browser's own logout stops every tab through the channel (ADR 0004), and the
-stream ends at ``max_stream_seconds`` at the latest.
+For browser sessions the authentication dependency checks the original
+cookie's expiry and the user's persisted session version at each heartbeat.
+A renewed cookie takes effect on reconnect. An optional session_valid hook
+can impose additional checks. Streams rotate at max_stream_seconds.
 
 Heartbeats carry the cursor as ``id:``, so a client that cannot see some
 events (an analyst and reviewer-only ``export.state``) still advances past
@@ -24,14 +22,15 @@ This module does not import ``mosa.main``; tests build a small app around it.
 from __future__ import annotations
 
 import asyncio
-import json
 import inspect
+import json
 import logging
 import random as _random
 import time
 import weakref
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, AsyncIterator, Awaitable, Callable
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -69,8 +68,7 @@ class EventRouteDeps:
     max_stream_jitter: float = 0.1
     random: Callable[[], float] = _random.random
     # Server-side session check at each heartbeat: ``(request, user)`` ->
-    # bool, sync or async. None accepts every session; server-side session
-    # versioning plugs in here.
+    # bool, sync or async. None adds no checks beyond authentication.
     session_valid: Callable[[Request, str], Any] | None = None
     # Product interest leases (ADR 0004 step 4a); None turns the route off.
     interest: ProductInterest | None = None
@@ -131,6 +129,76 @@ async def _session_still_valid(deps: EventRouteDeps, request: Request, user: str
     return bool(result)
 
 
+def _bounded_stream(
+    hub: EventHub, user: str, body: AsyncIterator[str], media_type: str, retry_after_seconds: int,
+):
+    """Use one connection budget across live updates and both progress feeds."""
+    refusal = hub.acquire_connection(user)
+    if refusal is not None:
+        per_user = refusal == EventHub.REFUSED_USER
+        return JSONResponse(
+            {
+                "detail": "Too many live update connections for this user"
+                if per_user
+                else "Too many live update connections"
+            },
+            status_code=429 if per_user else 503,
+            headers={"Retry-After": str(retry_after_seconds)},
+        )
+
+    released = False
+
+    def release() -> None:
+        nonlocal released
+        if not released:
+            released = True
+            hub.release_connection(user)
+
+    async def stream():
+        try:
+            async for frame in body:
+                yield frame
+        finally:
+            release()
+
+    frames = stream()
+    # Cancellation before the first iteration skips the generator's finally.
+    weakref.finalize(frames, release)
+    return StreamingResponse(frames, media_type=media_type, headers=STREAM_HEADERS)
+
+
+def progress_stream(
+    request: Request,
+    user: str,
+    authenticate: Callable[[Request], Awaitable[str]],
+    body: AsyncIterator[str],
+    *,
+    reviewer_role: Callable[[str], str] | None = None,
+):
+    """NDJSON clients can resume with ordinary authenticated status reads."""
+    hub = request.app.state.event_hub
+
+    async def authorized():
+        started = time.monotonic()
+        next_check = started + 15
+        async for frame in body:
+            now = time.monotonic()
+            if hub.closed or now >= started + 1800:
+                return
+            if now >= next_check:
+                try:
+                    if await authenticate(request) != user:
+                        return
+                    if reviewer_role and not _is_reviewer(await asyncio.to_thread(reviewer_role, user)):
+                        return
+                except HTTPException:
+                    return
+                next_check = now + 15
+            yield frame
+
+    return _bounded_stream(hub, user, authorized(), "application/x-ndjson", 30)
+
+
 def create_event_router(deps: EventRouteDeps) -> APIRouter:
     router = APIRouter()
     hub = deps.hub
@@ -146,117 +214,86 @@ def create_event_router(deps: EventRouteDeps) -> APIRouter:
         last_event_id: str | None = Header(default=None),
     ):
         reviewer = await _role_flag(user)
-        refusal = hub.acquire_connection(user)
-        if refusal is not None:
-            per_user = refusal == EventHub.REFUSED_USER
-            return JSONResponse(
-                {
-                    "detail": "Too many live update connections for this user"
-                    if per_user
-                    else "Too many live update connections"
-                },
-                status_code=429 if per_user else 503,
-                headers={"Retry-After": str(deps.retry_after_seconds)},
-            )
-
-        released = False
-
-        def release() -> None:
-            nonlocal released
-            if not released:
-                released = True
-                hub.release_connection(user)
-
         cursor_text = since if since is not None else last_event_id
 
         async def event_stream() -> AsyncIterator[str]:
             nonlocal reviewer
-            try:
-                start_seq, replay, resync_reason = _resolve_start(hub, cursor_text)
+            start_seq, replay, resync_reason = _resolve_start(hub, cursor_text)
+            yield format_frame(
+                hub.cursor(start_seq),
+                "hello",
+                {
+                    "boot_id": hub.boot_id,
+                    "seq": hub.current_seq(),
+                    "build": deps.build,
+                    "source": deps.source_state(),
+                },
+            )
+            cursor = start_seq
+            if resync_reason is not None:
                 yield format_frame(
-                    hub.cursor(start_seq),
-                    "hello",
-                    {
-                        "boot_id": hub.boot_id,
-                        "seq": hub.current_seq(),
-                        "build": deps.build,
-                        "source": deps.source_state(),
-                    },
+                    hub.cursor(cursor),
+                    "resync",
+                    {"seq": cursor, "reason": resync_reason},
                 )
-                cursor = start_seq
-                if resync_reason is not None:
+            for event in replay:
+                if _visible(event, reviewer):
+                    yield event.frame
+                cursor = event.seq
+
+            started = time.monotonic()
+            jitter = min(1.0, max(0.0, deps.max_stream_jitter)) * deps.random()
+            deadline = started + max(0.0, deps.max_stream_seconds) * (1.0 - jitter)
+            next_heartbeat = started + deps.heartbeat_seconds
+            while True:
+                now = time.monotonic()
+                await hub.wait(
+                    cursor,
+                    timeout_seconds=max(
+                        0.0, min(next_heartbeat - now, deadline - now)
+                    ),
+                )
+                if hub.closed:
+                    return
+                events = hub.events_after(cursor)
+                if events is None:
+                    cursor = hub.current_seq()
                     yield format_frame(
                         hub.cursor(cursor),
                         "resync",
-                        {"seq": cursor, "reason": resync_reason},
+                        {"seq": cursor, "reason": RESYNC_GAP},
                     )
-                for event in replay:
-                    if _visible(event, reviewer):
-                        yield event.frame
-                    cursor = event.seq
+                else:
+                    for event in events:
+                        if _visible(event, reviewer):
+                            yield event.frame
+                        cursor = event.seq
 
-                started = time.monotonic()
-                jitter = min(1.0, max(0.0, deps.max_stream_jitter)) * deps.random()
-                deadline = started + max(0.0, deps.max_stream_seconds) * (1.0 - jitter)
-                next_heartbeat = started + deps.heartbeat_seconds
-                while True:
-                    now = time.monotonic()
-                    await hub.wait(
-                        cursor,
-                        timeout_seconds=max(
-                            0.0, min(next_heartbeat - now, deadline - now)
-                        ),
-                    )
-                    if hub.closed:
+                now = time.monotonic()
+                if now >= next_heartbeat:
+                    next_heartbeat = now + deps.heartbeat_seconds
+                    if await request.is_disconnected():
                         return
-                    events = hub.events_after(cursor)
-                    if events is None:
-                        cursor = hub.current_seq()
-                        yield format_frame(
-                            hub.cursor(cursor),
-                            "resync",
-                            {"seq": cursor, "reason": RESYNC_GAP},
-                        )
-                    else:
-                        for event in events:
-                            if _visible(event, reviewer):
-                                yield event.frame
-                            cursor = event.seq
-
-                    now = time.monotonic()
-                    if now >= next_heartbeat:
-                        next_heartbeat = now + deps.heartbeat_seconds
-                        if await request.is_disconnected():
-                            return
-                        try:
-                            current_user = await deps.authenticate(request)
-                        except HTTPException as exc:
-                            yield _auth_frame(exc.status_code)
-                            return
-                        if current_user != user or not await _session_still_valid(
-                            deps, request, current_user
-                        ):
-                            yield _auth_frame(401)
-                            return
-                        reviewer = await _role_flag(current_user)
-                        yield _heartbeat_frame(hub.cursor(cursor))
-                    if now >= deadline:
-                        # Hand over the cursor past events this client could
-                        # not see before the stream ends.
-                        yield _heartbeat_frame(hub.cursor(cursor))
+                    try:
+                        current_user = await deps.authenticate(request)
+                    except HTTPException as exc:
+                        yield _auth_frame(exc.status_code)
                         return
-            finally:
-                release()
+                    if current_user != user or not await _session_still_valid(
+                        deps, request, current_user
+                    ):
+                        yield _auth_frame(401)
+                        return
+                    reviewer = await _role_flag(current_user)
+                    yield _heartbeat_frame(hub.cursor(cursor))
+                if now >= deadline:
+                    # Hand over the cursor past events this client could
+                    # not see before the stream ends.
+                    yield _heartbeat_frame(hub.cursor(cursor))
+                    return
 
-        stream = event_stream()
-        # A response that is cancelled before its body starts never runs the
-        # generator's finally block; release the slot when it is collected.
-        weakref.finalize(stream, release)
-        return StreamingResponse(
-            stream,
-            media_type="text/event-stream; charset=utf-8",
-            headers=STREAM_HEADERS,
-        )
+        return _bounded_stream(hub, user, event_stream(), "text/event-stream; charset=utf-8",
+                               deps.retry_after_seconds)
 
     @router.get("/events/poll")
     async def poll_events(

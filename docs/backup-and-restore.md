@@ -12,10 +12,11 @@
 An instance dump is a logical copy of everything mosa keeps as its record:
 assessments with their history and sync state, the export queue, source
 data, known projects, the access-token audit log (and, on request, the token
-digests), code-analysis runs, threat-model proposals and the settings files.
+digests) and the settings files.
 It is the backup of an instance and the way to move one to another host,
 version or storage engine. The per-project archive is not a backup.
 
+- [Audit historical evidence links](#audit-historical-evidence-links)
 - [Implementation status](#implementation-status)
 - [How to export and verify a dump](#how-to-export-and-verify-a-dump)
 - [How to restore a dump](#how-to-restore-a-dump)
@@ -67,12 +68,69 @@ docker compose exec mosa /app/.venv/bin/python -m mosa.backup check-instance --a
 
 Integrity checks examine SQLite integrity, foreign keys, migration checksums, portable record schemas and references. Completeness compares record counts and content digests, settings, initialized namespaces and sequence values. The first successful run establishes a baseline and reports completeness as unverified unless a reference dump was supplied. Subsequent runs preserve the baseline until an explicit checkpoint. Review reported differences against expected migrations, syncs and user edits. Keep an independent pre-update backup to detect loss on first deployment or tampering with local baselines. Rebuildable caches, external services and content excluded from the reference dump fall outside this comparison.
 
+### Backup panel and CLI
+
+**Settings → Backup and restore** shows **Evidence history** below the latest
+dated check. The packaged startup check and **Check instance** reuse the
+current instance snapshots. Selecting a comparison dump only changes the
+baseline for the completeness comparison. Click **Refresh** if the background
+check was still running when you opened the panel.
+
+The diagnostic shows counts and up to 20 examples. It has no effect on the
+integrity verdict, restore eligibility or validation acceptance. A missing
+scan means the result is unavailable. Concurrent saves can appear between
+the separate database snapshots. Recheck before investigating a discrepancy.
+
+Run these commands inside the packaged container with
+`/app/.venv/bin/python -m mosa.backup` before each command. For example,
+`docker compose exec -T mosa /app/.venv/bin/python -m mosa.backup inventory`
+reads the saved report without rerunning the check.
+
+| Panel action | CLI arguments |
+| --- | --- |
+| Open, refresh, list files or view evidence examples | `inventory` |
+| Create backup | `export` |
+| Check instance against saved baseline | `check-instance` |
+| Compare with selected dump | `check-instance --against /app/data/backups/FILE.mosa-dump.zip` |
+| Preview restore | `restore --automated --replace --dry-run FILE.mosa-dump.zip` |
+| Confirm replacement and restart | `restore --automated --replace FILE.mosa-dump.zip` |
+| Read latest restore outcome | `restore-status` |
+
+For the full list at a specific point in time, use the audit below on a
+retained backup. A new backup may differ from the last startup snapshot.
+
+## Audit historical evidence links
+
+Use a retained instance dump from the time of interest or create a fresh one.
+The command verifies the dump, scans the full retained revision history and
+prints JSON. It never writes to the instance or repairs records.
+
+```sh
+docker compose exec -T mosa /app/.venv/bin/python -m mosa.backup audit-evidence /app/data/backups/FILE.mosa-dump.zip
+```
+
+With Podman, use the same Python command inside the mosa container.
+Exit 0 means the scan completed. Inspect `verification_warnings` and `issues`
+even on success. A rejected dump exits 1 without a report.
+
+| Reason | What to check |
+| --- | --- |
+| `pending` | Delivery was unconfirmed at backup time. Check [recovery](runtime.md#evidence-link-recovery) on the current instance. |
+| `unmatched_revision` | A link has no matching finding and revision. Check the original source ID against the project, component and vulnerability UUIDs. An opaque ID can prevent matching. |
+| `possible_gap` | After a selection, the next individual, MCP, approval or resubmission save lacks a link or explicit removal for that team and evidence ID. Check whether the save concerned another team. Only the first missing save after a selection is flagged. |
+
+Completeness always remains `unverified`. A lost first selection may leave
+no trace. Older links without a revision are counted in `unversioned_links`
+and excluded from matching. Check independent review records and earlier
+backups before drawing conclusions. Protect the report with the dump and
+retain its digest for the [handoff review](validation.md#w2-and-w5-evidence-handoff).
+
 ## Implementation Status
 
 | Part | Status |
 | :--- | :--- |
 | Format, manifest and entity JSON Schemas, frozen fixture `tests/fixtures/dump-v1` | Implemented |
-| `export`, `inspect`, `verify` | Implemented |
+| `export`, `inspect`, `verify`, `audit-evidence` | Implemented |
 | `restore`, `recover`, `verify --deep` | Implemented |
 | Scheduled dumps and `prune` | Implemented |
 
@@ -113,7 +171,7 @@ What export does:
    and those of other instances sharing the directory are left alone.
    - Databases in WAL mode are copied with `VACUUM INTO`, one read
      transaction that does not block writers.
-   - The code-analysis results database is not in WAL mode; it is copied
+   - The code evidence database is not in WAL mode; it is copied
      with the SQLite backup API in small steps that release the lock in
      between, within 300 s (E8).
    - Without `--include-access-tokens` the token rows are deleted from the
@@ -122,8 +180,7 @@ What export does:
    (E1): start the matching backend once, or use the matching version.
 4. Streams the records from the copies, validating each against its schema
    and checking the referential rules as it goes; reads each settings file
-   and `tmrescore_proposals.json` twice and refuses one that changed (E2) or
-   is not JSON (E3).
+   twice and refuses one that changed (E2) or is not JSON (E3).
 5. Writes the manifest last, renames the file into place with mode 0600 and
    writes the `.sha256` sidecar.
 
@@ -203,15 +260,15 @@ docker compose start mosa
 ```
 
 `python -m mosa.backup restore FILE [--dry-run] [--replace] [--new-instance]
-[--accept-dt-url-change] [--accept-pruning] [--accept-path-change]
+[--accept-dt-url-change] [--accept-path-change]
 [--allow-unknown]`:
 
 1. Takes the instance locks and the export lock and holds them to the end
    (T1: the backend or an export is running). The instance locks are
    `.mosa-instance.lock` in `data/dt_cache` and in every other directory
-   holding a record database, the proposals file or a cache (by default
+   holding a record database or a cache (by default
    `data/`), the same files a running backend holds. A backend of another
-   `MOSA_DT_CACHE_PATH` whose results or proposals resolve to the same
+   `MOSA_DT_CACHE_PATH` whose results resolve to the same
    directory therefore blocks the restore too. Refuses while a restore
    journal exists (T2). Checks that the backend recorded the same paths
    (T6, `--accept-path-change`) and that a backend has run here at all (T7,
@@ -220,11 +277,8 @@ docker compose start mosa
    Refuses when a file this run would move an original to exists already
    (T9).
 2. Reads the whole dump once and checks every rule (C, F, S, R, W); then
-   refuses a target that already holds records (T3, `--replace`), a
-   different Dependency-Track (T4, `--accept-dt-url-change`) and restored
-   code-analysis results that this instance's
-   `MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS` or `RETENTION_DAYS` would delete
-   (T5, `--accept-pruning`). Settings files on the target do not count as
+   refuses a target that already holds records (T3, `--replace`) and a
+   different Dependency-Track (T4, `--accept-dt-url-change`). Settings files on the target do not count as
    records (the image ships `data/rescore_rules.json`); they are moved aside
    and reported. Nothing is written before this point.
 3. Stages new files beside their targets (`<file>.restore-<dump id>`):
@@ -244,7 +298,7 @@ docker compose start mosa
    their suffix (`mosa.sqlite3.pre-restore-<run>-wal`), so SQLite opens the
    moved-aside database with its last committed transactions and rolls back
    an unfinished one. Caches (the grouped summary index,
-   the SSVC cache, the code-analysis diagnostics) are moved aside and rebuilt
+   the SSVC cache) are moved aside and rebuilt
    by the backend. Then the registry is written and the journal deleted.
 
 `--dry-run` takes no lock and changes nothing: it reports every rule, the
@@ -332,8 +386,8 @@ Schema: `mosa/resources/dump-schemas/1/manifest.schema.json`
 | :--- | :--- |
 | `format` | `"mosa.dump"` |
 | `format_version` | `1`; a reader accepts only its major version |
-| `format_minor` | `5` adds assessment email settings, `4` added account profiles, `3` added SSO users, `2` added evidence supporting material, and `1` added saved views |
-| `required_features` | Features a reader must know. Known: `"credentials"` (the dump holds access-token digests) |
+| `format_minor` | `6` adds pending evidence links, `5` added assessment email settings, `4` added account profiles, `3` added SSO users, `2` added evidence supporting material, and `1` added saved views |
+| `required_features` | Features a reader must know include `credentials`, `evidence-supporting-material` and `pending-evidence-links` |
 | `dump_id` | A UUIDv4 |
 | `created_at` | RFC 3339, UTC |
 | `created_by` | The operating-system user, or `"scheduler"` |
@@ -378,7 +432,7 @@ Entities are written in this order, each sorted as listed:
 | Entity | Source | Sorted by | Fields |
 | :--- | :--- | :--- | :--- |
 | `assessment` | `assessment_state`, every row including inactive and cancelled | key | `key, revision, value, updated_at, sync{status, update_id, last_error, export_rejections, base, remote}`. `status` is `synced`, `pending`, `error`, `cancelled` or `inactive`. `base` is null without a stored base state; otherwise its text is `base_details`, or the record's own text when `base_details` is null. `base_same` is a storage hint and is not consulted. `revision` is kept exactly: clients use it as their concurrency token |
-| `revision` | `assessment_revisions` | `revision_id` | `revision_id, key, revision, value, origin, author, created_at`. The text of an entry stored as `text_in_record` is the record's text. `origin` is an open string (workflow ids are origins) |
+| `revision` | `assessment_revisions` | `revision_id` | `revision_id, key, revision, value, origin, author, created_at` and optional [pending evidence](#pending-evidence-links-dump-minor-6). The text of an entry stored as `text_in_record` is the record's text. `origin` is an open string (workflow ids are origins) |
 | `outbox_entry` | `assessment_outbox` | key | `key, revision, update_id, payload or payload_raw, attempts, next_attempt_at, last_error, created_at, updated_at` |
 | `known_project` | `known_projects` | `project_uuid` | `project_uuid, name, version, first_seen_at, last_seen_at` |
 | `source_snapshot` | `source_snapshots` | kind, project | `kind` (`projects`, `findings`, `project_vulnerabilities`), `project_uuid` (empty for projects), `item_count`, `updated_at`, `form` (`list`, or `raw` for a stored document that is not a list) and `raw` for the raw form |
@@ -389,9 +443,7 @@ Entities are written in this order, each sorted as listed:
 | `source_analysis` | `source_analyses` | key | `key, payload or payload_raw, updated_at` |
 | `token_audit` | `access_token_audit` | `audit_id` | `audit_id, occurred_at, username, token_id, agent, action, outcome, target or target_raw, detail` |
 | `access_token` | `access_tokens`; only with the `credentials` feature | `token_id` | `token_id, username, name, token_hash, scopes[]` (`read`, `write`), `created_at, expires_at, last_used_at, revoked_at` |
-| `code_analysis_result` | `code_analysis_results` | `analysis_run_id` | `analysis_run_id, payload (an object) or payload_raw` |
-| `code_analysis_application` | `code_analysis_result_applications` | run, finding | `analysis_run_id, finding_uuid, group_id_lower, workflow_id, status` (`applied`, `queued`, `failed`), `applied_by, applied_at, payload_fingerprint` |
-| `code_evidence` | `code_evidence` and `code_evidence_vuln_ids` | `evidence_id` | `evidence_id, schema_version, source, project_name, vuln_id, vuln_ids[]` (the lower-case ids and aliases it is found under), `scope` (`vulnerability`, `components`, `findings`), `targets, title, body_markdown, references, suggested_state, suggested_justification, confidence` (`low`, `medium`, `high` or null), `author_username, token_id, agent_label, authority, idempotency_key, created_at, withdrawn_at, withdrawn_by, withdrawn_reason`. Agent code evidence is record data: withdrawn entries are kept, and analyser retention never prunes it |
+| `code_evidence` | `code_evidence` and `code_evidence_vuln_ids` | `evidence_id` | `evidence_id, schema_version, source, project_name, vuln_id, vuln_ids[]` (the lower-case ids and aliases it is found under), `scope` (`vulnerability`, `components`, `findings`), `targets, title, body_markdown, references, suggested_state, suggested_justification, confidence` (`low`, `medium`, `high` or null), `author_username, token_id, agent_label, authority, idempotency_key, created_at, withdrawn_at, withdrawn_by, withdrawn_reason`. Agent code evidence is record data: withdrawn entries are kept |
 | `code_evidence_application` | `code_evidence_applications` | evidence, finding | `evidence_id, finding_uuid, workflow_id, status` (`applied`, `queued`, `failed`), `applied_by, applied_at` |
 | `finding_presence` | `finding_presence` (namespace `finding_lifecycle`, in the assessment records' file) | finding key | `key, vuln_id, component_name, component_version, component_purl, component_identity, first_seen_at, status` (`reported`, `gone`), `gone_at, last_seen_at, gone_reason` (`replaced`, `component_removed`, `no_longer_matched`, `undetermined`, `missing_at_export` or null), `successor_component_uuid, carry_over` (`carried`, `conflict`, `own_assessment`, `undetermined` or null), `returned_at`; optional `acknowledged_by, acknowledged_at`, present only for an acknowledged gone finding; optional `gone_cause` ("CPE changed from … to …"), present only when the stored BOMs told why; optional `predates_tracking` (`true`), present only for a finding followed from an assessment record older than finding tracking, whose `first_seen_at` is then empty. mosa's record of findings the source stopped reporting; it cannot be read from the source again. These optional fields were added within dump version 1 and the schema allows no other fields, so a release from before them refuses to restore a dump that has them: restore such a dump with this release or later |
 | `finding_read` | `finding_reads` | `project_uuid` | `project_uuid, read_at, went` (counts by reason; `went_raw` when not a JSON object), `returned, carried_over, not_carried` |
@@ -400,14 +452,13 @@ Entities are written in this order, each sorted as listed:
 | `sso_user` | `sso_users` | OIDC subject | Contact email and first and last sign-in timestamps |
 | `saved_view` | `saved_views` (namespace `saved_views`, in the main database) | `code` | `code, scope` (`personal`, `global`), `name`, `project` (null for any project), `query` (the canonical filter query), `owner, created_at, updated_at, updated_by`. Saved views; the code is the short link ([ADR 0015](adr/0015-saved-views-cutoff-and-short-links.md)). Added in format minor 1 |
 | `saved_view_default` | `saved_view_defaults` (namespace `saved_views`) | `subject_kind, subject, project` | `subject_kind` (`user`, `role`), `subject` (user name or role), `project` (`""` for all projects), `code, updated_at, updated_by`. Default views of users and roles. Added in format minor 1 |
-| `tmrescore_proposal` | `tmrescore_proposals.json` | `project_name` | `project_name, snapshot` (an object), as stored |
 | `instance_metadata` | `store_metadata` key `active_projects` | key | `key, value`; zero or one record |
 
 ### Settings Files
 
 `config/` holds the settings files of `mosa/settings_files.py` byte for
 byte: `team_mapping`, `team_groups`, `user_roles`, `rescore_rules`,
-`auto_analysis_guidance` and `assessment_emails`. A file that does not exist is recorded as absent,
+and `assessment_emails`. A file that does not exist is recorded as absent,
 and a restore leaves it absent: without `user_roles.json` the default assessment role is
 analyst. Export refuses a file that is not JSON; the semantic rules of each
 file only produce warnings on restore, because the source instance ran with
@@ -417,12 +468,12 @@ these files.
 
 | Kind | What | Why |
 | :--- | :--- | :--- |
-| Derived | `assessment_fields`, `assessment_team_fields`, `code_analysis_assessment_metadata` | Rebuilt from the records during a restore |
+| Derived | `assessment_fields`, `assessment_team_fields` | Rebuilt from the records during a restore |
 | Storage columns | `assessment_state.base_same`, `base_details` (resolved into `sync.base`), `assessment_revisions.text_in_record` | Resolved on export |
-| Lookup columns | `source_projects.{project_uuid, name, version}`, `source_findings.{component_uuid, vulnerability_uuid, vuln_id, severity, component_name, component_version}`, `source_project_vulnerabilities.{vulnerability_uuid, vuln_id}`, `source_analyses.{analysis_state, analysis_details, suppressed}`, `code_analysis_results.{project_name_lower, vuln_id_lower, component_name_lower, source_lower, context_fingerprint, finished_at, submitted_at, recorded_at, record_timestamp}`, `code_evidence.project_name_lower` | Rebuilt from the payload |
+| Lookup columns | `source_projects.{project_uuid, name, version}`, `source_findings.{component_uuid, vulnerability_uuid, vuln_id, severity, component_name, component_version}`, `source_project_vulnerabilities.{vulnerability_uuid, vuln_id}`, `source_analyses.{analysis_state, analysis_details, suppressed}`, `code_evidence.project_name_lower` | Rebuilt from the payload |
 | Re-read source data | `source_vulnerability_ranges` (the version ranges for the VDR recommendation, ADR 0007); `sync_versions` (the per-version sync state, ADR 0004) | Read from Dependency-Track again in the background after a restore; the next reads rebuild the sync state |
-| Caches | `store_metadata.projects_meta`, the grouped summary index, the SSVC enrichment cache, the code-analysis diagnostics | Rebuilt by the backend; a restore moves the files aside |
-| Migration bookkeeping | `schema_migrations` (listed in the manifest), `store_metadata.legacy_json_import`, `assessment_outbox_metadata`, `finding_lifecycle_metadata` (the one-time presence backfill), `code_analysis_result_meta`, `sqlite_sequence` (in `cut_point`) | A restore builds the schema with the target's own migrations and writes "done" markers |
+| Caches | `store_metadata.projects_meta`, the grouped summary index, the SSVC enrichment cache | Rebuilt by the backend; a restore moves the files aside |
+| Migration bookkeeping | `schema_migrations` (listed in the manifest), `store_metadata.legacy_json_import`, `assessment_outbox_metadata`, `finding_lifecycle_metadata` (the one-time presence backfill), `sqlite_sequence` (in `cut_point`) | A restore builds the schema with the target's own migrations and writes "done" markers |
 | Files | Project archives and uploads, the expanded archive tree, the legacy JSON and SQLite inputs, the backup directory | Not records of this instance |
 | Process state | In-memory task registries; the live-update event stream of ADR 0004 (its events live only in memory) | Clients resynchronise after a restart; only the reserved high-water mark is kept |
 | Secrets | The Dependency-Track API key, `MOSA_SESSION_SECRET_KEY`, the OIDC client secret, SSH keys | They belong to the deployment definition |
@@ -443,7 +494,13 @@ Three axes are versioned separately.
    warning. Minor version 1 added the entities `saved_view` and
    `saved_view_default`: a dump of minor version 0 does not list them and
    restores with none; a release from before them refuses to restore a
-   minor 1 dump unless `--allow-unknown` drops the saved views. A future major version ships a pure upcaster from version 1 and
+   minor 1 dump unless `--allow-unknown` drops the saved views. The threat-model
+   proposal entity `tmrescore_proposal`, the analysis-result entities
+   `code_analysis_result` and `code_analysis_application`, and the `auto_analysis_guidance`
+   settings file were removed from minor 1 without a minor bump. The retired
+   analysis-result tables are dropped by migration `code_analysis_results` 6, so a
+   dump of an instance that has run it carries none of them. A dump made before that
+   removal lists them, and this reader refuses it. A future major version ships a pure upcaster from version 1 and
    keeps the version 1 reader for at least one release line.
 2. **Entity schema** (`mosa.dump.<entity>/<n>`). An added optional field
    changes nothing. A rename, a change of meaning (including the markup of
@@ -494,7 +551,7 @@ reported.
 | R1 | A duplicate natural key | Refused |
 | R2 | A duplicate outbox `update_id` or token digest | Refused |
 | R3 | A history entry without an assessment | Refused |
-| R4 | An application without its code-analysis result | Refused |
+| R4 | A code-evidence application that names no evidence, or evidence with invalid attachments | Refused |
 | R5 | A list snapshot whose items do not number `item_count`, or items of a raw or missing snapshot | Refused |
 | R6 | A `cut_point` sequence below the largest id | Refused |
 | W1 | Outbox `update_id` differs from the assessment's `sync.update_id` | Warning |
@@ -506,8 +563,8 @@ reported.
 | W7 | A settings file fails its semantic rules | Warning |
 | W8 | `payload_raw` or `target_raw` present | Warning |
 | E1 | Export: a snapshot's migrations differ from the code's | Refused |
-| E2 | Export: a settings or proposals file changed between two reads | Refused |
-| E3 | Export: a settings or proposals file is not JSON | Refused |
+| E2 | Export: a settings file changed between two reads | Refused |
+| E3 | Export: a settings file is not JSON | Refused |
 | E4 | Export: a record over the maximum size | Refused |
 | E5 | Export: the export lock is held | Refused |
 | E6 | Export: a restore journal exists | Refused |
@@ -515,9 +572,8 @@ reported.
 | E8 | Export: a database kept changing and its copy did not finish within 300 s | Refused |
 | T1 | Restore: an instance lock (`data/dt_cache` or a record or cache directory) or the export lock is held (backend or export running) | Refused |
 | T2 | Restore: a restore journal exists; use `recover` | Refused |
-| T3 | Restore: the target holds records (any row in a dumped table, or a proposals file) | Refused without `--replace` |
+| T3 | Restore: the target holds records (any row in a dumped table) | Refused without `--replace` |
 | T4 | Restore: the Dependency-Track URL differs from the dump's | Refused without `--accept-dt-url-change` |
-| T5 | Restore: this instance's code-analysis retention would delete restored results | Refused without `--accept-pruning` |
 | T6 | Restore: the backend recorded other paths than the command resolves | Refused without `--accept-path-change` |
 | T7 | Restore: no backend has run here (no `.mosa-instance.json`) | Refused without `--new-instance` |
 | T8 | Restore: not enough free space beside the targets | Refused |
@@ -543,4 +599,19 @@ The required feature `evidence-supporting-material` prevents older readers
 from silently discarding material or revision attribution. New readers still
 restore legacy dumps. Export and verification check attachment size, content
 hash and version chains. Restore keeps all bytes and historical associations,
-including withdrawn evidence; analyser retention never removes this material.
+including withdrawn evidence; nothing prunes this material.
+
+### Pending evidence links (dump minor 6)
+
+When recovery is outstanding, the revision contains `pending_evidence` with
+`finding_uuid` and a `selections` object keyed by team. A list names the chosen
+evidence IDs. An empty list clears the selection. A null value carries the
+previous selection forward. Actor, workflow and time come from the revision.
+The export queue contains none of this delivery metadata.
+
+A dump with pending links requires `pending-evidence-links` so an older reader
+refuses it even with `--allow-unknown`. Earlier dumps have no pending work.
+Restore preserves the marker. [Recovery](runtime.md#evidence-link-recovery)
+runs when the backend starts, including when a link was already captured
+by the later evidence database snapshot. Keep the pre-upgrade backup before
+updating an existing installation. Use a matching reader for rollback.

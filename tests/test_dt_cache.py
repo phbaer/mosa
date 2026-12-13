@@ -1,13 +1,12 @@
 import asyncio
-import os
 import threading
-import time
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-from unittest.mock import AsyncMock, patch
-from datetime import datetime, timedelta, timezone
+
 from mosa.dt_cache import (
     CacheManager,
     PendingUpdateExistsError,
@@ -437,12 +436,12 @@ async def test_queue_and_flush_pending_updates(tmp_path, make_cache_manager):
 
     update_id = await manager.queue_analysis_update(payload)
     assert update_id
-    pending = manager._load_pending_updates()
+    pending = manager.assessment_outbox.list_pending()
     assert len(pending) == 1
     assert pending[0]["payload"]["project_uuid"] == "puuid"
 
     await manager.flush_pending_updates(client)
-    remaining = manager._load_pending_updates()
+    remaining = manager.assessment_outbox.list_pending()
     assert remaining == []
 
     analysis = manager._load_project_cache(
@@ -493,7 +492,7 @@ async def test_pending_update_flush_uses_global_bounded_concurrency(
     await manager.flush_pending_updates(client)
 
     assert max_active == 2
-    assert manager._load_pending_updates() == []
+    assert manager.assessment_outbox.list_pending() == []
 
 
 @pytest.mark.asyncio
@@ -516,7 +515,7 @@ async def test_pending_update_flush_records_retry_without_blocking(
 
     await manager.flush_pending_updates(client)
 
-    pending = manager._load_pending_updates()
+    pending = manager.assessment_outbox.list_pending()
     assert len(pending) == 1
     assert pending[0]["attempts"] == 1
     assert pending[0]["last_error"] == "DT unavailable"
@@ -551,7 +550,7 @@ async def test_pending_update_flush_drops_update_when_finding_disappeared(
 
     await manager.flush_pending_updates(client)
 
-    assert manager._load_pending_updates() == []
+    assert manager.assessment_outbox.list_pending() == []
     client.finding_exists.assert_awaited_once_with(
         project_uuid="project",
         component_uuid="component",
@@ -594,7 +593,7 @@ async def test_pending_update_flush_keeps_404_when_exact_finding_still_exists(
 
     await manager.flush_pending_updates(client)
 
-    pending = manager._load_pending_updates()
+    pending = manager.assessment_outbox.list_pending()
     assert len(pending) == 1
     assert pending[0]["attempts"] == 1
     assert "exact finding still exists" in pending[0]["last_error"]
@@ -630,7 +629,7 @@ async def test_pending_update_flush_keeps_404_when_dt_check_fails(
 
     await manager.flush_pending_updates(client)
 
-    pending = manager._load_pending_updates()
+    pending = manager.assessment_outbox.list_pending()
     assert len(pending) == 1
     assert pending[0]["attempts"] == 1
     assert "could not verify the exact finding" in pending[0]["last_error"]
@@ -654,7 +653,8 @@ async def test_save_local_analysis_updates_cache_metadata(tmp_path, make_cache_m
     manager._save_local_analysis(payload)
 
     assert manager.cache_meta.get("last_refreshed_at") is not None
-    loaded_meta = manager._load_projects_meta()
+    await manager.flush_cache_writes()
+    loaded_meta = manager._read_startup_cache_state()
     assert loaded_meta.get("last_refreshed_at") is not None
 
 
@@ -709,7 +709,12 @@ async def test_queue_analysis_updates_uses_one_outbox_transaction(
         for index in range(100)
     ]
 
-    with (
+    with (        patch.object(
+            manager.assessment_outbox,
+            "list_pending",
+            side_effect=AssertionError("A save must not copy the whole queue"),
+        ),
+
         patch.object(
             manager.assessment_outbox,
             "enqueue_many",
@@ -729,7 +734,7 @@ async def test_queue_analysis_updates_uses_one_outbox_transaction(
     assert len(update_ids) == 100
     assert enqueue_many.call_count == 1
     assert save_local.call_count == 0
-    pending = manager._load_pending_updates()
+    pending = manager.assessment_outbox.list_pending()
     assert len(pending) == 100
     assert pending[0]["payload"]["details"] == "Replacement 0"
     stored = manager.get_assessment_overlay(
@@ -1376,7 +1381,7 @@ async def test_an_export_writes_the_response_of_the_exported_text(
     sent = client.update_analysis.await_args.kwargs
     assert sent["response"] == "UPDATE"
     assert sent["details"] == payload["details"]
-    assert manager._load_pending_updates() == []
+    assert manager.assessment_outbox.list_pending() == []
     assert manager.get_assessment_fields("puuid", "cuuid", "vuuid")["response"] == "UPDATE"
 
     # Removed in mosa: the next export says so.
@@ -1532,7 +1537,7 @@ def _attempted_long_ago(manager, vuln_id, when="2020-01-01T00:00:00+00:00"):
 
 
 def test_failed_range_reads_back_off():
-    now = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
     def failed(minutes_ago, failures):
         return {"status": "failed", "failures": failures, "vuln_updated": "1",
                 "attempted_at": (now - timedelta(minutes=minutes_ago)).isoformat()}
@@ -1734,7 +1739,6 @@ async def test_records_from_before_tracking_get_a_gone_row_at_startup(tmp_path):
 
 
 async def test_a_read_names_the_vulnerability_of_a_row_made_for_an_old_record(tmp_path):
-    import sqlite3
 
     manager = CacheManager(base_path=str(tmp_path))
     client = AsyncMock()
@@ -2807,7 +2811,11 @@ async def test_a_marker_kept_says_why(tmp_path, monkeypatch, writer, reason):
 
 
 def test_package_urls_compare_by_the_qualifiers_that_name_an_artifact():
-    from mosa.finding_lifecycle_services import ReportedFinding, _purl_key, same_component_version
+    from mosa.finding_lifecycle_services import (
+        ReportedFinding,
+        _purl_key,
+        same_component_version,
+    )
 
     base = "pkg:maven/org.example/lib-a@1.0"
 

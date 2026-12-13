@@ -13,15 +13,16 @@ tested against ``frontend/src/lib/__tests__/fixtures/assessment_scope_cases.json
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any
 
 from .assessment_model import version_override
-from .ssvc_services import strip_details as strip_ssvc_details
 from .inconsistency import (  # noqa: F401 (re-exported)
     INCONSISTENCY_REASON_VERSION_OVERRIDE_LABEL_MISMATCH,
     INCONSISTENCY_REASON_VERSION_OVERRIDE_PARTIAL,
 )
+from .ssvc_services import strip_details as strip_ssvc_details
 
 BASE = "base"
 AMBIGUOUS = "ambiguous"
@@ -81,9 +82,9 @@ def finding_key(instance: Mapping[str, Any]) -> str:
 @dataclass
 class Scope:
     name: str
-    label: Optional[str] = None
+    label: str | None = None
     # The reason the tagged findings agree on; None without one.
-    reason: Optional[str] = None
+    reason: str | None = None
     reasons: list[str] = field(default_factory=list)
     versions: list[dict[str, Any]] = field(default_factory=list)
     instances: list[dict[str, Any]] = field(default_factory=list)
@@ -113,7 +114,7 @@ class ScopeView:
         return bool(self.ambiguous) or any(s.name != BASE for s in self.scopes)
 
     @property
-    def primary(self) -> Optional[Scope]:
+    def primary(self) -> Scope | None:
         """``base`` when it has findings, else the scope with the most
         findings (label order breaks ties)."""
         base = next((s for s in self.scopes if s.name == BASE and s.instances), None)
@@ -126,7 +127,7 @@ class ScopeView:
         return ranked[0] if ranked else None
 
 
-def _labels(markers: Iterable[Optional[dict[str, Any]]]) -> dict[str, str]:
+def _labels(markers: Iterable[dict[str, Any] | None]) -> dict[str, str]:
     labels: dict[str, str] = {}
     for marker in markers:
         if marker and marker.get("label"):
@@ -208,7 +209,7 @@ def assessment_scopes(group: Mapping[str, Any]) -> ScopeView:
     return ScopeView(scopes=ordered, ambiguous=ambiguous, version_scopes=version_scopes)
 
 
-def resolved_marker(scope: Scope) -> Optional[dict[str, Any]]:
+def resolved_marker(scope: Scope) -> dict[str, Any] | None:
     """The marker a writer gives the findings of ``scope``: none for base,
     ``{label, reason}`` for an override with an agreed reason. A writer must
     not write into an ambiguous scope or one whose findings disagree on the

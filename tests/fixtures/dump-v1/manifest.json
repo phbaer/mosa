@@ -1,11 +1,5 @@
 {
   "config": {
-    "auto_analysis_guidance": {
-      "absent": false,
-      "bytes": 51,
-      "path": "config/auto_analysis_guidance.json",
-      "sha256": "2439a86e3520ab376419a45168d45c3adfc7faa398a5cf2e8ce568bc348bfd3f"
-    },
     "rescore_rules": {
       "absent": false,
       "bytes": 183,
@@ -67,30 +61,6 @@
       ],
       "records": 5,
       "schema": "mosa.dump.assessment/1"
-    },
-    "code_analysis_application": {
-      "parts": [
-        {
-          "bytes": 258,
-          "path": "records/code_analysis_application/code_analysis_application-0001.jsonl",
-          "records": 1,
-          "sha256": "64a8bf05fa21742564547e741621da95505bb56060c2aa88c820dc1bdbb4dff6"
-        }
-      ],
-      "records": 1,
-      "schema": "mosa.dump.code_analysis_application/1"
-    },
-    "code_analysis_result": {
-      "parts": [
-        {
-          "bytes": 471,
-          "path": "records/code_analysis_result/code_analysis_result-0001.jsonl",
-          "records": 1,
-          "sha256": "457418b26ea38ca64dbd6bf8aedfca29ec19486591c96fdbab3a5a1030d02ab6"
-        }
-      ],
-      "records": 1,
-      "schema": "mosa.dump.code_analysis_result/1"
     },
     "code_evidence": {
       "parts": [
@@ -264,18 +234,6 @@
       ],
       "records": 3,
       "schema": "mosa.dump.source_snapshot/1"
-    },
-    "tmrescore_proposal": {
-      "parts": [
-        {
-          "bytes": 121,
-          "path": "records/tmrescore_proposal/tmrescore_proposal-0001.jsonl",
-          "records": 1,
-          "sha256": "a0d6dd7712df65a234b7f4056ff3f72b2d533782fc55a2c39cd07e0b7c4103e7"
-        }
-      ],
-      "records": 1,
-      "schema": "mosa.dump.tmrescore_proposal/1"
     },
     "token_audit": {
       "parts": [

@@ -7,7 +7,6 @@ from mosa.assessment_outbox_services import (
     AssessmentOutboxStore,
     AssessmentRevisionConflictError,
 )
-
 from mosa.assessment_review import (
     REQUEST_CHANGES_ORIGIN,
     WITHDRAW_CHANGES_ORIGIN,
@@ -60,11 +59,15 @@ def test_outbox_enqueue_is_persistent_and_exposes_overlay(tmp_path):
 def test_outbox_coalesces_newer_finding_update(tmp_path):
     store = AssessmentOutboxStore(str(tmp_path / "assessment_outbox.sqlite"))
     first = store.enqueue_many([_payload()])[0]
+    selection = store.export_selection({first["id"]})
     second = store.enqueue_many(
         [_payload("NOT_AFFECTED", "New conclusion")],
         replace=True,
     )[0]
 
+    assert store.export_result(selection, {first["id"]}) == {
+        "exported": 0, "dropped": 0, "remaining": 1, "failed": [], "deferred": [],
+    }
     assert second["id"] != first["id"]
     assert second["revision"] == 2
     assert second["created_at"] == first["created_at"]
@@ -87,12 +90,29 @@ def test_outbox_revision_compare_and_swap_is_atomic(tmp_path):
 
     with pytest.raises(AssessmentRevisionConflictError) as conflict:
         store.enqueue_many(
-            [_payload("NOT_AFFECTED")],
+            [{**_payload(), "component_uuid": "other"}, _payload("NOT_AFFECTED")],
             expected_revisions={key: 0},
+            evidence={("project", "other", "vulnerability"): {
+                "finding_uuid": "f2", "selections": {"Core": ["ev1"]},
+            }},
         )
 
     assert conflict.value.current_revision == 1
+    assert not store.has_pending_evidence()
     assert store.list_pending()[0]["revision"] == 1
+
+
+    # Bulk changes skip only stale targets in the same transaction. The
+    # standard guard still rolls the entire batch back above.
+    other = {**_payload(), "component_uuid": "other"}
+    [written] = store.enqueue_many(
+        [_payload("NOT_AFFECTED"), other], replace=True, skip_changed=True,
+        expected_revisions={key: 0, ("project", "other", "vulnerability"): 0},
+    )
+    assert written["payload"]["component_uuid"] == "other"
+    assert store.get_revision(key) == 1
+    with pytest.raises(AssessmentRevisionConflictError):
+        store.enqueue_many([other], replace=True, skip_changed=True, expected_revisions={key: 0})
 
 
 def test_outbox_only_marks_matching_revision_synced(tmp_path):
@@ -387,12 +407,10 @@ def test_a_read_that_started_before_a_local_change_cannot_undo_it(tmp_path):
 
 
 def test_an_existing_database_gains_base_values_for_synced_assessments(tmp_path):
+    import shutil
     import sqlite3
 
     from mosa.assessment_outbox_services import get_assessment_outbox_migrations_path
-
-    import shutil
-
     from mosa.sqlite_migration_services import run_sqlite_migrations
 
     # A database as the previous release left it: the first two migrations.

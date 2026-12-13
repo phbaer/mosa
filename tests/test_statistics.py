@@ -1,5 +1,6 @@
 from mosa.logic import calculate_statistics
 
+
 def test_calculate_statistics_incomplete():
     # Scenario: All non-missing are same, but some are missing
     grouped_vulns = [

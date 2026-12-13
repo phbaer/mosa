@@ -2,7 +2,6 @@ from mosa.assessment_restore_services import (
     build_missing_rescoring_vector_restore_candidate,
 )
 
-
 OLD_VECTOR = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MAC:H/MPR:H"
 LATEST_VECTOR = (
     "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/CR:L/IR:L/AR:L/"

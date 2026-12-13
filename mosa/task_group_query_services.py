@@ -1,35 +1,33 @@
 import base64
-import hashlib
 import json
 import os
 import re
 import threading
 from array import array
 from collections import Counter
-from functools import lru_cache
 from concurrent.futures import Future
+from functools import cache
 from typing import Any
 
-from .inconsistency import INCONSISTENCY_REASONS
-from .severity_services import SEVERITIES, group_original_severity
-from .ssvc_services import FILTER_VALUES as SSVC_FILTER_VALUES
-from .ssvc_enrichment_services import get_service as get_ssvc_enrichment_service
-from .evidence_services import evidence_sources, evidence_counts
-from .logic import STATE_PRIORITY, _parse_assessment_blocks
+from .evidence_services import evidence_counts, evidence_sources
 from .first_seen import (
     BASIS_ATTRIBUTED,
     CUTOFF_BASES,
     CUTOFF_MODE_BEFORE,
     DEFAULT_CUTOFF_BASIS,
     annotate_first_seen,
-    cutoff_end_ms as _cutoff_end_ms,
     cutoff_match,
-    cutoff_range_end_ms as _cutoff_range_end_ms,
     cutoff_range_match,
-    cutoff_range_start_ms as _cutoff_range_start_ms,
     resolve_cutoff,
 )
-
+from .first_seen import cutoff_end_ms as _cutoff_end_ms
+from .first_seen import cutoff_range_end_ms as _cutoff_range_end_ms
+from .first_seen import cutoff_range_start_ms as _cutoff_range_start_ms
+from .inconsistency import INCONSISTENCY_REASONS
+from .logic import STATE_PRIORITY, _parse_assessment_blocks
+from .severity_services import SEVERITIES, group_original_severity
+from .ssvc_enrichment_services import get_service as get_ssvc_enrichment_service
+from .ssvc_services import FILTER_VALUES as SSVC_FILTER_VALUES
 
 DAY_MS = 24 * 60 * 60 * 1000
 TASK_GROUP_QUERY_INDEX_VERSION = 23
@@ -515,6 +513,19 @@ def _card_flags(fields, evidence_snapshot):
 
 
 
+
+
+def _index_totals(index, snapshot):
+    """Share one scan across filters. A replacement index starts empty."""
+    # Keep the query cache lock available to window requests during a scan.
+    with index.setdefault("_totals_lock", threading.Lock()):
+        cached = index.get("_totals")
+        if cached is None or cached[0] != snapshot["revision"]:
+            rows = index["rows"]
+            flags = Counter(flag for row in rows for flag in _card_flags(row["fields"], snapshot))
+            cached = (snapshot["revision"], dict(flags), evidence_counts(rows, snapshot))
+            index["_totals"] = cached
+        return cached[1].copy(), cached[2].copy()
 
 
 def _matches_task_group_fields(
@@ -1133,13 +1144,30 @@ def _add_dynamic_counts(
     return result
 
 
-def build_task_group_query_index(groups: list[dict[str, Any]]) -> dict[str, Any]:
-    rows = [{"group": group, "fields": _group_list_fields(group)} for group in groups]
+# Serialize snapshot publication and capture with assessment patches. Expensive
+# field extraction and counting run outside this shared critical section.
+TASK_SNAPSHOT_REFRESH_LOCK = threading.RLock()
+
+
+def build_task_group_query_index(
+    groups: list[dict[str, Any]], *, previous_rows: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    previous = previous_rows or []
+    rows = []
+    for i, group in enumerate(groups):
+        # Reopening fields are replaced when the request context loads.
+        # Keep a separate fields dict for readers of each index generation.
+        if i < len(previous) and previous[i].get("source", previous[i]["group"]) is group:
+            fields = previous[i]["fields"].copy()
+        else:
+            fields = _group_list_fields(group)
+        rows.append({"group": group, "fields": fields})
     team_indices: dict[str, array] = {}
     for row_index, row in enumerate(rows):
         for team in set(row["fields"]["tags_lower"]):
             team_indices.setdefault(team, array("I")).append(row_index)
     return {
+        "_context_token": object(),
         "version": TASK_GROUP_QUERY_INDEX_VERSION,
         "rows": rows,
         "total": len(groups),
@@ -1163,18 +1191,40 @@ def _is_task_group_query_index(value: Any) -> bool:
     )
 
 
-def get_or_build_task_group_query_index(task: dict[str, Any]) -> dict[str, Any]:
+def invalidate_patched_index(task: dict[str, Any]) -> None:
+    """Assessment patches replace whole groups under TASK_SNAPSHOT_REFRESH_LOCK."""
+    previous = task.pop("_group_query_index", None)
+    if task.get("status") == "completed" and _is_task_group_query_index(previous):
+        task["_previous_query_rows"] = previous["rows"]
+    task["_query_generation"] = task.get("_query_generation", 0) + 1
+
+
+def get_or_build_task_group_query_index(
+    task: dict[str, Any], *, cache_only: bool = False,
+) -> dict[str, Any] | None:
     existing = task.get("_group_query_index")
     if _is_task_group_query_index(existing):
         return existing
+    if cache_only:
+        return None
 
-    groups = task.get("result")
-    if not isinstance(groups, list):
-        groups = []
-
-    index = build_task_group_query_index(groups)
-    task["_group_query_index"] = index
-    return index
+    # Only one reader rebuilds this task. A save can still proceed while
+    # readers work with the consistent list captured before that save.
+    with task.setdefault("_index_build_lock", threading.Lock()):
+        with TASK_SNAPSHOT_REFRESH_LOCK:
+            existing = task.get("_group_query_index")
+            if _is_task_group_query_index(existing):
+                return existing
+            source = task.get("result")
+            groups = list(source) if isinstance(source, list) else []
+            generation = task.get("_query_generation", 0)
+            previous = task.get("_previous_query_rows")
+        index = build_task_group_query_index(groups, previous_rows=previous)
+        with TASK_SNAPSHOT_REFRESH_LOCK:
+            if task.get("result") is source and task.get("_query_generation", 0) == generation:
+                task.pop("_previous_query_rows", None)
+                task.setdefault("_group_query_index", index)
+        return index
 
 
 def _query_cache_key(
@@ -1275,11 +1325,15 @@ def _reserve_query_cache_entry(
     key: tuple[Any, ...],
     *,
     require_counts: bool,
-) -> tuple[dict[str, Any] | None, Future[dict[str, Any]], bool]:
+    cache_only: bool = False,
+) -> tuple[dict[str, Any] | None, Future[dict[str, Any]], bool] | None:
     lock = _get_cache_lock(index)
     with lock:
         cache = _get_query_cache(index)
-        cached = cache.pop(key, None)
+        cached = cache.get(key)
+        if cache_only and (cached is None or (require_counts and cached.get("counts") is None)):
+            return None
+        cache.pop(key, None)
         if cached is not None:
             if not require_counts or cached.get("counts") is not None:
                 cache[key] = cached
@@ -1474,7 +1528,8 @@ def query_task_groups(
     team_assessment: str = "ANY",
     include_counts: bool = True,
     dynamic_context_key: str = "",
-) -> dict[str, Any]:
+    cache_only: bool = False,
+) -> dict[str, Any] | None:
     effective_offset = decode_task_group_cursor(cursor) if cursor else offset
     cutoff, normalized_mode, basis = resolve_cutoff(
         cutoff, cutoff_mode, attributed_before_days, attribution_mode,
@@ -1498,6 +1553,8 @@ def query_task_groups(
         raise ValueError("cutoff_start and cutoff_end are required for cutoff_mode 'between'")
     if _is_task_group_query_index(groups_or_index):
         index = groups_or_index
+    elif cache_only:
+        return None
     else:
         groups = groups_or_index if isinstance(groups_or_index, list) else []
         index = build_task_group_query_index(groups)
@@ -1506,7 +1563,7 @@ def query_task_groups(
     evidence_set = _normalized_upper_set(evidence or [])
     flag_set = _normalized_upper_set(flags or [])
 
-    @lru_cache(maxsize=None)
+    @cache
     def flags_for(index):
         return _card_flags(rows[index]["fields"], evidence_snapshot)
 
@@ -1551,11 +1608,15 @@ def query_task_groups(
     cache_key += (tuple(sorted(flag_set)),)
     cache_key += (tuple(sorted(evidence_set)), evidence_snapshot["revision"], team_assessment, tuple(sorted(selected_teams)))
     while True:
-        cached, pending, owns_reservation = _reserve_query_cache_entry(
+        reservation = _reserve_query_cache_entry(
             index,
             cache_key,
             require_counts=include_counts,
+            cache_only=cache_only,
         )
+        if reservation is None:
+            return None
+        cached, pending, owns_reservation = reservation
         if cached is not None or owns_reservation:
             break
         completed = pending.result()
@@ -1726,7 +1787,7 @@ def query_task_groups(
                     (filtered_counts, [rows[i] for i in filtered_indices]),
                 ]:
                     coverage_counts = {"MISSING": 0, "DOCUMENTED": 0}
-                    for row in count_rows:
+                    for row in count_rows if selected_teams else ():
                         status = _team_assessment_status(
                             row["fields"], selected_teams, normalized_team_aliases,
                         )
@@ -1736,11 +1797,9 @@ def query_task_groups(
                 def flag_counts(indices):
                     return dict(Counter(flag for i in indices for flag in flags_for(i)))
 
-                all_counts["flags"] = flag_counts(range(len(rows)))
+                all_counts["flags"], all_counts["evidence"] = _index_totals(index, evidence_snapshot)
                 if filtered_counts is not all_counts:
                     filtered_counts["flags"] = flag_counts(filtered_indices)
-                all_counts["evidence"] = evidence_counts(rows, evidence_snapshot)
-                if filtered_counts is not all_counts:
                     filtered_counts["evidence"] = evidence_counts(filtered_rows, evidence_snapshot)
                 facet_counts = dict(filtered_counts)
                 facet_definitions = {

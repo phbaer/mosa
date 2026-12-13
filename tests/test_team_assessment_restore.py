@@ -818,7 +818,7 @@ def test_preview_and_apply_with_an_uploaded_export(client, reviewer, mock_dt_cli
     assert applied.json()["summary"]["attempted"] == 1
     mock_dt_client.update_analysis.assert_not_called()
 
-    [pending] = main.cache_manager._load_pending_updates()
+    [pending] = main.cache_manager.assessment_outbox.list_pending()
     assert pending["payload"]["state"] == "NOT_AFFECTED"
     assert "[Team: TeamB]" in pending["payload"]["details"]
     assert "[Historical: yes]" in pending["payload"]["details"]

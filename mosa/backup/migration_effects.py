@@ -47,5 +47,6 @@ MIGRATION_RECORD_EFFECTS: dict[tuple[str, int], Effect] = {
     ("local_store", 7): NoRecordEffect("sync_versions only, which is not dumped"),
     ("local_store", 8): NoRecordEffect("sync_versions only, which is not dumped"),
     ("code_analysis_results", 5): NoRecordEffect("preserves existing applications; optional material and attribution fields default to empty or unknown"),
+    ("code_analysis_results", 6): NoRecordEffect("drops the retired code-analysis result tables, whose rows are not dumped"),
     ("local_store", 9): NoRecordEffect("sync_versions only, which is not dumped"),
 }

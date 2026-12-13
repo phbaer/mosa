@@ -321,11 +321,6 @@ def test_r3_history_without_assessment(dump_path):
     _refused(dump_path, "R3")
 
 
-def test_r4_application_without_result(dump_path):
-    build_dump(dump_path, records={"code_analysis_result": []})
-    _refused(dump_path, "R4")
-
-
 @pytest.mark.parametrize(
     "records",
     [

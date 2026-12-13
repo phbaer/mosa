@@ -236,7 +236,7 @@ describe('ProjectView Filters', () => {
         expect(cards.length).toBe(0) // None are INCOMPLETE
     })
 
-    it('reuses the cached project list when returning from code analysis to a vulnerability card', async () => {
+    it('reuses the cached project list when returning from another page to a vulnerability card', async () => {
         ;(getGroupedVulns as any).mockResolvedValue([
             {
                 id: 'V1',
@@ -262,7 +262,7 @@ describe('ProjectView Filters', () => {
         const { wrapper, router } = await mountWithRouter(ProjectView, {
             initialPath: '/project/TestProject?lifecycle=OPEN&lifecycle=INCOMPLETE&lifecycle=INCONSISTENT&lifecycle=READY_FOR_APPROVAL&lifecycle=ASSESSED',
             routes: [
-                { path: '/code-analysis', component: { template: '<div />' } },
+                { path: '/elsewhere', component: { template: '<div />' } },
                 { path: '/project/:name', component: ProjectView },
             ],
             mountOptions: {
@@ -276,7 +276,7 @@ describe('ProjectView Filters', () => {
 
         expect(getGroupedVulns).toHaveBeenCalledTimes(1)
 
-        await router.push('/code-analysis')
+        await router.push('/elsewhere')
         await flushPromises()
         expect(getGroupedVulns).toHaveBeenCalledTimes(1)
 
@@ -321,23 +321,21 @@ describe('ProjectView Filters', () => {
         expect(wrapper.findAll('.vuln-card').length).toBe(0)
     })
 
-    it('supports "Reset All" to return to default view', async () => {
+    it('clears a restrictive review filter without replacing the saved default', async () => {
         (getGroupedVulns as any).mockResolvedValue(mockData)
         const wrapper = await mountProjectViewRoute()
-
-        ;(wrapper.vm as any).analysisFilters = []
+        const view = wrapper.vm as any
+        view.defaultViewQuery = 'awaiting_review=true'
+        view.resetFilters()
         await wrapper.vm.$nextTick()
-        expect(wrapper.findAll('.vuln-card').length).toBe(0)
-
-        // Reset filters to REVIEWER defaults
-        ;(wrapper.vm as any).analysisFilters = ['NOT_SET', 'EXPLOITABLE', 'IN_TRIAGE', 'RESOLVED', 'FALSE_POSITIVE', 'NOT_AFFECTED']
-        ;(wrapper.vm as any).lifecycleFilters = ['OPEN', 'ASSESSED', 'ASSESSED_LEGACY', 'INCOMPLETE', 'INCONSISTENT', 'NEEDS_APPROVAL']
-        await wrapper.vm.$nextTick()
-        
-        // Should return to REVIEWER defaults (all 4 findings)
-        expect(wrapper.findAll('.vuln-card').length).toBe(4)
+        expect(wrapper.findAll('.vuln-card')).toHaveLength(0)
+        const clear = wrapper.findAll('button').find((button: { text(): string }) => button.text() === 'Clear filters')
+        await clear!.trigger('click')
+        expect(view.awaitingReviewOnly).toBe(false)
+        expect(wrapper.findAll('.vuln-card')).toHaveLength(mockData.length)
+        view.resetFilters()
+        expect(view.awaitingReviewOnly).toBe(true)
     })
-
 
     it('filters vulnerabilities by project attribution age', async () => {
         const now = Date.UTC(2026, 5, 29, 12)

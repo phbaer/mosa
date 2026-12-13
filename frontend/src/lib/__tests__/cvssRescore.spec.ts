@@ -1,22 +1,18 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { calculateScoreFromVector } from '../cvss'
 import { buildRescoredVectorForState, normalizeCvssVectorInstance } from '../cvssRescore'
 import { Cvss2, Cvss3P1 } from 'ae-cvss-calculator'
 import defaultRescoreRules from '../../../../data/rescore_rules.json'
 
-const allVersionRules = [{
-    trigger: { state: 'NOT_AFFECTED' },
-    actions: {
-        '4.0': {
-            CR: 'L', IR: 'L', AR: 'L',
-            MVC: 'N', MVI: 'N', MVA: 'N',
-            MSC: 'N', MSI: 'N', MSA: 'N',
-        },
-        '3.1': { CR: 'L', IR: 'L', AR: 'L', MC: 'N', MI: 'N', MA: 'N' },
-        '3.0': { CR: 'L', IR: 'L', AR: 'L', MC: 'N', MI: 'N', MA: 'N' },
-        '2.0': { CR: 'L', IR: 'L', AR: 'L', CDP: 'N', TD: 'N' },
-    },
-}]
+const cases = JSON.parse(readFileSync(
+    resolve(__dirname, '../../../../tests/fixtures/cvss_rescore.json'), 'utf8',
+)) as {
+    valid: Array<{ version: string; vector: string; metrics: string[] }>
+    invalid: Array<{ reason: string; base: string; current: string }>
+}
+
 const metricRules = defaultRescoreRules.metric_rules as any
 
 describe('cvssRescore', () => {
@@ -42,7 +38,6 @@ describe('cvssRescore', () => {
             rules: [],
             targetState: 'NOT_AFFECTED',
             currentVector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
-            fallbackVersion: '3.1',
         })).toBeNull()
     })
 
@@ -57,7 +52,6 @@ describe('cvssRescore', () => {
             metricRules,
             targetState: 'NOT_AFFECTED',
             currentVector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
-            fallbackVersion: '3.1',
         })
 
         expect(result?.version).toBe('3.1')
@@ -66,82 +60,54 @@ describe('cvssRescore', () => {
         expect(result?.vector).toContain('MA:N')
     })
 
-    it.each([
-        {
-            version: '4.0' as const,
-            vector: 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H',
-            modifiedMetrics: ['MVC:N', 'MVI:N', 'MVA:N', 'MSC:N', 'MSI:N', 'MSA:N'],
-        },
-        {
-            version: '3.1' as const,
-            vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
-            modifiedMetrics: ['MC:N', 'MI:N', 'MA:N'],
-        },
-        {
-            version: '3.0' as const,
-            vector: 'CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
-            modifiedMetrics: ['MC:N', 'MI:N', 'MA:N'],
-        },
-        {
-            version: '2.0' as const,
-            vector: 'AV:N/AC:L/Au:N/C:C/I:C/A:C',
-            modifiedMetrics: ['CDP:N', 'TD:N'],
-        },
-    ])('applies complete $version rules and requirement fields', ({ version, vector, modifiedMetrics }) => {
-        const result = buildRescoredVectorForState({
-            rules: allVersionRules,
-            metricRules,
-            targetState: 'NOT_AFFECTED',
-            currentVector: vector,
-            fallbackVersion: version,
-        })
-
-        expect(result?.version).toBe(version)
-        if (version !== '2.0') expect(result?.vector.startsWith(`CVSS:${version}/`)).toBe(true)
-        for (const metric of [...modifiedMetrics, 'CR:L', 'IR:L', 'AR:L']) {
-            expect(result?.vector).toContain(metric)
-        }
-    })
-
-    it.each([
-        {
-            version: '4.0' as const,
-            vector: 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H',
-        },
-        {
-            version: '3.1' as const,
-            vector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H',
-        },
-        {
-            version: '3.0' as const,
-            vector: 'CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H',
-        },
-        {
-            version: '2.0' as const,
-            vector: 'AV:N/AC:L/Au:N/C:C/I:C/A:C',
-        },
-    ])('calculates $version NOT_AFFECTED and FALSE_POSITIVE transitions as 0.0', ({ version, vector }) => {
+    it.each(cases.valid)('applies shipped rules to $vector', ({ version, vector, metrics }) => {
         for (const targetState of ['NOT_AFFECTED', 'FALSE_POSITIVE']) {
             const result = buildRescoredVectorForState({
                 rules: defaultRescoreRules.transitions,
                 metricRules,
                 targetState,
-                currentVector: vector,
-                fallbackVersion: version,
+                baseVector: vector,
+                currentVector: targetState === 'NOT_AFFECTED' ? vector : '',
             })
 
-            expect(result).not.toBeNull()
+            expect(result?.version).toBe(version)
+            if (version !== '2.0') expect(result?.vector.startsWith(`CVSS:${version}/`)).toBe(true)
+            expect(result?.vector.split('/')).toEqual(expect.arrayContaining(metrics))
             expect(calculateScoreFromVector(result!.vector)).toBe(0.0)
         }
     })
 
+    it.each(cases.invalid)('skips an unsafe preview for $reason', ({ base, current }) => {
+        expect(buildRescoredVectorForState({
+            rules: defaultRescoreRules.transitions,
+            metricRules,
+            targetState: 'NOT_AFFECTED',
+            baseVector: base,
+            currentVector: current,
+        })).toBeNull()
+    })
+
+    it('requires a source or a manual vector and restores the original base metrics', () => {
+        const input = {
+            rules: defaultRescoreRules.transitions,
+            metricRules,
+            targetState: 'NOT_AFFECTED',
+            currentVector: '',
+        }
+        expect(buildRescoredVectorForState(input)).toBeNull()
+        const baseVector = 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H'
+        const result = buildRescoredVectorForState({
+            ...input, baseVector, currentVector: baseVector.replace('AV:N', 'AV:L'),
+        })
+        expect(result?.vector.split('/')).toContain('AV:N')
+    })
+
     it('repairs missing requirements on an already-rescored vector', () => {
         const result = buildRescoredVectorForState({
-            rules: allVersionRules,
+            rules: defaultRescoreRules.transitions,
             metricRules,
             targetState: 'NOT_AFFECTED',
             currentVector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/MC:N/MI:N/MA:N',
-            fallbackVersion: '3.1',
         })
 
         expect(result?.vector).toContain('CR:L/IR:L/AR:L')
@@ -158,7 +124,6 @@ describe('cvssRescore', () => {
             metricRules,
             targetState: 'NOT_AFFECTED',
             currentVector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:H',
-            fallbackVersion: '3.1',
         })
 
         expect(result?.vector).not.toContain('MC:N')
@@ -166,11 +131,10 @@ describe('cvssRescore', () => {
 
     it('clears stale modified and requirement values when the rule target matches the base metric', () => {
         const result = buildRescoredVectorForState({
-            rules: allVersionRules,
+            rules: defaultRescoreRules.transitions,
             metricRules,
             targetState: 'NOT_AFFECTED',
             currentVector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:H/CR:H/MC:H',
-            fallbackVersion: '3.1',
         })
 
         expect(result?.vector).not.toContain('MC:')

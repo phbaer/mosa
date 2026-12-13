@@ -11,14 +11,15 @@ whether the finding is suppressed. A finding is identified by the UUIDs of
 its project, component, and vulnerability.
 """
 
-from typing import Any, Callable, Optional, Protocol, runtime_checkable
+from collections.abc import Callable
+from typing import Any, Protocol, runtime_checkable
 
 
 @runtime_checkable
 class VulnerabilitySource(Protocol):
     """Read access to projects, their findings, and current assessments."""
 
-    async def get_projects(self, name: Optional[str] = None) -> list[dict[str, Any]]:
+    async def get_projects(self, name: str | None = None) -> list[dict[str, Any]]:
         """Project versions, optionally filtered by name.
 
         Each version may carry ``mosaSourceMarks``, an opaque value that
@@ -30,7 +31,7 @@ class VulnerabilitySource(Protocol):
     async def get_vulnerabilities(
         self,
         project_uuid: str,
-        cve: Optional[str] = None,
+        cve: str | None = None,
         *,
         analysis_details: bool = True,
     ) -> list[dict[str, Any]]:
@@ -48,7 +49,7 @@ class VulnerabilitySource(Protocol):
     ) -> list[dict[str, Any]]:
         """Full vulnerability records of one project version."""
 
-    async def get_bom(self, project_uuid: str) -> Optional[dict[str, Any]]:
+    async def get_bom(self, project_uuid: str) -> dict[str, Any] | None:
         """The CycloneDX BOM of one project version."""
 
     async def get_analysis(
@@ -56,7 +57,7 @@ class VulnerabilitySource(Protocol):
         project_uuid: str,
         component_uuid: str,
         vulnerability_uuid: str,
-    ) -> Optional[dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """The current assessment of one finding, or ``None`` if it has none."""
 
 
@@ -70,7 +71,7 @@ class AffectedVersionSource(Protocol):
 
     async def get_vulnerability_affected(
         self, source: str, vuln_id: str
-    ) -> Optional[dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """``{"affectedComponents": [...]}`` with identity, version or
         bounds, and attribution sources per entry; ``None`` when the
         vulnerability is unknown. Raises on other failures."""
@@ -104,10 +105,10 @@ class AssessmentSink(Protocol):
         vulnerability_uuid: str,
         state: str,
         details: str,
-        comment: Optional[str] = None,
-        justification: Optional[str] = None,
+        comment: str | None = None,
+        justification: str | None = None,
         suppressed: bool = False,
-        response: Optional[str] = None,
+        response: str | None = None,
     ) -> Any:
         """Store an assessment. Raises on failure. ``response`` is the
         finding's analysis response; ``None`` means not set."""
@@ -117,7 +118,7 @@ class AssessmentSink(Protocol):
         project_uuid: str,
         component_uuid: str,
         vulnerability_uuid: str,
-    ) -> Optional[dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """Read back the assessment a write would replace."""
 
     async def finding_exists(
@@ -198,7 +199,7 @@ class AnalysisTrigger(Protocol):
 
     source_display_name: str
 
-    async def request_analysis(self, project_uuid: str) -> Optional[str]:
+    async def request_analysis(self, project_uuid: str) -> str | None:
         """Start an analysis; a token to follow it with, or ``None``."""
 
     async def analysis_running(self, token: str) -> bool:
@@ -216,7 +217,7 @@ class BulkFindings(Protocol):
         self,
         *,
         page_size: int = 1000,
-        on_page: Optional[Callable[[int, int], None]] = None,
+        on_page: Callable[[int, int], None] | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         """Every finding of every active version, by project version UUID.
         Each finding carries its component UUID, vulnerability UUID and the

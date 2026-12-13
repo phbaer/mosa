@@ -1,5 +1,7 @@
 from mosa.bulk_workflows.base import BulkWorkflowContext, group_fingerprints
-from mosa.bulk_workflows.non_compliant_approvals import reopen_non_compliant_workflow as workflow
+from mosa.bulk_workflows.non_compliant_approvals import (
+    reopen_non_compliant_workflow as workflow,
+)
 
 
 def test_reopens_only_self_approved_scopes_and_keeps_team_records(monkeypatch):

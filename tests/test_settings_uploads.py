@@ -102,3 +102,12 @@ def test_rescore_rules_upload_validates_the_rules(client, tmp_path, content, mes
     assert response.json()["status"] == "error"
     assert message in response.json()["message"]
     assert not target.exists()
+
+
+@pytest.mark.parametrize("route", ["mapping", "roles", "rescore-rules"])
+def test_settings_upload_size_checked_before_parsing(client, route):
+    with (
+        patch("mosa.main.get_user_profile", return_value={"sysadmin": True}),
+        patch("mosa.settings_routes.MAX_SETTINGS_BYTES", 4),
+    ):
+        assert _upload(client, route, b"12345").status_code == 413

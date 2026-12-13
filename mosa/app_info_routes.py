@@ -1,5 +1,6 @@
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any
 
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.openapi.utils import get_openapi
@@ -12,10 +13,10 @@ from .source_write_policy import get_export_mode
 class AppInfoRouteDeps:
     version: str
     build_commit: str
-    load_pyproject_metadata: Callable[[], Optional[dict[str, Any]]]
+    load_pyproject_metadata: Callable[[], dict[str, Any] | None]
     get_cache_status: Callable[[], dict[str, Any]]
     load_changelog_content: Callable[[], str]
-    get_sbom_path: Callable[[str], Optional[str]]
+    get_sbom_path: Callable[[str], str | None]
     read_text: Callable[[str], str]
     build_sbom_html: Callable[[str], str]
     backend_sbom_filename: str

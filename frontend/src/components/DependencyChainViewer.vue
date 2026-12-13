@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, computed, onMounted, inject, type Ref } from 'vue'
+import { ref, watch, computed, inject, type Ref } from 'vue'
 import { getDependencyChains } from '../lib/api'
 import DependencyPathList from './DependencyPathList.vue'
 import type { TeamMapping } from '../lib/team-mapping'
@@ -9,6 +9,7 @@ type ChainSource = {
     componentUuid: string
     projectName: string
     paths?: string[]
+    truncated?: boolean
 }
 
 const teamMapping = inject<Ref<TeamMapping>>('teamMapping', ref({}))
@@ -36,17 +37,24 @@ const mergePaths = (pathGroups: Array<string[] | undefined>): string[] => {
     return Array.from(unique)
 }
 
-const initialPaths = () => {
-    if (props.sources && props.sources.length > 0) {
-        return mergePaths(props.sources.map(source => source.paths))
-    }
-    return props.paths ? [...props.paths] : []
-}
-
-const paths = ref<string[]>(initialPaths())
+const paths = ref<string[]>([])
+const partial = ref(false)
 const loading = ref(false)
 const error = ref('')
-const loaded = ref(paths.value.length > 0)
+
+// Parent renders can recreate the source objects without changing the inputs.
+const sources = computed<ChainSource[]>((previous) => {
+    const current = props.sources?.length ? props.sources : [{
+        projectUuid: props.projectUuid || '', componentUuid: props.componentUuid || '',
+        projectName: props.projectName, paths: props.paths, truncated: false
+    }]
+    if (previous?.length === current.length && current.every((source, i) => {
+        const old = previous[i]!
+        return old.projectUuid === source.projectUuid && old.componentUuid === source.componentUuid
+            && old.paths === source.paths && old.truncated === source.truncated
+    })) return previous
+    return current
+})
 
 const minimalDepth = computed<number | null>(() => {
     if (!paths.value || paths.value.length === 0) return null
@@ -64,62 +72,45 @@ watch(minimalDepth, (value) => {
     emit('depth-updated', value)
 }, { immediate: true })
 
-watch(
-    () => [props.paths, props.sources] as const,
-    ([newPaths, newSources]) => {
-        const mergedSourcePaths = newSources && newSources.length > 0
-            ? mergePaths(newSources.map(source => source.paths))
-            : []
-
-        if (mergedSourcePaths.length > 0 || (newPaths && newPaths.length > 0)) {
-            paths.value = mergedSourcePaths.length > 0 ? mergedSourcePaths : [...(newPaths || [])]
-            loaded.value = true
-            loading.value = false
-            error.value = ''
-        }
-    },
-    { immediate: true }
-)
-
-const loadChains = async () => {
-    if (loaded.value) return
-
-    loading.value = true
+watch(sources, async (current, _, onCleanup) => {
+    let stale = false
+    onCleanup(() => { stale = true })
+    paths.value = []
     error.value = ''
+    partial.value = false
+    loading.value = true
     try {
-        if (props.sources && props.sources.length > 0) {
-            const result = await Promise.all(
-                props.sources.map(async (source) => {
-                    if (source.paths && source.paths.length > 0) return source.paths
-                    if (!source.projectUuid || !source.componentUuid) return []
-                    return getDependencyChains(source.projectUuid, source.componentUuid)
-                })
-            )
-            paths.value = mergePaths(result)
-        } else if (props.projectUuid && props.componentUuid) {
-            const res = await getDependencyChains(props.projectUuid, props.componentUuid)
-            paths.value = res || []
-        } else {
-            paths.value = []
+        const groups = []
+        // A component may occur in every supported release. Keep at most
+        // two detail requests in flight, including when some paths are embedded.
+        for (let i = 0; i < current.length; i += 2) {
+            const batch = await Promise.all(current.slice(i, i + 2).map(source => {
+                if (source.paths?.length || source.truncated || !source.projectUuid || !source.componentUuid) {
+                    return { paths: source.paths || [], truncated: source.truncated }
+                }
+                return getDependencyChains(source.projectUuid, source.componentUuid)
+            }))
+            if (stale) return
+            groups.push(...batch)
         }
-        loaded.value = true
-    } catch (e: any) {
-        error.value = e.message || 'Failed to load chains'
+        paths.value = mergePaths(groups.map(group => group.paths))
+        partial.value = groups.some(group => group.truncated)
+    } catch (e: unknown) {
+        if (!stale) error.value = e instanceof Error ? e.message : 'Failed to load chains'
     } finally {
-        loading.value = false
+        if (!stale) loading.value = false
     }
-}
-
-onMounted(() => {
-    if (!loaded.value) loadChains()
-})
+}, { immediate: true })
 </script>
 
 <template>
     <div>
+        <div v-if="partial" role="status" class="text-xs text-amber-300">
+            Dependency paths are incomplete. The traversal limit was reached.
+        </div>
         <div v-if="loading" class="text-xs text-gray-500 italic">Loading...</div>
         <div v-else-if="error" class="text-xs text-red-500">{{ error }}</div>
-        <div v-else-if="paths.length === 0 && loaded" class="text-xs text-gray-500 italic">No dependency chains found.</div>
+        <div v-else-if="paths.length === 0 && !partial" class="text-xs text-gray-500 italic">No dependency chains found.</div>
         <DependencyPathList v-else :paths="paths" :project-name="projectName" :team-mapping="teamMapping" />
     </div>
 </template>

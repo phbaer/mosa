@@ -50,6 +50,12 @@ def initialize():
                       WHERE state='running'""")
 
 
+def inventory():
+    from .instance_check import last_check
+
+    return {"files": list_files(), "automated": supervised(), "job": latest(), "check": last_check()}
+
+
 def list_files():
     try:
         with os.scandir(get_backup_path()) as entries:

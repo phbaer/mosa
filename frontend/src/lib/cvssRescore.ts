@@ -28,46 +28,23 @@ interface CvssInstanceLike {
     toString: () => string
 }
 
-const DEFAULT_VECTOR_BY_VERSION: Record<CvssVersion, string> = {
-    '4.0': 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N',
-    '3.1': 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N',
-    '3.0': 'CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N',
-    '2.0': 'AV:N/AC:L/Au:N/C:N/I:N/A:N',
+const detectCvssVersion = (vector: string): CvssVersion | null => {
+    if (vector.startsWith('CVSS:4.0/')) return '4.0'
+    if (vector.startsWith('CVSS:3.1/')) return '3.1'
+    if (vector.startsWith('CVSS:3.0/')) return '3.0'
+    if (vector.startsWith('CVSS:2.0/') || vector.startsWith('AV:')) return '2.0'
+    return null
 }
 
-const detectCvssVersion = (vector: string, fallbackVersion: CvssVersion): CvssVersion => {
-    const trimmed = vector.trim()
-    if (trimmed.startsWith('CVSS:4.0')) return '4.0'
-    if (trimmed.startsWith('CVSS:3.0')) return '3.0'
-    if (trimmed.startsWith('CVSS:3.')) return '3.1'
-    if (trimmed.startsWith('CVSS:2.0') || (trimmed.includes('/') && !trimmed.startsWith('CVSS:'))) return '2.0'
-    return fallbackVersion
-}
-
-const createCvssInstance = (vector: string, fallbackVersion: CvssVersion) => {
-    const version = detectCvssVersion(vector, fallbackVersion)
-    const normalizedVector = vector.trim()
-    const hasRecognizedVector = normalizedVector.startsWith('CVSS:4.0') ||
-        normalizedVector.startsWith('CVSS:3.') ||
-        normalizedVector.startsWith('CVSS:2.0') ||
-        (normalizedVector.includes('/') && !normalizedVector.startsWith('CVSS:'))
-
-    if (hasRecognizedVector) {
-        try {
-            if (version === '4.0') return { version, instance: new Cvss4P0(normalizedVector) }
-            if (version === '3.1') return { version, instance: new Cvss3P1(normalizedVector) }
-            if (version === '3.0') return { version, instance: new Cvss3P0(normalizedVector) }
-            if (version === '2.0') return { version, instance: new Cvss2(normalizedVector) }
-        } catch {
-            // fall through to default vector
-        }
+const createCvssInstance = (vector: string, version: CvssVersion): CvssInstanceLike | null => {
+    try {
+        if (version === '4.0') return new Cvss4P0(vector)
+        if (version === '3.1') return new Cvss3P1(vector)
+        if (version === '3.0') return new Cvss3P0(vector)
+        return new Cvss2(vector.replace(/^CVSS:2[.]0\//, ''))
+    } catch {
+        return null
     }
-
-    const defaultVector = DEFAULT_VECTOR_BY_VERSION[version]
-    if (version === '4.0') return { version, instance: new Cvss4P0(defaultVector) }
-    if (version === '3.1') return { version, instance: new Cvss3P1(defaultVector) }
-    if (version === '3.0') return { version, instance: new Cvss3P0(defaultVector) }
-    return { version, instance: new Cvss2(defaultVector) }
 }
 
 const getComponentSafe = (instance: CvssInstanceLike, name: string) => {
@@ -173,56 +150,45 @@ const getTransitionActions = (
     return (triggerMatch.actions?.[vectorVersion] || {}) as Record<string, string>
 }
 
-/**
- * Restores the base metrics of the original vector.
- *
- * Rescoring may never change the base metrics Dependency-Track supplies, so a
- * proposal that downgraded them (an analyzer CVSS, for example) must not become
- * the basis of the configured rule. Mismatched versions are left untouched.
- */
-const restoreBaseMetrics = (
-    instance: CvssInstanceLike,
-    baseVector: string,
-    version: CvssVersion,
-    metricRule?: CvssMetricRule,
-) => {
-    if (!baseVector.trim() || !metricRule?.base_metrics?.length) return
-    if (detectCvssVersion(baseVector, version) !== version) return
-
-    const base = createCvssInstance(baseVector, version)
-    for (const key of metricRule.base_metrics) {
-        const value = getComponentValue(base.instance, key)
-        if (isDefinedMetricValue(value, metricRule)) {
-            applyComponent(instance, key, value as string)
-        }
-    }
-}
-
 export const buildRescoredVectorForState = ({
     rules,
     metricRules,
     targetState,
     currentVector,
     baseVector,
-    fallbackVersion,
 }: {
     rules: Array<Record<string, any>>
     metricRules?: CvssMetricRules
     targetState: string
     currentVector: string
     baseVector?: string
-    fallbackVersion: CvssVersion
 }): { vector: string; version: CvssVersion } | null => {
-    const vectorVersion = detectCvssVersion(currentVector, fallbackVersion)
-    const actions = getTransitionActions(rules, targetState, vectorVersion)
+    const current = currentVector.trim().replace(/[()]/g, '')
+    const base = baseVector?.trim().replace(/[()]/g, '') || current
+    const version = detectCvssVersion(base)
+    if (!version || (current && detectCvssVersion(current) !== version)) return null
 
-    if (!actions || Object.keys(actions).length === 0) {
-        return null
-    }
+    const actions = getTransitionActions(rules, targetState, version)
+    if (!actions || Object.keys(actions).length === 0) return null
 
-    const { instance, version } = createCvssInstance(currentVector, fallbackVersion)
+    // Inspect the supplied metrics before the calculator can fill in defaults.
     const metricRule = metricRules?.[version]
-    restoreBaseMetrics(instance, baseVector || '', version, metricRule)
+    const metrics = new Map<string, string>()
+    for (const token of base.split('/')) {
+        const [key, value, extra] = token.split(':')
+        if (!key || !value || extra !== undefined) return null
+        metrics.set(key, value)
+    }
+    const instance = createCvssInstance(current || base, version)
+    if (!instance) return null
+    for (const key of metricRule?.base_metrics ?? []) {
+        const value = metrics.get(key)
+        if (!value || !isDefinedMetricValue(value, metricRule)) return null
+        if (getComponentValue(instance, key) !== value) {
+            applyComponent(instance, key, value)
+            if (getComponentValue(instance, key) !== value) return null
+        }
+    }
     const relationships = metricRule?.relationships || []
     const requirementRelationships = new Map(
         relationships

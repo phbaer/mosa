@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import lru_cache
 from itertools import product
 from pathlib import Path
@@ -160,6 +160,8 @@ def evaluate(selection: SsvcInput) -> str | None:
 
 
 def read_record(details: str) -> dict | None:
+    if "[SSVC" not in details:
+        return None
     header = GENERAL_HEADER.search(mask_details(details))
     tags = list(TAG.finditer(header[0])) if header else []
     blocks = list(DETAILS.finditer(general_body(details)))
@@ -269,7 +271,7 @@ def new_record(selection: SsvcInput, user: str) -> dict:
         "outcome": evaluate(selection),
         "evidence": validate_evidence(selection),
         "assessor": user,
-        "assessed_at": datetime.now(timezone.utc).isoformat(),
+        "assessed_at": datetime.now(UTC).isoformat(),
     }
     record["priority"] = priority_label(record)
     return record

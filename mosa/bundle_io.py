@@ -14,9 +14,10 @@ import posixpath
 import tempfile
 import zipfile
 import zlib
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import IO, Any, Iterator
+from typing import IO, Any
 
 from .file_io_services import fsync_directory
 
@@ -183,7 +184,7 @@ class ZipBundleWriter:
         except ValueError:  # pragma: no cover - a member is still open
             pass
 
-    def __enter__(self) -> "ZipBundleWriter":
+    def __enter__(self) -> ZipBundleWriter:
         return self
 
     def __exit__(self, exc_type: Any, *exc_info: Any) -> None:
@@ -272,6 +273,21 @@ class ZipBundleReader:
         except _DAMAGE as exc:
             raise BundleError(f"Member {name} cannot be read: {exc}", code="C10") from exc
 
+    def member_sha256(self, name: str) -> str:
+        """Verify large binary or JSON members without an extra full-size buffer."""
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with self._open(name) as handle:
+                while chunk := handle.read(1024**2):
+                    size += len(chunk)
+                    digest.update(chunk)
+        except _DAMAGE as exc:
+            raise BundleError(f"Member {name} is damaged", code="C10") from exc
+        if size != self.declared_size(name):
+            raise BundleError(f"Member {name} has an unexpected length", code="C10")
+        return digest.hexdigest()
+
     def read_bytes(self, name: str) -> bytes:
         declared = self._infos[name].file_size
         handle = self._open(name)
@@ -324,7 +340,7 @@ class ZipBundleReader:
     def close(self) -> None:
         self._zip.close()
 
-    def __enter__(self) -> "ZipBundleReader":
+    def __enter__(self) -> ZipBundleReader:
         return self
 
     def __exit__(self, *exc_info: Any) -> None:

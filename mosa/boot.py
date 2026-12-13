@@ -4,16 +4,17 @@ import json
 import os
 import sys
 import traceback
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from .session_services import SessionConfigError, load_session_config
-from .startup_progress import clear_startup_progress
 from .startup_page_services import (
     build_startup_page_html,
     build_startup_status_payload,
     contextual_path,
 )
+from .startup_progress import clear_startup_progress
 
 ASGIReceive = Callable[[], Awaitable[dict[str, Any]]]
 ASGISend = Callable[[dict[str, Any]], Awaitable[None]]

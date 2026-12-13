@@ -36,6 +36,7 @@ def test_private_storage_required(settings, tmp_path, monkeypatch):
 def test_packaged_auth_rejects_plaintext_discovered_endpoint(monkeypatch):
     import asyncio
     from unittest.mock import AsyncMock
+
     from mosa import auth
 
     client = SimpleNamespace(load_server_metadata=AsyncMock(return_value={

@@ -1,7 +1,6 @@
 """Manual requests: read a version now, ask the source for an analysis
 (ADR 0004 step 8)."""
 
-import asyncio
 
 import pytest
 from fastapi import FastAPI

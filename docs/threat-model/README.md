@@ -1,6 +1,6 @@
 # mosa threat model
 
-**Status** Current for the retirement of Agentyzer and vscorer and the introduction of workspace cleanup, supervised restore and post-update instance checks. Reviewed 2026-12-11 against the branch source, packaged Compose configuration and isolated backend tests. Production ingress, host permissions, identities, external services and deployment-specific overrides were outside this review.
+**Status** Current for the retirement of Agentyzer and vscorer and the introduction of workspace cleanup, supervised restore and post-update instance checks. Reviewed 2026-12-11 against the branch source, packaged Compose configuration and isolated backend tests. The workspace cleanup rule changed to a generic inventory after that review and has not been re-reviewed. Production ingress, host permissions, identities, external services and deployment-specific overrides were outside this review.
 
 ## Production baseline
 
@@ -14,12 +14,12 @@ Include an operator attempting to enable the privileged development identity. Pa
 | --- | --- |
 | Browser or external MCP client → ingress → mosa | OIDC sessions authorize interactive work. Sysadmin and reviewer are independent capabilities. MCP bearer tokens can submit team drafts and evidence with analyst authority. Treat agent text, attachment names and content as untrusted. |
 | mosa → independently operated services | The IdP establishes identity. When assessment email display is enabled, interactive sessions can resolve named user IDs to their recorded email in batches of up to 100. MCP-authored content resolves the token owner. Machine tokens cannot use the lookup. Only sysadmin sessions may list identities holding live-update streams. A separate sysadmin setting permits sending participants’ emails to Dependency-Track in assessment headers, where they can persist in audit history. Both email disclosures default to off. Operators can independently omit named MCP agents from exported attribution. The Dependency-Track service key reads portfolio data and exports decisions. Without an explicit API URL, its destination is the configured HTTPS frontend origin. The operator must route `/api/v1` there to the trusted Dependency-Track service. Public KEV and Vulnrichment requests cross a separate boundary. Packaged startup requires HTTPS for Dependency-Track and OIDC, including the public callback. Discovered OIDC endpoints are checked before use. The bundled public feed URLs use HTTPS. |
-| mosa → operator-managed volume | Assessments, outbox, identities, rules, evidence and its attachments share the installation. Workspace cleanup is an interactive sysadmin operation over specific retired filenames. The evidence database remains live. The volume and its backups contain sensitive review and identity data. |
+| mosa → operator-managed volume | Assessments, outbox, identities, rules, evidence and its attachments share the installation. Workspace cleanup is an interactive sysadmin operation that can remove any file in the data directory this version does not use. The evidence database remains live. The volume and its backups contain sensitive review and identity data. |
 | Operator → backup and restore | Online export snapshots state. Offline restore can replace it. Instance and export locks coordinate operations. Packaged deployments create daily dumps with seven-copy retention by default. Portable dumps rely on filesystem permissions and operator-managed encryption outside the host. |
 | Optional archive publisher → Git remote | The publisher reads expanded project archives, encrypts them to the operator’s age public recipient and pushes ciphertext over host-verified SSH. This Git integration remains after removal of analyzer repository access. |
 | Workspace → build worker → registry | Both Dockerfiles consume local inputs. The release workflow builds from the checkout using Buildah. Trust in a build worker differs from trust in the published runtime image. |
 
-The browser and MCP client are outside the service boundary even on an internal network. Agentyzer, vscorer, their queues, analyzer clones and model-provider calls have no active application flow. Historical dumps may still contain their records. The [archived analysis](../archive/threat-model-results/report.md) describes the earlier architecture.
+The browser and MCP client are outside the service boundary even on an internal network. Agentyzer, vscorer, their queues, analyzer clones and model-provider calls have no active application flow. Historical dumps may still contain their records. The threat-model proposal file and the analysis guidance setting are no longer read or written; workspace cleanup lists leftover copies of them with any other file this version does not use, for removal. The [archived analysis](../archive/threat-model-results/report.md) describes the earlier architecture.
 
 ## Findings after hardening
 
@@ -37,9 +37,104 @@ Priorities describe the original unmitigated impact under the public-production 
 
 A compromised sysadmin session can replace instance data and role assignments with a selected local backup. The session-only API accepts direct regular dump files in the backup directory. The supervisor pins the selected file, revalidates it, and quiesces the backend before journaled replacement. Its control database is private and outside the restored volume. A new packaged image verifies a backup before starting migrations. Legacy cold archives can contain token digests and rollback journals. Restrict read and write access to the backup directory. Insufficient backup space stops the upgrade. A writer with control of the data volume can alter both records and the local completeness baseline. Retain an independently protected pre-update dump.
 
+## Stream and work limits
+
+Reviewed 2026-12-12 against the [stream guard](../../mosa/event_routes.py)
+and [admission limits](../../mosa/query_execution_services.py). Live events,
+task progress and reviewer-only archive progress share global and per-user
+connection accounting and periodically recheck access. The connected-user
+directory includes these feeds. A role or session change can take effect
+after a delay on an open connection. See [runtime limits](../runtime.md#event-channel).
+Grouped queries bound both submitted jobs and [callers waiting for
+admission](../runtime.md#runtime-behaviour). Arrival order limits repeated
+overtaking within the waiting set. Per-user limits cover list and detail queries
+across tasks and views, including admission waits. Builds and statistics
+also share a per-user limit. Several users can still fill either pool. The single cache lookup thread shares
+the submission limit. Both list and detail requests still pass the task
+ownership check before lookup. Configuration and evidence changes can
+turn repeated requests into expensive misses. Client view IDs partition
+cancellation only. Snapshot and statistics jobs
+share a process limit. [Memory admission and snapshot retention](../../mosa/grouped_vuln_task_services.py)
+reduce pressure from distinct builds. Bounded dependency path requests also cap graph visits and report truncation. A single oversized build, simultaneous
+starts or a hidden container limit can still exhaust memory. Distinct users
+can still compete for those slots.
+[Reviewer job admission](../../mosa/review_jobs.py) bounds archive and bulk
+work per user and per process, including queueing and remote I/O. It
+does not bound multipart parsing or the size of upstream responses.
+Local saves use the [assessment event](../runtime.md#event-channel) after
+refreshing snapshots. Overlapping index rebuilds check the snapshot generation
+before publication. Authenticated event subscribers receive product names,
+project identifiers, counts and origin. Treat these identifiers as visible
+to other signed-in users. The event omits assessment text and author.
+The [workflow checks](../validation.md) use synthetic data. Treat captured
+reports, environment paths and failure artifacts as restricted working records.
+
+## Upload resource limits
+
+The [settings routes](../../mosa/settings_routes.py) bound JSON file reads.
+[Archive imports](../../mosa/project_archive_routes.py) check the parsed
+file size and copy it to storage in chunks before registering a preview.
+The [archive reader](../../mosa/project_archive_reader.py) limits the
+manifest and each version, streams checksums, and rejects duplicate or
+unchecked version paths. A listing is informational. Checksums inside a
+ZIP cannot establish its origin. Decoded objects can exceed their JSON size.
+Exports use a private temporary ZIP and atomic replacement. Expansion
+checks copied members against the in-memory export manifest before
+publishing the tree.
+Only the owner can apply a completed preview once. The worker checks
+upload identity, size and modification time. Expiry removes unchanged
+uploads tracked by this process. Keep the directory private because
+a writer with filesystem access can race these checks.
+Multipart parsing can spool files to disk before route authorization and
+size checks. Restrict direct API access, cap request sizes and concurrent
+uploads at ingress, and budget disk for both temporary and stored copies.
+See [settings](../configuration.md) and [archives](../review-workflows.md#project-archives)
+for application limits.
+
+## Container diagnostics
+
+Reviewed 2026-12-12 against the [HTTP middleware](../../mosa/main.py),
+[request diagnostics](../../mosa/request_diagnostics.py),
+[nginx template](../../nginx.conf.template) and [launcher](../../start.sh).
+The operator controls container log access, forwarding and retention. Treat
+logs as sensitive even when diagnostics use only server-generated IDs, route
+templates, counts, timing, exception classes and status. Save and export
+timings omit payloads and remote response messages. The same applies
+to reviewer job events. Routine HTTP client URL logging is disabled.
+The assessment editor no longer prints draft contents in debug mode. Proxy and application errors can still
+include identifying details. Packaged access logs omit raw request targets,
+including OIDC query parameters. External ingress logging remains an operator
+responsibility. See [request diagnostics](../runtime.md#request-diagnostics).
+
+Evidence package downloads read metadata, recorded uses and file versions
+from one SQLite snapshot. This prevents a concurrent upload from changing
+the ZIP contents after metadata is read. The manifest travels with the
+files. For handoff, retain an independent digest in controlled storage
+and reconcile the [assessment revision](../validation.md#w2-and-w5-evidence-handoff).
+The assessment database and instance dumps hold pending evidence IDs,
+finding IDs and team selections. [Recovery](../runtime.md#evidence-link-recovery)
+uses local service access to finish committed writes, even after the original
+session ends. Replay preserves the revision actor and time, refuses conflicting
+attribution and never grants approval. Protect both stores and restore only
+trusted instance backups. Missing evidence or unavailable storage can leave
+links pending. The local [evidence audit](../backup-and-restore.md#audit-historical-evidence-links)
+requires access to the dump. Protect its output, which identifies findings,
+teams and evidence. The startup check stores counts and up to 20 examples
+in the existing owner-only instance report. The sysadmin session and local
+[backup CLI](../backup-and-restore.md#backup-panel-and-cli) read the same
+report. Restrict access to the data volume and CLI output. No review text,
+attachments or user identities are copied into the evidence summary.
+
+Assessment writes check each finding under the database write lock, including
+when a client sends only a partial set of revision numbers. Without a client
+revision, the server can detect races during the request but cannot detect
+an edit that predates its read. Approval also checks unwritten siblings.
+Individual alias transfers check both revisions. Bulk writes skip stale
+targets inside the write transaction and refresh only committed findings.
+
 ## Analysis evidence
 
-The [executable model](model.py) uses OWASP pytm 1.3.1. The updated [inventory](findings.tsv) contains **362 rule matches across 76 distinct rules**. The model still includes externally re-exposed HTTP and storage, because neither Compose nor application code can enforce host network and sharing policy. Generic rules also match processes without a corresponding SOAP or LDAP input. Treat each match as a prompt to inspect a concrete boundary.
+The [executable model](model.py) uses OWASP pytm 1.3.1. The updated [inventory](findings.tsv) contains **381 rule matches across 76 distinct rules**. The model still includes externally re-exposed HTTP and storage, because neither Compose nor application code can enforce host network and sharing policy. Generic rules also match processes without a corresponding SOAP or LDAP input. Treat each match as a prompt to inspect a concrete boundary.
 
 Both application images built with isolated release fixtures and build-only certificate trust. The full backend suite passed (2,357 tests and 175 subtests). Verification on disposable fixtures included an HTTPS OIDC round trip with a Secure session cookie, rejection of the packaged development bypass, unauthenticated 401 responses at both the backend and nginx, an SSH archive push, rejection of an HTTP Git remote, decryption and comparison of the archived file, exclusion of a synthetic application secret from the publisher’s resolved Compose environment, and exclusion of sensitive sentinel files from the build context. Backend tests cover authorization, restore, production settings and a concurrent cleanup replacement. Actual deployment TLS, file shares, remote ACLs and historical copies remain unverified.
 

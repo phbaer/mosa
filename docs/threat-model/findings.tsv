@@ -13,6 +13,7 @@ AA04	High	Published nginx listener	Exploiting Trust in Client
 AC01	Medium	Assessments, evidence, identities and settings	Privilege Abuse
 AC01	Medium	Build checkout	Privilege Abuse
 AC01	Medium	Container build	Privilege Abuse
+AC01	Medium	Container runtime logs	Privilege Abuse
 AC01	Medium	Dumps and expanded project archives	Privilege Abuse
 AC01	Medium	Offline restore and online backup	Privilege Abuse
 AC01	Medium	Optional archive Git publisher	Privilege Abuse
@@ -22,7 +23,10 @@ AC05	Medium	Alter live files through misconfigured writable share	Content Spoofi
 AC05	Medium	Disclose unencrypted dump through public file share	Content Spoofing
 AC05	Medium	Discover identity provider and exchange authorization code	Content Spoofing
 AC05	Medium	Display portfolio, identity and sysadmin-only connected users	Content Spoofing
+AC05	Medium	Emit proxy timing and errors	Content Spoofing
+AC05	Medium	Emit request diagnostics and application errors	Content Spoofing
 AC05	Medium	Forward requests to application	Content Spoofing
+AC05	Medium	Inspect container logs	Content Spoofing
 AC05	Medium	MCP token, team drafts and evidence attachments	Content Spoofing
 AC05	Medium	Persist assessments, tokens, evidence or remove eligible retired file	Content Spoofing
 AC05	Medium	Publish built image	Content Spoofing
@@ -94,6 +98,7 @@ CR03	High	mosa API, MCP and workers	Dictionary-based Password Attack
 CR04	Medium	mosa API, MCP and workers	Session Credential Falsification through Forging
 CR05	Low	Assessments, evidence, identities and settings	Encryption Brute Forcing
 CR05	Low	Build checkout	Encryption Brute Forcing
+CR05	Low	Container runtime logs	Encryption Brute Forcing
 CR05	Low	Dumps and expanded project archives	Encryption Brute Forcing
 CR05	Low	Published nginx listener	Encryption Brute Forcing
 CR05	Low	mosa API, MCP and workers	Encryption Brute Forcing
@@ -101,7 +106,10 @@ CR06	High	Alter live files through misconfigured writable share	Communication Ch
 CR06	High	Disclose unencrypted dump through public file share	Communication Channel Manipulation
 CR06	High	Discover identity provider and exchange authorization code	Communication Channel Manipulation
 CR06	High	Display portfolio, identity and sysadmin-only connected users	Communication Channel Manipulation
+CR06	High	Emit proxy timing and errors	Communication Channel Manipulation
+CR06	High	Emit request diagnostics and application errors	Communication Channel Manipulation
 CR06	High	Forward requests to application	Communication Channel Manipulation
+CR06	High	Inspect container logs	Communication Channel Manipulation
 CR06	High	MCP token, team drafts and evidence attachments	Communication Channel Manipulation
 CR06	High	Persist assessments, tokens, evidence or remove eligible retired file	Communication Channel Manipulation
 CR06	High	Publish built image	Communication Channel Manipulation
@@ -137,7 +145,10 @@ CR06	High	Write scheduled backup or project archive	Communication Channel Manipu
 CR08	Medium	Alter live files through misconfigured writable share	Client-Server Protocol Manipulation
 CR08	Medium	Disclose unencrypted dump through public file share	Client-Server Protocol Manipulation
 CR08	Medium	Display portfolio, identity and sysadmin-only connected users	Client-Server Protocol Manipulation
+CR08	Medium	Emit proxy timing and errors	Client-Server Protocol Manipulation
+CR08	Medium	Emit request diagnostics and application errors	Client-Server Protocol Manipulation
 CR08	Medium	Forward requests to application	Client-Server Protocol Manipulation
+CR08	Medium	Inspect container logs	Client-Server Protocol Manipulation
 CR08	Medium	MCP token, team drafts and evidence attachments	Client-Server Protocol Manipulation
 CR08	Medium	Persist assessments, tokens, evidence or remove eligible retired file	Client-Server Protocol Manipulation
 CR08	Medium	Queue sysadmin restore in private supervisor control database	Client-Server Protocol Manipulation
@@ -163,7 +174,10 @@ DE01	Medium	Alter live files through misconfigured writable share	Interception
 DE01	Medium	Disclose unencrypted dump through public file share	Interception
 DE01	Medium	Discover identity provider and exchange authorization code	Interception
 DE01	Medium	Display portfolio, identity and sysadmin-only connected users	Interception
+DE01	Medium	Emit proxy timing and errors	Interception
+DE01	Medium	Emit request diagnostics and application errors	Interception
 DE01	Medium	Forward requests to application	Interception
+DE01	Medium	Inspect container logs	Interception
 DE01	Medium	MCP token, team drafts and evidence attachments	Interception
 DE01	Medium	Persist assessments, tokens, evidence or remove eligible retired file	Interception
 DE01	Medium	Publish built image	Interception
@@ -199,7 +213,10 @@ DE03	Medium	Alter live files through misconfigured writable share	Sniffing Attac
 DE03	Medium	Disclose unencrypted dump through public file share	Sniffing Attacks
 DE03	Medium	Discover identity provider and exchange authorization code	Sniffing Attacks
 DE03	Medium	Display portfolio, identity and sysadmin-only connected users	Sniffing Attacks
+DE03	Medium	Emit proxy timing and errors	Sniffing Attacks
+DE03	Medium	Emit request diagnostics and application errors	Sniffing Attacks
 DE03	Medium	Forward requests to application	Sniffing Attacks
+DE03	Medium	Inspect container logs	Sniffing Attacks
 DE03	Medium	MCP token, team drafts and evidence attachments	Sniffing Attacks
 DE03	Medium	Persist assessments, tokens, evidence or remove eligible retired file	Sniffing Attacks
 DE03	Medium	Publish built image	Sniffing Attacks
@@ -234,6 +251,7 @@ DE03	Medium	Write portable dump or private pre-update cold backup	Sniffing Attac
 DE03	Medium	Write scheduled backup or project archive	Sniffing Attacks
 DE04	High	Assessments, evidence, identities and settings	Audit Log Manipulation
 DE04	High	Build checkout	Audit Log Manipulation
+DE04	High	Container runtime logs	Audit Log Manipulation
 DE04	High	Dumps and expanded project archives	Audit Log Manipulation
 DO01	Medium	Container build	Flooding
 DO01	Medium	Offline restore and online backup	Flooding
@@ -243,6 +261,7 @@ DO01	Medium	mosa API, MCP and workers	Flooding
 DO02	Medium	Assessments, evidence, identities and settings	Excessive Allocation
 DO02	Medium	Build checkout	Excessive Allocation
 DO02	Medium	Container build	Excessive Allocation
+DO02	Medium	Container runtime logs	Excessive Allocation
 DO02	Medium	Dumps and expanded project archives	Excessive Allocation
 DO02	Medium	Offline restore and online backup	Excessive Allocation
 DO02	Medium	Optional archive Git publisher	Excessive Allocation

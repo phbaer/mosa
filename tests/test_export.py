@@ -212,7 +212,7 @@ def test_busy_project_is_deferred_without_reporting_an_old_failure(client, queue
     queued.update_analysis.reset_mock()
     queued.update_analysis.side_effect = None
 
-    with patch("mosa.dt_cache._ExchangeGate.read_pending", return_value=True):
+    with patch("mosa.project_exchange.ExchangeGate.read_pending", return_value=True):
         result = client.post("/api/export", json={"update_ids": [selected]}).json()
 
     assert result == {

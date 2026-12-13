@@ -10,7 +10,10 @@ from mosa.backup import upgrade
 from mosa.backup.errors import DumpError
 from mosa.backup.verify import verify_dump
 from mosa.instance_stores import resolve_instance_stores
-from tests.backup_instance import backup_instance, configure_instance
+from tests.backup_instance import (
+    backup_instance,  # noqa: F401 (pytest fixture)
+    configure_instance,
+)
 
 
 def test_fresh_start_and_repeat_start_do_not_back_up(tmp_path, monkeypatch):

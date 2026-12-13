@@ -17,9 +17,10 @@ import logging
 import re
 import threading
 from collections import defaultdict
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Iterable, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from .logic import BOMAnalysisCache
 from .team_mapping import (
@@ -44,7 +45,7 @@ FLAG_TOP_LEVEL = 2
 ReportVersion = dict[str, Any]  # project_uuid, project, version
 
 
-def purl_base(purl: Optional[str]) -> str:
+def purl_base(purl: str | None) -> str:
     """A package URL without version, qualifiers and subpath."""
     text = str(purl or "").strip()
     if not text:
@@ -208,8 +209,8 @@ def near_duplicate_disagreements(mapping: Any) -> list[dict[str, Any]]:
 def build_mapping_report(
     mapping: dict[str, Any],
     versions: Iterable[ReportVersion],
-    load_bom: Callable[[str], Optional[dict[str, Any]]],
-    load_findings: Callable[[str], Optional[list[dict[str, Any]]]],
+    load_bom: Callable[[str], dict[str, Any] | None],
+    load_findings: Callable[[str], list[dict[str, Any]] | None],
     *,
     inventory_limit: int = INVENTORY_LIMIT,
     unmapped_limit: int = UNMAPPED_LIMIT,
@@ -491,7 +492,7 @@ class VersionModel:
     version: str
     stamp: Any
     bom: dict[str, Any]
-    findings: Optional[list[dict[str, Any]]]
+    findings: list[dict[str, Any]] | None
 
 
 def _owner_of_finding(processor: BOMAnalysisCache, finding: dict[str, Any]) -> str:
@@ -506,7 +507,7 @@ def preview_mapping_change(
     draft: dict[str, Any],
     models: Iterable[VersionModel],
     *,
-    wildcard_team: Optional[str] = None,
+    wildcard_team: str | None = None,
 ) -> dict[str, Any]:
     """How many findings change owner between two selector mappings, by
     (from team, to team) and by project. An empty team is no owner."""
@@ -576,10 +577,10 @@ def _owner_resolver(analysis: _VersionAnalysis, compiled: tuple, project: str):
 def version_tree(
     model: VersionModel,
     mapping: dict[str, Any],
-    ref: Optional[str] = None,
+    ref: str | None = None,
     *,
     limit: int = TREE_CHILD_LIMIT,
-    draft: Optional[dict[str, Any]] = None,
+    draft: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The BOM tree of a version, one level at a time: the root (``ref``
     left out) or the children of ``ref``. Every node carries its finding
@@ -702,8 +703,8 @@ class TeamMappingReportService:
         load_team_mapping: Callable[[], dict[str, Any]],
         list_versions: Callable[[], list[ReportVersion]],
         source_fingerprint: Callable[[list[ReportVersion]], Any],
-        load_bom: Callable[[str], Optional[dict[str, Any]]],
-        load_findings: Callable[[str], Optional[list[dict[str, Any]]]],
+        load_bom: Callable[[str], dict[str, Any] | None],
+        load_findings: Callable[[str], list[dict[str, Any]] | None],
         run_in_thread: Callable[..., Awaitable[Any]] = asyncio.to_thread,
         create_task: Callable[[Awaitable[Any]], asyncio.Task] = asyncio.create_task,
     ) -> None:
@@ -717,12 +718,12 @@ class TeamMappingReportService:
         self._lock = threading.Lock()
         self._models_lock = threading.Lock()
         self._models: dict[str, VersionModel] = {}
-        self._report: Optional[dict[str, Any]] = None
-        self._report_fingerprint: Optional[str] = None
-        self._built_at: Optional[str] = None
-        self._building: Optional[str] = None
-        self._task: Optional[asyncio.Task] = None
-        self._error: Optional[tuple[str, str]] = None  # (fingerprint, message)
+        self._report: dict[str, Any] | None = None
+        self._report_fingerprint: str | None = None
+        self._built_at: str | None = None
+        self._building: str | None = None
+        self._task: asyncio.Task | None = None
+        self._error: tuple[str, str] | None = None  # (fingerprint, message)
 
     def _inputs(self) -> tuple[str, dict[str, Any], list[ReportVersion], list[Any]]:
         mapping = self._load_team_mapping() or {}
@@ -788,7 +789,7 @@ class TeamMappingReportService:
         with self._lock:
             self._report = report
             self._report_fingerprint = fingerprint
-            self._built_at = datetime.now(timezone.utc).isoformat()
+            self._built_at = datetime.now(UTC).isoformat()
             self._building = None
             self._error = None
 
@@ -826,7 +827,7 @@ class TeamMappingReportService:
             }
 
     def _tree(
-        self, project_uuid: str, ref: Optional[str], draft: Optional[dict[str, Any]] = None
+        self, project_uuid: str, ref: str | None, draft: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         _fingerprint, mapping, versions, stamps = self._inputs()
         for version, stamp in zip(versions, stamps):
@@ -861,8 +862,8 @@ class TeamMappingReportService:
     async def tree(
         self,
         project_uuid: str,
-        ref: Optional[str] = None,
-        draft: Optional[dict[str, Any]] = None,
+        ref: str | None = None,
+        draft: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """One level of a version's BOM tree with owners and finding counts
         (``version_tree``), with the saved mapping or a ``draft`` selector
@@ -870,7 +871,7 @@ class TeamMappingReportService:
         ``KeyError`` for an unknown ref."""
         return await self._run_in_thread(self._tree, project_uuid, ref, draft)
 
-    def _preview(self, draft: dict[str, Any], projects: Optional[list[str]]) -> dict[str, Any]:
+    def _preview(self, draft: dict[str, Any], projects: list[str] | None) -> dict[str, Any]:
         _fingerprint, mapping, versions, stamps = self._inputs()
         if projects:
             wanted = {name.strip().lower() for name in projects}
@@ -885,7 +886,7 @@ class TeamMappingReportService:
         return preview_mapping_change(mapping, draft, models)
 
     async def preview(
-        self, draft: dict[str, Any], projects: Optional[list[str]] = None
+        self, draft: dict[str, Any], projects: list[str] | None = None
     ) -> dict[str, Any]:
         """Findings that change owner from the saved selector mapping to
         ``draft`` (``preview_mapping_change``), in all active versions or
@@ -937,7 +938,7 @@ def create_report_service(
             for version in versions
         ]
 
-    def load_bom(project_uuid: str) -> Optional[dict[str, Any]]:
+    def load_bom(project_uuid: str) -> dict[str, Any] | None:
         value = cache_manager.store.read(DocumentRef(KIND_BOM, project_uuid))
         return value if isinstance(value, dict) and value is not MISSING else None
 

@@ -20,8 +20,8 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 DEFAULT_WATCH_TTL_SECONDS = 900
 MAX_LEASES_PER_USER = 20

@@ -5,9 +5,9 @@ import binascii
 import json
 import os
 import re
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 from unicodedata import category
-
 
 MARKER_NAME = "Team Changes Requested"
 MARKER = re.compile(

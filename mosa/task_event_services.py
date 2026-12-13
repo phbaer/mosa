@@ -1,6 +1,6 @@
 import asyncio
 import threading
-from typing import Callable
+from collections.abc import Callable
 
 
 class TaskEventHub:

@@ -42,20 +42,21 @@ means the integration or override is disabled.
 | `MOSA_NON_COMPLIANT_LIFECYCLE` | Lifecycle for flagged approvals. Accepts `incomplete` or `open`. | `incomplete` |
 | `MOSA_ASSESSMENT_STRICT_DT_CONFLICTS` | Perform live Dependency-Track conflict reads before accepting assessment saves | `false` |
 | `MOSA_VERSION_FETCH_CONCURRENCY` | Parallel version fetch limit | `4` |
-| `MOSA_ASSESSMENT_IO_CONCURRENCY` | Concurrent Dependency-Track assessment reads or writes per operation | `4` |
-| `MOSA_ASSESSMENT_WRITE_MAX_ATTEMPTS` | Attempts for transient assessment-write timeouts, rate limits, and HTTP 5xx responses | `3` |
-| `MOSA_GROUPED_VULN_TASK_TTL_SECONDS` | Completed/failed grouped-task idle retention | `900` |
-| `MOSA_GROUPED_VULN_TASK_MAX_RETAINED` | Maximum completed/failed grouped tasks retained in process | `24` |
+| `MOSA_ASSESSMENT_IO_CONCURRENCY` | Concurrent Dependency-Track assessment reads per operation | `4` |
+| `MOSA_GROUPED_VULN_TASK_TTL_SECONDS` | Completed/failed grouped and archive task retention | `900` |
+| `MOSA_GROUPED_VULN_TASK_MAX_ROWS` | Combined BOM component and finding count across finished grouped loads. Cleanup keeps the newest unexpired load even if larger. | `500000` |
+| `MOSA_GROUPED_VULN_TASK_MAX_RETAINED` | Maximum completed/failed tasks per registry (grouped and archive) | `24` |
 | `MOSA_GROUPED_VULN_SUMMARY_INDEX_PATH` | Persisted summary-index SQLite path | sibling of cache path |
 | `MOSA_GROUPED_VULN_SUMMARY_INDEX_MAX_ENTRIES` | Maximum persisted summary indexes | `64` |
-| `MOSA_GROUP_QUERY_WORKERS` | Dedicated grouped-search worker threads | `4` |
-| `MOSA_GROUP_QUERY_MAX_PENDING` | Maximum grouped searches queued behind active workers | `8` |
+| `MOSA_GROUP_QUERY_WORKERS` | Grouped filtering threads. One additional thread can serve cache hits under contention within the same admission limit. | `4` |
+| `MOSA_GROUP_QUERY_MAX_PENDING` | Maximum submitted grouped searches queued behind active workers. Zero also disables the [brief admission wait](runtime.md#runtime-behaviour) | `8` |
 | `MOSA_GROUP_QUERY_CACHE_ENTRIES` | Maximum cached filter combinations per grouped task | `32` |
 | `MOSA_GROUP_QUERY_CACHE_BYTES` | Approximate per-task filtered-index and facet-cache budget | `8388608` |
+| `MOSA_REVIEW_JOBS` | Concurrent reviewer archive and bulk operations, minimum 1. Each user gets at most half, rounded up. | `4` |
 | `MOSA_GROUP_BUILD_WORKERS` | Dedicated CPU workers for grouped snapshot/index construction | `2` |
-| `MOSA_GROUP_BUILD_MAX_PENDING` | Group-build jobs admitted behind active build workers before async backpressure | `4` |
+| `MOSA_GROUP_BUILD_MAX_PENDING` | Queued CPU jobs. Workers plus this value also bound concurrent [snapshot and statistics jobs](runtime.md#runtime-behaviour) | `4` |
 | `MOSA_GROUP_DETAIL_WORKERS` | Reserved workers for full vulnerability detail hydration | `2` |
-| `MOSA_GROUP_DETAIL_MAX_PENDING` | Detail hydration jobs admitted before async backpressure | `8` |
+| `MOSA_GROUP_DETAIL_MAX_PENDING` | Queued detail hydration and dependency jobs. Further requests receive HTTP 429 | `8` |
 | `TEAM_MAPPING_PATH` | Team mapping, organised by team ([format](assessment-model.md#team-mapping)) | `data/team_mapping.json` |
 | `TEAM_GROUPS_PATH` | Nested team-group definitions | `data/team_groups.json` |
 | `MOSA_BOOTSTRAP_SYSADMIN` | Operator-designated system administrator (exact OIDC subject) | unset |
@@ -65,9 +66,11 @@ means the integration or override is disabled.
 Sysadmins can override email and agent-label defaults under **Settings → User roles → Assessment emails**. Saving takes effect for subsequent requests and exports. Refresh an existing assessment view to pick up display changes. The overrides are saved in `assessment_emails.json` alongside the user roles file and included in instance backups.
 
 The settings screen and its upload routes validate a new version of these
-files (and of `MOSA_AUTO_ANALYSIS_GUIDANCE_PATH`) before writing it, then
+files before writing it, then
 replace the file atomically: a rejected or interrupted write leaves the
-previous file unchanged. An uploaded file is stored byte for byte.
+previous file unchanged. Role and rescore uploads retain the original bytes.
+Mapping, role and rescore file uploads over 8 MiB return HTTP 413.
+The ingress can impose a smaller request limit.
 
 ## Backup
 
@@ -109,10 +112,12 @@ See [AI and API access](ai-access.md) for behaviour and limits.
 | `MOSA_FRONTEND_URL` | Public frontend base URL | `http://localhost:8000`; Compose requires an explicit HTTPS origin |
 | `MOSA_CONTEXT_PATH` | Application mount path | app `/`; Compose `/mosa` |
 | `MOSA_HTTP_PORT` | Compose nginx host port | `80` |
+| `MOSA_LOG_LEVEL` | [Request diagnostics](runtime.md#request-diagnostics) minimum level, one of `DEBUG`, `INFO`, `WARNING`, `ERROR` | `INFO` |
+| `MOSA_LOG_FORMAT` | Request diagnostic lines on stderr, `text` or `json` | `text` |
 | `MOSA_UVICORN_KEEP_ALIVE_SECONDS` | Backend upstream keep-alive timeout | `30` |
 | `MOSA_EVENT_BUFFER_SIZE` | Events kept for clients that reconnect to `/api/events`; at least 100. See [Event channel](runtime.md#event-channel) | `2000` |
-| `MOSA_EVENT_MAX_CONNECTIONS` | Open `/api/events` streams; more get `503`; at least 1 | `200` |
-| `MOSA_EVENT_MAX_CONNECTIONS_PER_USER` | Open `/api/events` streams of one user; more get `429`; at least 1 | `20` |
+| `MOSA_EVENT_MAX_CONNECTIONS` | Combined live update, grouped task and archive progress streams, more get `503`; at least 1 | `200` |
+| `MOSA_EVENT_MAX_CONNECTIONS_PER_USER` | Combined streams per user, more get `429`; at least 1 | `20` |
 | `MOSA_SYNC_WATCH_TTL_SECONDS` | How long a browser's product interest lease lives after its last renewal (`PUT /api/events/interest`), and how long after the last authenticated API or MCP request mosa counts as in use. Without either the sync is idle and reads only for exports and requests; see [Sync scheduler](runtime.md#sync-scheduler) and [Product interest](runtime.md#product-interest) | `900` |
 | `MOSA_SYNC_SAFETY_SECONDS` | Safety re-read of every active version, counted in time in use; also how old a version's last read must be for opening it to read it; at least 60 | `43200` |
 | `MOSA_SYNC_UNHINTED_FINDINGS_SECONDS` | For a source without change hints (`ChangeHints`, not Dependency-Track): how often every active version's findings are re-read, staggered per version; at least 60. See [Sync scheduler](runtime.md#sync-scheduler) | `3600` |
@@ -161,7 +166,7 @@ Set `MOSA_BOOTSTRAP_SYSADMIN` to the first administrator’s OIDC subject and re
 This operator grant stays active until the variable is removed. Under **Settings → User Roles**,
 add identities by subject, assign teams, and grant reviewer and system administrator independently.
 Reviewers approve assessments. Administrators manage users, team mappings, team groups,
-rescore rules, analysis guidance and other users’ browser sessions.
+rescore rules and other users’ browser sessions.
 Team assignments preselect the project filter when opening a project without an explicit
 filter or saved default. Users can change or clear it and can access other teams.
 
@@ -197,8 +202,8 @@ lists identities with first and last login timestamps.
 
 ### Workspace cleanup
 
-System administrators can open **Settings → Workspace cleanup** to inspect retired integration files in the workspace’s `data/` directory. Each row shows the path, contents category and size. Removing a file requires individual confirmation. Copy any reports, proposals or custom instructions you want to retain before removal.
+System administrators can open **Settings → Workspace cleanup** to list files in the workspace’s `data/` directory that this version does not use. A file is in use when this version resolves it as a store, setting, cache, legacy input or lock, or when it is one of mosa’s `.mosa-*` files; anything else is listed with its name, size and “Not used by this version”. Removing a file requires individual confirmation.
 
-The inventory recognizes the conventional filenames for analyzer diagnostics, legacy JSON reports, analyzer guidance and threat-model rescore proposals when they match the configured store. It skips symbolic links, hard-linked files, active stores and diagnostics with SQLite sidecars. The shared evidence database, backups and custom paths stay outside the cleanup list. Refresh after an external file change to review the new version before removing it.
+Directories, symbolic links and hard-linked files are not listed, and subdirectories such as `data/dt_cache`, `data/backups` and the project archives are not inspected. Refresh after an external file change; removal refuses a file that changed since the list was loaded.
 
 Cleanup moves the reviewed file into a private, same-filesystem directory before verifying its identity and deleting it. A mismatch or interrupted cleanup can leave a file under `data/.mosa-cleanup/`. Inspect it offline and recover its contents before removing it.

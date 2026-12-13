@@ -4,31 +4,36 @@ import { useAssessmentIdentity } from '../lib/assessmentIdentity'
 import { originalSeverityOf, scoreSeverity, parseAttributionTimestamp } from '../lib/vulnListIndex'
 import { cardFlagLabel, workflowFlag } from '../lib/cardFlags'
 import { ref, computed, watch, inject, onMounted, onUnmounted, nextTick, type Component, type Ref } from 'vue'
-import { updateAssessment, getAssessmentDetails, getKnownUsers, deleteAssessment, previewGroupRepair, requestAssessmentChanges } from '../lib/api'
-import type { AssessmentChangesTarget, EarlierAssessment } from '../lib/api'
+import { updateAssessment, getAssessmentDetails, getKnownUsers, deleteAssessment } from '../lib/api'
+import type { EarlierAssessment } from '../lib/api'
 import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
 import EarlierAssessments from './EarlierAssessments.vue'
 
 import type { GroupedVuln, AssessmentPayload, AssessmentReopening } from '../types'
 import { Boxes, Package, ChevronDown, ChevronUp, Shield, RefreshCw, Calculator, ExternalLink, CheckCircle, RotateCcw, X, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, List, History, AlertTriangle, Loader2 } from '@lucide/vue'
 
-import { ANALYSIS_RESPONSE_OPTIONS, parseAssessmentResponse, parseAssessmentBlocks, getAssessmentSyncDraft, parseJustificationFromText, getAssessedTeams, isPendingReview as isPendingReviewHelper, getGroupGlobalDecision, getGroupLifecycle, getGroupTechnicalState, sanitizeAssessmentDetails, normalizeTags, STATE_PRIORITY, assessmentTeamKey, assessmentVariantKey, type AssessmentBlock } from '../lib/assessment-helpers'
+import { ANALYSIS_RESPONSE_OPTIONS, parseAssessmentResponse, parseAssessmentBlocks, getAssessmentSyncDraft, parseJustificationFromText, getAssessedTeams, isPendingReview as isPendingReviewHelper, getGroupGlobalDecision, getGroupLifecycle, getGroupTechnicalState, normalizeTags, STATE_PRIORITY, assessmentTeamKey, assessmentVariantKey, type AssessmentBlock } from '../lib/assessment-helpers'
 import { AMBIGUOUS_SCOPE, BASE_SCOPE, getAssessmentScopes } from '../lib/assessmentScopes'
 import { cleanStructuredAssessmentDetails, resolveAssessmentFormValues, resolveDependencyTrackConsensusInput, stripPendingReviewStatus } from '../lib/assessmentFormState'
 import { getApprovalUnavailableReason, getGroupAssessmentSyncIssues } from '../lib/assessmentSyncIssues'
-import { getGroupChangesRequestedTeams, teamChangesRequestsForFindings } from '../lib/assessmentChanges'
+import { getGroupChangesRequestedTeams } from '../lib/assessmentChanges'
 import { evidenceSources } from '../lib/evidence'
 import { savedRescoredScore } from '../lib/vulnCardSeverity'
 import VulnSeverityRail from './VulnSeverityRail.vue'
-import { hasPendingReviewMarker } from '../lib/assessmentScopes'
+import { useReviewRequests } from '../lib/useReviewRequests'
 import { buildRescoredVectorForState, normalizeCvssVectorInstance, type CvssVersion } from '../lib/cvssRescore'
 import { buildMergedAssessmentData } from '../lib/mergedAssessmentData'
+import { useEvidenceSelections } from '../lib/useEvidenceSelections'
+import { useAssessmentDrafts } from '../lib/useAssessmentDrafts'
 import { buildSavedAssessmentResultState, buildSavedOriginalAnalysis, prepareAssessmentSubmission } from '../lib/assessmentSubmission'
 import { unusableEvidenceId } from '../lib/codeEvidence'
 import { calculateScoreFromVector } from '../lib/cvss'
 import { hasGlobalAssessmentData } from '../lib/assessmentCleanup'
 import { buildTeamAliasGroups, type TeamRosterEntry } from '../lib/team-mapping'
 import { useVulnDependencyInfo } from '../lib/useVulnDependencyInfo'
+import { useVulnCardViewport } from '../lib/useVulnCardViewport'
+import { useAssessmentRepair } from '../lib/useAssessmentRepair'
+import { useAssessmentSaveReview } from '../lib/useAssessmentSaveReview'
 import { useApprovalConfirmation } from '../lib/useApprovalConfirmation'
 import { Cvss2, Cvss3P0, Cvss3P1, Cvss4P0 } from 'ae-cvss-calculator'
 import CvssVectorDisplay from './CvssVectorDisplay.vue'
@@ -104,7 +109,6 @@ const handleCloseOnEscape = (e: KeyboardEvent) => {
 
 onMounted(() => {
     globalThis.addEventListener('keydown', handleCloseOnEscape, true)
-    globalThis.addEventListener('resize', handleViewportResize)
     getKnownUsers().then(users => { knownUsers.value = users }).catch(() => {})
     if (props.inModal && isPendingReview.value && props.group.reopening === undefined) void refreshReopening()
 })
@@ -112,13 +116,6 @@ onMounted(() => {
 onUnmounted(() => {
     if (formHighlightTimer) clearTimeout(formHighlightTimer)
     globalThis.removeEventListener('keydown', handleCloseOnEscape, true)
-    globalThis.removeEventListener('resize', handleViewportResize)
-    if (expanded.value && openCardCount > 0) {
-        openCardCount -= 1
-        if (openCardCount === 0) {
-            unlockBodyScroll()
-        }
-    }
 })
 
 const user = inject<any>('user', ref({ role: 'ANALYST' }))
@@ -159,39 +156,9 @@ const JUSTIFICATION_OPTIONS = [
 
 const RESPONSE_OPTIONS = ANALYSIS_RESPONSE_OPTIONS.map(option => ({ ...option }))
 
-let openCardCount = 0
-let bodyScrollLockY = 0
-
-const isDebugPersistenceEnabled = () => globalThis.localStorage?.getItem?.('mosa_debug_persistence') === 'true'
-
-const lockBodyScroll = () => {
-    if (props.inModal) return
-    if (globalThis.window === undefined || typeof document === 'undefined') return
-    if (openCardCount > 0) return
-
-    bodyScrollLockY = globalThis.scrollY || globalThis.pageYOffset || 0
-    document.body.style.position = 'fixed'
-    document.body.style.top = `-${bodyScrollLockY}px`
-    document.body.style.left = '0'
-    document.body.style.right = '0'
-    document.body.style.width = '100%'
-    document.body.style.overflow = 'hidden'
-}
-
-const unlockBodyScroll = () => {
-    if (props.inModal) return
-    if (globalThis.window === undefined || typeof document === 'undefined') return
-
-    document.body.style.position = ''
-    document.body.style.top = ''
-    document.body.style.left = ''
-    document.body.style.right = ''
-    document.body.style.width = ''
-    document.body.style.overflow = ''
-    globalThis.scrollTo(0, bodyScrollLockY)
-}
-
-const expanded = ref(props.inModal ? true : false)
+const { expanded, detailsEl, detailsMaxHeight, fixedCardHeader } = useVulnCardViewport(
+    () => !!props.inModal, () => !!props.scrollTabsOnly,
+)
 type DetailTab = 'overview' | 'analysis' | 'review' | 'history'
 const viewingLocations = ref(false)
 // In the assessment workspace this is only ever 'overview' or 'analysis': it
@@ -200,9 +167,11 @@ const activeDetailTab = ref<DetailTab>('overview')
 const isWorkspace = computed(() => !!props.inModal && !!props.workspace)
 /** The one test for "the assessment form is visible". */
 const reviewVisible = computed(() => isWorkspace.value || activeDetailTab.value === 'review')
-const state = ref('NOT_SET')
-const details = ref('')
-const justification = ref('NOT_SET')
+const {
+    state, details, justification, assigned: currentAssigned, evidenceReviewed,
+    versionCoverageChecked, ticket: ticketReference, formTouched, teamDrafts,
+    rememberDraft, loadDraft, clearDrafts,
+} = useAssessmentDrafts()
 // What is done about the finding. One value for the Global assessment,
 // edited on its form only; like SSVC it survives a switch to a team tab.
 const response = ref('NOT_SET')
@@ -216,11 +185,12 @@ const showAllAssessmentTeams = ref(false)
 // starts over.
 const teamTabChosen = ref(false)
 // Removed onlyTargetSelectedTeam - team selection now automatically targets team instances
-const updating = ref(false)
+const {
+    updating, approvalPrefilled, showConflictModal, conflictData, reviewModal, captureScope, beginSave, promptReview,
+    handleReviewConfirm, handleReviewCancel,
+} = useAssessmentSaveReview(vulnTaskId, () => props.group.id)
 const loadingDetails = ref(false)
 const showCalculatorModal = ref(false)
-const showConflictModal = ref(false)
-const conflictData = ref<any>(null)
 const originalAnalysis = ref<Record<string, any>>({}) // Map finding_uuid -> Analysis Object
 const syncStatusOf = (analysis: any): string =>
     String(analysis?.mosaSyncStatus || analysis?.mosa_sync_status || '').toLowerCase()
@@ -264,10 +234,7 @@ const emitRefreshedAssessment = (globalCleared = false) => {
 const showClearModal = ref(false)
 const clearingAssessment = ref(false)
 const clearAssessmentError = ref('')
-const reviewRequest = ref<(AssessmentChangesTarget & { withdraw: boolean }) | null>(null)
-const requestingChanges = ref(false)
-const requestChangesError = ref('')
-const requestChangesStale = ref(false)
+
 const historyRefreshKey = ref(0)
 const assessedTeamNames = computed(() => {
     const names = new Map<string, string>()
@@ -429,38 +396,6 @@ const cleanupInstances = computed(() => {
         instance.project_version ? instance : { ...instance, project_version: versionOf.get(instance) || '' }
     ))
 })
-// Repair…: the bulk Repair Assessments workflow for this vulnerability only.
-// Offered when a repair applies; the stages are named from its preview.
-interface RepairStage { id: string; label: string }
-const repairStages = ref<RepairStage[]>([])
-const showRepairModal = ref(false)
-let repairCheck = 0
-const checkRepair = async () => {
-    const check = ++repairCheck
-    const taskId = vulnTaskId.value
-    if (!isReviewer.value || !taskId || !props.group?.id) {
-        repairStages.value = []
-        return
-    }
-    try {
-        const preview = await previewGroupRepair(taskId, props.group.id)
-        if (check !== repairCheck) return
-        const item = preview.items.find(entry => entry.group_id === props.group.id)
-        const topics = new Map((preview.topics || []).map(topic => [topic.id, topic.label]))
-        repairStages.value = item?.repairable
-            ? (Array.isArray(item.repairs) ? item.repairs : []).map((repair: any) => ({
-                id: String(repair.id),
-                label: topics.get(repair.id) || String(repair.label || repair.id),
-            }))
-            : []
-    } catch {
-        // No repair offered when the check fails; the bulk workflow remains.
-        if (check === repairCheck) repairStages.value = []
-    }
-}
-const repairTitle = computed(() => (repairStages.value.length
-    ? `Repair Assessments for this vulnerability: ${repairStages.value.map(stage => stage.label).join(', ')}`
-    : ''))
 const openRepairModal = () => {
     showClearModal.value = false
     showRepairModal.value = true
@@ -554,23 +489,10 @@ const assessmentPersistenceStatus = computed(() => {
         }
         : null
 })
-type AssessmentDraftState = {
-    state: string
-    details: string
-    justification: string
-    assigned: string[]
-    evidenceReviewed: boolean
-    versionCoverageChecked: boolean
-    ticket: string
-}
-const teamDrafts = ref<Map<string, AssessmentDraftState>>(new Map())
 const takeoverSources = ref<Map<string, string>>(new Map())
 const refreshCounter = ref(0)
-const formTouched = ref(false)
 const evidenceDraftApplied = ref(false)
 const evidenceDraftSummary = ref('')
-const codeEvidenceByTeam = ref<Record<string, string[]>>({})
-const codeEvidenceTitles = ref<Record<string, string>>({})
 const requestedEvidenceId = ref('')
 const openSupportingEvidence = async (id: string) => {
     requestedEvidenceId.value = ''
@@ -578,47 +500,18 @@ const openSupportingEvidence = async (id: string) => {
     await nextTick()
     requestedEvidenceId.value = id
 }
-const dirtyEvidenceTeams = ref(new Set<string>())
-const evidenceTeam = computed(() => selectedTeam.value || 'General')
-const codeEvidenceIds = computed({
-    get: () => codeEvidenceByTeam.value[evidenceTeam.value] || [],
-    set: (ids: string[]) => {
-        codeEvidenceByTeam.value[evidenceTeam.value] = ids
-        dirtyEvidenceTeams.value.add(evidenceTeam.value)
-    },
-})
-const loadEvidenceSelections = (records: import('../lib/api').CodeEvidence[]) => {
-    const visible = new Set(visibleInstances.value.map(instance => instance.finding_uuid))
-    const latest = new Map<string, number>()
-    for (const record of records) {
-        codeEvidenceTitles.value[record.evidence_id] = record.title
-        for (const app of record.applications || []) {
-            if (!app.team || !visible.has(app.finding_uuid)) continue
-            const key = `${app.team}:${app.finding_uuid}`
-            latest.set(key, Math.max(latest.get(key) ?? -1, app.assessment_revision ?? -1))
-        }
-    }
-    const byTeam: Record<string, string[]> = {}
-    for (const record of records) for (const app of record.applications || []) {
-        if (!app.team || !visible.has(app.finding_uuid)) continue
-        byTeam[app.team] ||= []
-        if (app.selected !== false && app.assessment_revision === latest.get(`${app.team}:${app.finding_uuid}`) && !byTeam[app.team].includes(record.evidence_id)) byTeam[app.team].push(record.evidence_id)
-    }
-    for (const [team, ids] of Object.entries(byTeam)) if (!dirtyEvidenceTeams.value.has(team)) codeEvidenceByTeam.value[team] = ids
+const removeSelectedEvidence = (id: string) => {
+    codeEvidenceIds.value = codeEvidenceIds.value.filter(value => value !== id)
+    formTouched.value = true
 }
-const removeSelectedEvidence = (id: string) => { codeEvidenceIds.value = codeEvidenceIds.value.filter(value => value !== id) }
 const assessmentSubmitted = ref(false)
 
 const isInternalUpdate = ref(false)
 const showGeneratedText = ref(false)
 const generatedTextCopyState = ref<'idle' | 'copied' | 'error'>('idle')
-const evidenceReviewed = ref(false)
-const versionCoverageChecked = ref(false)
-const ticketReference = ref('')
 const assessmentTicketCopyState = ref<'idle' | 'copied' | 'error'>('idle')
 
 // Assignee state
-const currentAssigned = ref<string[]>([])
 const assigneeInput = ref('')
 const assigneeSuggestionsVisible = ref(false)
 const knownUsers = ref<string[]>([])
@@ -662,8 +555,6 @@ const onAssigneeInput = () => {
     assigneeSuggestionsVisible.value = true
 }
 
-const headerEl = ref<HTMLElement | null>(null)
-const detailsEl = ref<HTMLElement | null>(null)
 const cardEl = ref<HTMLElement | null>(null)
 const tabContentEl = ref<HTMLElement | null>(null)
 // The two panes of the assessment workspace; plain wrappers in tab mode.
@@ -672,49 +563,6 @@ const assessmentPaneEl = ref<HTMLElement | null>(null)
 const workspaceHeadingEl = ref<HTMLElement | null>(null)
 const formHighlight = ref(false)
 let formHighlightTimer: ReturnType<typeof setTimeout> | null = null
-const detailsMaxHeight = ref('calc(100vh - 8rem)')
-
-const getStickyHeaderOffset = () => {
-    if (typeof document === 'undefined') return 0
-    const stickyHeader = document.querySelector('header.sticky.top-0') as HTMLElement | null
-    const stickyHeight = stickyHeader?.getBoundingClientRect().height ?? 0
-    return Math.max(0, Math.round(stickyHeight + 12))
-}
-
-const alignHeaderBelowStickyTop = () => {
-    if (globalThis.window === undefined || !headerEl.value) return
-    const targetTop = Math.max(0, globalThis.scrollY + headerEl.value.getBoundingClientRect().top - getStickyHeaderOffset())
-    globalThis.scrollTo({ top: targetTop, behavior: 'auto' })
-}
-
-const getFixedFooterOffset = () => {
-    if (typeof document === 'undefined') return 0
-    const fixedFooter = document.querySelector('footer.fixed.bottom-0') as HTMLElement | null
-    const footerHeight = fixedFooter?.getBoundingClientRect().height ?? 0
-    // Keep a small gap above the footer overlay.
-    return Math.max(0, Math.round(footerHeight + 8))
-}
-
-const updateExpandedDetailsMaxHeight = () => {
-    if (globalThis.window === undefined || typeof document === 'undefined' || !detailsEl.value) return
-    const viewportHeight = globalThis.innerHeight || document.documentElement.clientHeight
-    const detailsTop = detailsEl.value.getBoundingClientRect().top
-    const availableHeight = Math.floor(viewportHeight - detailsTop - getFixedFooterOffset() - 8)
-    detailsMaxHeight.value = `${Math.max(220, availableHeight)}px`
-}
-
-// A fixed header can consume almost the entire editor on short phone screens.
-const shortPhoneViewport = () => globalThis.innerWidth < 768 && globalThis.innerHeight < 680
-const shortViewport = ref(shortPhoneViewport())
-const fixedCardHeader = computed(() => props.scrollTabsOnly && !shortViewport.value)
-
-const handleViewportResize = () => {
-    shortViewport.value = shortPhoneViewport()
-    if (expanded.value) {
-        updateExpandedDetailsMaxHeight()
-    }
-}
-
 const pendingScore = ref<number | null>(null)
 const pendingVector = ref<string>('')
 const resetRescoring = ref(false)
@@ -724,15 +572,6 @@ const isManualBaseMode = ref(false)
 const initialVector = ref('')
 const initialScore = ref<number | null>(null)
 const isDerivedCvssScoreUpdate = ref(false)
-
-const reviewModal = ref({
-    show: false,
-    blocks: [] as AssessmentBlock[],
-    aggregatedState: 'NOT_SET',
-    sanitizedText: '',
-    duplicatesRemoved: 0,
-    resolve: (_: boolean) => {}
-})
 
 const genericModal = ref({
     show: false,
@@ -767,34 +606,6 @@ const promptConfirm = (
 }
 
 const showAlert = (title: string, message: string) => promptConfirm(title, message, true)
-
-const promptReview = (rawText: string): Promise<boolean> => {
-    const parsed = parseAssessmentBlocks(rawText)
-    const sanitized = sanitizeAssessmentDetails(rawText)
-    const dupsRemoved = parsed.length - sanitized.blocks.length
-
-    reviewModal.value = {
-        show: true,
-        blocks: sanitized.blocks,
-        aggregatedState: sanitized.aggregatedState,
-        sanitizedText: sanitized.text,
-        duplicatesRemoved: dupsRemoved,
-        resolve: () => {}
-    }
-    return new Promise<boolean>((resolve) => {
-        reviewModal.value.resolve = resolve
-    })
-}
-
-const handleReviewConfirm = () => {
-    reviewModal.value.show = false
-    reviewModal.value.resolve(true)
-}
-
-const handleReviewCancel = () => {
-    reviewModal.value.show = false
-    reviewModal.value.resolve(false)
-}
 
 const confirmApplyDraftBeforeLeave = async (): Promise<boolean> => {
     if (!hasUnsavedDraft.value) {
@@ -850,22 +661,24 @@ const changeResponse = (value: string) => {
     formTouched.value = true
 }
 
-const discardUnsavedDraft = () => {
+const resetDraftState = () => {
     resetRescoring.value = false
     ssvcTouched.value = false
     responseTouched.value = false
     pendingSsvc.value = savedSsvc.value.record
-    teamDrafts.value.clear()
+    clearDrafts()
     takeoverSources.value.clear()
-    formTouched.value = false
     evidenceDraftApplied.value = false
     evidenceDraftSummary.value = ''
-    codeEvidenceByTeam.value = {}
-    dirtyEvidenceTeams.value = new Set()
+    discardEvidenceEdits()
     isManualBaseMode.value = false
     assigneeInput.value = ''
     assigneeSuggestionsVisible.value = false
     showConflictModal.value = false
+}
+
+const discardUnsavedDraft = () => {
+    resetDraftState()
     updateFormFromGroup(true)
 }
 
@@ -882,6 +695,10 @@ const handleModalResponse = (value: boolean | 'discard') => {
 const isReviewer = computed(() => {
     return user?.value?.role === 'REVIEWER'
 })
+
+const { repairStages, repairTitle, showRepairModal } = useAssessmentRepair(
+    vulnTaskId, () => props.group?.id, computed(() => expanded.value && isReviewer.value), historyRefreshKey,
+)
 
 const dependencyInfo = useVulnDependencyInfo({
     group: computed(() => props.group),
@@ -912,6 +729,14 @@ const changeSsvc = (selection: SsvcSelection | null) => {
     assessmentSubmitted.value = false
 }
 const visibleInstances = dependencyInfo.visibleInstances
+const {
+    codeEvidenceIds, codeEvidenceTitles, evidenceChanges, loadEvidenceSelections,
+    resetEvidence, discardEvidenceEdits,
+} = useEvidenceSelections(selectedTeam, visibleInstances)
+watch(() => props.group.id, () => {
+    resetEvidence()
+    requestedEvidenceId.value = ''
+}, { flush: 'sync' })
 const visibleInstanceSet = computed(() => new Set(visibleInstances.value))
 const activeTeamScope = dependencyInfo.activeTeam
 const getInstanceTeamKey = dependencyInfo.getInstanceTeamKey
@@ -1036,10 +861,12 @@ const handleApplyCodeEvidence = (payload: { evidenceId: string; title: string; s
 const applyEffectiveAssessmentSummary = async () => {
     const worst = effectiveAssessmentWorst.value
     if (!isReviewer.value || !worst) return
+    const isCurrent = captureScope()
 
     const teams = effectiveTeamAssessments.value.filter(assessment => assessment.state !== 'NOT_SET')
         .map(assessment => assessment.team).sort((left, right) => left.localeCompare(right))
     await moveToGlobalForm()
+    if (!isCurrent()) return
     state.value = worst.state
     justification.value = worst.justification
     details.value = `Global state follows the owning-team assessments.\nAssessed Teams: ${teams.join(', ')}`
@@ -1074,25 +901,25 @@ const whenDetailsLoaded = () => loadingDetails.value
     })
     : Promise.resolve()
 
-/**
- * Brings a reviewer to the one place where a pending assessment is approved:
- * the Global assessment. An explicit approval action can prepare a draft
- * from the team decisions when there is no saved Global decision.
- */
-const approvalPrefilled = ref(false)
-
-const openApproval = async (prefill = true) => {
+// A reviewer may navigate away while the Global decision is loading.
+const beginApprovalConfirmation = async () => {
     if (!canApprove.value) return
+    const isCurrent = captureScope()
     if (!expanded.value) expanded.value = true
     await nextTick()
+    if (!isCurrent()) return
     await whenDetailsLoaded()
-    if (!canApprove.value) return
+    if (!isCurrent() || !canApprove.value) return
     if (!reviewVisible.value) setDetailTab('review', true)
     if (selectedTeam.value) await moveToGlobalForm()
-    if (prefill && !hasSavedGlobalAssessment.value && !formTouched.value && effectiveAssessmentWorst.value) {
+    if (!isCurrent()) return
+    if (!hasSavedGlobalAssessment.value && !formTouched.value && effectiveAssessmentWorst.value) {
         await applyEffectiveAssessmentSummary()
+        if (!isCurrent()) return
         approvalPrefilled.value = true
     }
+    await nextTick()
+    if (isCurrent()) approvalConfirmation.arm()
 }
 
 const requestApproval = (e?: Event) => {
@@ -1122,13 +949,7 @@ const canApproveNow = computed(() => (
 /** Saves the Global assessment as shown and clears the pending status. */
 const approveAssessment = async () => {
     if (!canApproveNow.value || !approvalConfirmation.consume()) return
-    updating.value = true
-    try {
-        await handleUpdate(false, true) // Keep revision checks; confirmation was already explicit.
-        approvalPrefilled.value = false
-    } finally {
-        updating.value = false
-    }
+    await handleUpdate(false, true)
 }
 
 watch([showCalculatorModal, pendingVector], () => {
@@ -1210,7 +1031,7 @@ const setCvssInstanceFromVector = (vector: string) => {
             activeVersion.value = '3.1'
         }
     } catch (e) {
-        console.error('Failed to parse vector for instance set:', e)
+        console.error('Failed to parse vector for instance set')
     }
 }
 
@@ -1231,7 +1052,7 @@ const cleanRescoredVector = () => {
         const score = calculateScoreFromVector(pendingVector.value)
         if (score !== null) pendingScore.value = score
     } catch (e) {
-        console.error('Failed to clean rescored vector:', e)
+        console.error('Failed to clean rescored vector')
     }
 }
 
@@ -1240,7 +1061,7 @@ const updateCalcVector = (componentShortName: string, value: string) => {
         cvssInstance.value.applyComponentString(componentShortName, value)
         updateVectorString()
     } catch (e) {
-        console.error(e)
+        console.error('Failed to update CVSS vector')
     }
 }
 
@@ -1332,22 +1153,8 @@ const mergedAssessmentData = computed(() => {
     return buildMergedAssessmentData(allInstances.value, refreshCounter.value)
 })
 
-// [Persistence Debug] Watch state and details for changes
-watch(state, (val, old) => {
-    if (!isInternalUpdate.value && val !== old) {
-        formTouched.value = true
-        if (isDebugPersistenceEnabled()) {
-            console.log('[Persistence Debug] state touched by user:', val);
-        }
-    }
-}, { flush: 'sync' })
-watch(details, (val, old) => {
-    if (!isInternalUpdate.value && val !== old) {
-        formTouched.value = true
-        if (isDebugPersistenceEnabled()) {
-            console.log('[Persistence Debug] details touched by user:', val.slice(0, 50) + '...');
-        }
-    }
+watch([state, details], () => {
+    if (!isInternalUpdate.value) formTouched.value = true
 }, { flush: 'sync' })
 
 const appendUniqueComments = (targetComments: any[], sourceComments: any[]) => {
@@ -1377,6 +1184,7 @@ const groupedAssessments = computed(() => {
             project_uuid: string,
             is_direct_dependency?: boolean | null,
             dependency_chains?: string[]
+            dependency_chains_truncated?: boolean
         }[]
     }>
 
@@ -1414,7 +1222,8 @@ const groupedAssessments = computed(() => {
                 component_uuid: c.component_uuid,
                 project_uuid: v.project_uuid,
                 is_direct_dependency: c.is_direct_dependency ?? null,
-                dependency_chains: c.dependency_chains || []
+                dependency_chains: c.dependency_chains || [],
+                dependency_chains_truncated: c.dependency_chains_truncated
             })
         })
     })
@@ -1426,9 +1235,6 @@ const groupedAssessments = computed(() => {
 const updateFormFromGroup = (force = true) => {
     // If not forced and user has touched the form, don't overwrite
     if (!force && formTouched.value) {
-        if (isDebugPersistenceEnabled()) {
-            console.log('[Persistence Debug] updateFormFromGroup blocked by formTouched');
-        }
         return
     }
 
@@ -1457,9 +1263,6 @@ const updateFormFromGroup = (force = true) => {
             instances: allInstances.value,
         })
 
-        state.value = formValues.state
-        details.value = stripSsvcDocumentation(formValues.details).trim()
-        justification.value = formValues.justification
         // An unsaved choice stays while team tabs are switched or the group
         // is loaded again; a reload or discard without one shows the stored.
         if (!responseTouched.value) {
@@ -1469,10 +1272,15 @@ const updateFormFromGroup = (force = true) => {
         // Initialize assigned users from the current team block
         const teamKey = selectedTeam.value || 'General'
         const assignedBlock = activeAssessmentBlocks.value.find(b => b.team === teamKey)
-        currentAssigned.value = assignedBlock?.assigned ? [...assignedBlock.assigned] : []
-        evidenceReviewed.value = Boolean(assignedBlock?.evidenceReviewed)
-        versionCoverageChecked.value = Boolean(assignedBlock?.versionCoverageChecked)
-        ticketReference.value = assignedBlock?.ticket || ''
+        loadDraft(teamKey, {
+            state: formValues.state,
+            details: stripSsvcDocumentation(formValues.details).trim(),
+            justification: formValues.justification,
+            assigned: assignedBlock?.assigned ?? [],
+            evidenceReviewed: Boolean(assignedBlock?.evidenceReviewed),
+            versionCoverageChecked: Boolean(assignedBlock?.versionCoverageChecked),
+            ticket: assignedBlock?.ticket || '',
+        })
 
         const firstSuppressed = allInstances.value.find(i => i.is_suppressed)
         suppressed.value = Boolean(firstSuppressed)
@@ -1480,22 +1288,6 @@ const updateFormFromGroup = (force = true) => {
         // Set initial values for "touched" check
         initialVector.value = pendingVector.value
         initialScore.value = pendingScore.value
-
-        // Restore draft if one exists for this team
-        const draftKey = selectedTeam.value || 'General'
-        const draft = teamDrafts.value.get(draftKey)
-        if (draft) {
-            state.value = draft.state
-            details.value = draft.details
-            justification.value = draft.justification
-            currentAssigned.value = [...draft.assigned]
-            evidenceReviewed.value = draft.evidenceReviewed
-            versionCoverageChecked.value = draft.versionCoverageChecked
-            ticketReference.value = draft.ticket
-            formTouched.value = true
-        } else if (force) {
-            formTouched.value = false
-        }
     } finally {
         isInternalUpdate.value = false
     }
@@ -1612,31 +1404,18 @@ const handleAdoptTeamBlock = async (
 
 watch(selectedTeam, (_newTeam, oldTeam) => {
     assessmentTicketCopyState.value = 'idle'
-    // Persist current tab's form edits before switching away
-    if (oldTeam !== undefined && formTouched.value) {
-        const draftKey = oldTeam || 'General'
-        teamDrafts.value.set(draftKey, {
-            state: state.value,
-            details: details.value,
-            justification: justification.value,
-            assigned: [...currentAssigned.value],
-            evidenceReviewed: evidenceReviewed.value,
-            versionCoverageChecked: versionCoverageChecked.value,
-            ticket: ticketReference.value,
-        })
-    }
+    rememberDraft(oldTeam)
     updateFormFromGroup()
 })
 
-watch(() => props.group.id, () => {
-    resetRescoring.value = false
-    takeoverSources.value.clear()
-    teamTabChosen.value = false
-})
-
-watch(() => props.group, (group, previousGroup) => {
+watch([() => props.group, () => props.group.id], ([, id], [, previousId]) => {
+    const changedGroup = id !== previousId
+    if (previousId !== undefined && changedGroup) {
+        resetDraftState()
+        teamTabChosen.value = false
+    }
     assessmentSubmitted.value = false
-    updateFormFromGroup(group.id !== previousGroup?.id)
+    updateFormFromGroup(changedGroup)
 }, { immediate: true })
 
 watch(formTouched, (touched) => {
@@ -1656,50 +1435,22 @@ watch(formTouched, (touched) => {
 
 watch(expanded, (isOpen) => {
     emit('toggle-expand', props.group.id, isOpen)
-
     if (isOpen) {
         activeDetailTab.value = 'overview'
-        const shouldLockAfterScroll = openCardCount === 0
-        openCardCount += 1
-        refreshDetails()
-        nextTick(() => {
-            // Position the card header below the sticky app header.
-            nextTick(() => {
-                alignHeaderBelowStickyTop()
-                nextTick(() => {
-                    updateExpandedDetailsMaxHeight()
-                })
-                if (shouldLockAfterScroll) {
-                    // Lock at the final aligned position so the opened card stays fully readable.
-                    lockBodyScroll()
-                }
-            })
-        })
-    } else {
-        if (openCardCount > 0) {
-            openCardCount -= 1
-        }
-        if (openCardCount === 0) {
-            unlockBodyScroll()
-        }
+        void refreshDetails()
     }
 })
-/**
- * Applies the configured rescore rules for a given state.
- * Extracted so it can be triggered explicitly (e.g. from syncAllAssessments)
- * without relying solely on the watch(state) guard.
- */
-const applyStateRescore = (targetState: string) => {
-    const rules = rescoreRules?.value?.transitions || []
-    const result = buildRescoredVectorForState({
-        rules,
-        metricRules: rescoreRules?.value?.metric_rules,
-        targetState,
-        currentVector: pendingVector.value,
-        baseVector: props.group.cvss_vector || '',
-        fallbackVersion: activeVersion.value,
-    })
 
+const previewStateRescore = (targetState: string) => buildRescoredVectorForState({
+    rules: rescoreRules?.value?.transitions || [],
+    metricRules: rescoreRules?.value?.metric_rules,
+    targetState,
+    currentVector: pendingVector.value,
+    baseVector: props.group.cvss_vector,
+})
+
+const applyStateRescore = (targetState: string) => {
+    const result = previewStateRescore(targetState)
     if (!result) return
 
     activeVersion.value = result.version
@@ -1707,14 +1458,7 @@ const applyStateRescore = (targetState: string) => {
     setCvssInstanceFromVector(result.vector)
 }
 
-const rescoreRuleSyncPreview = computed(() => buildRescoredVectorForState({
-    rules: rescoreRules?.value?.transitions || [],
-    metricRules: rescoreRules?.value?.metric_rules,
-    targetState: state.value,
-    currentVector: pendingVector.value,
-    baseVector: props.group.cvss_vector || '',
-    fallbackVersion: activeVersion.value,
-}))
+const rescoreRuleSyncPreview = computed(() => previewStateRescore(state.value))
 
 const rescoreRulesOutOfSync = computed(() => Boolean(
     rescoreRuleSyncPreview.value &&
@@ -1790,8 +1534,16 @@ const refreshReopening = async () => {
 }
 watch(historyRefreshKey, () => { void refreshReopening() })
 
+// An older read must not reset a new editor or clear a newer read's busy state.
+let detailRead = 0
+watch([vulnTaskId, () => props.group.id], () => {
+    detailRead++
+    loadingDetails.value = false
+}, { flush: 'sync' })
+onUnmounted(() => { detailRead++ })
+
 const refreshDetails = async () => {
-    const groupId = props.group.id
+    const read = ++detailRead
     loadingDetails.value = true
     try {
         const instances = allInstances.value
@@ -1799,7 +1551,7 @@ const refreshDetails = async () => {
         if (instances.length === 0) return
 
         const detailsList = await getAssessmentDetails(instances)
-        if (groupId !== props.group.id) return
+        if (read !== detailRead) return
 
         if (!detailsList) {
             console.error('Failed to fetch assessment details: getAssessmentDetails returned undefined')
@@ -1813,7 +1565,6 @@ const refreshDetails = async () => {
 
         for (const item of detailsList) {
              if (item.error) {
-                 console.error(`Error fetching details for ${item.finding_uuid}:`, item.error)
                  await showAlert('Update Failed', `Failed to refresh details for a component: ${item.error}`)
                  continue
              }
@@ -1864,12 +1615,15 @@ const refreshDetails = async () => {
         initialScore.value = pendingScore.value
 
     } catch (e) {
+        if (read !== detailRead) return
         reopeningRefreshFailed.value = true
-        console.error("Failed to refresh details", e)
+        console.error("Failed to refresh assessment details")
     } finally {
-        loadingDetails.value = false
-        refreshCounter.value++
-        updateFormFromGroup(false)
+        if (read === detailRead) {
+            loadingDetails.value = false
+            refreshCounter.value++
+            updateFormFromGroup(false)
+        }
     }
 }
 
@@ -1884,32 +1638,14 @@ const handleUpdate = async (force = false, isApprove = false, resubmit = false) 
         return
     }
 
-    if (isDebugPersistenceEnabled()) {
-        console.log('[Persistence Debug] handleUpdate started', {
-            force,
-            isApprove,
-            selectedTeam: selectedTeam.value,
-            currentState: state.value,
-            currentDetails: details.value,
-            formTouched: formTouched.value
-        });
-    }
 
-    updating.value = true
+    const isCurrent = beginSave()
+    if (!isCurrent) return
     try {
         const preparedSubmission = prepareCurrentSubmission(force, isApprove)
         const targetTeam = preparedSubmission.targetTeam
         teamDrafts.value = preparedSubmission.nextDrafts
 
-        if (isDebugPersistenceEnabled()) {
-            console.log('[Persistence Debug] handleUpdate merging details', {
-                targetTeam,
-                state: state.value,
-                details: details.value,
-                teamDraftsCount: teamDrafts.value.size,
-                teamDraftKeys: [...teamDrafts.value.keys()]
-            });
-        }
 
         if (!targetTeam && !isReviewer.value) {
              await showAlert('Input Required', "Please select a team to assess.")
@@ -1920,9 +1656,8 @@ const handleUpdate = async (force = false, isApprove = false, resubmit = false) 
         const reviewText = ssvcTouched.value && !selectedTeam.value
             ? ssvcReviewText(preparedSubmission.reviewText, pendingSsvc.value)
             : preparedSubmission.reviewText
-        if (!await confirmAssessmentReview(force || isApprove, reviewText)) {
-            return
-        }
+        if (!force && !isApprove && !await promptReview(reviewText)) return
+        if (!isCurrent()) return
 
         const finalText = preparedSubmission.finalText
         const payload: AssessmentPayload = {
@@ -1940,13 +1675,14 @@ const handleUpdate = async (force = false, isApprove = false, resubmit = false) 
                 exploitation_evidence: pendingSsvc.value.exploitation_evidence,
             } } : {}),
             state: finalState,
-            code_evidence_by_team: Object.fromEntries([...dirtyEvidenceTeams.value].map(team => [team, codeEvidenceByTeam.value[team] || []])),
+            code_evidence_by_team: evidenceChanges.value,
         }
 
         const results = await updateAssessment(payload)
 
-        await handleAssessmentUpdateResults(results, finalState, finalText)
+        if (isCurrent()) await handleAssessmentUpdateResults(results, finalState, finalText, isCurrent)
     } catch (err: any) {
+        if (!isCurrent()) return
         if (isApprove && err?.response?.status === 409) {
             await showAlert('Approval changed',
                 'The saved assessment changed. Reload the details and review the Global decision again before approving.')
@@ -1957,7 +1693,10 @@ const handleUpdate = async (force = false, isApprove = false, resubmit = false) 
             await handleAssessmentUpdateError(err)
         }
     } finally {
-        updating.value = false
+        if (isCurrent()) {
+            updating.value = false
+            if (isApprove) approvalPrefilled.value = false
+        }
     }
 }
 
@@ -2514,9 +2253,8 @@ const applySuccessfulAssessmentUpdate = (success: any, results: any[], finalStat
         suppressed: suppressed.value,
         results,
     }))
-    teamDrafts.value.clear()
+    clearDrafts()
     takeoverSources.value.clear()
-    formTouched.value = false
     // What was stored is what the form shows from here on. A choice made
     // on the Global form and not saved there yet stays.
     if (!selectedTeam.value || !responseTouched.value) {
@@ -2525,16 +2263,14 @@ const applySuccessfulAssessmentUpdate = (success: any, results: any[], finalStat
     }
     evidenceDraftApplied.value = false
     evidenceDraftSummary.value = ''
-    codeEvidenceByTeam.value = {}
-    dirtyEvidenceTeams.value = new Set()
+    resetEvidence()
 }
 
-const handleAssessmentUpdateResults = async (results: any[], finalState: string, finalText: string) => {
+const handleAssessmentUpdateResults = async (results: any[], finalState: string, finalText: string, isCurrent: () => boolean) => {
     historyRefreshKey.value += 1
     const errors = results.filter((r: any) => r.status === 'error')
     if (errors.length > 0) {
-        console.error('Update completed with errors:', errors)
-        await showAlert('Update Partial', `Assessment updated with ${errors.length} errors. Check console for details.`)
+        await showAlert('Update Partial', `Assessment updated with ${errors.length} errors. Refresh the findings and check which changes were saved before retrying.`)
         return
     }
 
@@ -2542,22 +2278,14 @@ const handleAssessmentUpdateResults = async (results: any[], finalState: string,
     if (success) {
         applySuccessfulAssessmentUpdate(success, results, finalState, finalText)
         await nextTick()
+        if (!isCurrent()) return
         assessmentSubmitted.value = true
+        if (results.some(result => result.evidence_provenance_incomplete)) {
+            await showAlert('Assessment saved with incomplete evidence history',
+                'The assessment was saved, but some supporting evidence links could not be verified. ' +
+                'mosa retries the links automatically. Reload History and check the saved revision before handoff.')
+        }
     }
-}
-
-const confirmAssessmentReview = async (force: boolean, reviewText: string) => {
-    if (force) {
-        return true
-    }
-
-    updating.value = false
-    const approved = await promptReview(reviewText)
-    if (!approved && isDebugPersistenceEnabled()) {
-        console.log('[Persistence Debug] handleUpdate cancelled by user in review');
-    }
-    updating.value = approved
-    return approved
 }
 
 const handleAssessmentUpdateError = async (err: any) => {
@@ -2580,7 +2308,6 @@ const handleAssessmentUpdateError = async (err: any) => {
     }
 
     await showAlert('Error', 'Failed to update assessment')
-    console.error(err)
 }
 
 const toggleAssessmentTeamScope = () => {
@@ -2633,72 +2360,27 @@ const allComponentNames = computed(() => Array.from(new Set(
 
 /** The saved block of the Global or team assessment being edited. */
 const selectedBlockMeta = computed(() => teamBlockMeta(selectedTeam.value || 'General'))
-const changeRequests = computed(() => teamChangesRequestsForFindings(allInstances.value))
 const canonicalReviewTeam = (team: string) =>
     resolveTeamAlias(team, teamAliasGroups.value).trim().toLowerCase()
 const nonCompliantTabs = computed(() => new Set(
     (props.group.non_compliant_assessment_teams || []).map(canonicalReviewTeam),
 ))
-const selectedTeamChangeRequests = computed(() => selectedTeam.value
-    ? changeRequests.value.filter(request => canonicalReviewTeam(request.team) === canonicalReviewTeam(selectedTeam.value))
-    : [])
-const visibleChangeRequests = computed(() => selectedTeam.value
-    ? selectedTeamChangeRequests.value
-    : isReviewer.value ? changeRequests.value : [])
-const withdrawableRequestTeams = computed(() => isReviewer.value && vulnTaskId.value
-    ? [...new Set(visibleChangeRequests.value.map(request => request.team))]
-    : [])
-const canRequestChanges = computed(() => Boolean(
-    isReviewer.value && selectedTeam.value && vulnTaskId.value
-    && !selectedTeamChangeRequests.value.length && !updating.value && !loadingDetails.value
-    && allInstances.value.some(instance => {
-        const text = instance.analysis_details ?? instance.analysisDetails ?? ''
-        if (!hasPendingReviewMarker(text)) return false
-        const block = parseAssessmentBlocks(text).find(block =>
-            !block.historical && block.state && block.state !== 'NOT_SET'
-            && canonicalReviewTeam(block.team) === canonicalReviewTeam(selectedTeam.value))
-        return Boolean(block && !block.reviewer)
-    }),
-))
-const openReviewChangeAction = (team: string, withdraw = false) => {
-    const taskId = vulnTaskId.value
-    if (!taskId || loadingDetails.value || updating.value) return
-    if (withdraw ? !withdrawableRequestTeams.value.includes(team) : !canRequestChanges.value) return
-    const revisions: Record<string, number> = {}
-    for (const instance of allInstances.value) {
-        if (!instance.finding_uuid) continue
-        const stored = originalAnalysis.value[instance.finding_uuid]
-        revisions[instance.finding_uuid] = stored?.mosaRevision ?? stored?.mosa_revision ?? instance.mosa_revision ?? 0
-    }
-    requestChangesError.value = ''
-    requestChangesStale.value = false
-    reviewRequest.value = { task_id: taskId, group_id: props.group.id, team, revisions, withdraw }
-}
-const submitRequestChanges = async (rationale: string) => {
-    if (!reviewRequest.value || requestingChanges.value || requestChangesStale.value) return
-    const { withdraw, ...target } = reviewRequest.value
-    if (!withdraw && !rationale.trim()) return
-    requestingChanges.value = true
-    requestChangesError.value = ''
-    try {
-        const results = await requestAssessmentChanges(withdraw
-            ? { ...target, action: 'withdraw' }
-            : { ...target, rationale })
-        reviewRequest.value = null
-        await refreshDetails()
-        historyRefreshKey.value += 1
-        emit('update:assessment', { mosa_results: results })
-    } catch (error: any) {
-        requestChangesStale.value = error?.response?.status === 409
-        requestChangesError.value = requestChangesStale.value
-            ? 'The assessment changed. Close this dialog, reload the details, and try again.'
-            : typeof error?.response?.data?.detail === 'string'
-                ? error.response.data.detail
-                : 'The change request could not be saved. Try again.'
-    } finally {
-        requestingChanges.value = false
-    }
-}
+const {
+    reviewRequest, requestingChanges, requestChangesError, requestChangesStale,
+    selectedTeamChangeRequests, visibleChangeRequests, withdrawableRequestTeams,
+    canRequestChanges, openReviewChangeAction, submitRequestChanges,
+} = useReviewRequests(() => ({
+    taskId: vulnTaskId.value,
+    groupId: props.group.id,
+    reviewer: isReviewer.value,
+    team: selectedTeam.value,
+    busy: loadingDetails.value || updating.value,
+    instances: allInstances.value,
+    originals: originalAnalysis.value,
+}), canonicalReviewTeam, refreshDetails, results => {
+    historyRefreshKey.value += 1
+    emit('update:assessment', { mosa_results: results })
+})
 const selectedBlockMetaText = computed(() => {
     const block = selectedBlockMeta.value
     if (!block) return ''
@@ -2781,10 +2463,6 @@ const teamBlockStateColor = (state?: string): string => {
 }
 
 
-// Whether Repair… applies: checked again after every change of the assessment.
-watch(() => [props.group?.id, vulnTaskId.value, isReviewer.value, historyRefreshKey.value] as const, () => {
-    void checkRepair()
-}, { immediate: true })
 // Use the same domain projection for the inline review and the actual save.
 const prepareCurrentSubmission = (force: boolean, isApprove: boolean) => prepareAssessmentSubmission({
             allInstances: allInstances.value,
@@ -2819,7 +2497,7 @@ const approvalFingerprint = computed(() => JSON.stringify({
     id: props.group.id, team: selectedTeam.value, tab: activeDetailTab.value,
     payload: approvalPreview.value.payload, original: originalAnalysis.value,
     ssvc: [ssvcTouched.value, pendingSsvc.value],
-    evidence: [...dirtyEvidenceTeams.value].map(team => [team, codeEvidenceByTeam.value[team] || []]),
+    evidence: evidenceChanges.value,
     task: vulnTaskId.value, filter: props.activeTeamFilter,
     scoring: [props.group.cvss, props.group.cvss_score, props.group.cvss_vector, props.group.rescored_cvss, props.group.rescored_vector],
     ownership: [teamMapping.value, teamRoster.value],
@@ -2846,12 +2524,6 @@ const approvalSuppressionSummary = computed(() => {
     return before === after ? after : `${before} → ${after}`
 })
 const approvalConfirmation = useApprovalConfirmation(approvalFingerprint, canApproveNow)
-const beginApprovalConfirmation = async () => {
-    const groupId = props.group.id
-    await openApproval()
-    await nextTick()
-    if (props.group.id === groupId) approvalConfirmation.arm()
-}
 const activateApproval = (event: MouseEvent) => {
     if (event.detail > 1) return // A double/triple click is one gesture.
     if (approvalConfirmation.armed.value) void approveAssessment()
@@ -4047,7 +3719,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
       :show="showRepairModal"
       :task-id="vulnTaskId"
       :group-id="group.id"
-      @close="showRepairModal = false; void checkRepair()"
+      @close="showRepairModal = false"
       @applied="onRepairApplied"
     />
 

@@ -1,7 +1,8 @@
 import json
+from collections.abc import Mapping
 from html import escape
 from importlib.resources import files
-from typing import Any, Mapping
+from typing import Any
 
 from .startup_progress import current_startup_progress
 

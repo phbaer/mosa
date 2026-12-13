@@ -10,15 +10,14 @@ from ..assessment_model import (
     preserve_response,
     preserve_version_override,
 )
-from ..ssvc_services import preserve_record as preserve_ssvc_record
 from ..logic import (
     STATE_PRIORITY,
     calculate_aggregated_state,
     historical_blocks_of,
     insert_assessment_blocks,
 )
+from ..ssvc_services import preserve_record as preserve_ssvc_record
 from .assessment_restore import selected_groups
-
 
 HEADER_RE = re.compile(r"---\s*(?P<header>(?:\[[^\]]+\]\s*)+)---")
 TAG_RE = re.compile(r"\[([^:\]]+):\s*([^\]]*)\]")

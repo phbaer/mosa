@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .source_sync_state import SourceUnavailable, SyncStateStore
-from .source_write_policy import EXPORT_MODE_DISABLED, SOURCE_READ_ONLY_REASON, get_export_mode
+from .source_write_policy import (
+    EXPORT_MODE_DISABLED,
+    SOURCE_READ_ONLY_REASON,
+    get_export_mode,
+)
 
 
 class SyncRequest(BaseModel):
     """One project version, or every active version of a product."""
 
-    project_uuid: Optional[str] = Field(default=None, min_length=1, max_length=200)
-    product: Optional[str] = Field(default=None, min_length=1, max_length=512)
+    project_uuid: str | None = Field(default=None, min_length=1, max_length=200)
+    product: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 class SyncCancel(BaseModel):
@@ -24,15 +29,15 @@ class SyncCancel(BaseModel):
     requests), ``running`` (the running version syncs); all three when left
     out."""
 
-    scope: Optional[list[str]] = Field(default=None, max_length=3)
+    scope: list[str] | None = Field(default=None, max_length=3)
 
 
 def create_sync_router(
     sync_state: Callable[[], SyncStateStore],
     *,
     current_user_dependency: Callable[..., Any],
-    scheduler_status: Optional[Callable[[], dict[str, Any]]] = None,
-    review_markers_kept: Optional[Callable[[], dict[str, dict[str, int]]]] = None,
+    scheduler_status: Callable[[], dict[str, Any]] | None = None,
+    review_markers_kept: Callable[[], dict[str, dict[str, int]]] | None = None,
     scheduler: Any = None,
     is_reviewer: Callable[[str], bool] = lambda _user: False,
 ) -> APIRouter:
@@ -143,8 +148,8 @@ def create_sync_router(
 
     @router.get("/sync/versions")
     def get_sync_versions(
-        product: Optional[str] = Query(None, max_length=512),
-        changed_since: Optional[str] = Query(None, max_length=64),
+        product: str | None = Query(None, max_length=512),
+        changed_since: str | None = Query(None, max_length=64),
         _user: str = Depends(current_user_dependency),
     ) -> dict[str, Any]:
         """The sync state of every project version, or of one product; with

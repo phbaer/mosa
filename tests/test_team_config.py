@@ -233,7 +233,11 @@ def test_statistics_resolve_team_groups_and_aliases_from_the_team_document():
         load_team_groups=lambda: groups,
         load_team_mapping_document=lambda: document,
     )
-    _index, context = _task_group_query_context(deps, {"result": []})
+    task = {"result": []}
+    assert _task_group_query_context(deps, task, cache_only=True) is None
+    assert "_group_query_index" not in task
+    _index, context = _task_group_query_context(deps, task)
+    assert _task_group_query_context(deps, task, cache_only=True) == (_index, context)
     assert context["team_groups"]["Product"] == ["Core", "Events", "Newcomers"]
     assert context["team_aliases"]["old-newcomers"] == "Newcomers"
     assert context["team_aliases"]["de-core"] == "Core"
@@ -241,5 +245,6 @@ def test_statistics_resolve_team_groups_and_aliases_from_the_team_document():
     # From the selector mapping alone, Newcomers is unknown and the group
     # configuration is ignored.
     without = SimpleNamespace(**{**vars(deps), "load_team_mapping_document": None})
-    _index, context = _task_group_query_context(without, {"result": []})
+    assert _task_group_query_context(without, task, cache_only=True) is None
+    _index, context = _task_group_query_context(without, task)
     assert context["team_groups"] == {}

@@ -7,7 +7,6 @@ import shutil
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -17,7 +16,6 @@ from mosa.assessment_outbox_services import (
     AssessmentOutboxStore,
     get_legacy_assessment_outbox_path,
 )
-from mosa.code_analysis_result_services import CodeAnalysisResultStore
 from mosa.code_evidence_services import CodeEvidenceStore
 from mosa.instance_stores import InstanceStores, resolve_instance_stores
 from mosa.local_store import (
@@ -31,7 +29,6 @@ from mosa.local_store import (
     LocalStore,
     get_database_path,
 )
-from mosa.tmrescore_cache_services import save_tmrescore_project_cache
 
 P1 = "p0000001-0000-4000-8000-000000000001"
 P2 = "p0000002-0000-4000-8000-000000000002"
@@ -70,9 +67,6 @@ class Instance:
     def local_store(self) -> LocalStore:
         return LocalStore(self.database)
 
-    def code_analysis(self) -> CodeAnalysisResultStore:
-        return CodeAnalysisResultStore(path_provider=lambda: self.code_analysis_results)
-
     def tokens(self) -> AccessTokenStore:
         return AccessTokenStore()
 
@@ -95,14 +89,12 @@ def configure_instance(monkeypatch, root: Path) -> Instance:
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.setenv("MOSA_DT_CACHE_PATH", str(data / "dt_cache"))
     monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_PATH", str(data / "code_analysis_results.sqlite"))
-    monkeypatch.setenv("MOSA_TMRESCORE_CACHE_PATH", str(data / "tmrescore_proposals.json"))
     monkeypatch.setenv("MOSA_GROUPED_VULN_SUMMARY_INDEX_PATH", str(data / "grouped_vuln_summary_index.sqlite"))
     monkeypatch.setenv("MOSA_SSVC_CACHE_PATH", str(data / "dt_cache" / "ssvc_enrichment.sqlite3"))
     monkeypatch.setenv("TEAM_MAPPING_PATH", str(data / "team_mapping.json"))
     monkeypatch.setenv("TEAM_GROUPS_PATH", str(data / "team_groups.json"))
     monkeypatch.setenv("USER_ROLES_PATH", str(data / "user_roles.json"))
     monkeypatch.setenv("RESCORE_RULES_PATH", str(data / "rescore_rules.json"))
-    monkeypatch.setenv("MOSA_AUTO_ANALYSIS_GUIDANCE_PATH", str(data / "auto_analysis_guidance.json"))
     monkeypatch.setenv("MOSA_BACKUP_PATH", str(root / "backups"))
     monkeypatch.setenv("MOSA_DT_API_URL", "https://user:secret@dtrack.example.test:8443/api/?apiKey=x#frag")
     (data / "dt_cache").mkdir(parents=True, exist_ok=True)
@@ -306,32 +298,7 @@ def populate(instance: Instance) -> dict:
         reason="same description", by="rita", at="2026-11-19T09:30:00+00:00",
     )
 
-    results = instance.code_analysis()
-    with results._lock:
-        results._ensure_loaded()
-        with closing(results._connect()) as connection, connection:
-            results._upsert_record_locked(
-                connection,
-                {
-                    "analysis_run_id": "run-1",
-                    "project_name": "Imaging Suite",
-                    "vuln_id": "CVE-2026-0001",
-                    "component_name": "lib-1",
-                    "source": "manual",
-                    "finished_at": datetime.now(UTC).isoformat(),
-                    "result": {"assessment": {"state": "NOT_AFFECTED"}},
-                },
-            )
-    results.record_application(
-        analysis_run_id="run-1",
-        finding_uuid="v1",
-        group_id="CVE-2026-0001",
-        status="applied",
-        applied_by="alice",
-        workflow_id="wf-1a2b3c4d",
-    )
-
-    # Agent code evidence: record data beside the analyzer runs.
+    # Agent code evidence.
     evidence = CodeEvidenceStore(path_provider=lambda: instance.code_analysis_results)
     kept, _created = evidence.add(
         project_name="Imaging Suite",
@@ -397,12 +364,10 @@ def populate(instance: Instance) -> dict:
     )
     keys["saved_views"] = (mine.code, shared.code)
 
-    save_tmrescore_project_cache({"Imaging Suite": {"status": "completed", "proposals": [{"score": 5.3}]}})
     data = instance.root / "data"
     (data / "team_mapping.json").write_bytes(b'{"lib-1": "Core"}\n')
     (data / "team_groups.json").write_bytes(b'{"All": {"teams": ["Core"], "groups": []}}')
     (data / "rescore_rules.json").write_bytes(json.dumps({"transitions": []}).encode())
-    (data / "auto_analysis_guidance.json").write_bytes(b"{}")
     return keys
 
 

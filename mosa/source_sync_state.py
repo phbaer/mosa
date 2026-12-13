@@ -16,8 +16,9 @@ import contextvars
 import hashlib
 import json
 import sqlite3
-from datetime import datetime, timezone
-from typing import Any, Callable, Iterable, Mapping, Optional
+from collections.abc import Callable, Iterable, Mapping
+from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 from .dt_text import without_agent_labels
@@ -44,7 +45,7 @@ class SourceUnavailable(RuntimeError):
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _digest(items: Iterable[Any]) -> str:
@@ -68,7 +69,7 @@ FULL_ANALYSIS_DETAILS: contextvars.ContextVar[bool] = contextvars.ContextVar(
 # -- digests over the raw source payloads -------------------------------------
 
 
-def finding_key(finding: Mapping[str, Any]) -> Optional[tuple[str, str]]:
+def finding_key(finding: Mapping[str, Any]) -> tuple[str, str] | None:
     component = finding.get("component") or {}
     vulnerability = finding.get("vulnerability") or {}
     if not isinstance(component, Mapping) or not isinstance(vulnerability, Mapping):
@@ -200,10 +201,10 @@ def bom_digest(bom: Any) -> str:
 
 
 def classify_analysis_changes(
-    previous: Optional[Mapping[str, str]],
+    previous: Mapping[str, str] | None,
     current: Mapping[str, str],
     findings: Any,
-    exported_value: Callable[[str, str], Optional[tuple[str, str, bool]]],
+    exported_value: Callable[[str, str], tuple[str, str, bool] | None],
 ) -> dict[str, list[str]]:
     """Which finding keys' analyses changed since the previous read, by
     origin: ``export_echo`` when the source now holds the value mosa has on
@@ -268,7 +269,7 @@ class SyncStateStore:
     def __init__(self, connection: Callable[[], sqlite3.Connection]) -> None:
         self._connection = connection
 
-    def _row(self, connection: sqlite3.Connection, project_uuid: str) -> Optional[dict]:
+    def _row(self, connection: sqlite3.Connection, project_uuid: str) -> dict | None:
         row = connection.execute(
             f"SELECT {', '.join(_COLUMNS)}, analyses_index_json FROM sync_versions "
             "WHERE project_uuid = ?",
@@ -286,7 +287,7 @@ class SyncStateStore:
         return self._row(connection, project_uuid)  # type: ignore[return-value]
 
     def record_project_list(
-        self, projects: Any, *, complete: bool = True, at: Optional[str] = None
+        self, projects: Any, *, complete: bool = True, at: str | None = None
     ) -> None:
         """The source's project list: new versions become ``never_synced``,
         inactive ones ``gone``, and, from a ``complete`` list, missing ones
@@ -346,10 +347,10 @@ class SyncStateStore:
         kind: str,
         digests: tuple[str, ...],
         *,
-        at: Optional[str] = None,
-        analyses_index: Optional[Mapping[str, str]] = None,
-        origins: Optional[Mapping[str, list[str]]] = None,
-        portfolio: Optional[str] = None,
+        at: str | None = None,
+        analyses_index: Mapping[str, str] | None = None,
+        origins: Mapping[str, list[str]] | None = None,
+        portfolio: str | None = None,
     ) -> bool:
         """A successful read of one kind. Returns whether its content changed
         (a known digest differs); that bumps the generation, or, while the
@@ -424,7 +425,7 @@ class SyncStateStore:
             )
         return changed
 
-    def previous_analyses_index(self, project_uuid: str) -> Optional[dict[str, str]]:
+    def previous_analyses_index(self, project_uuid: str) -> dict[str, str] | None:
         """Per finding key, the analysis hash of the last findings read, or
         ``None`` when it is unknown."""
         row = self._connection().execute(
@@ -441,8 +442,8 @@ class SyncStateStore:
         project_uuid: str,
         error: BaseException,
         *,
-        at: Optional[str] = None,
-        next_due_at: Optional[str] = None,
+        at: str | None = None,
+        next_due_at: str | None = None,
     ) -> int:
         """A failed read. Returns the consecutive failures. A staged sync is
         left alone (a failed request-path read must not drop the scheduler's
@@ -494,7 +495,7 @@ class SyncStateStore:
         ).fetchall()
         return [dict(zip(_COLUMNS, row)) for row in rows]
 
-    def row(self, project_uuid: str) -> Optional[dict[str, Any]]:
+    def row(self, project_uuid: str) -> dict[str, Any] | None:
         row = self._row(self._connection(), project_uuid)
         if row is not None:
             row.pop("analyses_index_json", None)
@@ -543,7 +544,7 @@ class SyncStateStore:
             )
 
     def request(
-        self, project_uuids: Iterable[str], *, by: Optional[str], at: Optional[str] = None
+        self, project_uuids: Iterable[str], *, by: str | None, at: str | None = None
     ) -> list[dict[str, Any]]:
         """Ask for a read of these versions before anything else (P0),
         persisted with ``requested_at``, ``requested_by`` and ``request_id``.
@@ -580,8 +581,8 @@ class SyncStateStore:
         return result
 
     def cancel_requests(
-        self, project_uuids: Optional[Iterable[str]] = None, *, at: Optional[str] = None,
-        by: Optional[str] = None,
+        self, project_uuids: Iterable[str] | None = None, *, at: str | None = None,
+        by: str | None = None,
     ) -> list[str]:
         """Withdraw the waiting requests (of these versions, or all): each is
         kept as the last request with state ``cancelled``. Returns the
@@ -634,7 +635,7 @@ class SyncStateStore:
                 (project_uuid,),
             )
 
-    def stage(self, project_uuid: str, *, at: Optional[str] = None) -> None:
+    def stage(self, project_uuid: str, *, at: str | None = None) -> None:
         """Start a staged sync: reads note their changes for ``commit``."""
         at = at or _now()
         connection = self._connection()
@@ -669,7 +670,7 @@ class SyncStateStore:
         self,
         project_uuid: str,
         *,
-        at: Optional[str] = None,
+        at: str | None = None,
         kinds_read: Iterable[str] = (KIND_FINDINGS, KIND_VULNS, KIND_BOM),
     ) -> tuple[list[str], bool, int]:
         """Commit a staged sync in one transaction: its digests apply, the
@@ -731,7 +732,7 @@ class SyncStateStore:
             )
         return kinds, first, generation
 
-    def portfolio_digests(self) -> dict[str, Optional[str]]:
+    def portfolio_digests(self) -> dict[str, str | None]:
         """Per version, the portfolio digest of its last findings read; one
         of an older digest version counts as none."""
         prefix = f"{PORTFOLIO_DIGEST_VERSION}:"
@@ -763,7 +764,7 @@ class SyncStateStore:
         *,
         at: str,
         started_at: str,
-        analysis_hints: Optional[Mapping[str, Any]] = None,
+        analysis_hints: Mapping[str, Any] | None = None,
     ) -> list[str]:
         """A portfolio pass that started at ``started_at`` found these
         versions as their last findings read left them: their findings count
@@ -799,7 +800,7 @@ class SyncStateStore:
                 )
         return answered
 
-    def set_next_due(self, project_uuid: str, next_due_at: Optional[str]) -> None:
+    def set_next_due(self, project_uuid: str, next_due_at: str | None) -> None:
         """When a failed version may be tried again (its backoff)."""
         connection = self._connection()
         with connection:
@@ -832,7 +833,7 @@ class SyncStateStore:
         return interrupted
 
     def list_versions(
-        self, *, product: Optional[str] = None, changed_since: Optional[str] = None
+        self, *, product: str | None = None, changed_since: str | None = None
     ) -> list[dict[str, Any]]:
         query = f"SELECT {', '.join(_COLUMNS)} FROM sync_versions"
         clauses, params = [], []
@@ -867,11 +868,11 @@ class SyncStateStore:
         }
 
 
-def _signal(value: Any) -> Optional[str]:
+def _signal(value: Any) -> str | None:
     return None if value in (None, "") else str(value)
 
 
-def request_progress(row: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+def request_progress(row: Mapping[str, Any]) -> dict[str, Any] | None:
     """What became of the version's manual request: ``requested``,
     ``running``, ``done`` (with the read time), ``failed`` (with why; a
     failed request waits for the backoff and is tried again) or

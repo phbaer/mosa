@@ -2,7 +2,7 @@
 priorities, staged commits, failures, recovery and events."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -10,6 +10,7 @@ import pytest
 from mosa.dt_cache import CacheManager
 from mosa.event_producers import AssessmentEventProducer, SourceStateTracker
 from mosa.product_interest import ProductInterest
+from mosa.project_exchange import ExchangeGate
 from mosa.source_sync import (
     BREAKER_DOWN,
     BREAKER_MISCONFIGURED,
@@ -30,7 +31,7 @@ from mosa.source_sync import (
     plan_version,
 )
 
-NOW = datetime(2026, 11, 21, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 
 
 class Hub:
@@ -48,7 +49,7 @@ class Hub:
 class Clock:
     def __init__(self, on_advance=None):
         # The cache stamps reads with the wall clock: start there.
-        self.now = datetime.now(timezone.utc)
+        self.now = datetime.now(UTC)
         self.tick = 1000.0
         self.on_advance = on_advance
 
@@ -774,23 +775,33 @@ async def test_a_slow_version_holds_only_its_own_slot(tmp_path):
         return await original(project_uuid, cve)
 
     source.get_vulnerabilities = slow
-    exports = []
+    exported = asyncio.Event()
 
     async def export(client):
-        exports.append(1)
+        exported.set()
 
     manager.export_if_automatic = export
-    await scheduler.run_cycle(source, wait=False)
-    await asyncio.sleep(0.05)
-    # b1 finished; a1 still runs; the next pass exports without waiting.
-    assert manager.sync_state.row("b1")["status"] == "synced"
-    await scheduler.run_cycle(source, wait=False)
-    await asyncio.sleep(0.01)  # the export runs as its own task
-    assert len(exports) == 2 and scheduler.running == {"a1"}
-    gate.set()
-    await scheduler.drain()
-    assert manager.sync_state.row("a1")["status"] == "synced"
-    await manager.close()
+    try:
+        # Keep a1 blocked until b1 has actually released its slot and the
+        # next cycle has exported. A fixed delay races with SQLite on busy CI.
+        async with asyncio.timeout(5):
+            await scheduler.run_cycle(source, wait=False)
+            await exported.wait()
+            while "b1" in scheduler.running:
+                await asyncio.sleep(0.01)
+            assert manager.sync_state.row("b1")["status"] == "synced"
+            exported.clear()
+            await scheduler.run_cycle(source, wait=False)
+            await exported.wait()
+            assert scheduler.running == {"a1"}
+            gate.set()
+            await scheduler.drain()
+            assert manager.sync_state.row("a1")["status"] == "synced"
+    finally:
+        if not gate.is_set():
+            gate.set()
+            await scheduler.drain()
+        await manager.close()
 
 
 def test_a_failed_probe_waits_another_interval():
@@ -973,9 +984,7 @@ async def test_an_export_waits_for_a_findings_read_of_the_same_project(tmp_path)
 
 async def test_a_findings_read_waits_for_an_export_write_in_flight():
     """Writes of one project share the gate; a read waits until they end."""
-    from mosa.dt_cache import _ExchangeGate
-
-    gate = _ExchangeGate()
+    gate = ExchangeGate()
     order = []
     release = asyncio.Event()
 
@@ -990,9 +999,9 @@ async def test_a_findings_read_waits_for_an_export_write_in_flight():
             order.append("read")
 
     writes = [asyncio.create_task(write(n)) for n in ("w1", "w2")]
-    await asyncio.sleep(0.01)
+    await asyncio.sleep(0)
     reader = asyncio.create_task(read())
-    await asyncio.sleep(0.01)
+    await asyncio.sleep(0)
     assert order == ["w1 start", "w2 start"]  # both writes at once, no read
     release.set()
     await asyncio.gather(*writes, reader)
@@ -1078,42 +1087,41 @@ async def test_the_loop_keeps_planning_while_an_export_waits(tmp_path):
     await manager.close()
 
 
-async def test_a_waiting_read_goes_before_new_writes():
-    from mosa.dt_cache import _ExchangeGate
-
-    gate = _ExchangeGate()
+@pytest.mark.parametrize("cancel_reader", [False, True])
+async def test_a_waiting_read_goes_before_new_writes(cancel_reader):
+    gate = ExchangeGate()
     order = []
-    release_first = asyncio.Event()
-
-    async def first_write():
-        async with gate.write():
-            order.append("w1")
-            await release_first.wait()
 
     async def read():
         async with gate.read():
             order.append("read")
 
-    async def second_write():
+    async def write():
         async with gate.write():
-            order.append("w2")
+            order.append("write")
 
-    tasks = [asyncio.create_task(first_write())]
-    await asyncio.sleep(0.01)
-    tasks.append(asyncio.create_task(read()))
-    await asyncio.sleep(0.01)
-    tasks.append(asyncio.create_task(second_write()))
-    await asyncio.sleep(0.01)
-    assert order == ["w1"]  # the second write waits behind the waiting read
-    release_first.set()
-    await asyncio.gather(*tasks)
-    assert order == ["w1", "read", "w2"]
+    async with gate.write():
+        reader = asyncio.create_task(read())
+        await asyncio.sleep(0)
+        assert gate.read_pending()
+        writer = asyncio.create_task(write())
+        await asyncio.sleep(0)
+        assert not order
+        if cancel_reader:
+            reader.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await reader
+            # The first writer is still running. No reader remains to block sharing.
+            await asyncio.wait_for(writer, 1)
+            assert order == ["write"]
+            return
+
+    await asyncio.wait_for(asyncio.gather(reader, writer), 1)
+    assert order == ["read", "write"]
 
 
 async def test_a_cancelled_holder_frees_the_gate():
-    from mosa.dt_cache import _ExchangeGate
-
-    gate = _ExchangeGate()
+    gate = ExchangeGate()
     holding = asyncio.Event()
 
     async def read():

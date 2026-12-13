@@ -25,10 +25,15 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
-from .first_seen import normalize_cutoff, normalize_cutoff_basis, normalize_cutoff_mode, normalize_cutoff_range_date
+from .first_seen import (
+    normalize_cutoff,
+    normalize_cutoff_basis,
+    normalize_cutoff_mode,
+    normalize_cutoff_range_date,
+)
 from .local_store import get_default_database_path
 from .sqlite_migration_services import run_sqlite_migrations
 
@@ -222,7 +227,7 @@ def _clean_name(name: Any) -> str:
     return text
 
 
-def _clean_project(project: Any) -> Optional[str]:
+def _clean_project(project: Any) -> str | None:
     text = str(project or "").strip()
     if len(text) > MAX_PROJECT_LENGTH:
         raise SavedViewError(f"Project names are limited to {MAX_PROJECT_LENGTH} characters")
@@ -242,7 +247,7 @@ class SavedView:
     code: str
     scope: str
     name: str
-    project: Optional[str]
+    project: str | None
     query: str
     owner: str
     created_at: str
@@ -325,7 +330,7 @@ class SavedViewStore:
             updated_by=row["updated_by"],
         )
 
-    def _get(self, connection: sqlite3.Connection, code: str) -> Optional[SavedView]:
+    def _get(self, connection: sqlite3.Connection, code: str) -> SavedView | None:
         row = connection.execute(
             "SELECT * FROM saved_views WHERE code = ?", (normalize_code(code),)
         ).fetchone()
@@ -360,7 +365,7 @@ class SavedViewStore:
         *,
         scope: str,
         owner: str,
-        project: Optional[str],
+        project: str | None,
         name: str,
         except_code: str = "",
     ) -> None:
@@ -380,11 +385,11 @@ class SavedViewStore:
 
     # -- reading -----------------------------------------------------------
 
-    def get(self, code: str) -> Optional[SavedView]:
+    def get(self, code: str) -> SavedView | None:
         with self._lock, closing(self._connect()) as connection:
             return self._get(connection, code)
 
-    def list_for(self, user: str, project: Optional[str] = None) -> list[SavedView]:
+    def list_for(self, user: str, project: str | None = None) -> list[SavedView]:
         """The named views a user sees: their personal views and the global
         ones; with a project, those for it and for any project."""
         with self._lock, closing(self._connect()) as connection:
@@ -399,7 +404,7 @@ class SavedViewStore:
             ).fetchall()
         return [self._record(row) for row in rows]
 
-    def defaults_for(self, user: str, role: str, project: Optional[str]) -> dict[str, Any]:
+    def defaults_for(self, user: str, role: str, project: str | None) -> dict[str, Any]:
         """The defaults that apply to a user on a project and the effective
         one: the user's for the project, for all projects, the role's for
         the project, for all projects; else the built-in default."""
@@ -578,9 +583,9 @@ class SavedViewStore:
         user: str,
         role: str,
         target: str,
-        target_role: Optional[str],
+        target_role: str | None,
         project: Any,
-        code: Optional[str],
+        code: str | None,
         now: datetime | None = None,
     ) -> None:
         """Set or clear (``code`` empty) a default view: the user's own

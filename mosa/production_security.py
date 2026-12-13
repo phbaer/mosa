@@ -4,7 +4,6 @@ import stat
 from pathlib import Path
 from urllib.parse import urlsplit
 
-
 PACKAGED = Path("/etc/mosa-production").is_file()
 
 

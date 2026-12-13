@@ -7,14 +7,13 @@ web framework; callers translate the raised errors to their own protocol.
 """
 
 import asyncio
-import hashlib
-import json
 import os
 import re
 import time
-from typing import Any, Awaitable, Callable, Optional, Protocol
+from collections.abc import Awaitable, Callable
+from typing import Any, Protocol
 
-from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from .assessment_model import (
     ANALYSIS_RESPONSES,
@@ -47,6 +46,11 @@ from .assessment_review import (
     strip_changes_requests,
     with_changes_requests,
 )
+from .assessment_snapshot_services import (
+    assessment_group_instances,
+    related_assessment_groups,
+)
+from .evidence_recovery import deliver_saved_evidence
 from .logic import (
     active_assessment_block,
     calculate_aggregated_state,
@@ -58,13 +62,11 @@ from .logic import (
     replace_assessment_block,
     without_historical_blocks,
 )
-from .ssvc_services import (
-    SsvcInput,
-    agreed_record as agreed_ssvc_record,
-    evaluate as evaluate_ssvc,
-    preserve_or_share_record as preserve_or_share_ssvc_record,
-    validate_evidence as validate_ssvc_evidence,
-)
+from .ssvc_services import SsvcInput
+from .ssvc_services import agreed_record as agreed_ssvc_record
+from .ssvc_services import evaluate as evaluate_ssvc
+from .ssvc_services import preserve_or_share_record as preserve_or_share_ssvc_record
+from .ssvc_services import validate_evidence as validate_ssvc_evidence
 
 AssessmentPayloads = list[tuple[dict[str, Any], dict[str, Any]]]
 
@@ -74,25 +76,25 @@ class TeamAssessmentFields(BaseModel):
 
     team: str = Field(min_length=1, max_length=200)
     state: str = "NOT_SET"
-    justification: Optional[str] = None
-    assessed_by: Optional[str] = None
-    reviewed_by: Optional[str] = None
-    reviewed_at_ms: Optional[int] = None
-    assessed_at_ms: Optional[int] = None
-    rescored_score: Optional[float] = Field(default=None, ge=0, le=10)
-    rescored_vector: Optional[str] = None
-    ssvc: Optional[str] = None
-    ssvc_details: Optional[str] = None
+    justification: str | None = None
+    assessed_by: str | None = None
+    reviewed_by: str | None = None
+    reviewed_at_ms: int | None = None
+    assessed_at_ms: int | None = None
+    rescored_score: float | None = Field(default=None, ge=0, le=10)
+    rescored_vector: str | None = None
+    ssvc: str | None = None
+    ssvc_details: str | None = None
     assigned: list[str] = Field(default_factory=list)
-    ticket: Optional[str] = None
-    evidence_reviewed: Optional[str] = None
-    version_coverage: Optional[str] = None
+    ticket: str | None = None
+    evidence_reviewed: str | None = None
+    version_coverage: str | None = None
     historical: bool = False
-    copied_from: Optional[str] = None
+    copied_from: str | None = None
     details: str = ""
 
 
-def _checked_response(value: Any) -> Optional[str]:
+def _checked_response(value: Any) -> str | None:
     """A response of the list, ``NOT_SET``, or ``None``; anything else is
     an error rather than a value that is silently dropped."""
     if value is None:
@@ -116,65 +118,51 @@ class AssessmentFields(BaseModel):
 
     # Text outside the team assessments. ``None`` keeps what is stored for
     # each finding; an empty string removes it.
-    free_text: Optional[str] = None
+    free_text: str | None = None
     pending_review: bool = False
-    rescored_score: Optional[float] = Field(default=None, ge=0, le=10)
-    rescored_vector: Optional[str] = None
+    rescored_score: float | None = Field(default=None, ge=0, le=10)
+    rescored_vector: str | None = None
     # What is done about the finding (Dependency-Track's analysisResponse).
     # Part of the General assessment: a reviewer's save sets it, ``null`` or
     # ``NOT_SET`` removes it. A save that leaves it out, and every save by
     # someone who is not a reviewer, keeps what each finding has.
-    response: Optional[str] = None
+    response: str | None = None
     # The finding's version override (ADR 0010), ``{label, reason}``. Read
     # only for saves: each finding keeps its stored one; a save may repeat
     # it, never change it.
-    version_override: Optional[dict[str, Optional[str]]] = None
+    version_override: dict[str, str | None] | None = None
     teams: list[TeamAssessmentFields] = Field(default_factory=list)
 
     @field_validator("response", mode="before")
     @classmethod
-    def _response_of_the_list(cls, value: Any) -> Optional[str]:
+    def _response_of_the_list(cls, value: Any) -> str | None:
         checked = _checked_response(value)
         return None if checked == RESPONSE_NOT_SET else checked
 
 
 class AssessmentRequest(BaseModel):
-    @model_validator(mode="before")
-    @classmethod
-    def reject_retired_run_references(cls, value: Any) -> Any:
-        if not isinstance(value, dict):
-            return value
-        instances = value.get("instances")
-        if value.get("analysis_run_ids") or (
-            isinstance(instances, list) and any(
-                isinstance(item, dict) and item.get("analysis_run_ids") for item in instances
-            )
-        ):
-            raise ValueError("Analyzer runs can no longer be applied to assessments")
-        return value
-
     instances: list[dict]
     state: str
     # The assessment as text in mosa's markup. Ignored when ``fields`` is
     # given, which is the form new clients send.
     details: str = ""
-    fields: Optional[AssessmentFields] = None
+    fields: AssessmentFields | None = None
     # Free text to keep per finding ("project|component|vulnerability"),
     # read from the stored record by the use case; never client input.
     _stored_free_text: dict[str, str] = PrivateAttr(default_factory=dict)
     # Each finding's stored text, keyed like ``_stored_free_text``: the save
     # keeps what it would drop of it (``logic.keep_team_records``).
     _stored_details: dict[str, str] = PrivateAttr(default_factory=dict)
-    comment: Optional[str] = None
-    justification: Optional[str] = None
+    comment: str | None = None
+    justification: str | None = None
     # For a save as text (without ``fields``): the finding's response.
     # ``NOT_SET`` removes it; leaving it out keeps what each finding has,
     # whatever the text says. Reviewers only, with the General assessment.
-    response: Optional[str] = None
+    response: str | None = None
     suppressed: bool = False
-    team: Optional[str] = None
-    assigned: Optional[list[str]] = None
-    original_analysis: Optional[dict[str, dict[str, Any]]] = None
+    team: str | None = None
+    assigned: list[str] | None = None
+    original_analysis: dict[str, dict[str, Any]] | None = None
     force: bool = False
     # The reviewer's explicit approval: the only thing that removes pending
     # review from a stored assessment. Reviewers only.
@@ -185,7 +173,7 @@ class AssessmentRequest(BaseModel):
     # The revision each finding had when the use case read it, keyed by
     # (project, component, vulnerability); never client input.
     _stored_revisions: dict[tuple[str, str, str], int] = PrivateAttr(default_factory=dict)
-    comparison_mode: Optional[str] = "MERGE"
+    comparison_mode: str | None = "MERGE"
     # Agent code evidence a person referenced in this assessment; recorded
     # as applications after the save, with the same scope checks for MCP.
     code_evidence_ids: list[str] = Field(default_factory=list)
@@ -194,7 +182,7 @@ class AssessmentRequest(BaseModel):
 
     @field_validator("response", mode="before")
     @classmethod
-    def _response_of_the_list(cls, value: Any) -> Optional[str]:
+    def _response_of_the_list(cls, value: Any) -> str | None:
         return _checked_response(value)
 
 
@@ -208,6 +196,54 @@ class AssessmentPermissionError(AssessmentUseCaseError):
 
 class AssessmentValidationError(AssessmentUseCaseError):
     """The request is well-formed but violates an assessment rule."""
+
+
+def assessment_save_scope(
+    req: AssessmentRequest,
+    scope: list[dict[str, Any]] | None,
+    tasks: dict[str, Any],
+    manager: Any,
+) -> list[dict[str, Any]] | None:
+    """Check the authorized group and include siblings even for legacy subset approvals."""
+    submitted = {assessment_key(instance) for instance in req.instances}
+    if scope is not None:
+        if not submitted or None in submitted or not submitted <= {
+            assessment_key(instance) for instance in scope
+        }:
+            raise AssessmentValidationError("Reload the vulnerability before saving its review")
+    if not req.approve:
+        return scope
+    related = {assessment_key(instance): instance for instance in req.instances}
+    if scope is not None:
+        related.update({
+            key: instance for instance in scope
+            if (key := assessment_key(instance)) is not None
+        })
+    found_group = scope is not None
+    identities = {key for key in submitted if key is not None}
+    for group in related_assessment_groups(tasks, identities):
+        found_group = True
+        related.update({
+            key: instance for instance in assessment_group_instances(group)
+            if (key := assessment_key(instance)) is not None
+        })
+    if not found_group:
+        outbox = getattr(manager, "assessment_outbox", None)
+        if outbox is not None:
+            projects = {key[0] for key in submitted if key is not None}
+            cached = manager.get_cached_project_versions()
+            requested_names = {
+                item.get("name") for item in cached if item.get("uuid") in projects
+            } - {None, ""}
+            projects.update(
+                item["uuid"] for item in cached
+                if item.get("uuid") and item.get("name") in requested_names
+            )
+            if outbox.has_changes_requests(projects):
+                raise AssessmentValidationError(
+                    "Reload the full vulnerability before approving; the project has review requests"
+                )
+    return list(related.values())
 
 
 def approval_blocker(
@@ -304,7 +340,9 @@ def expected_assessment_revisions(
         # No client view to compare with: the save is still guarded against
         # a write that lands between the use case's own read and its persist.
         return dict(req._stored_revisions)
-    expected: dict[tuple[str, str, str], int] = {}
+    # A client may supply revision numbers for only part of the batch.
+    # Keep the server read guard for every omitted or unusable revision.
+    expected = dict(req._stored_revisions)
     for instance in req.instances:
         finding_uuid = instance.get("finding_uuid")
         original = (
@@ -431,62 +469,36 @@ def _code_evidence_store(deps: AssessmentUseCaseDeps) -> Any:
     return getattr(deps, "code_evidence_store", None)
 
 
-def record_code_evidence_applications(
-    deps: AssessmentUseCaseDeps,
-    *,
-    evidence_ids: list[str],
-    payloads: AssessmentPayloads,
-    finalized: list[dict[str, Any]],
-    user: str,
-    workflow_id: str,
-    selections: dict[str, list[str] | None] | None = None,
-) -> None:
-    """Record which saved findings referenced which evidence. Like the
-    analyzer provenance, a failure here is logged and never undoes the save."""
+def _evidence_intents(
+    deps: AssessmentUseCaseDeps, req: AssessmentRequest,
+    payloads: AssessmentPayloads, evidence_ids: list[str],
+) -> dict[tuple[str, str, str], dict[str, Any]]:
+    """Freeze explicit choices and omissions before the assessment transaction."""
     store = _code_evidence_store(deps)
-    if store is None or not selections:
-        return
-    if not evidence_ids and not store.has_applications(
-        str(instance.get('finding_uuid') or '') for instance, _payload in payloads
-    ):
-        return
-    results_by_uuid = {
-        str(result.get("uuid") or ""): result
-        for result in finalized
-        if result.get("uuid")
+    if store is None:
+        return {}
+    selections = {
+        **({block.team: None for block in req.fields.teams} if req.fields else {req.team or 'General': None}),
+        **({req.team or 'General': req.code_evidence_ids} if 'code_evidence_ids' in req.model_fields_set else {}),
+        **req.code_evidence_by_team,
     }
-    try:
-        for instance, _payload in payloads:
-            finding_uuid = str(instance.get("finding_uuid") or "").strip()
-            if not finding_uuid:
-                continue
-            result = results_by_uuid.get(finding_uuid) or {}
-            status = (
-                "queued"
-                if result.get("queued")
-                else "applied"
-                if result.get("status") == "success"
-                else "failed"
-            )
-            if result.get('status') != 'success':
-                continue
-            for team, chosen in selections.items():
-                previous = store.current_selection(finding_uuid, team)
-                selected_ids = chosen if chosen is not None else previous
-                for evidence_id in sorted(set(previous) | set(selected_ids)):
-                    record = store.get(evidence_id)
-                    if record is None:
-                        continue
-                    if record['scope'] != 'vulnerability' and not any(t.get('finding_uuid') == finding_uuid for t in record['targets']):
-                        continue
-                    store.record_application(
-                        evidence_id=evidence_id, finding_uuid=finding_uuid,
-                        status=status, applied_by=user, workflow_id=workflow_id,
-                        team=team, assessment_revision=int(result.get('revision', -1)),
-                        selected=evidence_id in selected_ids,
-                    )
-    except Exception:
-        deps.logger.exception("Failed to persist code-evidence application provenance")
+    if not selections:
+        return {}
+    if not evidence_ids:
+        # Check outstanding work first. A committed selection can still be
+        # waiting to reach the evidence database when this edit is prepared.
+        try:
+            if not deps.cache_manager.assessment_outbox.has_pending_evidence() and not store.has_applications(
+                str(instance.get('finding_uuid') or '') for instance, _ in payloads
+            ):
+                return {}
+        except Exception:
+            deps.logger.exception("Evidence lookup failed, retaining selections for reconciliation")
+    return {
+        key: {"finding_uuid": str(instance['finding_uuid']).strip(), "selections": selections}
+        for instance, payload in payloads
+        if instance.get('finding_uuid') and (key := assessment_key(payload)) is not None
+    }
 
 
 def validate_code_evidence(
@@ -854,11 +866,12 @@ async def save_assessment(
         payload["details"] = with_changes_requests(payload["details"], requests)
     expected = expected_assessment_revisions(req)
     if req.approve:
-        expected = {**review_revisions, **req._stored_revisions, **expected}
+        expected = {**review_revisions, **expected}
     if req.resubmit_changes:
-        expected = {**req._stored_revisions, **expected, **resubmitted_revisions}
+        expected = {**expected, **resubmitted_revisions}
     if req.approve:
         workflow_id = "assessment-approval"
+    intents = await asyncio.to_thread(_evidence_intents, deps, req, payloads, evidence_ids)
     try:
         persisted = await deps.cache_manager.persist_assessment_updates(
             [payload for _instance, payload in payloads],
@@ -867,29 +880,24 @@ async def save_assessment(
             author=user,
             origin=workflow_id,
             seen=seen_assessments(req),
+            evidence=intents,
         )
     except AssessmentRevisionConflictError as exc:
         raise AssessmentConflictError(
             [local_assessment_conflict(deps, req, exc, approval_instances)]
         ) from exc
 
+    finalized = accepted_assessment_results(payloads, persisted)
+    revision_ids = [entry["evidence_revision_id"] for entry in persisted if "evidence_revision_id" in entry]
+    if revision_ids and not await asyncio.to_thread(
+        deliver_saved_evidence, deps.cache_manager.assessment_outbox,
+        deps.code_evidence_store, revision_ids, deps.logger,
+    ):
+        for result in finalized:
+            result["evidence_provenance_incomplete"] = True
+
     if after_persist is not None:
         await after_persist(payloads)
-
-    finalized = accepted_assessment_results(payloads, persisted)
-    record_code_evidence_applications(
-        deps,
-        evidence_ids=evidence_ids,
-        payloads=payloads,
-        finalized=finalized,
-        user=user,
-        workflow_id=workflow_id,
-        selections={
-            **({block.team: None for block in req.fields.teams} if req.fields else {req.team or 'General': None}),
-            **({req.team or 'General': req.code_evidence_ids} if 'code_evidence_ids' in req.model_fields_set else {}),
-            **req.code_evidence_by_team,
-        },
-    )
     return finalized
 
 

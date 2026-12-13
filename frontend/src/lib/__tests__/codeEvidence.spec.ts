@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ALL_COMPONENTS, formatRelativeTime, groupEvidence, unusableEvidenceId } from '../codeEvidence'
+import { savedSelections } from '../useEvidenceSelections'
 import type { CodeEvidence } from '../api'
 
 const evidence = (id: string, overrides: Partial<CodeEvidence> = {}): CodeEvidence => ({
@@ -46,4 +47,19 @@ describe('formatRelativeTime', () => {
         expect(formatRelativeTime('2026-01-01T00:00:00Z', now)).toBe('2026-01-01')
         expect(formatRelativeTime('', now)).toBe('unknown time')
     })
+})
+
+it('uses the latest selection for each visible finding and team regardless of response order', () => {
+    const use = (finding_uuid: string, assessment_revision: number, selected = true) => ({
+        finding_uuid, assessment_revision, selected, team: 'Core', applied_by: 'rita', applied_at: '2026-07-02',
+    })
+    const items = [
+        evidence('old', { applications: [use('f1', 1), use('f2', 4)] }),
+        evidence('removed', { applications: [use('f1', 2, false), use('f1', 1)] }),
+        evidence('new', { applications: [use('f1', 2)] }),
+    ]
+    for (const records of [items, [...items].reverse()]) {
+        expect(savedSelections(records, new Set(['f1'])).get('Core')).toEqual(new Set(['new']))
+        expect(savedSelections(records, new Set(['f1', 'f2'])).get('Core')).toEqual(new Set(['old', 'new']))
+    }
 })

@@ -187,6 +187,9 @@ The Global editor shows team decisions with their rationale, author and approval
 
 **Previous** and **Next** follow the current filtered order. **Context** opens first.
 Switching among **Assessment**, **Code Evidence**, and **History** keeps the draft.
+**Remove** under supporting evidence edits the selection for the current
+assessment. Save to record that removal without editing the rationale.
+Discard restores the saved selection. The evidence record remains available.
 **History** loads the revision timeline with earlier approvers and recorded
 withdrawal reasons.
 

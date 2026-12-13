@@ -1,37 +1,24 @@
 import asyncio
-import inspect
 import os
 import re
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
-
-import httpx
+from typing import Any
 
 from .assessment_model import (
     PENDING_REVIEW_MARKER,
     finding_key,
     render_assessment,
-    with_analysis_response,
 )
+from .assessment_use_cases import AssessmentRequest
 from .dt_client import DTClient
 from .dt_text import export_text
 from .logic import keep_team_records, with_derived_global_block, with_review_provenance
-from .assessment_use_cases import AssessmentRequest
-from .source_write_policy import require_source_writes
 from .ssvc_services import new_record, preserve_record, write_record
 
-
-ASSESSMENT_WRITE_RETRY_STATUS_CODES = frozenset(
-    {408, 425, 429, 500, 502, 503, 504}
-)
 DEFAULT_ASSESSMENT_IO_CONCURRENCY = 4
-DEFAULT_ASSESSMENT_WRITE_MAX_ATTEMPTS = 3
-DEFAULT_ASSESSMENT_WRITE_RETRY_BASE_SECONDS = 0.5
-MAX_ASSESSMENT_WRITE_RETRY_DELAY_SECONDS = 30.0
-AssessmentWriteProgress = Callable[
-    [int, int, Dict[str, Any]], Awaitable[None] | None
-]
+_PENDING_MARKER_RE = re.compile(r"\s*\[Status: Pending Review\]", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -68,42 +55,7 @@ def get_assessment_io_concurrency(deps: AssessmentServiceDeps) -> int:
     )
 
 
-def get_assessment_write_max_attempts(deps: AssessmentServiceDeps) -> int:
-    return _positive_int_setting(
-        deps,
-        "MOSA_ASSESSMENT_WRITE_MAX_ATTEMPTS",
-        DEFAULT_ASSESSMENT_WRITE_MAX_ATTEMPTS,
-    )
-
-
-def _retry_after_seconds(exc: Exception) -> float | None:
-    if not isinstance(exc, httpx.HTTPStatusError) or exc.response is None:
-        return None
-    retry_after = exc.response.headers.get("Retry-After")
-    if retry_after is None:
-        return None
-    try:
-        return max(
-            0.0,
-            min(float(retry_after), MAX_ASSESSMENT_WRITE_RETRY_DELAY_SECONDS),
-        )
-    except (TypeError, ValueError):
-        return None
-
-
-def _retryable_assessment_write_error(exc: Exception) -> bool:
-    if isinstance(exc, httpx.HTTPStatusError):
-        return (
-            exc.response is not None
-            and exc.response.status_code in ASSESSMENT_WRITE_RETRY_STATUS_CODES
-        )
-    return isinstance(exc, httpx.TransportError)
-
-
-_PENDING_MARKER_RE = re.compile(r"\s*\[Status: Pending Review\]", re.IGNORECASE)
-
-
-def _normalize_analysis_details(details: Optional[str]) -> str:
+def _normalize_analysis_details(details: str | None) -> str:
     if not details:
         return ""
 
@@ -117,7 +69,7 @@ def _normalize_analysis_details(details: Optional[str]) -> str:
     return normalized.strip()
 
 
-def _get_analysis_snapshot(analysis: Dict[str, Any]) -> tuple[str, str, bool]:
+def _get_analysis_snapshot(analysis: dict[str, Any]) -> tuple[str, str, bool]:
     state = analysis.get("analysisState") or analysis.get("analysis_state") or "NOT_SET"
     details = analysis.get("analysisDetails") or analysis.get("analysis_details") or ""
     suppressed = (
@@ -132,11 +84,11 @@ async def fetch_current_assessment_analyses(
     deps: AssessmentServiceDeps,
     req: AssessmentRequest,
     client: DTClient,
-) -> List[Dict[str, Any] | BaseException | None]:
+) -> list[dict[str, Any] | BaseException | None]:
     if not req.instances:
         return []
 
-    results: list[Dict[str, Any] | BaseException | None] = [None] * len(
+    results: list[dict[str, Any] | BaseException | None] = [None] * len(
         req.instances
     )
     next_index = 0
@@ -171,12 +123,12 @@ async def fetch_current_assessment_analyses(
 def collect_assessment_conflicts(
     deps: AssessmentServiceDeps,
     req: AssessmentRequest,
-    current_analyses: Sequence[Dict[str, Any] | BaseException | None],
-) -> List[Dict[str, Any]]:
+    current_analyses: Sequence[dict[str, Any] | BaseException | None],
+) -> list[dict[str, Any]]:
     if not req.original_analysis:
         return []
 
-    conflicts: List[Dict[str, Any]] = []
+    conflicts: list[dict[str, Any]] = []
     for instance, current in zip(req.instances, current_analyses):
         if not isinstance(current, dict):
             continue
@@ -237,8 +189,8 @@ def build_assessment_payloads(
     req: AssessmentRequest,
     user: str,
     role: str,
-) -> List[tuple[dict, dict]]:
-    payloads: List[tuple[dict, dict]] = []
+) -> list[tuple[dict, dict]]:
+    payloads: list[tuple[dict, dict]] = []
     change_ssvc = "ssvc" in req.model_fields_set
     if change_ssvc and (
         role.upper() != "REVIEWER" or (req.team and req.team.casefold() != "general")
@@ -356,173 +308,3 @@ def build_assessment_payloads(
         payloads.append((instance, payload))
 
     return payloads
-
-
-async def _try_update_assessment_payload(
-    deps: AssessmentServiceDeps,
-    client: DTClient,
-    instance: dict,
-    payload: dict,
-    *,
-    max_attempts: int,
-    retry_base_delay_seconds: float,
-) -> Dict[str, Any]:
-    for attempt in range(1, max_attempts + 1):
-        try:
-            deps.logger.debug(
-                "Updating instance: %s (Vulnerability: %s; attempt %d/%d)",
-                instance.get("finding_uuid"),
-                instance.get("vulnerability_uuid"),
-                attempt,
-                max_attempts,
-            )
-            await client.update_analysis(**with_analysis_response(payload))
-            result = {
-                "status": "success",
-                "uuid": instance.get("finding_uuid"),
-                "new_state": payload["state"],
-                "new_details": payload["details"],
-            }
-            if attempt > 1:
-                result["attempts"] = attempt
-            return result
-        except Exception as exc:
-            if attempt >= max_attempts or not _retryable_assessment_write_error(exc):
-                return {
-                    "status": "error",
-                    "uuid": instance.get("finding_uuid"),
-                    "error": str(exc),
-                    "attempts": attempt,
-                    "payload": payload,
-                }
-
-            retry_after = _retry_after_seconds(exc)
-            delay = (
-                retry_after
-                if retry_after is not None
-                else min(
-                    retry_base_delay_seconds * (2 ** (attempt - 1)),
-                    MAX_ASSESSMENT_WRITE_RETRY_DELAY_SECONDS,
-                )
-            )
-            deps.logger.warning(
-                "Transient Dependency-Track assessment write failure for %s "
-                "(attempt %d/%d); retrying in %.2fs: %s",
-                instance.get("finding_uuid"),
-                attempt,
-                max_attempts,
-                delay,
-                exc,
-            )
-            if delay > 0:
-                await asyncio.sleep(delay)
-
-    raise AssertionError("assessment write retry loop exited unexpectedly")
-
-
-async def apply_assessment_payloads(
-    deps: AssessmentServiceDeps,
-    client: DTClient,
-    payloads: List[tuple[dict, dict]],
-    *,
-    concurrency: int | None = None,
-    max_attempts: int | None = None,
-    retry_base_delay_seconds: float = DEFAULT_ASSESSMENT_WRITE_RETRY_BASE_SECONDS,
-    progress_callback: AssessmentWriteProgress | None = None,
-) -> List[Dict[str, Any]]:
-    if not payloads:
-        return []
-
-    require_source_writes()
-    resolved_concurrency = max(
-        1,
-        concurrency or get_assessment_io_concurrency(deps),
-    )
-    resolved_attempts = max(
-        1,
-        max_attempts or get_assessment_write_max_attempts(deps),
-    )
-    results: list[Dict[str, Any] | None] = [None] * len(payloads)
-    next_index = 0
-    completed = 0
-    progress_lock = asyncio.Lock()
-
-    async def worker() -> None:
-        nonlocal completed, next_index
-        while next_index < len(payloads):
-            index = next_index
-            next_index += 1
-            instance, payload = payloads[index]
-            result = await _try_update_assessment_payload(
-                deps,
-                client,
-                instance,
-                payload,
-                max_attempts=resolved_attempts,
-                retry_base_delay_seconds=max(0.0, retry_base_delay_seconds),
-            )
-            results[index] = result
-            if progress_callback is None:
-                continue
-            async with progress_lock:
-                completed += 1
-                try:
-                    callback_result = progress_callback(
-                        completed,
-                        len(payloads),
-                        result,
-                    )
-                    if inspect.isawaitable(callback_result):
-                        await callback_result
-                except Exception:
-                    deps.logger.exception(
-                        "Assessment write progress callback failed"
-                    )
-
-    workers = [
-        asyncio.create_task(worker())
-        for _ in range(min(resolved_concurrency, len(payloads)))
-    ]
-    await asyncio.gather(*workers)
-    return [result for result in results if result is not None]
-
-
-async def finalize_assessment_results(
-    deps: AssessmentServiceDeps,
-    api_results: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
-    results: List[Dict[str, Any]] = []
-    failed_results: list[tuple[Dict[str, Any], dict[str, Any]]] = []
-    for result in api_results:
-        if result["status"] == "error":
-            payload = result.pop("payload")
-            failed_results.append((result, payload))
-        results.append(result)
-
-    if not failed_results:
-        return results
-
-    bulk_queue = getattr(deps.cache_manager, "queue_analysis_updates", None)
-    if callable(bulk_queue):
-        try:
-            await bulk_queue(
-                [payload for _result, payload in failed_results],
-                replace=True,
-            )
-            for result, _payload in failed_results:
-                result["queued"] = True
-            return results
-        except Exception:
-            deps.logger.exception(
-                "Failed to queue assessment updates as one batch; "
-                "falling back to individual queue writes"
-            )
-
-    for result, payload in failed_results:
-        try:
-            await deps.cache_manager.queue_analysis_update(payload, replace=True)
-            result["queued"] = True
-        except Exception as queue_error:
-            result["queued"] = False
-            result["error"] += f" (queue failed: {queue_error})"
-    return results

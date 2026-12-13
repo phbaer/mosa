@@ -1,4 +1,5 @@
 import unittest
+
 from mosa.logic import process_assessment_details
 
 

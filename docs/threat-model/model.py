@@ -30,6 +30,7 @@ api.controls.implementsServerSideValidation = True
 api.controls.checksInputBounds = True
 state = Datastore("Assessments, evidence, identities and settings", inBoundary=volume,
                   storesSensitiveData=True, storesPII=True, hasWriteAccess=True)
+logs = Datastore("Container runtime logs", inBoundary=volume, isSQL=False, storesSensitiveData=True)
 archives = Datastore("Dumps and expanded project archives", inBoundary=volume,
                      isSQL=False, storesSensitiveData=True, storesPII=True)
 backup = Process("Offline restore and online backup", inBoundary=runtime)
@@ -74,6 +75,9 @@ flow(api, feeds, "Retrieve KEV catalog or CVE enrichment", "HTTPS")
 flow(feeds, api, "Return advisory metadata", "HTTPS")
 flow(api, state, "Persist assessments, tokens, evidence or remove eligible retired file", "Filesystem")
 flow(state, api, "Read assessment, identity and configuration data", "Filesystem")
+flow(api, logs, "Emit request diagnostics and application errors", "stderr")
+flow(ingress, logs, "Emit proxy timing and errors", "stdout and stderr")
+flow(logs, operator, "Inspect container logs", "Container runtime")
 flow(api, archives, "Write scheduled backup or project archive", "Filesystem")
 flow(archives, api, "Read archive for reviewer preview or import", "Filesystem")
 flow(operator, backup, "Select dump and invoke restore or export", "Local CLI")

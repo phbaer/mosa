@@ -4,16 +4,9 @@ import logging
 import os
 import re
 import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from collections.abc import Iterator
+from typing import Any
 
-from .finding_keys import finding_key
-from .assessment_review import (
-    changes_requests,
-    flag_self_approved_assessments,
-    non_compliant_lifecycle,
-    strip_changes_requests,
-    with_changes_requests,
-)
 from .assessment_model import (
     RESPONSE_TAG_PATTERN,
     analysis_response,
@@ -23,11 +16,21 @@ from .assessment_model import (
     version_override,
     with_version_override,
 )
-from .assessment_scopes import Scope, assessment_scopes
-from .assessment_restore_services import (
-    build_missing_rescoring_vector_restore_candidate,
-    refresh_group_restore_metadata,
+from .assessment_restore_services import refresh_group_restore_metadata
+from .assessment_review import (
+    changes_requests,
+    flag_self_approved_assessments,
+    non_compliant_lifecycle,
+    strip_changes_requests,
+    with_changes_requests,
 )
+from .assessment_scopes import Scope, ScopeView, assessment_scopes
+from .finding_keys import finding_key
+from .severity_services import SEVERITIES, original_severity
+from .ssvc_services import DETAILS as SSVC_DETAILS
+from .ssvc_services import mask_details as mask_ssvc_details
+from .ssvc_services import strip_details as strip_ssvc_details
+from .ssvc_services import summarize_group as summarize_ssvc_group
 from .team_config import selector_mapping
 from .team_mapping import (
     ComponentIdentity,
@@ -35,11 +38,6 @@ from .team_mapping import (
     find_team_mapping_match,
     get_team_mapping_tags,
     project_fallback_match,
-)
-from .severity_services import SEVERITIES, original_severity
-from .ssvc_services import (
-    DETAILS as SSVC_DETAILS, mask_details as mask_ssvc_details,
-    strip_details as strip_ssvc_details, summarize_group as summarize_ssvc_group,
 )
 
 logger = logging.getLogger(__name__)
@@ -50,6 +48,17 @@ RE_VECTOR = re.compile(r"\[Rescored Vector:\s*([^\]]+)\]")
 RE_ANY_VECTOR = re.compile(r"\b(CVSS:\d\.\d/\S+|AV:[NLA]/\S+)")
 
 DEFAULT_DEPENDENCY_CHAIN_LIMIT = 100
+
+_ALLOWED_ALIAS_KEYS = {
+    "cveId",
+    "ghsaId",
+    "sonatypeId",
+    "osvId",
+    "snykId",
+    "gsdId",
+    "vulnDbId",
+    "bdsaId",
+}
 
 # Base metric keys by CVSS major version. Everything else (temporal,
 # environmental, supplemental, and modified-base metrics) is considered a
@@ -63,20 +72,20 @@ _CVSS_BASE_METRIC_KEYS = {
 }
 
 
-def _text_or_none(value: Any) -> Optional[str]:
+def _text_or_none(value: Any) -> str | None:
     text = str(value).strip() if value is not None else ""
     return text or None
 
 
-def vulnerability_cwes(vulnerability: Dict[str, Any]) -> List[Dict[str, Any]]:
+def vulnerability_cwes(vulnerability: dict[str, Any]) -> list[dict[str, Any]]:
     """The CWEs of a Dependency-Track vulnerability as ``{"id", "name"}``,
     from ``cwes`` or, in older records, ``cweId`` and ``cweName``; unique
     and in the source's order."""
     entries = vulnerability.get("cwes") or []
     if not entries and vulnerability.get("cweId") is not None:
         entries = [{"cweId": vulnerability.get("cweId"), "name": vulnerability.get("cweName")}]
-    result: List[Dict[str, Any]] = []
-    seen: Set[int] = set()
+    result: list[dict[str, Any]] = []
+    seen: set[int] = set()
     for entry in entries:
         value = entry.get("cweId") if isinstance(entry, dict) else entry
         if not str(value or "").strip().isdigit():
@@ -94,7 +103,7 @@ def _metric_key(token: str) -> str:
     return token.split(":")[0]
 
 
-def _cvss_vector_major_version(vector: str) -> Optional[str]:
+def _cvss_vector_major_version(vector: str) -> str | None:
     normalized = vector.strip().lstrip("(")
     if normalized.startswith("CVSS:4."):
         return "4"
@@ -112,8 +121,8 @@ def _cvss_vector_parts(vector: str) -> tuple[list[str], int]:
 
 
 def sanitize_rescored_vector(
-    original_vector: Optional[str], rescored_vector: Optional[str]
-) -> Optional[str]:
+    original_vector: str | None, rescored_vector: str | None
+) -> str | None:
     """Ensure a rescored CVSS vector preserves all base metric components from
     the original vector, only adding non-base tokens (temporal, environmental,
     modified-base).
@@ -193,13 +202,6 @@ def get_team_groups_path() -> str:
     return os.getenv("TEAM_GROUPS_PATH", "data/team_groups.json")
 
 
-def get_auto_analysis_guidance_path() -> str:
-    return os.getenv(
-        "MOSA_AUTO_ANALYSIS_GUIDANCE_PATH",
-        "data/auto_analysis_guidance.json",
-    )
-
-
 STATE_PRIORITY = {
     "EXPLOITABLE": 0,
     "IN_TRIAGE": 1,
@@ -222,7 +224,7 @@ def _decides(state: Any) -> bool:
     return bool(state) and state != "NOT_SET"
 
 
-def global_decision(blocks: List[Dict[str, Any]]) -> Dict[str, Any]:
+def global_decision(blocks: list[dict[str, Any]]) -> dict[str, Any]:
     """The effective Global decision of parsed assessment blocks
     (docs/assessment-model.md#the-global-decision, ADR 0014).
 
@@ -234,44 +236,42 @@ def global_decision(blocks: List[Dict[str, Any]]) -> Dict[str, Any]:
     decision in every case (``None`` without deciding team blocks), so a
     manual one can be compared with it.
     """
-    current = [block for block in blocks if not block.get("historical")]
-    deciding = [
-        block for block in current
-        if _assessment_team_key(block.get("team")) != "general" and _decides(block.get("state"))
-    ]
+    current = (block for block in blocks if not block.get("historical"))
+    general = None
+    worst = None
+    worst_priority = None
+    teams: dict[str, str] = {}
+    justifications: dict[str, str] = {}
+    for block in current:
+        state = block.get("state")
+        if not _decides(state):
+            continue
+        name = str(block.get("team") or "").strip()
+        team = _assessment_team_key(name)
+        if team == "general":
+            if general is None:
+                general = block
+            continue
+        priority = (STATE_PRIORITY.get(state, 10), str(state))
+        if worst_priority is None or priority < worst_priority:
+            worst, worst_priority = state, priority
+            teams.clear()
+            justifications.clear()
+        if state != worst:
+            continue
+        if name:
+            teams.setdefault(team, name)
+        if _decides(block.get("justification")):
+            justifications.setdefault(team, str(block["justification"]))
+
     derived = None
-    if deciding:
-        worst = min(
-            (block["state"] for block in deciding),
-            key=lambda state: (STATE_PRIORITY.get(state, 10), str(state)),
-        )
-        tied = sorted(
-            (block for block in deciding if block["state"] == worst),
-            key=lambda block: _assessment_team_key(block.get("team")),
-        )
-        teams: List[str] = []
-        seen_teams: set[str] = set()
-        for block in tied:
-            name = str(block.get("team") or "").strip()
-            key = _assessment_team_key(name)
-            if name and key not in seen_teams:
-                seen_teams.add(key)
-                teams.append(name)
-        justification = next(
-            (
-                str(block["justification"]) for block in tied
-                if _decides(block.get("justification"))
-            ),
-            "NOT_SET",
-        )
-        derived = {"state": worst, "justification": justification, "teams": teams}
-    general = next(
-        (
-            block for block in current
-            if _assessment_team_key(block.get("team")) == "general" and _decides(block.get("state"))
-        ),
-        None,
-    )
+    if worst is not None:
+        first_justification = justifications[min(justifications)] if justifications else "NOT_SET"
+        derived = {
+            "state": worst,
+            "justification": first_justification,
+            "teams": [teams[key] for key in sorted(teams)],
+        }
     if general is not None:
         return {
             "source": "manual",
@@ -307,7 +307,7 @@ def with_derived_global_block(details: str, user: str, now_ms: int) -> str:
     return f"{lead}\n\n{header}\n\n{rest}" if lead else f"{header}\n\n{rest}"
 
 
-def load_team_mapping_document(path: str = None) -> Dict[str, Any]:
+def load_team_mapping_document(path: str = None) -> dict[str, Any]:
     """The team mapping file as stored: organised by team, or the older
     selector format (``mosa.team_config``)."""
     if path is None:
@@ -316,7 +316,7 @@ def load_team_mapping_document(path: str = None) -> Dict[str, Any]:
     if not os.path.exists(path):
         return {}
     try:
-        with open(path, "r") as f:
+        with open(path) as f:
             payload = json.load(f)
             return payload if isinstance(payload, dict) else {}
     except Exception as e:
@@ -324,39 +324,24 @@ def load_team_mapping_document(path: str = None) -> Dict[str, Any]:
         return {}
 
 
-def load_team_mapping(path: str = None) -> Dict[str, Any]:
+def load_team_mapping(path: str = None) -> dict[str, Any]:
     """The selector mapping the matcher reads (``selector -> team`` or
     ``[team, *aliases]``), from a file of either format."""
     return selector_mapping(load_team_mapping_document(path))
 
 
-def load_team_groups(path: str = None) -> Dict[str, Any]:
+def load_team_groups(path: str = None) -> dict[str, Any]:
     if path is None:
         path = get_team_groups_path()
 
     if not os.path.exists(path):
         return {}
     try:
-        with open(path, "r") as f:
+        with open(path) as f:
             payload = json.load(f)
             return payload if isinstance(payload, dict) else {}
     except Exception as e:
         logger.warning(f"Failed to load team groups from {path}: {e}")
-        return {}
-
-
-def load_auto_analysis_guidance(path: str = None) -> Dict[str, Any]:
-    if path is None:
-        path = get_auto_analysis_guidance_path()
-
-    if not os.path.exists(path):
-        return {}
-    try:
-        with open(path, "r") as f:
-            payload = json.load(f)
-            return payload if isinstance(payload, dict) else {}
-    except Exception as e:
-        logger.warning(f"Failed to load auto-analysis guidance from {path}: {e}")
         return {}
 
 
@@ -377,14 +362,14 @@ def score_to_severity(score: float) -> str:
     return "INFO"
 
 
-def load_user_roles(path: str = None) -> Optional[Dict[str, Any]]:
+def load_user_roles(path: str = None) -> dict[str, Any] | None:
     if path is None:
         path = get_user_roles_path()
 
     if not os.path.exists(path):
         return None
     try:
-        with open(path, "r") as f:
+        with open(path) as f:
             return json.load(f)
     except Exception as e:
         logger.warning(f"Failed to load user roles from {path}: {e}")
@@ -395,14 +380,14 @@ def get_rescore_rules_path() -> str:
     return os.getenv("RESCORE_RULES_PATH", "data/rescore_rules.json")
 
 
-def load_rescore_rules(path: str = None) -> Optional[Dict[str, Any]]:
+def load_rescore_rules(path: str = None) -> dict[str, Any] | None:
     if path is None:
         path = get_rescore_rules_path()
 
     if not os.path.exists(path):
         return None
     try:
-        with open(path, "r") as f:
+        with open(path) as f:
             return json.load(f)
     except Exception as e:
         logger.warning(f"Failed to load rescore rules from {path}: {e}")
@@ -429,7 +414,7 @@ def get_user_role(username: str, roles_map: dict | None = None) -> str:
     return get_user_profile(username, roles_map)["role"]
 
 
-def build_parent_map(bom: Dict[str, Any]) -> Dict[str, List[str]]:
+def build_parent_map(bom: dict[str, Any]) -> dict[str, list[str]]:
     """
     Builds a map of child_ref -> list of parent_refs from BOM.
     """
@@ -452,12 +437,12 @@ class DisjointSet:
         self.parent = {}
 
     def find(self, item):
-        if item not in self.parent:
-            self.parent[item] = item
-            return item
-        if self.parent[item] != item:
-            self.parent[item] = self.find(self.parent[item])
-        return self.parent[item]
+        self.parent.setdefault(item, item)
+        while self.parent[item] != item:
+            # Path halving also handles long chains of imported aliases.
+            self.parent[item] = self.parent[self.parent[item]]
+            item = self.parent[item]
+        return item
 
     def union(self, item1, item2):
         root1 = self.find(item1)
@@ -473,9 +458,9 @@ class BOMAnalysisCache:
 
     def __init__(
         self,
-        bom: Dict[str, Any],
-        mapping: Dict[str, str],
-        project_name: Optional[str] = None,
+        bom: dict[str, Any],
+        mapping: dict[str, str],
+        project_name: str | None = None,
     ):
         self.bom = bom
         self.mapping = compile_team_mapping(mapping)
@@ -503,6 +488,11 @@ class BOMAnalysisCache:
         self.path_cache = {}  # (ref, max_paths) -> (tuple(paths), truncated)
         self.analysis_cache = {}  # (component_uuid, component_name, purl) -> (tags, paths)
         self.team_mapped_ref_cache = {}  # ref -> bool
+        self.mapped_tags_cache = {}  # ref -> tuple(tags of the ref's own team mapping)
+        self.mapped_frontier_cache = {}  # unmapped ref -> tuple(nearest mapped refs above it)
+        self.mapped_ancestors_cache = {}  # mapped ref -> frozenset(mapped refs above it)
+        self._scc_of = None  # unmapped ref -> SCC index, built on first cyclic lookup
+        self._scc_frontiers = None  # SCC index -> frozenset(mapped refs above it)
         self.ref_to_name = {}  # ref -> human-readable name (includes metadata component)
         self.ref_to_group = {}  # ref -> group (CycloneDX component group)
         self.ref_to_purl = {}  # ref -> package URL
@@ -559,23 +549,23 @@ class BOMAnalysisCache:
                     self.purl_to_ref_candidates[c_purl] = []
                 self.purl_to_ref_candidates[c_purl].append(ref)
 
-    def _get_component_group(self, ref: str) -> Optional[str]:
+    def _get_component_group(self, ref: str) -> str | None:
         """Return the CycloneDX group for a BOM ref, if known."""
         return self.ref_to_group.get(ref)
 
-    def _get_component_purl(self, ref: str) -> Optional[str]:
+    def _get_component_purl(self, ref: str) -> str | None:
         """Return the package URL for a BOM ref, if known."""
         return self.ref_to_purl.get(ref)
 
     def _get_direct_tags(
         self,
-        component_name: Optional[str],
-        component_group: Optional[str] = None,
-        component_purl: Optional[str] = None,
+        component_name: str | None,
+        component_group: str | None = None,
+        component_purl: str | None = None,
         *,
         group_known: bool = False,
         include_wildcard: bool = False,
-    ) -> Set[str]:
+    ) -> set[str]:
         if not component_name and not component_purl:
             return set()
         cache_key = (
@@ -634,7 +624,7 @@ class BOMAnalysisCache:
                 return name_part
         return ref
 
-    def _get_parent_refs(self, ref: str) -> List[str]:
+    def _get_parent_refs(self, ref: str) -> list[str]:
         return list(dict.fromkeys(self.parent_map.get(ref, [])))
 
     def _is_team_mapped_ref(self, ref: str) -> bool:
@@ -656,7 +646,7 @@ class BOMAnalysisCache:
         self,
         component_uuid: str,
         component_name: str,
-    ) -> Optional[bool]:
+    ) -> bool | None:
         """
         Determine whether a component is a direct dependency.  A component is
         *direct* when at least one of its immediate parents is either:
@@ -683,68 +673,201 @@ class BOMAnalysisCache:
 
         return False
 
-    def _get_tags_for_ref(self, ref: str) -> List[str]:
+    def _get_tags_for_ref(self, ref: str) -> list[str]:
         if ref in self.tags_cache:
             return list(self.tags_cache[ref])
 
-        direct_tags = list(
-            self._get_direct_tags(
-                self._get_component_name(ref),
-                self._get_component_group(ref),
-                self._get_component_purl(ref),
-                group_known=True,
+        # Every unmapped component on a single-parent chain has the same
+        # owners. Resolve the chain once, even when the leaf is visited first.
+        chain = set()
+        while ref not in self.tags_cache:
+            direct = self._get_direct_tags(
+                self._get_component_name(ref), self._get_component_group(ref),
+                self._get_component_purl(ref), group_known=True,
             )
-        )
-        if direct_tags:
-            unique_tags = list(dict.fromkeys(tag for tag in direct_tags if tag))
-            self.tags_cache[ref] = tuple(unique_tags)
-            self.owner_refs_cache[ref] = (ref,)
-            return unique_tags
+            if direct:
+                self.owner_refs_cache[ref] = (ref,)
+                self.tags_cache[ref] = tuple(tag for tag in direct if tag)
+                break
+            parents = self._get_parent_refs(ref)
+            if len(parents) != 1 or ref in chain:
+                self._resolve_parent_owners(ref, parents)
+                break
+            chain.add(ref)
+            ref = parents[0]
 
-        mapped_parents: Dict[str, List[str]] = {}
-        seen_refs: Set[str] = {ref}
+        for child in chain:
+            self.owner_refs_cache[child] = self.owner_refs_cache[ref]
+            self.tags_cache[child] = self.tags_cache[ref]
+        return list(self.tags_cache[ref])
 
-        def walk(current_ref: str):
-            for parent_ref in self._get_parent_refs(current_ref):
-                if parent_ref in seen_refs:
-                    continue
-                seen_refs.add(parent_ref)
-
-                parent_name = self._get_component_name(parent_ref)
-                parent_group = self._get_component_group(parent_ref)
-                parent_purl = self._get_component_purl(parent_ref)
-                parent_tags = list(
-                    self._get_direct_tags(
-                        parent_name,
-                        parent_group,
-                        parent_purl,
-                        group_known=True,
-                    )
+    def _mapped_tags(self, ref: str) -> tuple[str, ...]:
+        """Tags of the team mapping that names this component itself, if any."""
+        cached = self.mapped_tags_cache.get(ref)
+        if cached is None:
+            cached = tuple(
+                self._get_direct_tags(
+                    self._get_component_name(ref), self._get_component_group(ref),
+                    self._get_component_purl(ref), group_known=True,
                 )
-                if parent_tags:
-                    mapped_parents[parent_ref] = parent_tags
-                else:
-                    walk(parent_ref)
+            )
+            self.mapped_tags_cache[ref] = cached
+        return cached
 
-        walk(ref)
+    def _mapped_frontier(self, root: str) -> tuple[str, ...] | None:
+        """Nearest mapped refs above an unmapped ref, in the order the upward
+        walk finds them. Each unmapped ref is resolved once and reused by
+        every finding below it. Returns None when a cycle is reachable from
+        ``root``; the caller then walks it step by step."""
+        cached = self.mapped_frontier_cache.get(root)
+        if cached is not None:
+            return cached
+        on_path = {root}
+        stack: list[tuple[str, Iterator[str], list[str]]] = [
+            (root, iter(self._get_parent_refs(root)), [])
+        ]
+        while stack:
+            node, parents, found = stack[-1]
+            descended = False
+            for parent_ref in parents:
+                if parent_ref in self.mapped_frontier_cache:
+                    found.extend(self.mapped_frontier_cache[parent_ref])
+                elif self._mapped_tags(parent_ref):
+                    found.append(parent_ref)
+                elif parent_ref in on_path:
+                    return None
+                else:
+                    on_path.add(parent_ref)
+                    stack.append(
+                        (parent_ref, iter(self._get_parent_refs(parent_ref)), [])
+                    )
+                    descended = True
+                    break
+            if descended:
+                continue
+            stack.pop()
+            on_path.discard(node)
+            result = tuple(dict.fromkeys(found))
+            self.mapped_frontier_cache[node] = result
+            if stack:
+                stack[-1][2].extend(result)
+            else:
+                return result
+        return None  # unreachable: the root is always on the stack until it returns
+
+    def _cyclic_frontier(self, ref: str) -> tuple[str, ...]:
+        """Nearest mapped refs above a ref whose upward paths reach a cycle.
+
+        The step-by-step walk is order-sensitive but costs as much as the
+        ancestor set on every call. Here the reachable mapped refs are
+        computed once per strongly connected component of the unmapped
+        refs (Tarjan), in sorted order.
+        """
+        if self._scc_of is None:
+            self._build_scc_frontiers()
+        comp = self._scc_of.get(ref)
+        return tuple(sorted(self._scc_frontiers[comp])) if comp is not None else ()
+
+    def _build_scc_frontiers(self) -> None:
+        nodes = set(self.parent_map)
+        for parents in self.parent_map.values():
+            nodes.update(parents)
+        index: dict[str, int] = {}
+        low: dict[str, int] = {}
+        on_stack: set[str] = set()
+        stack: list[str] = []
+        scc_of: dict[str, int] = {}
+        frontiers: list[frozenset[str]] = []
+        for start in nodes:
+            if start in index or self._mapped_tags(start):
+                continue
+            index[start] = low[start] = len(index)
+            stack.append(start)
+            on_stack.add(start)
+            work = [(start, iter(self._get_parent_refs(start)))]
+            while work:
+                node, parents = work[-1]
+                descended = False
+                for parent_ref in parents:
+                    if self._mapped_tags(parent_ref):
+                        continue
+                    if parent_ref not in index:
+                        index[parent_ref] = low[parent_ref] = len(index)
+                        stack.append(parent_ref)
+                        on_stack.add(parent_ref)
+                        work.append((parent_ref, iter(self._get_parent_refs(parent_ref))))
+                        descended = True
+                        break
+                    if parent_ref in on_stack:
+                        low[node] = min(low[node], index[parent_ref])
+                if descended:
+                    continue
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[node])
+                if low[node] != index[node]:
+                    continue
+                # ``node`` roots a component: its members are the stack's top.
+                members: list[str] = []
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    members.append(member)
+                    if member == node:
+                        break
+                comp = len(frontiers)
+                for member in members:
+                    scc_of[member] = comp
+                reached: set[str] = set()
+                for member in members:
+                    for parent_ref in self._get_parent_refs(member):
+                        if self._mapped_tags(parent_ref):
+                            reached.add(parent_ref)
+                        elif scc_of.get(parent_ref, comp) != comp:
+                            reached.update(frontiers[scc_of[parent_ref]])
+                frontiers.append(frozenset(reached))
+        self._scc_of = scc_of
+        self._scc_frontiers = frontiers
+
+    def _mapped_ancestors(self, ref: str) -> frozenset[str]:
+        """Every mapped ref above ``ref`` in the BOM, through any component.
+        Computed once per mapped ref."""
+        cached = self.mapped_ancestors_cache.get(ref)
+        if cached is not None:
+            return cached
+        visited = {ref}
+        to_visit = list(self._get_parent_refs(ref))
+        found: set[str] = set()
+        while to_visit:
+            parent_ref = to_visit.pop()
+            if parent_ref in visited:
+                continue
+            visited.add(parent_ref)
+            if self._mapped_tags(parent_ref):
+                found.add(parent_ref)
+            to_visit.extend(self._get_parent_refs(parent_ref))
+        result = frozenset(found)
+        self.mapped_ancestors_cache[ref] = result
+        return result
+
+    def _resolve_parent_owners(self, ref: str, parents: list[str]) -> None:
+        frontier = self._mapped_frontier(ref)
+        if frontier is None:
+            frontier = self._cyclic_frontier(ref)
+        mapped_parents = {mapped_ref: list(self._mapped_tags(mapped_ref)) for mapped_ref in frontier}
+
         # A mapped component owns its subtree even when another dependency path
         # bypasses it and reaches one of its mapped ancestors directly.
-        shadowed_refs: Set[str] = set()
-        mapped_refs_to_check = mapped_parents if len(mapped_parents) > 1 else ()
-        for mapped_ref in mapped_refs_to_check:
-            to_visit = self._get_parent_refs(mapped_ref)
-            visited = {mapped_ref}
-            while to_visit:
-                parent_ref = to_visit.pop()
-                if parent_ref in visited:
-                    continue
-                visited.add(parent_ref)
-                if parent_ref in mapped_parents:
-                    shadowed_refs.add(parent_ref)
-                to_visit.extend(self._get_parent_refs(parent_ref))
+        shadowed_refs: set[str] = set()
+        if len(mapped_parents) > 1:
+            for mapped_ref in mapped_parents:
+                shadowed_refs.update(
+                    above for above in self._mapped_ancestors(mapped_ref)
+                    if above in mapped_parents
+                )
 
-        tags: List[str] = []
-        tag_seen: Set[str] = set()
+        tags: list[str] = []
+        tag_seen: set[str] = set()
         for mapped_ref, parent_tags in mapped_parents.items():
             if mapped_ref in shadowed_refs:
                 continue
@@ -752,16 +875,15 @@ class BOMAnalysisCache:
                 if tag and tag not in tag_seen:
                     tags.append(tag)
                     tag_seen.add(tag)
-        self.tags_cache[ref] = tuple(tags)
         self.owner_refs_cache[ref] = tuple(
             mapped_ref for mapped_ref in mapped_parents if mapped_ref not in shadowed_refs
         )
-        return tags
+        self.tags_cache[ref] = tuple(tags)
 
     def get_product_components(
         self, component_uuid: str, component_name: str,
-        component_purl: Optional[str] = None,
-    ) -> List[str]:
+        component_purl: str | None = None,
+    ) -> list[str]:
         """BOM component names that determine ownership; excludes project/catch-all fallbacks."""
         target_ref = self.get_target_ref(component_uuid, component_name, component_purl)
         if not target_ref:
@@ -781,8 +903,8 @@ class BOMAnalysisCache:
         self,
         component_uuid: str,
         component_name: str,
-        component_purl: Optional[str] = None,
-    ) -> List[str]:
+        component_purl: str | None = None,
+    ) -> list[str]:
         """Mapping selectors responsible for this finding, using the same BOM walk as tags."""
         target_ref = self.get_target_ref(component_uuid, component_name, component_purl)
         if not target_ref:
@@ -795,7 +917,7 @@ class BOMAnalysisCache:
         if target_ref in self.owner_mapping_keys_cache:
             return list(self.owner_mapping_keys_cache[target_ref])
         self._get_tags_for_ref(target_ref)
-        keys: List[str] = []
+        keys: list[str] = []
         for owner_ref in self.owner_refs_cache.get(target_ref, ()):
             match = find_team_mapping_match(
                 self.mapping,
@@ -820,53 +942,45 @@ class BOMAnalysisCache:
     def _get_dependency_paths_for_ref(
         self,
         ref: str,
-        visiting: Optional[Set[str]] = None,
-        max_paths: Optional[int] = None,
-    ) -> Tuple[Tuple[str, ...], bool]:
-        if visiting is None:
-            visiting = set()
-        if ref in visiting:
-            return (), False
-
+        max_paths: int | None = None,
+    ) -> tuple[tuple[str, ...], bool]:
         cache_key = (ref, max_paths)
         cached = self.path_cache.get(cache_key)
         if cached is not None:
             return cached
 
-        parent_refs = self._get_parent_refs(ref)
-        current_name = self._get_component_name(ref)
-        if not parent_refs:
-            paths = (current_name,)
-            self.path_cache[cache_key] = (paths, False)
-            return paths, False
-
-        visiting.add(ref)
-        found_paths = []
+        # Keep only the active path. Caching the rendered string at every
+        # ancestor takes quadratic space on a long dependency chain.
+        path = []
+        visiting = set()
+        stack = [(ref, False)]
+        paths = set()
         truncated = False
-        for parent_ref in parent_refs:
-            parent_paths, parent_truncated = self._get_dependency_paths_for_ref(
-                parent_ref, visiting, max_paths
-            )
-            for parent_path in parent_paths:
-                if max_paths is not None and len(found_paths) >= max_paths:
+        # Cyclic graphs can contain exponentially many walks to no root.
+        remaining = max(10000, 4 * len(self.parent_map)) if max_paths is not None else None
+        while stack:
+            current, leaving = stack.pop()
+            if leaving:
+                visiting.remove(current)
+                path.pop()
+                continue
+            if remaining is not None:
+                if remaining <= 0 or len(paths) >= max_paths:
                     truncated = True
                     break
-                found_paths.append(f"{current_name} -> {parent_path}")
-            if parent_truncated:
-                truncated = True
-            if max_paths is not None and len(found_paths) >= max_paths:
-                truncated = True
-                break
-        visiting.remove(ref)
+                remaining -= 1
+            if current in visiting:
+                continue
+            visiting.add(current)
+            path.append(self._get_component_name(current))
+            stack.append((current, True))
+            parents = self._get_parent_refs(current)
+            if parents:
+                stack.extend((parent, False) for parent in reversed(parents))
+            else:
+                paths.add(" -> ".join(path))
 
-        unique_paths = sorted(set(found_paths))
-        if max_paths is None:
-            cached_paths = tuple(unique_paths)
-            self.path_cache[cache_key] = (cached_paths, False)
-            return cached_paths, False
-
-        limited_paths = tuple(unique_paths[:max_paths])
-        result = (limited_paths, truncated or len(unique_paths) > max_paths)
+        result = (tuple(sorted(paths)), truncated)
         self.path_cache[cache_key] = result
         return result
 
@@ -874,7 +988,7 @@ class BOMAnalysisCache:
         self,
         component_uuid: str,
         component_name: str,
-        component_purl: Optional[str] = None,
+        component_purl: str | None = None,
     ) -> str:
         # 1. Match by UUID
         if component_uuid and component_uuid in self.uuid_to_ref:
@@ -899,8 +1013,8 @@ class BOMAnalysisCache:
         self,
         component_uuid: str,
         component_name: str,
-        component_purl: Optional[str] = None,
-    ) -> Optional[str]:
+        component_purl: str | None = None,
+    ) -> str | None:
         target_ref = self.get_target_ref(component_uuid, component_name, component_purl)
         if not target_ref:
             return None
@@ -910,8 +1024,8 @@ class BOMAnalysisCache:
         self,
         component_uuid: str,
         component_name: str,
-        component_purl: Optional[str] = None,
-    ) -> Optional[str]:
+        component_purl: str | None = None,
+    ) -> str | None:
         target_ref = self.get_target_ref(component_uuid, component_name, component_purl)
         if not target_ref:
             return component_purl
@@ -921,8 +1035,8 @@ class BOMAnalysisCache:
         self,
         component_uuid: str,
         component_name: str,
-        component_purl: Optional[str] = None,
-    ) -> Tuple[str, List[str], Optional[str]]:
+        component_purl: str | None = None,
+    ) -> tuple[str, list[str], str | None]:
         """How a finding's owner is found: ``("component", tags, ref)`` when
         a mapped component of its chain owns it, ``("project", ...)`` for the
         project's ``project::`` entry, ``("wildcard", ...)`` for ``*`` and
@@ -957,15 +1071,15 @@ class BOMAnalysisCache:
         self,
         component_uuid: str,
         component_name: str,
-        component_purl: Optional[str] = None,
-    ) -> List[str]:
+        component_purl: str | None = None,
+    ) -> list[str]:
         cache_key = (component_uuid or "", component_name or "", component_purl or "")
         cached = self.analysis_cache.get(cache_key)
         if cached and cached[0] is not None:
             return list(cached[0])
 
         target_ref = self.get_target_ref(component_uuid, component_name, component_purl)
-        found_tags: List[str] = []
+        found_tags: list[str] = []
 
         if target_ref:
             found_tags = self._get_tags_for_ref(target_ref)
@@ -1010,9 +1124,9 @@ class BOMAnalysisCache:
         self,
         component_uuid: str,
         component_name: str,
-        max_paths: Optional[int] = None,
+        max_paths: int | None = None,
         return_truncated: bool = False,
-        component_purl: Optional[str] = None,
+        component_purl: str | None = None,
     ):
         """
         Returns dependency paths, optionally limited to max_paths.
@@ -1054,11 +1168,13 @@ class BOMAnalysisCache:
 
 
 def group_vulnerabilities(
-    versions_data: List[Dict[str, Any]],
-    project_boms: Dict[str, Any] = None,
-    processed_boms: Dict[str, "BOMAnalysisCache"] = None,
+    versions_data: list[dict[str, Any]],
+    project_boms: dict[str, Any] = None,
+    processed_boms: dict[str, BOMAnalysisCache] = None,
     include_dependency_paths: bool = True,
-) -> List[Dict[str, Any]]:
+    *,
+    defer_compliance: bool = False,
+) -> list[dict[str, Any]]:
     """
     Groups vulnerabilities across multiple project versions.
     Optionally tags them based on BOM hierarchy and team mapping.
@@ -1105,47 +1221,36 @@ def group_vulnerabilities(
             ds.find(vid_norm)  # Register
 
             aliases = vuln.get("aliases", [])
-            allowed_alias_keys = {
-                "cveId",
-                "ghsaId",
-                "sonatypeId",
-                "osvId",
-                "snykId",
-                "gsdId",
-                "vulnDbId",
-                "bdsaId",
-            }
             for alias_obj in aliases:
                 for key, alias_id in alias_obj.items():
-                    if key not in allowed_alias_keys:
+                    if key not in _ALLOWED_ALIAS_KEYS:
                         continue
                     if alias_id and isinstance(alias_id, str):
                         ds.union(vid_norm, alias_id.upper())
 
     # Pass 2: Determine Canonical ID for each set
     # We want a deterministic canonical ID. Preference: CVE > GHSA > Others > lexicographical
-    # roots = set(ds.find(x) for x in ds.parent.keys()) # Unused, removing.
-    root_to_canonical = {}
-
     # We need to group all known IDs by their root
     groups_by_root = {}
     for item in ds.parent.keys():
         r = ds.find(item)
+        ds.parent[item] = r
         if r not in groups_by_root:
             groups_by_root[r] = []
         groups_by_root[r].append(item)
 
-    for r, members in groups_by_root.items():
-        # Sort members by priority
-        def sort_key(x):
-            if x.startswith("CVE-"):
-                return (0, x)
-            if x.startswith("GHSA-"):
-                return (1, x)
-            return (2, x)
+    def alias_priority(identifier: str) -> tuple[int, str]:
+        if identifier.startswith("CVE-"):
+            return 0, identifier
+        if identifier.startswith("GHSA-"):
+            return 1, identifier
+        return 2, identifier
 
-        sorted_members = sorted(members, key=sort_key)
-        root_to_canonical[r] = sorted_members[0]
+    root_to_canonical = {
+        root: min(members, key=alias_priority) for root, members in groups_by_root.items()
+    }
+    # Every finding ID was registered above. Resolve aliases once per distinct ID.
+    alias_roots = ds.parent
 
     for entry in versions_data:
         version_info = entry["version"]
@@ -1168,8 +1273,8 @@ def group_vulnerabilities(
                 continue
 
             # map to canonical (normalized)
-            root = ds.find(raw_id.upper())
-            canonical_id = root_to_canonical.get(root, raw_id.upper())
+            root = alias_roots[raw_id.upper()]
+            canonical_id = root_to_canonical[root]
 
             new_cvss_score = next((vuln[key] for key in (
                 "cvssV4", "cvssV4BaseScore", "cvssV3", "cvssV3BaseScore",
@@ -1309,8 +1414,8 @@ def group_vulnerabilities(
                 groups[canonical_id]["rescored_vector"] = rescored_vector
 
             # Extract assignees from assessment blocks
-            if details:
-                _, detail_blocks = _parse_assessment_blocks(details)
+            if details and "Assigned" in details:
+                _, detail_blocks = _assessment_blocks_for_read(details)
                 for blk in detail_blocks:
                     if blk.get("historical"):
                         continue
@@ -1360,15 +1465,6 @@ def group_vulnerabilities(
                 component_info["sync_status"] = analysis["mosaSyncStatus"]
                 if analysis.get("mosaRemote"):
                     component_info["source_assessment"] = analysis["mosaRemote"]
-            restore_candidate = build_missing_rescoring_vector_restore_candidate(
-                {
-                    "analysisState": component_info.get("analysis_state"),
-                    "analysisDetails": details,
-                    "analysisComments": component_info.get("analysis_comments", []),
-                }
-            )
-            if restore_candidate:
-                component_info["assessment_restore"] = restore_candidate
 
             if include_dependency_paths and proj_uuid in bom_processors and comp_uuid:
                 try:
@@ -1435,7 +1531,9 @@ def group_vulnerabilities(
         g["aliases"] = sorted(list(g.get("aliases", [])))
         refresh_group_restore_metadata(g)
         g["ssvc_summary"] = summarize_ssvc_group(g)
-        g.update(assessment_compliance_fields(g))
+        # Summary builds share one scope calculation with list metadata.
+        if not defer_compliance:
+            g.update(assessment_compliance_fields(g))
         result.append(g)
 
     # Sort final result: Severity (asc rank), then Score (desc), then ID (asc)
@@ -1456,10 +1554,10 @@ def group_vulnerabilities(
 
 
 def populate_group_dependency_chains(
-    group: Dict[str, Any],
-    processed_boms: Dict[str, "BOMAnalysisCache"] | None,
+    group: dict[str, Any],
+    processed_boms: dict[str, BOMAnalysisCache] | None,
     max_paths: int = DEFAULT_DEPENDENCY_CHAIN_LIMIT,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     if not processed_boms:
         return group
 
@@ -1493,7 +1591,7 @@ def populate_group_dependency_chains(
     return group
 
 
-def _display_state(instances: List[Dict[str, Any]]) -> str:
+def _display_state(instances: list[dict[str, Any]]) -> str:
     """The state one group (or scope) counts under in the statistics."""
     states = set(i.get("analysis_state") or "NOT_SET" for i in instances)
     non_missing_states = set(s for s in states if s != "NOT_SET")
@@ -1504,7 +1602,7 @@ def _display_state(instances: List[Dict[str, Any]]) -> str:
     return "INCONSISTENT"
 
 
-def calculate_statistics(grouped_vulns: List[Dict[str, Any]]) -> Dict[str, Any]:
+def calculate_statistics(grouped_vulns: list[dict[str, Any]]) -> dict[str, Any]:
     """
     Calculates statistics from grouped vulnerabilities.
     """
@@ -1592,7 +1690,7 @@ def calculate_statistics(grouped_vulns: List[Dict[str, Any]]) -> Dict[str, Any]:
 HEADER_PATTERN = re.compile(r"---(?=\s*\[Team:)\s*(?P<tags>(?:\[[^\]\n]*\]\s*)+)---")
 
 
-def _parse_assessment_blocks(details: str) -> Tuple[str, List[Dict[str, Any]]]:
+def _parse_assessment_blocks(details: str) -> tuple[str, list[dict[str, Any]]]:
     """
     Parses assessment details string into shared text and a list of team blocks.
     Returns: (shared_text, blocks_list)
@@ -1607,20 +1705,29 @@ def _parse_assessment_blocks(details: str) -> Tuple[str, List[Dict[str, Any]]]:
     if not isinstance(details, str):
         return _parse_assessment_blocks_uncached(details)
     shared, blocks = _parse_assessment_blocks_cached(details)
-    return shared, [
-        {key: (list(value) if isinstance(value, list) else dict(value) if isinstance(value, dict) else value)
-         for key, value in block.items()}
-        for block in blocks
-    ]
+    # Assigned is the only mutable field in a parsed block.
+    return shared, [dict(block, assigned=list(block["assigned"])) for block in blocks]
+
+
+def _assessment_blocks_for_read(details: str):
+    """Borrow cached blocks for internal reads. Never mutate or return them to editors."""
+    if not details:
+        return "", ()
+    if not isinstance(details, str):
+        return _parse_assessment_blocks_uncached(details)
+    return _parse_assessment_blocks_cached(details)
+
+
+_ASSESSMENT_HEADER_TAGS = re.compile(r"\[([\w\s]+):\s*([^\]]+)\]")
 
 
 @functools.lru_cache(maxsize=8192)
-def _parse_assessment_blocks_cached(details: str) -> Tuple[str, Tuple[Dict[str, Any], ...]]:
+def _parse_assessment_blocks_cached(details: str) -> tuple[str, tuple[dict[str, Any], ...]]:
     shared, blocks = _parse_assessment_blocks_uncached(details)
     return shared, tuple(blocks)
 
 
-def _parse_assessment_blocks_uncached(details: str) -> Tuple[str, List[Dict[str, Any]]]:
+def _parse_assessment_blocks_uncached(details: str) -> tuple[str, list[dict[str, Any]]]:
     if not details:
         return "", []
 
@@ -1640,30 +1747,31 @@ def _parse_assessment_blocks_uncached(details: str) -> Tuple[str, List[Dict[str,
         end = headers[index + 1].start() if index + 1 < len(headers) else len(details)
         header = match.group("tags")
         content = details[match.end():end].strip()
-        ssvc_details = "\n\n".join(match[0].lstrip() for match in SSVC_DETAILS.finditer(content))
-        content = strip_ssvc_details(content)
+        ssvc_details = ""
+        if "[SSVC Details]" in content:
+            ssvc_details = "\n\n".join(match[0].lstrip() for match in SSVC_DETAILS.finditer(content))
+            content = strip_ssvc_details(content)
 
-        # Clean metadata from content to prevent leakage
-        content = re.sub(
-            r"\[(Rescored|Rescored Vector|Assessed By|Reviewed By|Reviewed At|Team|State|Justification|Date):\s*[^\]]*\]",
-            "",
-            content,
-        )
-        # The response belongs to the finding, never to a team's text.
-        content = re.sub(RESPONSE_TAG_PATTERN, "", content, flags=re.IGNORECASE)
-        content = re.sub(
-            r"\[Status: Pending Review\]", "", content, flags=re.IGNORECASE
-        )
-        content = re.sub(r"\bAssessed\s*--\s*\S+", "", content)
-        content = re.sub(r"--\s*\S+\s*$", "", content, flags=re.MULTILINE)
+        if "[" in content:
+            # Clean metadata from content to prevent leakage
+            content = re.sub(
+                r"\[(Rescored|Rescored Vector|Assessed By|Reviewed By|Reviewed At|Team|State|Justification|Date):\s*[^\]]*\]",
+                "",
+                content,
+            )
+            # The response belongs to the finding, never to a team's text.
+            content = re.sub(RESPONSE_TAG_PATTERN, "", content, flags=re.IGNORECASE)
+            content = re.sub(
+                r"\[Status: Pending Review\]", "", content, flags=re.IGNORECASE
+            )
+        if "--" in content:
+            content = re.sub(r"\bAssessed\s*--\s*\S+", "", content)
+            content = re.sub(r"--\s*\S+\s*$", "", content, flags=re.MULTILINE)
         content = content.strip()
 
         # Robust Parsing: Find all tags
-        parsed_tags = {}
-        for match in re.finditer(r"\[([\w\s]+):\s*([^\]]+)\]", header):
-            key = match.group(1).strip()
-            value = match.group(2).strip()
-            parsed_tags[key] = value
+        parsed_tags = {key.strip(): value.strip()
+                       for key, value in _ASSESSMENT_HEADER_TAGS.findall(header)}
 
         t_name = parsed_tags.get("Team")
         if t_name:
@@ -1724,18 +1832,18 @@ def _assessment_team_key(value: Any) -> str:
     return str(value or "").strip().casefold()
 
 
-def _tickets(value: Any) -> List[str]:
+def _tickets(value: Any) -> list[str]:
     # As ``_ticket_keys`` in the repair reads a ``Ticket`` tag.
     return list(dict.fromkeys(
         key for key in (part.strip() for part in str(value or "").split(",")) if key
     ))
 
 
-def _record_key(block: Dict[str, Any]) -> Tuple[Any, ...]:
+def _record_key(block: dict[str, Any]) -> tuple[Any, ...]:
     """What makes a historical block one record: its team, what it says,
     who made it, when, and under which ticket."""
 
-    def score(value: Any) -> Optional[float]:
+    def score(value: Any) -> float | None:
         try:
             return None if value in (None, "") else float(value)
         except (TypeError, ValueError):
@@ -1754,7 +1862,7 @@ def _record_key(block: Dict[str, Any]) -> Tuple[Any, ...]:
     )
 
 
-def _block_key(block: Dict[str, Any]) -> Tuple[Any, ...]:
+def _block_key(block: dict[str, Any]) -> tuple[Any, ...]:
     """One active block per team; historical blocks are records of their
     own and are only merged with an identical record."""
     if block.get("historical"):
@@ -1763,12 +1871,12 @@ def _block_key(block: Dict[str, Any]) -> Tuple[Any, ...]:
 
 
 def _deduplicate_assessment_blocks(
-    blocks: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
+    blocks: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     """One active block per team, the newest, plus every distinct
     historical block. A historical block never stands in for a team's
     active one, nor the other way round."""
-    unique: dict[Tuple[Any, ...], tuple[int, Dict[str, Any]]] = {}
+    unique: dict[tuple[Any, ...], tuple[int, dict[str, Any]]] = {}
     for index, block in enumerate(blocks):
         if not _assessment_team_key(block.get("team")):
             continue
@@ -1824,7 +1932,7 @@ def reopen_global_assessment(details: str) -> tuple[str, str]:
     return state, kept
 
 
-def remove_assessment_blocks(details: str, team: Optional[str] = None) -> str:
+def remove_assessment_blocks(details: str, team: str | None = None) -> str:
     """Remove one team's block from stored assessment text, or everything.
 
     ``team`` names the block to remove ("General" for the global one);
@@ -1866,7 +1974,7 @@ _PENDING_MARKER = re.compile(r"\[Status: Pending Review\]", re.IGNORECASE)
 _HISTORICAL_TAG = re.compile(r"\[Historical:\s*yes\s*\]", re.IGNORECASE)
 
 
-def _team_block_spans(text: str) -> List[Tuple[int, int, str, bool]]:
+def _team_block_spans(text: str) -> list[tuple[int, int, str, bool]]:
     """Start, end, team key and whether it is historical, of each block."""
     headers = list(re.finditer(r"---(?=\s*\[Team:)", mask_ssvc_details(text)))
     spans = []
@@ -1887,7 +1995,7 @@ def _team_block_spans(text: str) -> List[Tuple[int, int, str, bool]]:
     return spans
 
 
-def active_assessment_block(details: str, team: str) -> Optional[str]:
+def active_assessment_block(details: str, team: str) -> str | None:
     """``team``'s current block of ``details`` exactly as stored, without
     the pending-review marker; ``None`` when the team has none."""
     wanted = _assessment_team_key(team)
@@ -1917,7 +2025,7 @@ def replace_assessment_block(details: str, team: str, rendered: str) -> str:
 
 
 def insert_assessment_blocks(
-    details: str, rendered_blocks: List[str], *, first: bool = False
+    details: str, rendered_blocks: list[str], *, first: bool = False
 ) -> str:
     """``details`` with ``rendered_blocks`` added: before the first block when
     ``first``, otherwise after the last one. A pending-review marker stays
@@ -1948,10 +2056,10 @@ def _collapsed(value: Any) -> str:
     return " ".join(str(value or "").split())
 
 
-def _same_assessment(stored: Dict[str, Any], new: Dict[str, Any]) -> bool:
+def _same_assessment(stored: dict[str, Any], new: dict[str, Any]) -> bool:
     """Whether two blocks say the same, apart from attribution and metadata."""
 
-    def score(value: Any) -> Optional[float]:
+    def score(value: Any) -> float | None:
         try:
             return None if value in (None, "") else float(value)
         except (TypeError, ValueError):
@@ -1969,10 +2077,10 @@ def _same_assessment(stored: Dict[str, Any], new: Dict[str, Any]) -> bool:
     )
 
 
-def _metadata_differs(stored: Dict[str, Any], new: Dict[str, Any]) -> bool:
+def _metadata_differs(stored: dict[str, Any], new: dict[str, Any]) -> bool:
     """Whether ticket, evidence, coverage or assignment differ."""
 
-    def tickets(value: Any) -> List[str]:
+    def tickets(value: Any) -> list[str]:
         # As ``_ticket_keys`` in the repair reads a ``Ticket`` tag.
         return list(dict.fromkeys(
             key for key in (part.strip() for part in str(value or "").split(",")) if key
@@ -1986,7 +2094,7 @@ def _metadata_differs(stored: Dict[str, Any], new: Dict[str, Any]) -> bool:
     )
 
 
-def _attribution(block: Dict[str, Any]) -> Tuple[Any, ...]:
+def _attribution(block: dict[str, Any]) -> tuple[Any, ...]:
     user = block.get("user")
     return (
         None if user in (None, "", "unknown") else user,
@@ -1996,7 +2104,7 @@ def _attribution(block: Dict[str, Any]) -> Tuple[Any, ...]:
     )
 
 
-def _holds_something(block: Dict[str, Any]) -> bool:
+def _holds_something(block: dict[str, Any]) -> bool:
     """Whether a block tracks anything beside a decision: a text, a ticket,
     assignees, evidence, version coverage or an SSVC decision. As
     ``_holds_something`` in the repair reads it."""
@@ -2010,7 +2118,7 @@ def _holds_something(block: Dict[str, Any]) -> bool:
     )
 
 
-def _worth_keeping(block: Dict[str, Any]) -> bool:
+def _worth_keeping(block: dict[str, Any]) -> bool:
     return bool(
         block.get("historical")
         or (block.get("state") or "NOT_SET") != "NOT_SET"
@@ -2018,7 +2126,7 @@ def _worth_keeping(block: Dict[str, Any]) -> bool:
     )
 
 
-def keep_team_records(stored: str, new: str, *, saved_team: Optional[str]) -> str:
+def keep_team_records(stored: str, new: str, *, saved_team: str | None) -> str:
     """``new`` with every assessed block of ``stored`` that it drops kept.
 
     A save replaces the saved team's own block (``saved_team``; ``None`` is
@@ -2099,8 +2207,8 @@ def keep_team_records(stored: str, new: str, *, saved_team: Optional[str]) -> st
                     }
                 ),
             )
-    general: List[str] = []
-    kept: List[str] = []
+    general: list[str] = []
+    kept: list[str] = []
     for block in stored_blocks:
         key = _assessment_team_key(block["team"])
         if not _worth_keeping(block):
@@ -2135,7 +2243,7 @@ def keep_team_records(stored: str, new: str, *, saved_team: Optional[str]) -> st
     return result
 
 
-def non_compliant_approval_scopes(group: Dict[str, Any]) -> list[tuple[Scope, set[str]]]:
+def non_compliant_approval_scopes(group: dict[str, Any], *, view: ScopeView | None = None) -> list[tuple[Scope, set[str]]]:
     """Current approved decisions authored by their reviewer, per approval scope."""
     if not flag_self_approved_assessments():
         return []
@@ -2149,14 +2257,14 @@ def non_compliant_approval_scopes(group: Dict[str, Any]) -> list[tuple[Scope, se
         return []
 
     result = []
-    for scope in assessment_scopes(group).scopes:
+    for scope in (view or assessment_scopes(group)).scopes:
         flagged: set[str] = set()
         if scope.pending:
             continue
         global_reviewers = set()
         decisions = []
         for text in {details(instance) for instance in scope.instances}:
-            blocks = [block for block in parse_assessment_blocks(text)[1]
+            blocks = [block for block in _assessment_blocks_for_read(text)[1]
                       if not block.get("historical") and _decides(block.get("state"))]
             final_reviewer = next((b["reviewer"] for b in blocks if b["team"] == "General" and b["reviewer"]), None)
             if final_reviewer:
@@ -2179,12 +2287,12 @@ def non_compliant_approval_scopes(group: Dict[str, Any]) -> list[tuple[Scope, se
     return result
 
 
-def non_compliant_assessment_teams(group: Dict[str, Any]) -> list[str]:
-    return sorted({team for _, teams in non_compliant_approval_scopes(group) for team in teams})
+def non_compliant_assessment_teams(group: dict[str, Any], *, view: ScopeView | None = None) -> list[str]:
+    return sorted({team for _, teams in non_compliant_approval_scopes(group, view=view) for team in teams})
 
 
-def assessment_compliance_fields(group: Dict[str, Any]) -> dict[str, Any]:
-    teams = non_compliant_assessment_teams(group)
+def assessment_compliance_fields(group: dict[str, Any], *, view: ScopeView | None = None) -> dict[str, Any]:
+    teams = non_compliant_assessment_teams(group, view=view)
     return {
         "non_compliant_assessment_teams": teams,
         "non_compliant_lifecycle": non_compliant_lifecycle() if teams else None,
@@ -2245,6 +2353,8 @@ def _without_historical_blocks(details: str) -> str:
     kept as it is.
     """
     text = str(details or "")
+    if not _HISTORICAL_TAG.search(text):
+        return text
     spans = _team_block_spans(text)
     if not spans:
         return text
@@ -2275,7 +2385,7 @@ def blocks_in_team_order(details: str) -> str:
     ).strip()
 
 
-def historical_blocks_of(details: str) -> List[str]:
+def historical_blocks_of(details: str) -> list[str]:
     """The historical team blocks of ``details``, each exactly as stored.
 
     They are the records of this one finding. A writer that rebuilds the
@@ -2290,7 +2400,7 @@ def historical_blocks_of(details: str) -> List[str]:
     ]
 
 
-def parse_assessment_blocks(details: str) -> Tuple[str, List[Dict[str, Any]]]:
+def parse_assessment_blocks(details: str) -> tuple[str, list[dict[str, Any]]]:
     """Split stored assessment text into unstructured text and team blocks."""
     return _parse_assessment_blocks(details)
 
@@ -2299,12 +2409,12 @@ def process_assessment_details(
     new_details: str,
     user: str,
     role: str,
-    team: Optional[str] = None,
+    team: str | None = None,
     state: str = "NOT_SET",
     existing_details: str = "",
-    assigned: Optional[List[str]] = None,
-    justification: Optional[str] = None,
-) -> Tuple[str, str]:
+    assigned: list[str] | None = None,
+    justification: str | None = None,
+) -> tuple[str, str]:
     """
     Parses and merges assessment details, preserving multi-team blocks.
 

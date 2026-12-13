@@ -1,32 +1,35 @@
 import asyncio
 import base64
 import errno
+import logging
 import os
 import re
 import socket
-import ssl
-import time
-import struct
-import zlib
-import logging
 import sqlite3
+import ssl
+import struct
+import time
+import zlib
+from collections.abc import Callable
 from contextlib import contextmanager
-from uuid import uuid4
 from functools import lru_cache
-from typing import Annotated, Callable, Optional
+from typing import Annotated
 from urllib.parse import urlparse
 from urllib.request import getproxies
+from uuid import uuid4
 
 import httpx2
-from httpx2._utils import URLPattern, get_environment_proxies
 from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from httpx2._utils import URLPattern, get_environment_proxies
 from joserfc.errors import JoseError
 from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from . import assessment_emails as email_policy
+from . import production_security
 from .access_token_services import (
     SCOPE_READ,
     AccessToken,
@@ -34,10 +37,7 @@ from .access_token_services import (
     access_tokens_enabled,
     looks_like_access_token,
 )
-from . import assessment_emails as email_policy
-from . import production_security
 from .logic import get_user_profile, load_team_mapping_document
-from .team_config import team_config_from_document
 from .session_services import (
     SESSION_COOKIE,
     decode_session_token,
@@ -45,6 +45,7 @@ from .session_services import (
     load_session_config,
     needs_refresh,
 )
+from .team_config import team_config_from_document
 
 # POST routes that only read. Everything else a token may call is GET/HEAD.
 # POST /api/assessments/details is deliberately absent: it rewrites the
@@ -55,12 +56,12 @@ logger = logging.getLogger(__name__)
 
 
 class AuthSettings(BaseSettings):
-    OIDC_CLIENT_ID: Optional[str] = Field(alias="MOSA_OIDC_CLIENT_ID", default=None)
-    OIDC_CLIENT_SECRET: Optional[str] = Field(
+    OIDC_CLIENT_ID: str | None = Field(alias="MOSA_OIDC_CLIENT_ID", default=None)
+    OIDC_CLIENT_SECRET: str | None = Field(
         alias="MOSA_OIDC_CLIENT_SECRET", default=None
     )
-    OIDC_AUTHORITY: Optional[str] = Field(alias="MOSA_OIDC_AUTHORITY", default=None)
-    OIDC_REDIRECT_URI: Optional[str] = Field(
+    OIDC_AUTHORITY: str | None = Field(alias="MOSA_OIDC_AUTHORITY", default=None)
+    OIDC_REDIRECT_URI: str | None = Field(
         alias="MOSA_OIDC_REDIRECT_URI", default=None
     )
     FRONTEND_URL: str = Field(
@@ -69,8 +70,8 @@ class AuthSettings(BaseSettings):
     CONTEXT_PATH: str = Field(alias="MOSA_CONTEXT_PATH", default="/")
 
     # Support aliases from the deployment compose file too
-    ISSUER_URL: Optional[str] = Field(default=None)
-    CLIENT_ID: Optional[str] = Field(default=None)
+    ISSUER_URL: str | None = Field(default=None)
+    CLIENT_ID: str | None = Field(default=None)
     # Development settings
     DEV_DISABLE_AUTH: bool = Field(alias="MOSA_DEV_DISABLE_AUTH", default=False)
 
@@ -124,6 +125,7 @@ class AuthSettings(BaseSettings):
 auth_settings = AuthSettings()
 if production_security.PACKAGED:
     from pathlib import Path
+
     from .dt_client import DTSettings
 
     production_security.validate_production(auth_settings, DTSettings().api_url, Path("data"))

@@ -11,8 +11,8 @@ from mosa.bulk_workflows.assessment_repair import (
     create_assessment_repair_workflow,
 )
 from mosa.bulk_workflows.base import CHANGED_SINCE_PREVIEW, BulkWorkflowContext
+from mosa.bulk_workflows.persistence import persist_bulk_changes
 from mosa.finding_lifecycle_services import ORIGIN_CARRIED_OVER_BY_SAME_ISSUE
-from mosa.general_api_routes import _persist_local_assessment_payloads
 from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
 from mosa.same_issue import unknown_component_records
 
@@ -209,7 +209,7 @@ async def test_each_origin_is_written_with_its_own_origin():
         ({}, {"project_uuid": "p", "component_uuid": "b", "vulnerability_uuid": "v",
               "state": "NOT_AFFECTED", "details": "x"}),
     ]
-    persisted, written, changed = await _persist_local_assessment_payloads(deps, payloads, author="rita")
+    persisted, written, changed = await persist_bulk_changes(deps.cache_manager, payloads, author="rita")
     assert sorted(calls) == [("bulk-workflow", ["b"]), (ORIGIN_CARRIED_OVER_BY_SAME_ISSUE, ["a"])]
     assert len(persisted) == 2 and len(written) == 2 and changed == 0
     assert all("origin" not in payload for _instance, payload in written)

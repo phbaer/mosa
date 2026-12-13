@@ -29,7 +29,7 @@ counts leave out their own category. The sidebar is described in the
 | Team, their assessment (Any, Not recorded, Recorded) | Sidebar | `teams` (old links: `tag`), `team_assessment` (role default) |
 | Awaiting review | Sidebar → Quick views | `awaiting_review` (role default: on for reviewers, off for analysts; old links: `lifecycle=NEEDS_APPROVAL`) |
 | Changes requested | Quick views; Sidebar → Flags | `changes_requested=true` (off by default) |
-| Flags | Sidebar → Flags | Select any combination of MCP assessments, Non-compliant, Changes requested, Review needed, Needs mapping, Needs analysis, Result ready, Analysis queued, Analysis running and KEV. Repeated `flags` parameters match any selected flag. Older `non_compliant=true` and `changes_requested=true` links still work. |
+| Flags | Sidebar → Flags | Select any combination of MCP assessments, Non-compliant, Changes requested, Review needed, Needs mapping, Needs analysis and KEV. Repeated `flags` parameters match any selected flag. Older `non_compliant=true` and `changes_requested=true` links still work. |
 | MCP assessments | Sidebar → Flags | `flags=MCP_ASSESSMENTS` (older links with `mcp_assessments=true` also work) |
 | Status: Open, Incomplete (with Conflicting), Ready for approval, Assessed | Sidebar | `lifecycle` (role default; old values `CONFLICTING`, `INCONSISTENT`, `ASSESSED_LEGACY` are mapped, `NEEDS_APPROVAL` see Awaiting review) |
 | Analysis state | Sidebar | `analysis` (all) |
@@ -428,7 +428,7 @@ The detail workspace provides:
 Opening a finding keeps a selectable, independently scrolling backlog on desktop. Narrow screens show one finding at a time. Previous and Next follow the filtered list. Back to findings restores it. The editor keeps drafts when switching between tabs and owners.
 
 Compact vulnerability rows expose the current workflow state, such as mapping
-needed, analysis running, result ready, assessment needed, awaiting review, or
+needed, analysis needed, assessment needed, awaiting review, or
 complete. Team badges wrap when the list narrows. Inside the card, the tab
 status badges say what is still missing.
 
@@ -661,6 +661,11 @@ decision, scope, CVSS and suppression. After a short pause, **Confirm approval**
 saves against the reviewed revision. Edits or Escape cancel the confirmation.
 **Use worst for Global** fills the draft, and **Save draft** saves it without approval.
 
+Switching tasks or vulnerabilities closes an unconfirmed save preview.
+A save already sent can still complete on the server. Its response cannot
+open a conflict dialog or replace the draft on the next vulnerability.
+Reopen the original finding and check its saved revision before retrying.
+
 Approval removes the pending status while recording a Global decision. The server asks for it in so
 many words: `POST /api/assessment` accepts `approve: true` from reviewers, and
 refuses it from anyone else (403). Ordinary saves and repairs keep a pending assessment
@@ -685,6 +690,10 @@ their attribution intact and records no approval. See
 Open a submitted team's assessment and choose **Request changes**. Enter
 what the team should address. The reviewer and request time are saved with
 the rationale. The original technical assessment stays available.
+The dialog uses the revisions you saw when you opened it. If a save
+conflicts, close the dialog, reload the details and review the new
+assessment before trying again. Switching tasks or vulnerabilities closes
+the dialog. A request already sent may still complete on the server.
 
 An outstanding request blocks Global approval and returns the team to
 **Needs my assessment**. The vulnerability can remain in **Awaiting review**
@@ -1180,11 +1189,23 @@ Reviewer-only archives preserve project versions, SBOMs, findings,
 vulnerability details, and normalized assessments.
 
 - Export: `POST /api/project-archives/exports`
-- Import preview: `POST /api/project-archives/imports`
+- Import preview: `POST /api/project-archives/imports` accepts a ZIP up to 16 GiB
+  with up to 16 GiB of expanded data and 10,000 members. Each version
+  (combined JSON), evidence file and individual member is limited to 256 MiB
+  uncompressed. The manifest limit is 8 MiB. These limits also apply when
+  creating archives. Split larger exports by version. Ingress limits may be lower.
 - Apply: `POST /api/project-archives/imports/{task_id}/apply` with
   `create_missing` or `update`
-- Stored snapshots: `GET /api/project-archives/snapshots`
+- Stored snapshots: `GET /api/project-archives/snapshots` reads manifest metadata only.
+  Preview and apply verify member checksums. Apply parses all versions before writing.
 - Schema: `mosa.project-archive/v2`
+
+A completed import preview can be applied once. If apply fails, check the
+target for partial changes, upload again and review the new preview.
+Every minute mosa expires terminal archive tasks under the [task limits](configuration.md).
+Expiry removes the associated unchanged upload. Exports follow their own
+retention policy. A restart loses task records and can leave orphaned
+uploads on disk. Review those manually before removing them.
 
 In [disabled export mode](import-export.md#export), you can download and
 preview archives. Applying an import returns HTTP 409 because it writes to
@@ -1194,6 +1215,10 @@ Restore matches project name/version first, then remaps changed UUIDs by
 component PURL/name/version/BOM ref and vulnerability ID/name/aliases. Audit
 history and comments are not replayed. ZIPs default to `data/project_archives`;
 optional Git-friendly expanded trees default to `data/project_archives_git`.
+Export serializes members one at a time into a private temporary ZIP and
+publishes the ZIP only after validating the layout. Optional expansion
+reads the completed ZIP and verifies each copied member. Allow space for
+the temporary ZIP and the expanded tree while an export is running.
 
 
 ## Reopened assessments

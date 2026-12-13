@@ -1,9 +1,10 @@
 """The entities of ``mosa.dump/1``, where they come from, and what happens
 to every table and column of the databases (``COLUMN_MAP``)."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ..access_token_services import (
     ACCESS_TOKEN_MIGRATION_NAMESPACE,
@@ -13,15 +14,18 @@ from ..assessment_outbox_services import (
     ASSESSMENT_OUTBOX_MIGRATION_NAMESPACE,
     get_assessment_outbox_migrations_path,
 )
-from ..code_analysis_result_services import (
-    CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE,
-    get_code_analysis_result_migrations_path,
+from ..code_evidence_paths import (
+    CODE_EVIDENCE_MIGRATION_NAMESPACE,
+    get_code_evidence_migrations_path,
 )
 from ..finding_lifecycle_services import (
     FINDING_LIFECYCLE_MIGRATION_NAMESPACE,
     get_finding_lifecycle_migrations_path,
 )
-from ..local_store import LOCAL_STORE_MIGRATION_NAMESPACE, get_local_store_migrations_path
+from ..local_store import (
+    LOCAL_STORE_MIGRATION_NAMESPACE,
+    get_local_store_migrations_path,
+)
 from ..saved_view_services import (
     SAVED_VIEWS_MIGRATION_NAMESPACE,
     get_saved_view_migrations_path,
@@ -33,7 +37,7 @@ MIGRATION_PATHS: dict[str, Callable[[], Path]] = {
     LOCAL_STORE_MIGRATION_NAMESPACE: get_local_store_migrations_path,
     ASSESSMENT_OUTBOX_MIGRATION_NAMESPACE: get_assessment_outbox_migrations_path,
     ACCESS_TOKEN_MIGRATION_NAMESPACE: get_access_token_migrations_path,
-    CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE: get_code_analysis_result_migrations_path,
+    CODE_EVIDENCE_MIGRATION_NAMESPACE: get_code_evidence_migrations_path,
     FINDING_LIFECYCLE_MIGRATION_NAMESPACE: get_finding_lifecycle_migrations_path,
     SAVED_VIEWS_MIGRATION_NAMESPACE: get_saved_view_migrations_path,
 }
@@ -73,10 +77,8 @@ ENTITIES: dict[str, EntitySpec] = {
         EntitySpec("source_analysis", LOCAL_STORE_MIGRATION_NAMESPACE, "source_analyses", GROUP_SOURCE, _key),
         EntitySpec("token_audit", ACCESS_TOKEN_MIGRATION_NAMESPACE, "access_token_audit", GROUP_RECORD, lambda r: r["audit_id"]),
         EntitySpec("access_token", ACCESS_TOKEN_MIGRATION_NAMESPACE, "access_tokens", GROUP_CREDENTIALS, lambda r: r["token_id"]),
-        EntitySpec("code_analysis_result", CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE, "code_analysis_results", GROUP_RECORD, lambda r: r["analysis_run_id"]),
-        EntitySpec("code_analysis_application", CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE, "code_analysis_result_applications", GROUP_RECORD, lambda r: (r["analysis_run_id"], r["finding_uuid"])),
-        EntitySpec("code_evidence", CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE, "code_evidence", GROUP_RECORD, lambda r: r["evidence_id"]),
-        EntitySpec("code_evidence_application", CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE, "code_evidence_applications", GROUP_RECORD, lambda r: (r["evidence_id"], r["finding_uuid"], r.get("team", ""), r.get("assessment_revision", -1))),
+        EntitySpec("code_evidence", CODE_EVIDENCE_MIGRATION_NAMESPACE, "code_evidence", GROUP_RECORD, lambda r: r["evidence_id"]),
+        EntitySpec("code_evidence_application", CODE_EVIDENCE_MIGRATION_NAMESPACE, "code_evidence_applications", GROUP_RECORD, lambda r: (r["evidence_id"], r["finding_uuid"], r.get("team", ""), r.get("assessment_revision", -1))),
         EntitySpec("finding_presence", FINDING_LIFECYCLE_MIGRATION_NAMESPACE, "finding_presence", GROUP_RECORD, _key),
         EntitySpec("finding_read", FINDING_LIFECYCLE_MIGRATION_NAMESPACE, "finding_reads", GROUP_RECORD, lambda r: r["project_uuid"]),
         EntitySpec("account_profile", ACCESS_TOKEN_MIGRATION_NAMESPACE, "account_profiles", GROUP_RECORD, lambda r: r["username"]),
@@ -84,7 +86,6 @@ ENTITIES: dict[str, EntitySpec] = {
         EntitySpec("session_version", ACCESS_TOKEN_MIGRATION_NAMESPACE, "session_versions", GROUP_RECORD, lambda r: r["username"]),
         EntitySpec("saved_view", SAVED_VIEWS_MIGRATION_NAMESPACE, "saved_views", GROUP_RECORD, lambda r: r["code"]),
         EntitySpec("saved_view_default", SAVED_VIEWS_MIGRATION_NAMESPACE, "saved_view_defaults", GROUP_RECORD, lambda r: (r["subject_kind"], r["subject"], r["project"])),
-        EntitySpec("tmrescore_proposal", None, None, GROUP_RECORD, lambda r: r["project_name"]),
         EntitySpec("instance_metadata", LOCAL_STORE_MIGRATION_NAMESPACE, "store_metadata", GROUP_RECORD, lambda r: r["key"]),
     )
 }
@@ -115,9 +116,7 @@ MARKER = "marker: migration bookkeeping; a restore writes 'done' markers"
 TABLE_MAP: dict[str, str] = {
     "assessment_fields": DERIVED,
     "assessment_team_fields": DERIVED,
-    "code_analysis_assessment_metadata": DERIVED,
     "assessment_outbox_metadata": MARKER,
-    "code_analysis_result_meta": MARKER,
     "schema_migrations": "marker: listed per store in manifest.stores[].migrations",
     # Read from Dependency-Track in the background for the VDR
     # recommendation; an empty table is read again after a restore.
@@ -167,6 +166,7 @@ COLUMN_MAP: dict[str, dict[str, str]] = {
         "author": field("revision", "author"),
         "created_at": field("revision", "created_at"),
         "text_in_record": STORAGE + " into value.details",
+        "pending_evidence": field("revision", "pending_evidence"),
     },
     "assessment_outbox": {
         **{column: field("outbox_entry", target) for column, target in _KEY.items()},
@@ -268,37 +268,6 @@ COLUMN_MAP: dict[str, dict[str, str]] = {
             )
         },
         "target_json": field("token_audit", "target"),
-    },
-    "code_analysis_results": {
-        "analysis_run_id": field("code_analysis_result", "analysis_run_id"),
-        "payload_json": field("code_analysis_result", "payload"),
-        **{
-            column: LOOKUP
-            for column in (
-                "project_name_lower",
-                "vuln_id_lower",
-                "component_name_lower",
-                "source_lower",
-                "context_fingerprint",
-                "finished_at",
-                "submitted_at",
-                "recorded_at",
-                "record_timestamp",
-            )
-        },
-    },
-    "code_analysis_result_applications": {
-        column: field("code_analysis_application", column)
-        for column in (
-            "analysis_run_id",
-            "finding_uuid",
-            "group_id_lower",
-            "workflow_id",
-            "status",
-            "applied_by",
-            "applied_at",
-            "payload_fingerprint",
-        )
     },
     "code_evidence": {
         **{

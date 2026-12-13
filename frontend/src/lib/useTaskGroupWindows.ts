@@ -5,10 +5,7 @@ import type { GroupedVuln } from '../types'
 
 type MaybePromise<T> = T | Promise<T>
 
-// The server cancels a grouped query when a newer one of the same user and
-// task arrives (a higher generation). Generations therefore grow across page
-// mounts and tabs, not per mount: a remounted page that started again at 1
-// lost every request to the previous mount's still running one (409).
+// Keep generations increasing for older servers which ignore view_id.
 let lastGeneration = 0
 // The server's largest page (GET /tasks/{id}/groups, ``limit``).
 const MAX_WINDOW_LIMIT = 1000
@@ -68,6 +65,8 @@ export function useTaskGroupWindows({
     const requestedQueryKey = ref<string | null>(null)
     let appliedTaskId: string | null = null
     let requestId = 0
+    // A project snapshot can be open in several tabs or independent views.
+    const viewId = crypto.getRandomValues(new Uint32Array(4)).join("-")
     let generation = 0
     let activeRequestController: AbortController | null = null
     let activeCountsController: AbortController | null = null
@@ -95,6 +94,7 @@ export function useTaskGroupWindows({
                 limit: 1,
                 include_counts: true,
                 generation,
+                view_id: viewId,
             }, {
                 signal: requestController.signal,
             })
@@ -217,6 +217,7 @@ export function useTaskGroupWindows({
             ...querySnapshot,
             limit: keepPosition ? Math.min(MAX_WINDOW_LIMIT, Math.max(limit, groups.value.length)) : limit,
             generation,
+            view_id: viewId,
         }
         if (shouldReset) {
             pageQuery.offset = 0

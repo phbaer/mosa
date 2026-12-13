@@ -1,22 +1,37 @@
 import base64
+import copy
 import hashlib
 import hmac
 import json
 import os
-from collections import deque
-from datetime import UTC, datetime
 import time
 import uuid
+from collections import deque
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any
 from urllib.parse import urlencode
 
 import uvicorn
 from cryptography.hazmat.primitives.asymmetric import rsa
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import HTMLResponse, RedirectResponse
 from jose import jwt
 from pydantic import BaseModel
+
+try:
+    from .mock_workload import log, workload_from_environment
+except ImportError:  # Started as a top-level module, e.g. uvicorn --app-dir test_setup.
+    from mock_workload import log, workload_from_environment
 
 app = FastAPI()
 
@@ -133,11 +148,11 @@ class Project(BaseModel):
 class Analysis(BaseModel):
     analysisState: str
     isSuppressed: bool = False
-    analysisDetails: Optional[str] = None
-    analysisJustification: Optional[str] = None
-    analysisResponse: Optional[str] = None
-    comment: Optional[str] = None
-    analysisComments: Optional[list] = None
+    analysisDetails: str | None = None
+    analysisJustification: str | None = None
+    analysisResponse: str | None = None
+    comment: str | None = None
+    analysisComments: list | None = None
 
 
 class AnalysisUpdate(BaseModel):
@@ -146,10 +161,10 @@ class AnalysisUpdate(BaseModel):
     vulnerability: str
     analysisState: str
     isSuppressed: bool = False
-    analysisDetails: Optional[str] = None
-    analysisJustification: Optional[str] = None
-    analysisResponse: Optional[str] = None
-    comment: Optional[str] = None
+    analysisDetails: str | None = None
+    analysisJustification: str | None = None
+    analysisResponse: str | None = None
+    comment: str | None = None
 
 
 # Mock Data
@@ -260,7 +275,7 @@ mock_projects = [
 
 def load_vulnerability_definitions():
     definitions_path = Path(__file__).resolve().parent / "vuln_definitions.json"
-    with open(definitions_path, "r", encoding="utf-8") as f:
+    with open(definitions_path, encoding="utf-8") as f:
         payload = json.load(f)
     return {entry["uuid"]: entry for entry in payload}
 
@@ -270,6 +285,8 @@ def _seed_analysis_path() -> Path:
 
 
 def _runtime_analysis_path() -> Path:
+    if WORKLOAD is not None:
+        return WORKLOAD.runtime_analysis_path
     return Path(__file__).resolve().parent / "mock_dt_analysis.runtime.json"
 
 
@@ -292,9 +309,102 @@ def save_mock_analysis():
 mock_vulnerabilities = load_vulnerability_definitions()
 mock_analysis = {}
 
+# An optional synthetic workload (MOSA_MOCK_DT_WORKLOAD). Its projects and
+# findings are generated; mock_analysis then holds only the analysis changes
+# made since the bundle was loaded.
+WORKLOAD = workload_from_environment()
+WORKLOAD_PROJECT_UUIDS = WORKLOAD.project_uuids if WORKLOAD is not None else frozenset()
+if WORKLOAD is not None:
+    mock_projects.extend(Project(**project) for project in WORKLOAD.projects)
+    mock_vulnerabilities.update(WORKLOAD.vulnerabilities)
+# (source, vulnId) -> definition, first match kept. Lookups by id are common
+# during a sync, so they must not scan the whole catalogue.
+mock_vulnerabilities_by_id: dict[tuple, dict] = {}
+for _vulnerability in mock_vulnerabilities.values():
+    mock_vulnerabilities_by_id.setdefault((_vulnerability.get("source"), _vulnerability.get("vulnId")), _vulnerability)
+
 
 def _analysis_key(project: str, component: str, vulnerability: str) -> str:
     return f"{project}:{component}:{vulnerability}"
+
+
+def _stored_analysis(key: str):
+    if key in mock_analysis:
+        return mock_analysis[key]
+    return WORKLOAD.analysis_default(key) if WORKLOAD is not None else None
+
+
+def _analysis_record(key: str) -> dict:
+    """Return the editable analysis record for a key, creating it if needed."""
+    if key not in mock_analysis:
+        base = WORKLOAD.analysis_default(key) if WORKLOAD is not None else None
+        mock_analysis[key] = copy.deepcopy(base) if base is not None else {
+            "analysisState": "NOT_SET",
+            "isSuppressed": False,
+            "analysisDetails": "",
+            "analysisComments": [],
+        }
+    return mock_analysis[key]
+
+
+def _overlay_stored_analysis(finding: dict) -> dict:
+    stored = mock_analysis.get(finding["matrix"])
+    return finding if stored is None else {**finding, "analysis": stored}
+
+
+# Responses for the workload are built once and reused until the analysis of
+# that project changes. Per project: rows and serialized bodies; "*" holds the
+# portfolio, which any change drops.
+_workload_cache: dict[str, dict[str, Any]] = {}
+
+
+def _workload_label(project_uuid: str) -> str:
+    if project_uuid == "*":
+        return "portfolio"
+    project = next((p for p in mock_projects if p.uuid == project_uuid), None)
+    return f"{project.name} {project.version}" if project else project_uuid
+
+
+def _workload_value(project_uuid: str, variant: str, build):
+    entries = _workload_cache.setdefault(project_uuid, {})
+    if variant in entries:
+        log.debug("cache hit: %s %s", _workload_label(project_uuid), variant)
+        return entries[variant]
+    started = time.perf_counter()
+    value = build()
+    entries[variant] = value
+    if isinstance(value, bytes):
+        size = f"{len(value) / 1_000_000:.1f} MB"
+    else:
+        size = f"{len(value)} rows"
+    log.info("built %s for %s: %s in %.2f s",
+             variant, _workload_label(project_uuid), size, time.perf_counter() - started)
+    return value
+
+
+def _forget_workload(project_uuid: str) -> None:
+    _workload_cache.pop(project_uuid, None)
+    _workload_cache.pop("*", None)
+
+
+def _workload_rows(project_uuid: str, suppressed: bool) -> list:
+    return _workload_value(project_uuid, f"rows:{bool(suppressed)}",
+                           lambda: list(finding_rows(project_uuid, suppressed)))
+
+
+def _workload_portfolio_rows(show_suppressed: bool) -> list:
+    return _workload_value("*", f"rows:{bool(show_suppressed)}", lambda: [
+        row for project in mock_projects
+        for row in finding_rows(project.uuid, show_suppressed, portfolio=True)
+    ])
+
+
+def _body_response(project_uuid: str, name: str, build, headers: dict | None = None) -> Response:
+    body = _workload_value(
+        project_uuid, f"body:{name}",
+        lambda: json.dumps(build(), separators=(",", ":")).encode("utf-8"),
+    )
+    return Response(content=body, media_type="application/json", headers=headers)
 
 
 def _initialize_default_analysis() -> None:
@@ -303,7 +413,7 @@ def _initialize_default_analysis() -> None:
 
     # Pre-populate other projects with default state
     for p in mock_projects:
-        if p.uuid == PROJECT_UUID:
+        if p.uuid == PROJECT_UUID or p.uuid in WORKLOAD_PROJECT_UUIDS:
             continue
         mock_analysis[_analysis_key(p.uuid, COMPONENT_UUID, VULN_UUID_1)] = {
             "analysisState": "NOT_SET",
@@ -321,7 +431,7 @@ def get_me(request: Request):
 
 
 @app.get("/api/v1/project")
-def get_projects(request: Request, response: Response, name: Optional[str] = None,
+def get_projects(request: Request, response: Response, name: str | None = None,
                  pageNumber: int = Query(1, ge=1), pageSize: int = Query(100, ge=1)):
     check_auth(request)
     projects = [p for p in mock_projects if not name or p.name == name]
@@ -351,9 +461,9 @@ def get_project(request: Request, project_uuid: str):
 async def upload_bom(
     request: Request,
     bom: UploadFile = File(...),
-    project: Optional[str] = Form(None),
-    projectName: Optional[str] = Form(None),
-    projectVersion: Optional[str] = Form(None),
+    project: str | None = Form(None),
+    projectName: str | None = Form(None),
+    projectVersion: str | None = Form(None),
     autoCreate: bool = Form(False),
 ):
     check_auth(request)
@@ -447,6 +557,9 @@ def get_findings(project_uuid: str):
     project = next((p for p in mock_projects if p.uuid == project_uuid), None)
     if not project:
         raise HTTPException(404, "The project could not be found.")
+
+    if project_uuid in WORKLOAD_PROJECT_UUIDS:
+        return [_overlay_stored_analysis(f) for f in WORKLOAD.findings(project_uuid)]
 
     # Generate findings for this project
     # We pretend every project uses the same component with the same vulns for simplicity
@@ -828,8 +941,11 @@ def finding_rows(project_uuid: str, include_suppressed: bool, *, portfolio=False
         if suppressed and not include_suppressed:
             continue
         analysis = {"state": stored.get("analysisState", "NOT_SET"), "isSuppressed": suppressed}
-        if (portfolio or DT_MAJOR == "5") and stored.get("analysisDetails") is not None:
-            analysis["detail"] = stored["analysisDetails"]
+        if portfolio or DT_MAJOR == "5":
+            # Dependency-Track 5.x packages the details of every finding, as an
+            # empty string when there are none (mosa reads the export's
+            # analysis as complete; see DTClient.get_vulnerabilities).
+            analysis["detail"] = stored.get("analysisDetails") or ""
         yield {**finding, "component": {**finding["component"], "project": project_uuid}, "analysis": analysis}
 
 
@@ -844,6 +960,12 @@ def findings_page(response, rows, page_number, page_size):
 @app.get("/api/v1/finding/project/{project_uuid}")
 def project_findings(project_uuid: str, response: Response, suppressed: bool = False,
                      pageNumber: int = Query(1, ge=1), pageSize: int = Query(100, ge=1)):
+    if project_uuid in WORKLOAD_PROJECT_UUIDS:
+        rows = _workload_rows(project_uuid, suppressed)
+        if DT_MAJOR == "4":
+            return _body_response(project_uuid, f"findings:{bool(suppressed)}", lambda: rows,
+                                  headers={"X-Total-Count": str(len(rows))})
+        return findings_page(response, rows, pageNumber, pageSize)
     rows = list(finding_rows(project_uuid, suppressed))
     if DT_MAJOR == "4":
         response.headers["X-Total-Count"] = str(len(rows))
@@ -854,21 +976,31 @@ def project_findings(project_uuid: str, response: Response, suppressed: bool = F
 @app.get("/api/v1/finding")
 def portfolio_findings(response: Response, showSuppressed: bool = False,
                        pageNumber: int = Query(1, ge=1), pageSize: int = Query(100, ge=1)):
-    rows = [row for project in mock_projects
-            for row in finding_rows(project.uuid, showSuppressed, portfolio=True)]
+    if WORKLOAD is not None:
+        rows = _workload_portfolio_rows(showSuppressed)
+    else:
+        rows = [row for project in mock_projects
+                for row in finding_rows(project.uuid, showSuppressed, portfolio=True)]
     return findings_page(response, rows, pageNumber, pageSize)
 
 
 @app.get("/api/v1/vulnerability/source/{source}/vuln/{vuln_id}")
 def vulnerability_by_id(source: str, vuln_id: str):
-    for vulnerability in mock_vulnerabilities.values():
-        if vulnerability.get("source") == source and vulnerability.get("vulnId") == vuln_id:
-            return vulnerability
-    raise HTTPException(404, "The vulnerability could not be found.")
+    vulnerability = mock_vulnerabilities_by_id.get((source, vuln_id))
+    if vulnerability is None:
+        raise HTTPException(404, "The vulnerability could not be found.")
+    return vulnerability
 
 
 @app.get("/api/v1/finding/project/{project_uuid}/export")
 def export_findings(project_uuid: str):
+    if project_uuid in WORKLOAD_PROJECT_UUIDS:
+        # Cached with the timestamp of its first build.
+        return _body_response(project_uuid, "export", lambda: _export_payload(project_uuid))
+    return _export_payload(project_uuid)
+
+
+def _export_payload(project_uuid: str) -> dict:
     return {
         "version": "1.4" if DT_MAJOR == "4" else "1.5",
         "meta": {**version(), "timestamp": datetime.now(UTC).isoformat()},
@@ -886,6 +1018,12 @@ def export_findings(project_uuid: str):
 
 @app.get("/api/v1/vulnerability/project/{project_uuid}")
 def get_vulns(project_uuid: str):
+    if project_uuid in WORKLOAD_PROJECT_UUIDS:
+        return _body_response(project_uuid, "vulns", lambda: _vulnerabilities(project_uuid))
+    return _vulnerabilities(project_uuid)
+
+
+def _vulnerabilities(project_uuid: str) -> list:
     # Return vulnerabilities present in the project
     findings = get_findings(project_uuid)
     # Extract unique vulns
@@ -899,6 +1037,9 @@ def get_vulns(project_uuid: str):
 @app.get("/api/v1/bom/cyclonedx/project/{project_uuid}")
 def get_bom(project_uuid: str):
     project = next((p for p in mock_projects if p.uuid == project_uuid), None)
+
+    if project_uuid in WORKLOAD_PROJECT_UUIDS:
+        return _body_response(project_uuid, "bom", lambda: WORKLOAD.bom(project_uuid))
 
     if project_uuid == PROJECT_DEEP_GRAPH_UUID:
         # Deep branching demo for the frontend dependency graph:
@@ -1267,92 +1408,84 @@ def get_bom(project_uuid: str):
 @app.get("/api/v1/analysis")
 def get_analysis(project: str, component: str, vulnerability: str):
     key = f"{project}:{component}:{vulnerability}"
-    if key not in mock_analysis:
+    stored = _stored_analysis(key)
+    if stored is None:
         raise HTTPException(404, "No analysis exists.")
-    return mock_analysis[key]
+    return stored
 
 
 @app.put("/api/v1/analysis")
 def update_analysis(update: AnalysisUpdate):
     key = f"{update.project}:{update.component}:{update.vulnerability}"
-    if key not in mock_analysis:
-        mock_analysis[key] = {
-            "analysisState": "NOT_SET",
-            "isSuppressed": False,
-            "analysisDetails": "",
-            "analysisComments": [],
-        }
+    record = _analysis_record(key)
+    _forget_workload(update.project)
 
-    mock_analysis[key]["analysisState"] = update.analysisState
-    mock_analysis[key]["isSuppressed"] = update.isSuppressed
+    record["analysisState"] = update.analysisState
+    record["isSuppressed"] = update.isSuppressed
     if update.analysisDetails is not None:
-        mock_analysis[key]["analysisDetails"] = update.analysisDetails
+        record["analysisDetails"] = update.analysisDetails
     if update.analysisJustification:
-        mock_analysis[key]["analysisJustification"] = update.analysisJustification
+        record["analysisJustification"] = update.analysisJustification
     if update.analysisResponse:
-        mock_analysis[key]["analysisResponse"] = update.analysisResponse
+        record["analysisResponse"] = update.analysisResponse
     if update.comment:
         # In D-T, comments are usually a list.
-        if "analysisComments" not in mock_analysis[key]:
-            mock_analysis[key]["analysisComments"] = []
+        if "analysisComments" not in record:
+            record["analysisComments"] = []
 
         # Add to the comments list (which is what mosa reads)
-        mock_analysis[key]["analysisComments"].append(
+        record["analysisComments"].append(
             {"comment": update.comment, "timestamp": int(time.time() * 1000)}
         )
 
         # Also append to details for backward compatibility in the text view if needed
-        if "analysisDetails" not in mock_analysis[key]:
-            mock_analysis[key]["analysisDetails"] = ""
-        mock_analysis[key]["analysisDetails"] += f"\n\n[Comment] {update.comment}"
+        if "analysisDetails" not in record:
+            record["analysisDetails"] = ""
+        record["analysisDetails"] += f"\n\n[Comment] {update.comment}"
 
     save_mock_analysis()
-    return mock_analysis[key]
+    return record
 
 
 class MockAnalysisOverride(BaseModel):
     project: str
     component: str
     vulnerability: str
-    analysisState: Optional[str] = None
-    isSuppressed: Optional[bool] = None
-    analysisDetails: Optional[str] = None
-    analysisJustification: Optional[str] = None
-    analysisComments: Optional[list] = None
+    analysisState: str | None = None
+    isSuppressed: bool | None = None
+    analysisDetails: str | None = None
+    analysisJustification: str | None = None
+    analysisComments: list | None = None
 
 
 @app.get("/api/v1/mock/analysis")
 def get_mock_analysis(project: str, component: str, vulnerability: str):
     key = _analysis_key(project, component, vulnerability)
-    if key not in mock_analysis:
+    stored = _stored_analysis(key)
+    if stored is None:
         raise HTTPException(status_code=404, detail="Mock analysis entry not found")
-    return mock_analysis[key]
+    return stored
 
 
 @app.post("/api/v1/mock/analysis")
 def set_mock_analysis(override: MockAnalysisOverride):
     key = _analysis_key(override.project, override.component, override.vulnerability)
-    if key not in mock_analysis:
-        mock_analysis[key] = {
-            "analysisState": "NOT_SET",
-            "isSuppressed": False,
-            "analysisDetails": "",
-            "analysisComments": [],
-        }
+    record = _analysis_record(key)
+    _forget_workload(override.project)
 
     if override.analysisState is not None:
-        mock_analysis[key]["analysisState"] = override.analysisState
+        record["analysisState"] = override.analysisState
     if override.isSuppressed is not None:
-        mock_analysis[key]["isSuppressed"] = override.isSuppressed
+        record["isSuppressed"] = override.isSuppressed
     if override.analysisDetails is not None:
-        mock_analysis[key]["analysisDetails"] = override.analysisDetails
+        record["analysisDetails"] = override.analysisDetails
     if override.analysisJustification is not None:
-        mock_analysis[key]["analysisJustification"] = override.analysisJustification
+        record["analysisJustification"] = override.analysisJustification
     if override.analysisComments is not None:
-        mock_analysis[key]["analysisComments"] = override.analysisComments
+        record["analysisComments"] = override.analysisComments
 
     save_mock_analysis()
-    return mock_analysis[key]
+    return record
 
 
 @app.post("/api/v1/mock/analysis/reset")
@@ -1360,6 +1493,7 @@ def reset_mock_analysis():
     runtime_path = _runtime_analysis_path()
     if runtime_path.exists():
         runtime_path.unlink()
+    _workload_cache.clear()
     _initialize_default_analysis()
     save_mock_analysis()
     return {"status": "reset"}
@@ -1392,7 +1526,7 @@ def openid_configuration(request: Request):
 def authorize(
     client_id: str,
     redirect_uri: str,
-    state: Optional[str] = None,
+    state: str | None = None,
     scope: str = "openid",
     response_type: str = "code",
     code_challenge: str = "",
@@ -1567,8 +1701,8 @@ def token(
     code: str = Form(...),
     grant_type: str = Form(...),
     redirect_uri: str = Form(...),
-    client_id: Optional[str] = Form(None),
-    client_secret: Optional[str] = Form(None),
+    client_id: str | None = Form(None),
+    client_secret: str | None = Form(None),
     code_verifier: str = Form(...),
 ):
     authorization_code = oidc_authorization_codes.pop(code, None)

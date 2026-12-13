@@ -1,10 +1,14 @@
 import asyncio
-from typing import Annotated, Optional
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from .code_evidence_services import CodeEvidenceError, CodeEvidenceNotFoundError, CodeEvidenceWithdrawnError
+from .code_evidence_services import (
+    CodeEvidenceError,
+    CodeEvidenceNotFoundError,
+    CodeEvidenceWithdrawnError,
+)
 
 
 class CodeEvidenceWithdrawRequest(BaseModel):
@@ -23,8 +27,8 @@ def create_code_evidence_router(code_evidence_store, get_user_role, current_user
         vuln_id: str,
         *,
         user: Annotated[str, Depends(current_user_dependency)],
-        component_name: Annotated[Optional[list[str]], Query()] = None,
-        vuln_alias: Annotated[Optional[list[str]], Query()] = None,
+        component_name: Annotated[list[str] | None, Query()] = None,
+        vuln_alias: Annotated[list[str] | None, Query()] = None,
         include_withdrawn: Annotated[bool, Query()] = False,
     ):
         store = code_evidence_store
@@ -97,9 +101,12 @@ def create_code_evidence_router(code_evidence_store, get_user_role, current_user
     @router.get("/code-evidence/{evidence_id}/package")
     async def evidence_package_download(evidence_id: str,
         user: Annotated[str, Depends(current_user_dependency)]):
-        store, _record = await evidence_record(evidence_id)
+        if code_evidence_store is None:
+            raise HTTPException(status_code=404, detail="Code evidence not found.")
         try:
-            content = await asyncio.to_thread(store.evidence_package, evidence_id)
+            content = await asyncio.to_thread(code_evidence_store.evidence_package, evidence_id)
+        except CodeEvidenceNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Code evidence not found.") from exc
         except CodeEvidenceError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return Response(content, media_type="application/zip", headers={

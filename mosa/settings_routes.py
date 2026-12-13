@@ -3,15 +3,24 @@ import hashlib
 import json
 import logging
 import os
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Annotated, Any, Awaitable, Callable, Optional
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+)
 
-from .backup_routes import backup_router
-from . import workspace_cleanup
+from . import assessment_emails, auth, workspace_cleanup
 from .access_token_services import access_token_store
-from . import assessment_emails, auth
+from .backup_routes import backup_router
 from .rescore_rule_services import rescore_editor_catalog
 from .settings_files import write_settings_file as default_write_settings_file
 from .team_config import (
@@ -20,6 +29,15 @@ from .team_config import (
     team_config_errors,
     team_config_from_document,
 )
+
+MAX_SETTINGS_BYTES = 8 * 1024**2
+
+
+async def _read_settings_upload(file: UploadFile) -> bytes:
+    content = await file.read(MAX_SETTINGS_BYTES + 1)
+    if len(content) > MAX_SETTINGS_BYTES:
+        raise HTTPException(status_code=413, detail="Settings upload exceeds 8 MiB")
+    return content
 
 
 @dataclass(frozen=True)
@@ -38,13 +56,13 @@ class SettingsRouteDeps:
     # (``mosa.settings_files.write_settings_file``).
     write_settings_file: Callable[..., str] = default_write_settings_file
     # ``TeamMappingReportService.current`` (mosa.team_mapping_report).
-    mapping_report: Optional[Callable[..., Awaitable[dict[str, Any]]]] = None
+    mapping_report: Callable[..., Awaitable[dict[str, Any]]] | None = None
     # The mapping file as stored (either format); defaults to
     # ``load_team_mapping``, which is the same for the older format.
-    load_team_mapping_document: Optional[Callable[[], dict[str, Any]]] = None
+    load_team_mapping_document: Callable[[], dict[str, Any]] | None = None
     # ``TeamMappingReportService.tree`` and ``.preview``.
-    mapping_tree: Optional[Callable[..., Awaitable[dict[str, Any]]]] = None
-    mapping_preview: Optional[Callable[..., Awaitable[dict[str, Any]]]] = None
+    mapping_tree: Callable[..., Awaitable[dict[str, Any]]] | None = None
+    mapping_preview: Callable[..., Awaitable[dict[str, Any]]] | None = None
 
 
 def _require_sysadmin(deps: SettingsRouteDeps, user: str, detail: str) -> None:
@@ -132,7 +150,7 @@ def _register_mapping_routes(
     async def get_team_mapping_tree(
         user: CurrentUser,
         project_uuid: Annotated[str, Query(min_length=1, max_length=200)],
-        ref: Annotated[Optional[str], Query(max_length=2000)] = None,
+        ref: Annotated[str | None, Query(max_length=2000)] = None,
     ):
         """One level of a version's BOM tree: the root, or the children of
         ``ref``, each with its owner (team and why) and finding counts."""
@@ -205,8 +223,8 @@ def _register_mapping_routes(
     ):
         _require_sysadmin(deps, user, "Only system administrators can modify team mapping")
         target_path = deps.get_team_mapping_path()
+        content = await _read_settings_upload(file)
         try:
-            content = await file.read()
             parsed = json.loads(content)
         except ValueError:
             return {"status": "error", "message": "Invalid JSON"}
@@ -346,10 +364,7 @@ def _register_role_routes(
     ):
         _require_sysadmin(deps, user, "Only system administrators can modify roles")
         target_path = deps.get_user_roles_path()
-        try:
-            content = await file.read()
-        except Exception as exc:
-            return {"status": "error", "message": str(exc)}
+        content = await _read_settings_upload(file)
         async with edit_lock:
             _require_sysadmin(deps, user, "Only system administrators can modify roles")
             return await _write(
@@ -421,10 +436,7 @@ def _register_rescore_rule_routes(
     ):
         _require_sysadmin(deps, user, "Only system administrators can modify rescore rules")
         target_path = deps.get_rescore_rules_path()
-        try:
-            content = await file.read()
-        except Exception as exc:
-            return {"status": "error", "message": str(exc)}
+        content = await _read_settings_upload(file)
         return await _write(
             deps,
             "rescore_rules",

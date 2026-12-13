@@ -24,8 +24,9 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date, datetime, timedelta, timezone
-from typing import Any, Iterable, Optional
+from collections.abc import Iterable
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 DAY_MS = 24 * 60 * 60 * 1000
 CUTOFF_MODE_BEFORE = "before"
@@ -41,7 +42,7 @@ _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _RELATIVE_PATTERN = re.compile(r"^(\d{1,5})d$")
 
 
-def parse_timestamp_ms(value: Any) -> Optional[int]:
+def parse_timestamp_ms(value: Any) -> int | None:
     """Milliseconds since the epoch of an attribution value (ISO text, or
     seconds or milliseconds as a number); ``None`` when there is none."""
     if value is None or value == "":
@@ -64,7 +65,7 @@ def parse_timestamp_ms(value: Any) -> Optional[int]:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
     return int(parsed.timestamp() * 1000)
 
 
@@ -140,22 +141,22 @@ def resolve_cutoff(
     )
 
 
-def cutoff_end_ms(cutoff: str, *, today: date | None = None) -> Optional[int]:
+def cutoff_end_ms(cutoff: str, *, today: date | None = None) -> int | None:
     """The first millisecond after the cutoff day (UTC); ``None`` without a
     cutoff. A first-seen time below it is on or before the cutoff."""
     normalized = normalize_cutoff(cutoff)
     if not normalized:
         return None
     if normalized.endswith("d"):
-        current = today or datetime.now(timezone.utc).date()
+        current = today or datetime.now(UTC).date()
         day = current - timedelta(days=int(normalized[:-1]))
     else:
         day = date.fromisoformat(normalized)
-    start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+    start = datetime(day.year, day.month, day.day, tzinfo=UTC)
     return int(start.timestamp() * 1000) + DAY_MS
 
 
-def cutoff_range_start_ms(value: str) -> Optional[int]:
+def cutoff_range_start_ms(value: str) -> int | None:
     """The UTC start of an inclusive range date; reject relative values."""
     text = str(value or "").strip()
     if not text:
@@ -163,7 +164,7 @@ def cutoff_range_start_ms(value: str) -> Optional[int]:
     if not _DATE_PATTERN.fullmatch(text):
         raise ValueError("cutoff_start must be an ISO date (YYYY-MM-DD)")
     day = date.fromisoformat(text)
-    return int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp() * 1000)
+    return int(datetime(day.year, day.month, day.day, tzinfo=UTC).timestamp() * 1000)
 
 
 def normalize_cutoff_range_date(value: Any) -> str:
@@ -174,12 +175,12 @@ def normalize_cutoff_range_date(value: Any) -> str:
     return text
 
 
-def cutoff_range_end_ms(value: str) -> Optional[int]:
+def cutoff_range_end_ms(value: str) -> int | None:
     """The first UTC millisecond after an inclusive range end date."""
     return cutoff_end_ms(value)
 
 
-def component_identity(component: dict[str, Any]) -> Optional[str]:
+def component_identity(component: dict[str, Any]) -> str | None:
     """The component across versions: its package URL without the version,
     else its group and name; lower case."""
     purl = str(component.get("component_purl") or "").strip().lower()
@@ -201,9 +202,9 @@ def annotate_first_seen(group: dict[str, Any]) -> dict[str, Any]:
       dates of its findings (the third item preserves exact range matching);
     - ``unknown``: the version labels with a finding without a date.
     """
-    findings: list[tuple[str, dict[str, Any]]] = []
+    findings: list[tuple[str, dict[str, Any], str | None, int | None]] = []
     earliest: dict[str, int] = {}
-    published: Optional[int] = None
+    published: int | None = None
     for affected_version in group.get("affected_versions") or []:
         label = str(
             affected_version.get("project_version")
@@ -213,47 +214,43 @@ def annotate_first_seen(group: dict[str, Any]) -> dict[str, Any]:
         for component in affected_version.get("components") or []:
             if not isinstance(component, dict):
                 continue
-            findings.append((label, component))
             stated = parse_timestamp_ms(component.get("published"))
             if stated is not None and (published is None or stated < published):
                 published = stated
             value = parse_timestamp_ms(component.get("attributed_on"))
             identity = component_identity(component)
+            findings.append((label, component, identity, value))
             if value is None or identity is None:
                 continue
             if identity not in earliest or value < earliest[identity]:
                 earliest[identity] = value
-    dates: dict[str, dict[str, Any]] = {
-        basis: {"by_version": {}, "unknown": []} for basis in CUTOFF_BASES
-    }
+    # Dict keys preserve encounter order and de-duplicate dates during one pass.
+    known: dict[str, dict[str, dict[int, None]]] = {basis: {} for basis in CUTOFF_BASES}
+    unknown: dict[str, dict[str, None]] = {basis: {} for basis in CUTOFF_BASES}
 
-    def add(basis: str, label: str, value: Optional[int]) -> None:
-        entry = dates[basis]
+    def add(basis: str, label: str, value: int | None) -> None:
         if value is None:
-            if label not in entry["unknown"]:
-                entry["unknown"].append(label)
-            return
-        bounds = entry["by_version"].get(label)
-        if bounds is None:
-            entry["by_version"][label] = [value, value, [value]]
+            unknown[basis][label] = None
         else:
-            bounds[0] = min(bounds[0], value)
-            bounds[1] = max(bounds[1], value)
-            if value not in bounds[2]:
-                bounds[2].append(value)
+            known[basis].setdefault(label, {})[value] = None
 
-    for label, component in findings:
-        identity = component_identity(component)
-        carried = (
-            earliest.get(identity)
-            if identity is not None
-            else parse_timestamp_ms(component.get("attributed_on"))
-        )
+    for label, component, identity, value in findings:
+        carried = earliest.get(identity) if identity is not None else value
         component["first_seen_ms"] = carried
         component["published_ms"] = published
         add(BASIS_PUBLISHED, label, published)
         add(BASIS_ATTRIBUTED, label, carried)
-    return {"cutoff_dates": dates}
+
+    return {"cutoff_dates": {
+        basis: {
+            "by_version": {
+                label: [min(values), max(values), list(values)]
+                for label, values in known[basis].items()
+            },
+            "unknown": list(unknown[basis]),
+        }
+        for basis in CUTOFF_BASES
+    }}
 
 
 def cutoff_match(
@@ -263,7 +260,7 @@ def cutoff_match(
     end_ms: int,
     mode: str,
     versions: set[str] | None = None,
-) -> Optional[str]:
+) -> str | None:
     """``"known"`` when a finding in scope matches the cutoff, ``"unknown"``
     when none does but one has no date, else ``None``. Version labels are
     compared in lower case; ``versions`` empty or ``None`` means all."""
@@ -289,7 +286,7 @@ def cutoff_range_match(
     start_ms: int,
     end_ms: int,
     versions: set[str] | None = None,
-) -> Optional[str]:
+) -> str | None:
     """Match a vulnerability with a finding date inside an inclusive range."""
     scope = {value.lower() for value in versions} if versions else None
     if end_ms <= start_ms:

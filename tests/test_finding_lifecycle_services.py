@@ -1,7 +1,7 @@
 """Rules and store of the finding lifecycle (synthetic data only)."""
 
-from contextlib import closing
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -18,7 +18,6 @@ from mosa.finding_lifecycle_services import (
     reported_finding,
 )
 from mosa.sqlite_migration_services import load_sqlite_migrations, run_sqlite_migrations
-
 
 # -- why a finding went -----------------------------------------------------
 
@@ -640,7 +639,8 @@ def test_an_inactive_record_on_a_recreated_component_is_no_longer_matched_and_ne
     (inactive); the component was recreated since and its identity is still
     in the BOM. The finding is followed, no longer matched, and flagged."""
     from mosa.finding_lifecycle_services import (
-        FindingLifecycleStore, describe_gone_findings,
+        FindingLifecycleStore,
+        describe_gone_findings,
     )
 
     key = ("p", "c-old", "v1")
@@ -721,7 +721,10 @@ def test_a_gone_cve_proposes_for_its_advisory_on_the_recreated_component(tmp_pat
     """The GHSA is reported on a component of the same identity and version
     under another UUID: proposed, pending review; a conflict when the GHSA is
     assessed differently."""
-    from mosa.finding_lifecycle_services import FindingLifecycleStore, describe_gone_findings
+    from mosa.finding_lifecycle_services import (
+        FindingLifecycleStore,
+        describe_gone_findings,
+    )
 
     store = FindingLifecycleStore(str(tmp_path / "mosa.sqlite3"))
     cve = {**_row("c-old", vuln="v-cve"), "vuln_id": "CVE-2026-79651", "status": "gone",

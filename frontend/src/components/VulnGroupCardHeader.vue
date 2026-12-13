@@ -104,7 +104,7 @@ const showAnalysisFlag = computed(() => !props.compact
   && !['ASSESSED', 'ASSESSED_LEGACY', 'NEEDS_APPROVAL'].includes(props.displayState)
   && props.technicalState === 'NOT_SET'
   && !showReviewFlag.value
-  && !(props.workflowFlags || []).some(flag => ['Needs mapping', 'Result ready'].includes(flag)))
+  && !(props.workflowFlags || []).some(flag => flag === 'Needs mapping'))
 const flags = computed(() => {
   const values = [...(props.workflowFlags || [])]
   if (group.value.non_compliant_assessment_teams?.length) values.push('Non-compliant')

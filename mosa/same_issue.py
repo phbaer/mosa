@@ -19,7 +19,8 @@ See docs/review-workflows.md, "Gone findings".
 from __future__ import annotations
 
 import re
-from typing import Any, Callable, Iterable, Mapping, Optional
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
 
 REASON_DESCRIPTION = "same description"
 # A gone finding whose component mosa never knew (a row made for a record
@@ -42,7 +43,7 @@ _ID_PATTERN = re.compile(
 _NON_WORD = re.compile(r"[^0-9a-z]+")
 
 
-def description_key(text: Any, ids: Iterable[str] = ()) -> Optional[str]:
+def description_key(text: Any, ids: Iterable[str] = ()) -> str | None:
     """A description reduced to what two records of one issue share: lower
     case, ids removed (its own and any vulnerability id), punctuation and
     whitespace collapsed. ``None`` when too short to compare."""
@@ -56,7 +57,7 @@ def description_key(text: Any, ids: Iterable[str] = ()) -> Optional[str]:
 
 
 def facts_by_uuid(
-    facts_of: Callable[[Any], Optional[Mapping[str, Any]]], *sources: Iterable[Any]
+    facts_of: Callable[[Any], Mapping[str, Any] | None], *sources: Iterable[Any]
 ) -> dict[str, dict[str, Any]]:
     """Each vulnerability UUID to what is known of it: its id, source,
     description key and CWEs. ``facts_of`` reads one stored finding or
@@ -87,9 +88,9 @@ def facts_by_uuid(
 
 
 def same_issue_reason(
-    left: Optional[Mapping[str, Any]],
-    right: Optional[Mapping[str, Any]],
-) -> Optional[str]:
+    left: Mapping[str, Any] | None,
+    right: Mapping[str, Any] | None,
+) -> str | None:
     """Why two vulnerabilities on one component are probably one issue, or
     ``None``: the same description (see ``description_key``). Their facts
     come from ``facts_by_uuid``."""
@@ -100,7 +101,7 @@ def same_issue_reason(
     return None
 
 
-def _state(record: Optional[Mapping[str, Any]]) -> str:
+def _state(record: Mapping[str, Any] | None) -> str:
     return str((record or {}).get("analysisState") or "NOT_SET")
 
 
@@ -118,7 +119,7 @@ class SameIssueIndex:
         self,
         rows: Mapping[tuple[str, str], Mapping[str, Any]],
         facts: Mapping[str, Mapping[str, Any]],
-        aliases: Optional[Mapping[str, set[str]]] = None,
+        aliases: Mapping[str, set[str]] | None = None,
     ) -> None:
         self.facts = facts
         self.aliases = aliases or {}
@@ -156,7 +157,7 @@ class SameIssueIndex:
         right_id = str(right.get("vuln_id") or "").strip().upper()
         return bool(left_id and right_id) and right_id in self.aliases.get(left_id, set())
 
-    def reason(self, left: Mapping[str, Any], right: Mapping[str, Any]) -> Optional[str]:
+    def reason(self, left: Mapping[str, Any], right: Mapping[str, Any]) -> str | None:
         """Why two finding rows are probably the same issue, or ``None``."""
         if left["vulnerability_uuid"] == right["vulnerability_uuid"]:
             if (
@@ -200,7 +201,7 @@ class SameIssueIndex:
             ]
         return found
 
-    def match(self, row: Mapping[str, Any]) -> Optional[tuple[Mapping[str, Any], str]]:
+    def match(self, row: Mapping[str, Any]) -> tuple[Mapping[str, Any], str] | None:
         """The first reported finding a gone finding is probably the same
         issue as, with the reason."""
         for other in sorted(
@@ -218,7 +219,7 @@ class SameIssueIndex:
         return None
 
     def disagreements(
-        self, record_of: Callable[[Mapping[str, Any]], Optional[Mapping[str, Any]]]
+        self, record_of: Callable[[Mapping[str, Any]], Mapping[str, Any] | None]
     ) -> list[dict[str, Any]]:
         """Reported findings on one component that are probably the same
         issue and whose assessments have different states."""
@@ -258,7 +259,7 @@ def _component_unknown(row: Mapping[str, Any]) -> bool:
     )
 
 
-def _package_key(row: Mapping[str, Any]) -> Optional[tuple[str, str]]:
+def _package_key(row: Mapping[str, Any]) -> tuple[str, str] | None:
     purl = str(row.get("component_purl") or "").strip().lower()
     version = str(row.get("component_version") or "").strip()
     return (purl, version) if purl and version else None
@@ -296,7 +297,7 @@ UNKNOWN_AMBIGUOUS = "ambiguous"
 UNKNOWN_CONFLICTING = "conflicting"
 
 
-def _blank(record: Optional[Mapping[str, Any]]) -> bool:
+def _blank(record: Mapping[str, Any] | None) -> bool:
     return (
         record is None
         or str(record.get("analysisState") or "NOT_SET") == "NOT_SET"
@@ -306,7 +307,7 @@ def _blank(record: Optional[Mapping[str, Any]]) -> bool:
 
 def unknown_component_records(
     rows: Mapping[tuple[str, str], Mapping[str, Any]],
-    record_of: Callable[[Mapping[str, Any]], Optional[Mapping[str, Any]]],
+    record_of: Callable[[Mapping[str, Any]], Mapping[str, Any] | None],
 ) -> dict[str, dict[str, Any]]:
     """Per vulnerability UUID of one project version: its gone findings whose
     component mosa never knew and that hold an assessment, and the findings of

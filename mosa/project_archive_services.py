@@ -1,50 +1,43 @@
 import asyncio
 import copy
 import hashlib
-import io
 import json
 import os
 import re
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Callable
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, BinaryIO, Literal
 
-from .finding_keys import finding_key
+from fastapi.concurrency import contextmanager_in_threadpool
+from starlette.concurrency import run_in_threadpool
+
 from .assessment_model import with_analysis_response
 from .bundle_io import (
-    BundleError,
-    ZipBundleReader,
+    ZipBundleWriter,
     assert_safe_member_name,
     atomic_output,
-    sha256_hex,
     stable_json_bytes,
 )
 from .dt_client import DTClient
+from .finding_keys import finding_key
+from .project_archive_reader import (
+    ARCHIVE_FILE_SUFFIX,
+    ARCHIVE_MAX_TOTAL_UNCOMPRESSED,
+    ARCHIVE_SCHEMA_VERSION,
+    MAX_RECORD,
+    ProjectArchiveChecksumError,
+    ProjectArchiveReader,
+    ProjectArchiveValidationError,
+    read_manifest,
+    validate_layout,
+)
 from .source_write_policy import require_source_writes
-
-
-ARCHIVE_SCHEMA_VERSION = "mosa.project-archive/v2"
-ARCHIVE_FILE_SUFFIX = ".mosa-project-archive.zip"
-
-
-class ProjectArchiveError(Exception):
-    pass
-
-
-class ProjectArchiveVersionError(ProjectArchiveError):
-    pass
-
-
-class ProjectArchiveChecksumError(ProjectArchiveError):
-    pass
-
-
-class ProjectArchiveValidationError(ProjectArchiveError):
-    pass
 
 
 @dataclass(frozen=True)
@@ -124,21 +117,23 @@ def _safe_project_tree_name(project_name: str) -> str:
     return f"{_safe_filename(project_name)}-{digest}"
 
 
-# Limits for reading an archive; see mosa/bundle_io.py.
-ARCHIVE_MAX_MEMBERS = 10_000
-ARCHIVE_MAX_TOTAL_UNCOMPRESSED = 16 * 1024**3
+@contextmanager
+def _archive_output(path: str):
+    with atomic_output(path, mode=0o600) as handle, ZipBundleWriter(handle) as writer:
+        yield writer
 
 
-def _write_zip_file(path: str, files: dict[str, bytes]) -> None:
-    with atomic_output(path, mode=0o600) as handle:
-        with zipfile.ZipFile(
-            handle,
-            "w",
-            compression=zipfile.ZIP_DEFLATED,
-            compresslevel=6,
-        ) as archive:
-            for name, data in files.items():
-                archive.writestr(name, data)
+def _write_documents(writer: ZipBundleWriter, documents: dict[str, Any]) -> None:
+    """Serialize and compress one member at a time in the worker thread."""
+    total = sum(member.bytes for member in writer.members)
+    size = 0
+    for name, value in documents.items():
+        data = stable_json_bytes(value)
+        size += len(data)
+        if size > MAX_RECORD or total + size > ARCHIVE_MAX_TOTAL_UNCOMPRESSED:
+            raise ProjectArchiveValidationError("Project archive exceeds the export size limit")
+        writer.write_member(name, data)
+        del data
 
 
 def _diffable_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
@@ -153,7 +148,7 @@ def _diffable_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
 def _write_expanded_archive_tree(
     base_dir: str,
     project_name: str,
-    files: dict[str, bytes],
+    archive_path: str,
     manifest: dict[str, Any],
 ) -> str:
     base = Path(base_dir)
@@ -167,16 +162,21 @@ def _write_expanded_archive_tree(
     )
 
     try:
-        stable_files = dict(files)
-        stable_files["manifest.json"] = stable_json_bytes(_diffable_manifest(manifest))
-        for name, data in stable_files.items():
-            _assert_safe_zip_name(name)
-            target_path = (tmp_dir / Path(*name.split("/"))).resolve()
-            tmp_root = tmp_dir.resolve()
-            if os.path.commonpath([str(tmp_root), str(target_path)]) != str(tmp_root):
-                raise ProjectArchiveValidationError(f"Unsafe archive path: {name!r}")
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            target_path.write_bytes(data)
+        with zipfile.ZipFile(archive_path) as archive:
+            for name in manifest["files"]:
+                _assert_safe_zip_name(name)
+                target_path = (tmp_dir / name).resolve()
+                if not target_path.is_relative_to(tmp_dir.resolve()):
+                    raise ProjectArchiveValidationError("Unsafe expanded archive path")
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                digest = hashlib.sha256()
+                with archive.open(name) as source, target_path.open("xb") as target:
+                    while chunk := source.read(1024**2):
+                        digest.update(chunk)
+                        target.write(chunk)
+                if digest.hexdigest() != manifest["files"][name]["sha256"]:
+                    raise ProjectArchiveChecksumError("Archive changed during expansion")
+        (tmp_dir / "manifest.json").write_bytes(stable_json_bytes(_diffable_manifest(manifest)))
 
         if target_dir.exists():
             shutil.rmtree(target_dir)
@@ -189,19 +189,6 @@ def _write_expanded_archive_tree(
 
 def _assert_safe_zip_name(name: str) -> None:
     assert_safe_member_name(name, ProjectArchiveValidationError)
-
-
-def _read_json_member(
-    zip_file: ZipBundleReader,
-    path: str,
-) -> Any:
-    _assert_safe_zip_name(path)
-    try:
-        return json.loads(zip_file.read_bytes(path))
-    except KeyError as exc:
-        raise ProjectArchiveValidationError(f"Missing archive file: {path}") from exc
-    except json.JSONDecodeError as exc:
-        raise ProjectArchiveValidationError(f"Invalid JSON file: {path}") from exc
 
 
 def _analysis_state(analysis: dict[str, Any] | None) -> str:
@@ -356,62 +343,50 @@ async def _collect_assessments(
     refresh: bool,
 ) -> list[dict[str, Any]]:
     bom_by_uuid = _bom_components_by_uuid(bom)
-    analysis_tasks: list[Any] = []
-    task_findings: list[dict[str, Any]] = []
-    for finding in findings:
-        component = finding.get("component") or {}
-        vulnerability = finding.get("vulnerability") or {}
-        component_uuid = component.get("uuid")
-        vulnerability_uuid = vulnerability.get("uuid")
-        if not component_uuid or not vulnerability_uuid:
-            continue
-        analysis_tasks.append(
+    task_findings = [
+        item for item in findings
+        if (item.get("component") or {}).get("uuid")
+        and (item.get("vulnerability") or {}).get("uuid")
+    ]
+    records: list[dict[str, Any]] = []
+    batch_size = 50
+    for index in range(0, len(task_findings), batch_size):
+        batch = task_findings[index:index + batch_size]
+        analyses = await asyncio.gather(*(
             deps.cache_manager.get_analysis(
                 client,
                 project_uuid=project["uuid"],
-                component_uuid=component_uuid,
-                vulnerability_uuid=vulnerability_uuid,
+                component_uuid=item["component"]["uuid"],
+                vulnerability_uuid=item["vulnerability"]["uuid"],
                 refresh=refresh,
             )
-        )
-        task_findings.append(finding)
-
-    analyses: list[Any] = []
-    batch_size = 50
-    for index in range(0, len(analysis_tasks), batch_size):
-        analyses.extend(
-            await asyncio.gather(
-                *analysis_tasks[index : index + batch_size],
-                return_exceptions=True,
+            for item in batch
+        ), return_exceptions=True)
+        for finding, analysis_result in zip(batch, analyses):
+            component = _merge_component_with_bom(finding.get("component") or {}, bom_by_uuid)
+            vulnerability = finding.get("vulnerability") or {}
+            analysis = (
+                analysis_result
+                if isinstance(analysis_result, dict)
+                else finding.get("analysis") or {}
             )
-        )
-
-    records: list[dict[str, Any]] = []
-    for finding, analysis_result in zip(task_findings, analyses):
-        component = _merge_component_with_bom(finding.get("component") or {}, bom_by_uuid)
-        vulnerability = finding.get("vulnerability") or {}
-        analysis = (
-            analysis_result
-            if isinstance(analysis_result, dict)
-            else finding.get("analysis") or {}
-        )
-        archived_analysis = _archive_analysis_payload(analysis)
-        records.append(
-            {
-                "project_uuid": project.get("uuid"),
-                "project_name": project.get("name"),
-                "project_version": project.get("version"),
-                "finding_uuid": finding_key(project.get("uuid"), finding),
-                "component": component,
-                "vulnerability": vulnerability,
-                "analysis": archived_analysis,
-                "analysis_fetch_error": (
-                    str(analysis_result)
-                    if isinstance(analysis_result, BaseException)
-                    else None
-                ),
-            }
-        )
+            archived_analysis = _archive_analysis_payload(analysis)
+            records.append(
+                {
+                    "project_uuid": project.get("uuid"),
+                    "project_name": project.get("name"),
+                    "project_version": project.get("version"),
+                    "finding_uuid": finding_key(project.get("uuid"), finding),
+                    "component": component,
+                    "vulnerability": vulnerability,
+                    "analysis": archived_analysis,
+                    "analysis_fetch_error": (
+                        str(analysis_result)
+                        if isinstance(analysis_result, BaseException)
+                        else None
+                    ),
+                }
+            )
     return records
 
 
@@ -441,7 +416,50 @@ async def export_project_archive(
 
     selected = deps.sort_projects_by_version(selected)
     created_at = _utc_now_iso(deps.now_provider)
-    files: dict[str, bytes] = {}
+    timestamp = created_at.replace("+00:00", "Z").replace(":", "").replace(".", "")
+    filename = f"{_safe_filename(normalized_name)}-{timestamp}{ARCHIVE_FILE_SUFFIX}"
+    archive_path = os.path.join(deps.archive_path_provider(), filename)
+    async with contextmanager_in_threadpool(_archive_output(archive_path)) as writer:
+        manifest = await _export_versions(
+            writer, deps, client, selected, normalized_name, created_at, created_by, reason, refresh,
+        )
+    version_entries = manifest["project"]["versions"]
+    expanded_path = None
+    if project_archive_expanded_exports_enabled():
+        expanded_path = await run_in_threadpool(
+            _write_expanded_archive_tree,
+            get_project_archive_expanded_path(),
+            normalized_name,
+            archive_path,
+            manifest,
+        )
+
+    return {
+        "filename": filename,
+        "archive_path": archive_path,
+        "expanded_path": expanded_path,
+        "created_at": created_at,
+        "project_name": normalized_name,
+        "version_count": len(version_entries),
+        "versions": [
+            entry["project"].get("version") for entry in version_entries
+        ],
+        "size": os.path.getsize(archive_path),
+        "manifest": manifest,
+    }
+
+
+async def _export_versions(
+    writer: ZipBundleWriter,
+    deps: ProjectArchiveServiceDeps,
+    client: DTClient,
+    selected: list[dict[str, Any]],
+    normalized_name: str,
+    created_at: str,
+    created_by: str | None,
+    reason: str,
+    refresh: bool,
+) -> dict[str, Any]:
     version_entries: list[dict[str, Any]] = []
 
     for index, project in enumerate(selected, start=1):
@@ -482,11 +500,13 @@ async def export_project_archive(
         vulnerabilities_path = f"{version_dir}/vulnerabilities.json"
         assessments_path = f"{version_dir}/assessments.json"
 
-        files[project_path] = stable_json_bytes(project)
-        files[bom_path] = stable_json_bytes(bom or {})
-        files[findings_path] = stable_json_bytes(findings)
-        files[vulnerabilities_path] = stable_json_bytes(vulnerabilities)
-        files[assessments_path] = stable_json_bytes(assessments)
+        await run_in_threadpool(_write_documents, writer, {
+            project_path: project,
+            bom_path: bom or {},
+            findings_path: findings,
+            vulnerabilities_path: vulnerabilities,
+            assessments_path: assessments,
+        })
 
         version_entries.append(
             {
@@ -514,12 +534,15 @@ async def export_project_archive(
         )
 
     if deps.code_evidence_store is not None:
-        evidence = await asyncio.to_thread(deps.code_evidence_store.export_project_records, normalized_name, [str(p.get('version') or '') for p in selected])
-        files['evidence/supporting-material.json'] = stable_json_bytes(evidence)
+        evidence = await run_in_threadpool(
+            deps.code_evidence_store.export_project_records, normalized_name,
+            [str(p.get("version") or "") for p in selected],
+        )
+        await run_in_threadpool(_write_documents, writer, {"evidence/supporting-material.json": evidence})
 
     checksums = {
-        name: {"sha256": sha256_hex(data), "size": len(data)}
-        for name, data in sorted(files.items())
+        member.name: {"sha256": member.sha256, "size": member.bytes}
+        for member in writer.members
     }
     manifest = {
         "schema_version": ARCHIVE_SCHEMA_VERSION,
@@ -540,104 +563,9 @@ async def export_project_archive(
         },
         "files": checksums,
     }
-    files["manifest.json"] = stable_json_bytes(manifest)
-
-    timestamp = created_at.replace("+00:00", "Z").replace(":", "").replace(".", "")
-    filename = f"{_safe_filename(normalized_name)}-{timestamp}{ARCHIVE_FILE_SUFFIX}"
-    archive_path = os.path.join(deps.archive_path_provider(), filename)
-    await asyncio.to_thread(_write_zip_file, archive_path, files)
-    expanded_path = None
-    if project_archive_expanded_exports_enabled():
-        expanded_path = await asyncio.to_thread(
-            _write_expanded_archive_tree,
-            get_project_archive_expanded_path(),
-            normalized_name,
-            files,
-            manifest,
-        )
-
-    return {
-        "filename": filename,
-        "archive_path": archive_path,
-        "expanded_path": expanded_path,
-        "created_at": created_at,
-        "project_name": normalized_name,
-        "version_count": len(version_entries),
-        "versions": [
-            entry["project"].get("version") for entry in version_entries
-        ],
-        "size": os.path.getsize(archive_path),
-        "manifest": manifest,
-    }
-
-
-def load_project_archive(path: str) -> dict[str, Any]:
-    try:
-        return _load_project_archive(path)
-    except BundleError as exc:
-        raise ProjectArchiveValidationError(str(exc)) from exc
-
-
-def _load_project_archive(path: str) -> dict[str, Any]:
-    with ZipBundleReader(
-        path,
-        max_members=ARCHIVE_MAX_MEMBERS,
-        max_total_uncompressed=ARCHIVE_MAX_TOTAL_UNCOMPRESSED,
-        max_ratio=None,
-        max_line_bytes=ARCHIVE_MAX_TOTAL_UNCOMPRESSED,
-    ) as zip_file:
-        manifest = _read_json_member(zip_file, "manifest.json")
-        schema_version = manifest.get("schema_version")
-        if schema_version not in {
-            ARCHIVE_SCHEMA_VERSION,
-            "mosa.project-archive/v1",
-            "dtvp.project-archive/v1",
-        }:
-            if isinstance(schema_version, str) and schema_version.startswith(
-                "mosa.project-archive/v"
-            ):
-                raise ProjectArchiveVersionError(
-                    f"Unsupported project archive schema: {schema_version}"
-                )
-            raise ProjectArchiveValidationError("Not a mosa project archive")
-
-        for file_path, metadata in (manifest.get("files") or {}).items():
-            _assert_safe_zip_name(file_path)
-            try:
-                data = zip_file.read_bytes(file_path)
-            except KeyError as exc:
-                raise ProjectArchiveChecksumError(
-                    f"Missing checksummed archive file: {file_path}"
-                ) from exc
-            expected = (metadata or {}).get("sha256")
-            actual = sha256_hex(data)
-            if expected != actual:
-                raise ProjectArchiveChecksumError(
-                    f"Checksum mismatch for {file_path}: expected {expected}, got {actual}"
-                )
-
-        versions: list[dict[str, Any]] = []
-        for entry in (manifest.get("project") or {}).get("versions") or []:
-            paths = entry.get("paths") or {}
-            versions.append(
-                {
-                    "entry": entry,
-                    "project": _read_json_member(zip_file, paths.get("project", "")),
-                    "bom": _read_json_member(zip_file, paths.get("bom", "")),
-                    "findings": _read_json_member(zip_file, paths.get("findings", "")),
-                    "vulnerabilities": _read_json_member(
-                        zip_file,
-                        paths.get("vulnerabilities", ""),
-                    ),
-                    "assessments": _read_json_member(
-                        zip_file,
-                        paths.get("assessments", ""),
-                    ),
-                }
-            )
-
-        evidence = _read_json_member(zip_file, 'evidence/supporting-material.json') if 'evidence/supporting-material.json' in (manifest.get('files') or {}) else None
-    return {"manifest": manifest, "versions": versions, "evidence": evidence}
+    await run_in_threadpool(_write_documents, writer, {"manifest.json": manifest})
+    validate_layout(manifest, {member.name: member.bytes for member in writer.members})
+    return manifest
 
 
 async def preview_project_archive(
@@ -646,15 +574,22 @@ async def preview_project_archive(
     *,
     archive_path: str,
 ) -> dict[str, Any]:
-    archive = await asyncio.to_thread(load_project_archive, archive_path)
-    manifest = archive["manifest"]
+    with closing(await run_in_threadpool(ProjectArchiveReader, archive_path)) as archive:
+        return await _preview_versions(archive, client)
+
+
+async def _preview_versions(
+    archive: ProjectArchiveReader, client: DTClient,
+) -> dict[str, Any]:
+    manifest = archive.manifest
     project_name = (manifest.get("project") or {}).get("name") or (
         manifest.get("source") or {}
     ).get("project_name")
 
     version_previews: list[dict[str, Any]] = []
     warnings: list[str] = []
-    for version in archive["versions"]:
+    for entry in archive.entries:
+        version = await run_in_threadpool(archive.version, entry)
         source_project = version["project"]
         version_label = source_project.get("version") or ""
         existing = await client.find_project_by_name_version(project_name, version_label)
@@ -688,8 +623,8 @@ async def preview_project_archive(
         "project_name": project_name,
         "versions": version_previews,
         "total_versions": len(version_previews),
-        "evidence_records": len((archive.get('evidence') or {}).get('records', [])),
-        "attachment_versions": sum(len(json.loads(item['row']['attachments_json'])) for item in (archive.get('evidence') or {}).get('records', [])),
+        "evidence_records": len((archive.evidence or {}).get('records', [])),
+        "attachment_versions": sum(len(json.loads(item['row']['attachments_json'])) for item in (archive.evidence or {}).get('records', [])),
         "total_assessments": sum(item["assessment_count"] for item in version_previews),
         "total_restorable_assessments": sum(
             item["restorable_assessment_count"] for item in version_previews
@@ -834,13 +769,19 @@ async def apply_project_archive(
     if mode not in {"create_missing", "update"}:
         raise ProjectArchiveValidationError("mode must be create_missing or update")
 
-    archive = await asyncio.to_thread(load_project_archive, archive_path)
-    manifest = archive["manifest"]
+    with closing(await run_in_threadpool(ProjectArchiveReader, archive_path, preflight=True)) as archive:
+        return await _apply_versions(archive, deps, client, mode)
+
+
+async def _apply_versions(
+    archive: ProjectArchiveReader, deps: ProjectArchiveServiceDeps, client: DTClient, mode: str,
+) -> dict[str, Any]:
+    manifest = archive.manifest
     project_name = (manifest.get("project") or {}).get("name") or (
         manifest.get("source") or {}
     ).get("project_name")
 
-    evidence = archive.get('evidence')
+    evidence = archive.evidence
     if evidence:
         if deps.code_evidence_store is None:
             raise ProjectArchiveValidationError('This archive contains evidence but evidence storage is unavailable')
@@ -850,7 +791,8 @@ async def apply_project_archive(
             raise ProjectArchiveValidationError(str(exc)) from exc
     evidence_target_map: dict[str, dict[str, Any]] = {}
     version_results: list[dict[str, Any]] = []
-    for version in archive["versions"]:
+    for entry in archive.entries:
+        version = await run_in_threadpool(archive.version, entry)
         source_project = version["project"]
         version_label = source_project.get("version") or ""
         existing = await client.find_project_by_name_version(project_name, version_label)
@@ -922,7 +864,7 @@ async def apply_project_archive(
         try:
             await deps.cache_manager.refresh_project(target_uuid, client)
         except Exception as exc:
-            deps.logger.debug("Failed to refresh restored archive project: %s", exc)
+            deps.logger.debug("Failed to refresh restored archive project: %s", type(exc).__name__)
 
         version_results.append(
             {
@@ -983,14 +925,31 @@ async def apply_project_archive(
     }
 
 
+@dataclass(frozen=True)
+class ArchiveUpload:
+    path: str
+    identity: os.stat_result
+
+    def unchanged(self) -> bool:
+        try:
+            current = os.stat(self.path, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        return (os.path.samestat(current, self.identity)
+                and current.st_size == self.identity.st_size
+                and current.st_mtime_ns == self.identity.st_mtime_ns)
+
+    def discard(self) -> None:
+        if self.unchanged():
+            os.unlink(self.path)
+
+
 def store_uploaded_archive(
     archive_dir: str,
     task_id: str,
     filename: str,
-    content: bytes,
-) -> str:
-    if not content:
-        raise ProjectArchiveValidationError("Uploaded archive is empty")
+    content: BinaryIO,
+) -> ArchiveUpload:
     uploads_dir = os.path.join(archive_dir, "uploads")
     os.makedirs(uploads_dir, exist_ok=True)
     safe_name = _safe_filename(Path(filename or "upload.zip").stem)
@@ -998,7 +957,9 @@ def store_uploaded_archive(
     fd, tmp_path = tempfile.mkstemp(dir=uploads_dir, prefix=".tmp-upload-", suffix=".zip")
     try:
         with os.fdopen(fd, "wb") as file_handle:
-            file_handle.write(content)
+            shutil.copyfileobj(content, file_handle, length=1024**2)
+            if not file_handle.tell():
+                raise ProjectArchiveValidationError("Uploaded archive is empty")
         os.replace(tmp_path, target)
     finally:
         if os.path.exists(tmp_path):
@@ -1006,7 +967,7 @@ def store_uploaded_archive(
                 os.remove(tmp_path)
             except OSError:
                 pass
-    return target
+    return ArchiveUpload(target, os.stat(target, follow_symlinks=False))
 
 
 def list_project_archives(archive_dir: str) -> list[dict[str, Any]]:
@@ -1027,8 +988,7 @@ def list_project_archives(archive_dir: str) -> list[dict[str, Any]]:
             "version_count": None,
         }
         try:
-            archive = load_project_archive(str(path))
-            manifest = archive["manifest"]
+            manifest = read_manifest(str(path))
             item.update(
                 {
                     "project_name": (manifest.get("project") or {}).get("name"),
@@ -1064,8 +1024,9 @@ def enforce_project_archive_retention(archive_dir: str, retention_count: int) ->
     for path in base.glob(f"*{ARCHIVE_FILE_SUFFIX}"):
         project_key = path.stem
         try:
-            archive = load_project_archive(str(path))
-            project_key = (archive["manifest"].get("project") or {}).get(
+            with closing(ProjectArchiveReader(str(path), preflight=True)) as archive:
+                manifest = archive.manifest
+            project_key = (manifest.get("project") or {}).get(
                 "name",
             ) or project_key
         except Exception:
@@ -1107,7 +1068,7 @@ async def run_project_archive_snapshot_once(
             )
             results.append({"project_name": project_name, "status": "success", **result})
         except Exception as exc:
-            deps.logger.warning("Project archive snapshot failed for %s: %s", project_name, exc)
+            deps.logger.warning("Project archive snapshot failed for %s: %s", project_name, type(exc).__name__)
             results.append(
                 {
                     "project_name": project_name,
@@ -1116,7 +1077,8 @@ async def run_project_archive_snapshot_once(
                 }
             )
 
-    enforce_project_archive_retention(
+    await asyncio.to_thread(
+        enforce_project_archive_retention,
         deps.archive_path_provider(),
         get_project_archive_retention_count(),
     )

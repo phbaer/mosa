@@ -55,39 +55,65 @@ def with_approval_history(revisions: list[dict[str, Any]]) -> list[dict[str, Any
     Attribution is never inferred from an assessor or revision author.
     """
     parsed = [_fields(revision) for revision in revisions]
+    return _annotate(revisions, parsed)
+
+
+def _same_approval(before: dict[str, Any] | None, after: dict[str, Any] | None) -> bool:
+    return (before is not None and after is not None
+            and before['reviewed_by'] == after['reviewed_by']
+            and before['reviewed_at_ms'] == after['reviewed_at_ms'])
+
+
+def _annotate(revisions: list[dict[str, Any]], parsed: list[dict[str, Any]]) -> list[dict[str, Any]]:
     result = []
-    for index, (revision, fields) in enumerate(zip(revisions, parsed, strict=True)):
+    previous = {}
+    # Compare in chronological order, including the predecessor outside the window.
+    for revision, fields in zip(reversed(revisions), reversed(parsed), strict=True):
         current = _teams(fields)
+        approvals = []
+        added = []
         withdrawn = []
-        if index + 1 < len(parsed):
-            previous = _teams(parsed[index + 1])
-            for key, before in previous.items():
-                if not before['reviewed_by']:
-                    continue
-                after = current.get(key)
-                if (after is not None and before['reviewed_by'] == after['reviewed_by']
-                        and before['reviewed_at_ms'] == after['reviewed_at_ms']):
-                    continue
-                withdrawn.append({
-                    **_approval(before),
-                    'reason': _reason(before, after, revision, fields),
-                })
+        for key, team in current.items():
+            if not team['reviewed_by']:
+                continue
+            approval = _approval(team)
+            approvals.append(approval)
+            if not _same_approval(previous.get(key), team):
+                added.append(approval)
+        for key, before in previous.items():
+            if not before['reviewed_by']:
+                continue
+            after = current.get(key)
+            if _same_approval(before, after):
+                continue
+            withdrawn.append({
+                **_approval(before),
+                'reason': _reason(before, after, revision, fields),
+            })
         result.append({
             **revision,
-            'approvals': [_approval(team) for team in current.values() if team['reviewed_by']],
+            'approvals': approvals,
+            'new_approvals': added,
             'withdrawn_approvals': withdrawn,
         })
+        previous = current
+    result.reverse()
     return result
 
 
 def current_reopening(revisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Reasons in the current pending cycle; initial submissions are excluded."""
-    if not revisions or not _fields(revisions[0])['pending_review']:
+    parsed = []
+    for revision in revisions:
+        parsed.append(_fields(revision))
+        if not parsed[-1]['pending_review']:
+            break
+    if not parsed or not parsed[0]['pending_review']:
         return []
-    annotated = with_approval_history(revisions)
+    annotated = _annotate(revisions[:len(parsed)], parsed)
     reasons = []
     for index, revision in enumerate(annotated):
-        fields = _fields(revision)
+        fields = parsed[index]
         if not fields['pending_review']:
             break
         for approval in revision['withdrawn_approvals']:
@@ -100,7 +126,7 @@ def current_reopening(revisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
             reasons.append({**approval, 'reason_code': code, 'author': revision['author'], 'created_at': revision['created_at']})
         if index + 1 >= len(annotated):
             continue
-        before = _fields(annotated[index + 1])
+        before = parsed[index + 1]
         if before['pending_review'] or not annotated[index + 1]['approvals'] or revision['withdrawn_approvals']:
             continue
         # A new submission can reopen the whole assessment while preserving

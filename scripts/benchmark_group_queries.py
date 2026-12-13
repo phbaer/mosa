@@ -26,7 +26,6 @@ from mosa.task_group_query_services import (
     query_task_groups,
 )
 
-
 SCHEMA_VERSION = "mosa.group-query-benchmark/v1"
 
 

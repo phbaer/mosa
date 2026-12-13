@@ -70,6 +70,7 @@ fi
 # Run the boot wrapper so Uvicorn can bind before the full mosa app imports.
 exec /app/.venv/bin/python -m mosa.backup.supervisor /app/.venv/bin/uvicorn mosa.boot:app \
     --host 0.0.0.0 \
+    --no-access-log \
     --port 8000 \
     --timeout-keep-alive "${MOSA_UVICORN_KEEP_ALIVE_SECONDS}" \
     --backlog 2048

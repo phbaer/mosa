@@ -4,7 +4,8 @@ share this checker. Key sets are held in memory, which grows with the
 number of assessments."""
 
 from collections import defaultdict
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from .entities import ENTITIES
 from .errors import Finding
@@ -32,9 +33,9 @@ class RecordChecker:
         self._outbox: dict[tuple[str, str, str], str] = {}
         self._update_ids: set[str] = set()
         self._token_hashes: set[str] = set()
-        self._results: set[str] = set()
         self._evidence: set[str] = set()
         self.has_evidence_material = False
+        self.has_pending_evidence = False
         self._snapshots: dict[tuple[str, str], tuple[str, int]] = {}
         self._items: dict[tuple[str, str], int] = defaultdict(int)
         self._max_ids = {"revision": 0, "token_audit": 0}
@@ -63,6 +64,10 @@ class RecordChecker:
                 sync["update_id"],
             )
         elif entity == "revision":
+            if "pending_evidence" in record:
+                self.has_pending_evidence = True
+                if not record["author"] or record["revision"] < 1:
+                    self._error("R3", "Pending evidence requires an authored local revision")
             key = _key(record)
             self._max_ids["revision"] = max(self._max_ids["revision"], record["revision_id"])
             if key not in self._assessments:
@@ -98,20 +103,11 @@ class RecordChecker:
             self._token_hashes.add(record["token_hash"])
         elif entity == "token_audit":
             self._max_ids["token_audit"] = max(self._max_ids["token_audit"], record["audit_id"])
-        elif entity == "code_analysis_result":
-            self._results.add(record["analysis_run_id"])
-        elif entity == "code_analysis_application":
-            if record["analysis_run_id"] not in self._results:
-                self._error(
-                    "R4",
-                    f"Application to {record['finding_uuid']!r} names the unknown "
-                    f"code-analysis run {record['analysis_run_id']!r}",
-                )
         elif entity == "code_evidence":
             self._evidence.add(record["evidence_id"])
             if record.get('assessment_summary') or record.get('attachments'):
                 self.has_evidence_material = True
-            from ..code_evidence_services import validate_attachments, CodeEvidenceError
+            from ..code_evidence_services import CodeEvidenceError, validate_attachments
             try:
                 validate_attachments(record.get('attachments', []))
             except CodeEvidenceError as exc:

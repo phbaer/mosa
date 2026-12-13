@@ -4,8 +4,9 @@
 import hashlib
 import json
 import os
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import IO, Any, Iterable, Iterator
+from typing import IO, Any
 
 from ..bundle_io import (
     BundleError,
@@ -17,7 +18,12 @@ from ..bundle_io import (
 )
 from . import schemas
 from .errors import DumpError, Finding
-from .manifest import MANIFEST_NAME, CheckedManifest, check_manifest, parse_manifest_bytes
+from .manifest import (
+    MANIFEST_NAME,
+    CheckedManifest,
+    check_manifest,
+    parse_manifest_bytes,
+)
 from .upcasters import apply_chain
 
 MAX_MEMBERS = 10_000
@@ -279,7 +285,7 @@ class DumpReader:
     def close(self) -> None:
         self._zip.close()
 
-    def __enter__(self) -> "DumpReader":
+    def __enter__(self) -> DumpReader:
         return self
 
     def __exit__(self, *exc_info: Any) -> None:

@@ -22,6 +22,7 @@ def test_collect_version_snapshots_throttles_partial_publications():
         {"name": "Example", "version": str(index), "uuid": f"version-{index}"}
         for index in range(25)
     ]
+    workers = set()
     progress_updates: list[int] = []
     partial_sizes: list[int] = []
 
@@ -47,7 +48,7 @@ def test_collect_version_snapshots_throttles_partial_publications():
         logger=None,
         tasks={},
         bom_analysis_cache_cls=lambda bom, team_mapping, project_name=None: object(),
-        get_version_fetch_concurrency=lambda: 25,
+        get_version_fetch_concurrency=lambda: 3,
         merge_vulnerability_details=lambda findings, full_vulns: {
             "HIGH": len(findings)
         },
@@ -57,9 +58,11 @@ def test_collect_version_snapshots_throttles_partial_publications():
     )
 
     def record_progress(completed, total, version):
+        workers.add(asyncio.current_task())
         progress_updates.append(completed)
 
-    def record_partial(partial_data, bom_map, severity_counts):
+    async def record_partial(partial_data, bom_map, severity_counts):
+        await asyncio.sleep(0)
         partial_sizes.append(len(partial_data))
 
     asyncio.run(
@@ -74,6 +77,7 @@ def test_collect_version_snapshots_throttles_partial_publications():
         )
     )
 
+    assert len(workers) <= 3
     assert sorted(progress_updates) == list(range(1, 26))
     assert partial_sizes == [1, 10, 19, 25]
 
@@ -184,6 +188,25 @@ def test_summary_artifact_build_skips_dependency_chain_expansion():
 
     assert artifacts["full_result"] == []
     assert call_kwargs["include_dependency_paths"] is False
+    assert call_kwargs["defer_compliance"] is True
+
+
+def test_summary_build_populates_full_group_compliance(monkeypatch):
+    from mosa import logic
+
+    monkeypatch.setattr(logic, "flag_self_approved_assessments", lambda: True)
+    group = {"id": "test", "affected_versions": [{
+        "project_uuid": "project", "components": [{
+            "analysis_details": "--- [Team: General] [State: NOT_AFFECTED] "
+                                "[Assessed By: ana] [Reviewed By: ana] ---",
+            "analysis_state": "NOT_AFFECTED",
+        }],
+    }]}
+    expected = logic.assessment_compliance_fields(group)
+    assert expected["non_compliant_assessment_teams"]
+    summary, = summarize_grouped_vulnerabilities([group], {})
+    for key, value in expected.items():
+        assert group[key] == summary[key] == value
 
 
 def test_summary_list_metadata_includes_row_rollups():

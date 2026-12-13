@@ -58,7 +58,7 @@ def cold_backup(stores, legacy, identity):
     paths = set(legacy)
     for store in stores.sqlite_records:
         paths.update(Path(store.path + suffix) for suffix in ("", "-wal", "-journal"))
-    paths.update(Path(item.path) for item in (*stores.json_records, *stores.config))
+    paths.update(Path(item.path) for item in stores.config)
     target = Path(get_backup_path()) / f"mosa-before-upgrade-{uuid.uuid4().hex}.cold.zip"
     members = {}
     with atomic_output(str(target)) as handle:
@@ -95,7 +95,7 @@ def prepare_upgrade():
         if marker.exists() and json.loads(marker.read_bytes())["image"] == identity:
             return
         legacy = list(legacy_files(stores))
-        existing = any(Path(item.path).exists() for item in (*stores.sqlite_records, *stores.json_records, *stores.config))
+        existing = any(Path(item.path).exists() for item in (*stores.sqlite_records, *stores.config))
         backup = None
         if legacy or existing:
             if not legacy and not has_unrecognized_database(stores):

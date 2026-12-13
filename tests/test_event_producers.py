@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -94,7 +94,7 @@ def test_project_list_producer_publishes_only_changes():
 
 class _Clock:
     def __init__(self):
-        self.now = datetime(2026, 11, 20, 8, 0, tzinfo=timezone.utc)
+        self.now = datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
 
     def __call__(self):
         return self.now

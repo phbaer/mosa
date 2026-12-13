@@ -147,8 +147,6 @@ def _negatives():
     unknown_status["sync"]["status"] = "diverged"
     unknown_state = _assessment()
     unknown_state["value"]["state"] = "WONT_FIX"
-    application = copy.deepcopy(fixture_records("code_analysis_application")[0])
-    application["status"] = "rejected"
     both = copy.deepcopy(fixture_records("outbox_entry")[0])
     both["payload_raw"] = "{}"
     neither = copy.deepcopy(fixture_records("outbox_entry")[0])
@@ -159,8 +157,6 @@ def _negatives():
     raw_without_form["raw"] = []
     raw_missing = copy.deepcopy(fixture_records("source_snapshot")[1])
     del raw_missing["raw"]
-    result_not_object = copy.deepcopy(fixture_records("code_analysis_result")[0])
-    result_not_object["payload"] = [1]
     unknown_scope = copy.deepcopy(fixture_records("access_token")[0])
     unknown_scope["scopes"] = ["read", "admin"]
     empty_origin = copy.deepcopy(fixture_records("revision")[0])
@@ -174,13 +170,11 @@ def _negatives():
         "text_in_record leaks": ("revision", text_in_record),
         "unknown sync status": ("assessment", unknown_status),
         "unknown state": ("assessment", unknown_state),
-        "unknown application status": ("code_analysis_application", application),
         "payload and payload_raw": ("outbox_entry", both),
         "neither payload": ("outbox_entry", neither),
         "target and target_raw": ("token_audit", target_both),
         "raw on a list snapshot": ("source_snapshot", raw_without_form),
         "raw snapshot without raw": ("source_snapshot", raw_missing),
-        "code-analysis payload not an object": ("code_analysis_result", result_not_object),
         "unknown token scope": ("access_token", unknown_scope),
         "empty origin": ("revision", empty_origin),
         "negative revision": ("assessment", negative_revision),
@@ -259,15 +253,6 @@ def test_origin_is_an_open_string():
     origin = schemas.load_schema("revision")["properties"]["origin"]
     assert "enum" not in origin and "const" not in origin
     assert origin == {"$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"}
-
-
-def test_application_status_enum_matches_the_code():
-    source = (REPO / "mosa" / "code_analysis_result_services.py").read_text()
-    match = re.search(r"normalized_status not in (\{[^}]+\})", source)
-    allowed = set(eval(match.group(1)))  # noqa: S307 - a literal set from our source
-    assert allowed == _schema_enum(
-        "code_analysis_application", "properties", "status"
-    )
 
 
 def test_token_scope_enum_matches_the_code():

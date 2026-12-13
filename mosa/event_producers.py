@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 
@@ -30,22 +31,22 @@ PROJECT_LIST_FIELDS = {
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _iso(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def _by_uuid(projects: Iterable[Any]) -> Dict[str, Dict[str, Any]]:
-    result: Dict[str, Dict[str, Any]] = {}
+def _by_uuid(projects: Iterable[Any]) -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {}
     for project in projects or []:
         if isinstance(project, dict) and project.get("uuid"):
             result[str(project["uuid"])] = project
     return result
 
 
-def _ref(project: Dict[str, Any]) -> Dict[str, Any]:
+def _ref(project: dict[str, Any]) -> dict[str, Any]:
     return {
         "uuid": project.get("uuid"),
         "name": project.get("name"),
@@ -58,7 +59,7 @@ def project_list_diff(
     current: Iterable[Any] | None,
     *,
     limit: int = 100,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """What changed between two project lists, or None when nothing did."""
     before = _by_uuid(previous or [])
     after = _by_uuid(current or [])
@@ -109,7 +110,7 @@ class ProjectListEventProducer:
         self._hub = hub
         self._limit = limit
 
-    def __call__(self, previous: List[Dict[str, Any]], current: List[Dict[str, Any]]) -> None:
+    def __call__(self, previous: list[dict[str, Any]], current: list[dict[str, Any]]) -> None:
         diff = project_list_diff(previous, current, limit=self._limit)
         if diff is not None:
             self._hub.publish("projects.changed", diff)
@@ -130,7 +131,7 @@ class SourceStateTracker:
     ) -> None:
         self._hub = hub
         self._clock = clock
-        self._state: Dict[str, Any] = {
+        self._state: dict[str, Any] = {
             "dt": "unknown",
             "since": _iso(clock()),
             "last_success_at": None,
@@ -139,7 +140,7 @@ class SourceStateTracker:
         }
         self._published_backlog = 0
 
-    def snapshot(self) -> Dict[str, Any]:
+    def snapshot(self) -> dict[str, Any]:
         return dict(self._state)
 
     def note_success(self) -> None:
@@ -149,7 +150,7 @@ class SourceStateTracker:
             return
         self._state = {**self._state, "last_success_at": _iso(self._clock())}
 
-    def set_state(self, dt_state: str, error_class: Optional[str] = None) -> None:
+    def set_state(self, dt_state: str, error_class: str | None = None) -> None:
         now = _iso(self._clock())
         state = dict(self._state)
         if dt_state == "ok":
@@ -209,7 +210,7 @@ class AssessmentEventProducer:
     def __init__(
         self,
         hub: EventHub,
-        project_versions: Callable[[], List[Dict[str, Any]]],
+        project_versions: Callable[[], list[dict[str, Any]]],
     ) -> None:
         self._hub = hub
         self._project_versions = project_versions
@@ -217,7 +218,7 @@ class AssessmentEventProducer:
     def __call__(
         self, keys: Iterable[Any], *, value_changed: bool = True, origin: str = "local"
     ) -> None:
-        by_project: Dict[str, int] = {}
+        by_project: dict[str, int] = {}
         for key in keys or []:
             if not key:
                 continue
@@ -230,7 +231,7 @@ class AssessmentEventProducer:
             for project in self._project_versions() or []
             if isinstance(project, dict) and project.get("uuid")
         }
-        grouped: Dict[Optional[str], Dict[str, int]] = {}
+        grouped: dict[str | None, dict[str, int]] = {}
         for project_uuid, count in by_project.items():
             name = names.get(project_uuid)
             # A project known only by its uuid has no product name.
@@ -249,7 +250,7 @@ class AssessmentEventProducer:
             )
 
 
-def export_state_from_entries(entries: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
+def export_state_from_entries(entries: Iterable[dict[str, Any]]) -> dict[str, Any]:
     """The export queue in numbers, with the rules of the cache status."""
     entries = list(entries or [])
     return {
@@ -338,7 +339,7 @@ class ExportStateProducer(_CoalescingProducer):
         self._cache_manager = cache_manager
         self._last: tuple | None = None
 
-    def _list_pending(self) -> List[Dict[str, Any]]:
+    def _list_pending(self) -> list[dict[str, Any]]:
         return self._cache_manager.assessment_outbox.list_pending()
 
     async def publish_if_changed(self) -> bool:
@@ -363,7 +364,7 @@ class CacheRefreshProducer(_CoalescingProducer):
     def __init__(
         self,
         hub: EventHub,
-        last_refreshed_at: Callable[[], Optional[str]],
+        last_refreshed_at: Callable[[], str | None],
         *,
         min_interval: float = 2.0,
         safety_interval: float = 60.0,
@@ -373,7 +374,7 @@ class CacheRefreshProducer(_CoalescingProducer):
         )
         self._read = last_refreshed_at
         self._seen = False
-        self._last: Optional[str] = None
+        self._last: str | None = None
 
     async def publish_if_changed(self) -> bool:
         value = self._read()

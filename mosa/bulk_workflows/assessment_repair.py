@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from ..assessment_model import (
     SEE_GLOBAL_ASSESSMENT,
@@ -47,7 +48,6 @@ from .assessment_restore import (
     selected_groups,
 )
 from .base import BulkWorkflowContext, BulkWorkflowPlugin
-from .incomplete_sync import with_own_records
 from .incomplete_sync import (
     HEADER_RE,
     _instances,
@@ -57,8 +57,8 @@ from .incomplete_sync import (
     _team_key,
     new_finding_ids,
     new_finding_places,
+    with_own_records,
 )
-
 
 Payload = tuple[dict[str, Any], dict[str, Any]]
 
@@ -840,7 +840,10 @@ def _unknown_component_stage(
     records agree on the state. Copied as the gone findings panel applies a
     confirmed match: pending review, origin ``carried-over-by-same-issue``.
     Ambiguous and conflicting vulnerabilities are listed, not applied."""
-    from ..finding_lifecycle_services import ORIGIN_CARRIED_OVER_BY_SAME_ISSUE, alias_proposal
+    from ..finding_lifecycle_services import (
+        ORIGIN_CARRIED_OVER_BY_SAME_ISSUE,
+        alias_proposal,
+    )
     from ..same_issue import (
         UNKNOWN_AMBIGUOUS,
         UNKNOWN_CONFLICTING,

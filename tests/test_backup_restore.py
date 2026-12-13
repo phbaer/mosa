@@ -31,7 +31,12 @@ from mosa.instance_stores import (
     write_instance_registry,
 )
 from mosa.local_store import LocalStore
-from tests.backup_instance import all_files, configure_instance, copy_populated_instance, populate
+from tests.backup_instance import (
+    all_files,
+    configure_instance,
+    copy_populated_instance,
+    populate,
+)
 from tests.dump_helpers import FIXTURE_V1, build_dump, fixture_records, pack_tree
 
 MIGRATION_0007 = (
@@ -218,9 +223,6 @@ def test_backend_style_open_changes_no_restored_data(source_dump, tmp_path, monk
     )
     with closing(sqlite3.connect(target.dt_cache / "assessment_outbox.sqlite")) as legacy:
         legacy.execute("CREATE TABLE assessment_state (x)")
-    (target.root / "data" / "code_analysis_results.json").write_text(
-        json.dumps({"records": [{"analysis_run_id": "legacy-run"}]})
-    )
     restore_dump(source_dump.dump)
     first = _members(export_dump(include_access_tokens=True).path)
     store = LocalStore(target.database)
@@ -230,9 +232,6 @@ def test_backend_style_open_changes_no_restored_data(source_dump, tmp_path, monk
     outbox._ensure_initialized()
     assert outbox.import_legacy([{"payload": {"project_uuid": "a", "component_uuid": "b",
                                               "vulnerability_uuid": "c"}}]) == 0
-    results = target.code_analysis()
-    with results._lock:
-        results._ensure_loaded()
     assert _members(export_dump(include_access_tokens=True).path) == first
 
 
@@ -244,7 +243,6 @@ def test_replace_moves_records_settings_and_caches_aside(source_dump, tmp_path, 
     caches = [
         data / "grouped_vuln_summary_index.sqlite",
         target.dt_cache / "ssvc_enrichment.sqlite3",
-        data / "code_analysis_results.sqlite.diagnostics.sqlite",
     ]
     for cache in caches:
         cache.write_bytes(b"cache")
@@ -452,24 +450,6 @@ def test_t4_dependency_track_differs(source_dump, tmp_path, monkeypatch):
     assert restore_dump(source_dump.dump, options=RestoreOptions(accept_dt_url_change=True)).ok
 
 
-def test_t5_pruning(tmp_path, monkeypatch):
-    _fresh(monkeypatch, tmp_path / "target")
-    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS", "1")
-    fixture = build_dump(
-        tmp_path / "two.zip",
-        records={
-            "code_analysis_result": fixture_records("code_analysis_result")
-            + [{"analysis_run_id": "run-0002", "payload": {"analysis_run_id": "run-0002"}}]
-        },
-    )
-    monkeypatch.setenv("MOSA_DT_API_URL", "https://dtrack.example.test/api")
-    _refused("T5", fixture)
-    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS", "10")
-    monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_RETENTION_DAYS", "1")
-    _refused("T5", fixture)
-    assert restore_dump(str(fixture), options=RestoreOptions(accept_pruning=True)).ok
-
-
 def test_t6_paths_differ(source_dump, tmp_path, monkeypatch):
     target = _fresh(monkeypatch, tmp_path / "target")
     monkeypatch.setenv("USER_ROLES_PATH", str(target.root / "elsewhere.json"))
@@ -519,7 +499,6 @@ def test_restore_refuses_what_verify_refuses(tmp_path, monkeypatch):
         "S1": {"known_project": [{"project_uuid": 1}]},
         "R1": {"known_project": fixture_records("known_project") * 2},
         "R3": {"assessment": fixture_records("assessment")[:-1]},
-        "R4": {"code_analysis_result": []},
     }
     for code, records in cases.items():
         dump = build_dump(tmp_path / f"{code}.zip", records=records)
@@ -701,11 +680,11 @@ def test_a_restore_cannot_swap_files_of_a_backend_on_another_dt_cache(tmp_path, 
         results = Path(production.code_analysis_results)
         inode = results.stat().st_ino
         # A practice restore with a scratch dt_cache and scratch settings
-        # paths, but the results and proposals paths left at their defaults.
+        # paths, but the results path left at its default.
         scratch = tmp_path / "scratch"
         monkeypatch.setenv("MOSA_DT_CACHE_PATH", str(scratch / "dt_cache"))
         for variable in ("TEAM_MAPPING_PATH", "TEAM_GROUPS_PATH", "USER_ROLES_PATH",
-                         "RESCORE_RULES_PATH", "MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"):
+                         "RESCORE_RULES_PATH"):
             monkeypatch.setenv(variable, str(scratch / f"{variable.lower()}.json"))
         for replace in (False, True):
             error = _refused("T1", dump, new_instance=True, replace=replace)
@@ -717,23 +696,39 @@ def test_a_restore_cannot_swap_files_of_a_backend_on_another_dt_cache(tmp_path, 
         release_instance(key)
 
 
-def test_supporting_files_and_team_revision_links_survive_dump_restore(tmp_path, monkeypatch):
+async def test_supporting_files_and_team_revision_links_survive_dump_restore(tmp_path, monkeypatch):
+    import logging
+
     from mosa.code_evidence_services import CodeEvidenceStore
+    from mosa.evidence_recovery import recover_evidence_once
     source = _fresh(monkeypatch, tmp_path / 'source-material')
-    populate(source)
+    key = populate(source)['synced']
     store = CodeEvidenceStore(path_provider=lambda: source.code_analysis_results)
     record = store.list_for_vulnerability('Imaging Suite', ['CVE-2026-0001'])[0]
     evidence_id = record['evidence_id']
     file = store.add_attachment(evidence_id, filename='observation.md', content=b'# Staging result', uploaded_by='alice')
     store.record_application(evidence_id=evidence_id, finding_uuid='finding-test', team='Core', assessment_revision=4, selected=True, status='applied', applied_by='alice')
+    source.outbox().enqueue_many(
+        [dict(zip(('project_uuid', 'component_uuid', 'vulnerability_uuid'), key)) |
+         {'state': 'IN_TRIAGE', 'details': 'Check evidence', 'suppressed': False}],
+        author='bob', evidence={key: {'finding_uuid': 'v1', 'selections': {'Core': [evidence_id]}}},
+    )
     dumped = export_dump()
     assert 'evidence-supporting-material' in _manifest(dumped.path)['required_features']
+    assert 'pending-evidence-links' in _manifest(dumped.path)['required_features']
     target = _fresh(monkeypatch, tmp_path / 'target-material')
     assert restore_dump(dumped.path).ok
     restored = CodeEvidenceStore(path_provider=lambda: target.code_analysis_results)
     assert restored.download_attachment(evidence_id, file['attachment_id'])[1] == b'# Staging result'
     assert restored.current_selection('finding-test', 'Core') == [evidence_id]
+    [pending] = target.outbox().pending_evidence()
+    assert pending['author'] == 'bob'
+    assert json.loads(pending['pending_evidence']) == {'finding_uuid': 'v1', 'selections': {'Core': [evidence_id]}}
     assert verify_deep(export_dump().path)["records"]["code_evidence"] == 2
+    await recover_evidence_once(target.outbox(), restored, logging.getLogger("test"))
+    assert not target.outbox().has_pending_evidence()
+    assert restored.current_selection("v1", "Core") == [evidence_id]
+    assert "pending-evidence-links" not in _manifest(export_dump().path)["required_features"]
 
 
 def test_dump_restore_preserves_separate_reviewer_and_assessor_dates(tmp_path, monkeypatch):

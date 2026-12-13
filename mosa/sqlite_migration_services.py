@@ -8,7 +8,6 @@ from typing import Any
 
 from .startup_progress import report_startup_progress
 
-
 MIGRATION_FILENAME_RE = re.compile(r"^(\d+)_(.+)\.sql$")
 
 

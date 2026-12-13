@@ -3,14 +3,10 @@ import dataclasses
 import logging
 import os
 import socket
-import time
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
 from typing import (
     Any,
-    AsyncIterator,
-    Dict,
 )
 
 from fastapi import (
@@ -21,11 +17,14 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.routing import Route
 
+from . import production_security
+from .access_token_routes import create_access_token_router
+from .access_token_services import access_token_store
 from .app_bootstrap import build_cors_origins, normalize_context_path
 from .app_constants import (
     BACKEND_SBOM_FILENAME,
-    BAD_REQUEST_RESPONSE,
     FORBIDDEN_RESPONSE,
     FRONTEND_SBOM_FILENAME,
     HTML_SBOM_FILENAME,
@@ -35,7 +34,6 @@ from .app_constants import (
 )
 from .app_info_routes import create_app_info_router
 from .app_info_services import build_sbom_html, load_changelog_content
-from .release_notes import load_releases
 from .app_info_services import get_sbom_path as get_sbom_path_impl
 from .app_info_services import load_pyproject_metadata as load_pyproject_metadata_impl
 from .app_wiring import (
@@ -49,10 +47,6 @@ from .app_wiring import (
     build_settings_route_deps,
     build_startup_service_deps,
 )
-from .access_token_routes import create_access_token_router
-from .access_token_services import access_token_store
-from .saved_view_routes import create_saved_view_router
-from .saved_view_services import saved_view_store
 from .auth import (
     add_request_listener,
     apply_session_refresh,
@@ -62,10 +56,12 @@ from .auth import (
     session_config,
 )
 from .auth import router as auth_router
+from .backup.instance_check import run_check
+from .backup.maintenance import report_startup
+from .backup.schedule import get_backup_status, run_backup_loop
 from .code_evidence_routes import create_code_evidence_router
-from .vulnerability_support_services import sort_projects_by_version
 from .code_evidence_services import CodeEvidenceStore
-from .dt_cache import CacheManager, cache_manager
+from .dt_cache import cache_manager
 from .dt_client import (
     DTClient,
     DTSettings,
@@ -73,30 +69,31 @@ from .dt_client import (
     get_client,
     get_shared_client,
 )
+from .event_hub import EventHub
+from .event_producers import (
+    AssessmentEventProducer,
+    CacheRefreshProducer,
+    ExportStateProducer,
+    ProjectListEventProducer,
+    SourceStateTracker,
+)
+from .event_routes import EventRouteDeps, create_event_router
+from .evidence_recovery import recover_evidence_loop
 from .file_io_services import read_text as read_text_impl
-from . import production_security
-from .backup.maintenance import report_startup
-from .backup.instance_check import run_check
-from .backup.schedule import get_backup_status, run_backup_loop
 from .frontend_routes import register_frontend_routes
-from .settings_files import write_settings_file
 from .general_api_routes import (
+    configure_assessment_write_tracker,
     create_general_api_router,
     refresh_task_snapshots_for_assessments,
-    configure_assessment_write_tracker,
-)
-from .grouped_vuln_services import (
-    collect_version_snapshots as collect_grouped_vuln_version_snapshots,
-)
-from .grouped_vuln_task_services import (
-    prune_grouped_vuln_tasks as prune_grouped_vuln_tasks_impl,
 )
 from .grouped_vuln_summary_index_services import (
     GroupedVulnSummaryIndex,
     get_grouped_vuln_summary_index_path,
 )
-from .mcp_server import McpEndpoint, McpServerDeps
-from starlette.routing import Route
+from .grouped_vuln_task_services import memory_pressure
+from .grouped_vuln_task_services import (
+    prune_grouped_vuln_tasks as prune_grouped_vuln_tasks_impl,
+)
 from .logic import (
     DEFAULT_DEPENDENCY_CHAIN_LIMIT,
     BOMAnalysisCache,
@@ -104,8 +101,8 @@ from .logic import (
     get_rescore_rules_path,
     get_team_groups_path,
     get_team_mapping_path,
-    get_user_role,
     get_user_profile,
+    get_user_role,
     get_user_roles_path,
     group_vulnerabilities,
     load_rescore_rules,
@@ -115,7 +112,9 @@ from .logic import (
     load_user_roles,
     process_assessment_details,
 )
-from .project_archive_routes import create_project_archive_router
+from .mcp_server import McpEndpoint, McpServerDeps
+from .product_interest import ProductInterest
+from .project_archive_routes import create_project_archive_router, prune_archive_tasks
 from .project_archive_services import (
     get_project_archive_interval_seconds,
     get_project_archive_path,
@@ -126,38 +125,35 @@ from .python_runtime_services import (
     get_python_runtime_status,
     validate_python_runtime,
 )
-from .query_execution_services import BoundedQueryExecutor, BoundedWorkExecutor
+from .query_execution_services import (
+    BoundedQueryExecutor,
+    BoundedWorkExecutor,
+    JobCapacity,
+    QueryCapacityError,
+)
+from .release_notes import load_releases
+from .request_diagnostics import configure_diagnostics, trace_request
 from .runtime_value_services import get_env_int_with_floor
-from .runtime_value_services import (
-    parse_iso_timestamp as parse_iso_timestamp_impl,
-)
+from .saved_view_routes import create_saved_view_router
+from .saved_view_services import saved_view_store
+from .settings_files import write_settings_file
 from .settings_routes import create_settings_router
-from .team_mapping_report import create_report_service as create_mapping_report_service
+from .shutdown_signals import chain_shutdown_signals
+from .source_sync import SourceSync
 from .ssvc_enrichment_services import run_kev_refresh_loop
-from .startup_services import (
-    StartupRuntimeTasks,
-    start_application_runtime,
-    stop_application_runtime,
-)
 from .startup_page_services import (
     build_startup_page_html,
     build_startup_status_payload,
     contextual_path,
 )
-from .task_event_services import TaskEventHub
-from .event_hub import EventHub
-from .event_producers import (
-    AssessmentEventProducer,
-    CacheRefreshProducer,
-    ExportStateProducer,
-    ProjectListEventProducer,
-    SourceStateTracker,
+from .startup_services import (
+    StartupRuntimeTasks,
+    start_application_runtime,
+    stop_application_runtime,
 )
-from .event_routes import EventRouteDeps, create_event_router
-from .product_interest import ProductInterest
-from .source_sync import SourceSync
 from .sync_routes import create_sync_router
-from .shutdown_signals import chain_shutdown_signals
+from .task_event_services import TaskEventHub
+from .team_mapping_report import create_report_service as create_mapping_report_service
 from .version import BUILD_COMMIT, VERSION
 from .vulnerability_support_services import (
     get_version_fetch_concurrency as get_version_fetch_concurrency_impl,
@@ -165,9 +161,11 @@ from .vulnerability_support_services import (
 from .vulnerability_support_services import (
     merge_vulnerability_details as merge_vulnerability_details_impl,
 )
+from .vulnerability_support_services import sort_projects_by_version
 
 logger = logging.getLogger("mosa")
 logger.setLevel(logging.INFO)
+configure_diagnostics()
 
 python_runtime_status = validate_python_runtime()
 logger.info(
@@ -207,6 +205,10 @@ group_build_executor = BoundedWorkExecutor(
         logger=logger,
     ),
 )
+build_capacity = JobCapacity(group_build_executor.stats()["capacity"], under_pressure=memory_pressure)
+review_capacity = JobCapacity(get_env_int_with_floor(
+    "MOSA_REVIEW_JOBS", default=4, minimum=1, logger=logger,
+))
 detail_executor = BoundedWorkExecutor(
     name="mosa-group-detail",
     workers_provider=lambda: get_env_int_with_floor(
@@ -222,7 +224,7 @@ detail_executor = BoundedWorkExecutor(
         logger=logger,
     ),
 )
-app_runtime_state: Dict[str, Any] = {
+app_runtime_state: dict[str, Any] = {
     "status": "ready",
     "message": "mosa is ready.",
     "error": None,
@@ -292,6 +294,11 @@ async def _initialize_application_runtime() -> None:
             check_task = asyncio.create_task(_check_started_instance())
             background_tasks.add(check_task)
             check_task.add_done_callback(background_tasks.discard)
+        evidence_task = asyncio.create_task(
+            recover_evidence_loop(cache_manager.assessment_outbox, code_evidence_store, logger)
+        )
+        background_tasks.add(evidence_task)
+        evidence_task.add_done_callback(background_tasks.discard)
         kev_refresh_task = asyncio.create_task(run_kev_refresh_loop())
         background_tasks.add(kev_refresh_task)
         kev_refresh_task.add_done_callback(background_tasks.discard)
@@ -380,6 +387,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Mosa-Paths-Truncated"],
 )
 
 app.add_middleware(
@@ -393,7 +401,11 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
+@app.exception_handler(QueryCapacityError)
+async def busy_response(request: Request, exc: QueryCapacityError):
+    return JSONResponse({"detail": str(exc)}, status_code=429, headers={"Retry-After": "1"})
+
+
 async def runtime_startup_gate(request: Request, call_next):
     if _runtime_ready() or _is_startup_status_path(request.url.path):
         return await call_next(request)
@@ -417,23 +429,18 @@ async def runtime_startup_gate(request: Request, call_next):
 
 
 @app.middleware("http")
-async def refresh_session_cookie(request: Request, call_next):
-    # Authentication renews a session cookie past half its lifetime by
-    # leaving the new token on request.state; set it on whatever response
-    # the route produced, including routes that build their own Response.
-    response = await call_next(request)
-    apply_session_refresh(request, response)
-    return response
+async def handle_request(request: Request, call_next):
+    # Share a single Starlette request/response boundary for startup,
+    # session renewal and diagnostics, including streaming responses.
+    async def dispatch(request: Request):
+        response = await runtime_startup_gate(request, call_next)
+        apply_session_refresh(request, response)
+        return response
 
+    if not _is_api_or_auth_path(request.url.path):
+        return await dispatch(request)
+    return await trace_request(request, dispatch, query_stats=group_query_executor.stats)
 
-@app.middleware("http")
-async def add_server_timing(request: Request, call_next):
-    started_at = time.perf_counter()
-    response = await call_next(request)
-    if _is_api_or_auth_path(request.url.path):
-        elapsed_ms = (time.perf_counter() - started_at) * 1000
-        response.headers.append("Server-Timing", f"app;dur={elapsed_ms:.2f}")
-    return response
 
 # Auth router
 app.include_router(auth_router, prefix=context_path)
@@ -478,6 +485,7 @@ event_hub = EventHub(
         "MOSA_EVENT_MAX_CONNECTIONS_PER_USER", default=20, minimum=1, logger=logger
     ),
 )
+app.state.event_hub = event_hub
 # What the browsers' tabs show (ADR 0004 step 4a) and users read; read by
 # the sync scheduler. Process-local as well.
 product_interest = ProductInterest()
@@ -506,7 +514,7 @@ cache_manager.add_source_state_listener(
 )
 cache_manager.add_cache_status_listener(export_state_producer.mark_dirty)
 cache_manager.add_cache_status_listener(cache_refresh_producer.mark_dirty)
-project_archive_tasks: Dict[str, Dict[str, Any]] = {}
+project_archive_tasks: dict[str, dict[str, Any]] = {}
 
 
 def _get_grouped_vuln_task_ttl_seconds() -> int:
@@ -515,6 +523,12 @@ def _get_grouped_vuln_task_ttl_seconds() -> int:
         default=900,
         minimum=60,
         logger=logger,
+    )
+
+
+def _snapshot_row_limit() -> int:
+    return get_env_int_with_floor(
+        "MOSA_GROUPED_VULN_TASK_MAX_ROWS", default=500_000, minimum=1, logger=logger,
     )
 
 
@@ -580,18 +594,25 @@ project_archive_service_deps = build_project_archive_service_deps(
 
 
 def get_performance_status() -> dict[str, Any]:
+    snapshot_rows = 0
     grouped_status_counts: dict[str, int] = {}
     for task in list(tasks.values()):
         status = str(task.get("status") or "unknown").lower()
+        snapshot_rows += task.get("_snapshot_rows", 0)
         grouped_status_counts[status] = grouped_status_counts.get(status, 0) + 1
     return {
         "python": get_python_runtime_status(),
         "group_queries": group_query_executor.stats(),
         "group_builds": group_build_executor.stats(),
+        "project_jobs": build_capacity.stats(),
+        "review_jobs": review_capacity.stats(),
         "group_details": detail_executor.stats(),
         "grouped_tasks": {
             "total": len(tasks),
             "by_status": grouped_status_counts,
+            "snapshot_rows": snapshot_rows,
+            "max_retained_rows": _snapshot_row_limit(),
+            "memory_pressure": memory_pressure(),
         },
         "cache": cache_manager.get_runtime_stats(),
         "backup": get_backup_status(),
@@ -648,9 +669,11 @@ general_api_route_deps = build_general_api_route_deps(
     task_event_hub=task_event_hub,
     load_team_mapping_document=lambda: load_team_mapping_document(),
 )
+assessment_events = AssessmentEventProducer(event_hub, cache_manager.get_cached_project_versions)
 # Opening a project, polling its task and MCP project tools renew interest.
 general_api_route_deps = dataclasses.replace(
-    general_api_route_deps, note_interest=product_interest.touch
+    general_api_route_deps, note_interest=product_interest.touch, build_capacity=build_capacity,
+    publish_local_save=assessment_events, review_capacity=review_capacity,
 )
 
 # A save patches the live snapshots and confirms it here; a snapshot that
@@ -670,9 +693,7 @@ cache_manager.add_assessment_change_listener(
 )
 # Runs after the snapshot refresh above (listeners run in order), so a client
 # that refetches on the event sees the refreshed snapshot.
-cache_manager.add_assessment_change_listener(
-    AssessmentEventProducer(event_hub, cache_manager.get_cached_project_versions)
-)
+cache_manager.add_assessment_change_listener(assessment_events)
 
 api_router.include_router(
     create_general_api_router(
@@ -687,6 +708,7 @@ api_router.include_router(
     create_project_archive_router(
         build_project_archive_route_deps(
             archive_tasks=project_archive_tasks,
+            review_capacity=review_capacity,
             service_deps=project_archive_service_deps,
             logger=logger,
             background_tasks=background_tasks,
@@ -732,16 +754,23 @@ api_router.include_router(
 async def run_grouped_vuln_task_cleanup_loop() -> None:
     while True:
         await asyncio.sleep(60)
+        await prune_archive_tasks(
+            project_archive_tasks,
+            ttl_seconds=_get_grouped_vuln_task_ttl_seconds(),
+            max_retained=_get_grouped_vuln_task_max_retained(),
+            logger=logger,
+        )
         removed = prune_grouped_vuln_tasks_impl(
             tasks,
             ttl_seconds=_get_grouped_vuln_task_ttl_seconds(),
             max_terminal_tasks=_get_grouped_vuln_task_max_retained(),
+            max_rows=_snapshot_row_limit(),
         )
         for task_id in removed:
             task_event_hub.forget(task_id)
         if removed:
             logger.info(
-                "Removed %d expired grouped-vulnerability task(s)",
+                "Removed %d expired or evicted grouped-vulnerability task(s)",
                 len(removed),
             )
 
@@ -768,7 +797,7 @@ async def run_project_archive_snapshot_loop() -> None:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.warning("Project archive snapshot loop failed: %s", exc)
+                logger.warning("Project archive snapshot loop failed: %s", type(exc).__name__)
         await asyncio.sleep(interval_seconds)
 
 

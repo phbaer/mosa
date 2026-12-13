@@ -1,9 +1,11 @@
-import mosa.logic as logic
-from fastapi.testclient import TestClient
-from test_setup import mock_dt
 from unittest.mock import patch
-from mosa.logic import group_vulnerabilities, BOMAnalysisCache, sanitize_rescored_vector
+
+from fastapi.testclient import TestClient
+
+import mosa.logic as logic
 from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
+from mosa.logic import BOMAnalysisCache, group_vulnerabilities, sanitize_rescored_vector
+from test_setup import mock_dt
 
 
 def test_group_vulnerabilities_basic():
@@ -426,6 +428,22 @@ def test_group_vulnerabilities_sorting_fallback():
     assert groups[0]["id"] == "BDSA-2023-0001"
 
 
+def test_group_vulnerabilities_resolves_transitive_aliases_to_the_preferred_id():
+    identifiers = ["OTHER-1", "GHSA-2", "CVE-2026-1234", "CVE-2026-1235"]
+    findings = [
+        {"vulnerability": {"vulnId": current, "aliases": [{kind: alias}]},
+         "component": {"uuid": current, "name": current}}
+        for current, alias, kind in zip(identifiers, identifiers[1:], ["ghsaId", "cveId", "cveId"])
+    ]
+    groups = group_vulnerabilities([{
+        "version": {"uuid": "project", "version": "1.0"}, "vulnerabilities": findings,
+    }])
+    group, = groups
+    assert group["id"] == "CVE-2026-1234"
+    assert set(group["aliases"]) == set(identifiers) - {group["id"]}
+    assert len(group["affected_versions"][0]["components"]) == 3
+
+
 def test_group_vulnerabilities_invalid_rescored_score():
     v1_data = {
         "version": {"name": "TestProj", "version": "1.0", "uuid": "uuid1"},
@@ -589,38 +607,6 @@ def test_get_team_mapping_path_env():
             del os.environ["TEAM_MAPPING_PATH"]
 
 
-def test_get_auto_analysis_guidance_path_default():
-    import os
-
-    original_env = os.environ.get("MOSA_AUTO_ANALYSIS_GUIDANCE_PATH")
-    if "MOSA_AUTO_ANALYSIS_GUIDANCE_PATH" in os.environ:
-        del os.environ["MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"]
-
-    try:
-        assert (
-            logic.get_auto_analysis_guidance_path()
-            == "data/auto_analysis_guidance.json"
-        )
-    finally:
-        if original_env:
-            os.environ["MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"] = original_env
-
-
-def test_get_auto_analysis_guidance_path_env():
-    import os
-
-    original_env = os.environ.get("MOSA_AUTO_ANALYSIS_GUIDANCE_PATH")
-    os.environ["MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"] = "/tmp/auto-guidance.json"
-
-    try:
-        assert logic.get_auto_analysis_guidance_path() == "/tmp/auto-guidance.json"
-    finally:
-        if original_env:
-            os.environ["MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"] = original_env
-        else:
-            del os.environ["MOSA_AUTO_ANALYSIS_GUIDANCE_PATH"]
-
-
 def test_load_team_mapping_file_not_found():
     mapping = logic.load_team_mapping("/non/existent/path.json")
     assert mapping == {}
@@ -632,39 +618,6 @@ def test_load_team_mapping_invalid_json(tmp_path):
 
     mapping = logic.load_team_mapping(str(p))
     assert mapping == {}
-
-
-def test_load_auto_analysis_guidance(tmp_path):
-    p = tmp_path / "auto_analysis_guidance.json"
-    p.write_text('{"components": {"keycloak-extension": "Prefer runtime evidence."}}')
-
-    guidance = logic.load_auto_analysis_guidance(str(p))
-
-    assert guidance == {"components": {"keycloak-extension": "Prefer runtime evidence."}}
-
-
-def test_load_auto_analysis_guidance_reads_modified_file(tmp_path):
-    p = tmp_path / "auto_analysis_guidance.json"
-    p.write_text('{"components": {"keycloak-extension": "Prefer runtime evidence."}}')
-
-    assert logic.load_auto_analysis_guidance(str(p)) == {
-        "components": {"keycloak-extension": "Prefer runtime evidence."}
-    }
-
-    p.write_text('{"components": {"keycloak-extension": "Also check upstream Keycloak."}}')
-
-    assert logic.load_auto_analysis_guidance(str(p)) == {
-        "components": {"keycloak-extension": "Also check upstream Keycloak."}
-    }
-
-
-def test_load_auto_analysis_guidance_invalid_json(tmp_path):
-    p = tmp_path / "invalid-auto-guidance.json"
-    p.write_text("invalid json")
-
-    guidance = logic.load_auto_analysis_guidance(str(p))
-
-    assert guidance == {}
 
 
 def test_load_team_mapping_valid(tmp_path):
@@ -864,6 +817,27 @@ def test_get_component_analysis_edge_cases():
     assert "TeamP" in tags
 
 
+def test_deep_component_and_alias_chains():
+    refs = [f"node-{i}" for i in range(2500)]
+    aliases = logic.DisjointSet()
+    for parent, child in zip(refs, refs[1:]):
+        aliases.union(parent, child)
+    assert aliases.find(refs[0]) == aliases.find(refs[-1])
+
+    cache = BOMAnalysisCache({
+        "components": [{"bom-ref": ref, "name": ref} for ref in refs],
+        "dependencies": [{"ref": parent, "dependsOn": [child]}
+                         for parent, child in zip(refs, refs[1:])],
+    }, {refs[0]: "Platform"})
+    leaf = refs[-1]
+    assert cache.get_tags_only(leaf, leaf) == ["Platform"]
+    assert cache.get_product_components(leaf, leaf) == [refs[0]]
+    assert cache.get_dependency_paths(leaf, leaf, max_paths=1, return_truncated=True) == (
+        [" -> ".join(reversed(refs))], False
+    )
+    assert len(cache.path_cache) == 1
+
+
 def test_get_component_analysis_cycle():
     # Cycle: A -> B -> A
     bom = {
@@ -877,6 +851,7 @@ def test_get_component_analysis_cycle():
         ],
     }
     cache = BOMAnalysisCache(bom, {})
+    assert cache.get_tags_only("uA", "A") == []
     paths = cache.get_dependency_paths("uA", "A")
     # Should not crash. In a cycle it should handle visited refs.
     assert "A" in paths
@@ -1673,7 +1648,11 @@ def test_deleting_a_teams_assessment_keeps_its_historical_record():
 def test_keep_team_records_keeps_a_current_block_current_next_to_a_sent_record():
     """A save that sends only a team's historical record does not retire
     the team's current assessment (ADR 0003)."""
-    from mosa.logic import calculate_aggregated_state, keep_team_records, _parse_assessment_blocks
+    from mosa.logic import (
+        _parse_assessment_blocks,
+        calculate_aggregated_state,
+        keep_team_records,
+    )
 
     live = (
         "--- [Team: TeamT] [State: NOT_AFFECTED] [Assessed By: ta] [Date: 1700000000000] "
@@ -1736,7 +1715,11 @@ def test_blocks_parse_as_the_shared_cases_say():
 def test_a_takeover_retires_the_source_team_on_every_finding():
     # The client sends T's new block copied from S and S's newest block as
     # a record. A finding whose older S block differs must still retire S.
-    from mosa.logic import calculate_aggregated_state, keep_team_records, parse_assessment_blocks
+    from mosa.logic import (
+        calculate_aggregated_state,
+        keep_team_records,
+        parse_assessment_blocks,
+    )
 
     stored = (
         "--- [Team: S] [State: EXPLOITABLE] [Assessed By: sam] [Date: 1600000000000] "

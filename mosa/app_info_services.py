@@ -1,11 +1,11 @@
 import os
 import tomllib
-from typing import Any, Optional
+from typing import Any
 
 from .file_io_services import read_text
 
 
-def load_pyproject_metadata(cwd: Optional[str] = None) -> dict[str, Any]:
+def load_pyproject_metadata(cwd: str | None = None) -> dict[str, Any]:
     root_dir = cwd or os.getcwd()
     pyproject_file = os.path.join(root_dir, "pyproject.toml")
     if not os.path.exists(pyproject_file):
@@ -21,7 +21,7 @@ def load_pyproject_metadata(cwd: Optional[str] = None) -> dict[str, Any]:
     }
 
 
-def load_changelog_content(cwd: Optional[str] = None) -> str:
+def load_changelog_content(cwd: str | None = None) -> str:
     root_dir = cwd or os.getcwd()
     changelog_path = os.path.join(root_dir, "CHANGELOG.md")
     if not os.path.exists(changelog_path):
@@ -29,7 +29,7 @@ def load_changelog_content(cwd: Optional[str] = None) -> str:
     return read_text(changelog_path)
 
 
-def get_sbom_path(filename: str, cwd: Optional[str] = None) -> Optional[str]:
+def get_sbom_path(filename: str, cwd: str | None = None) -> str | None:
     root_dir = cwd or os.getcwd()
     sbom_path = os.path.join(root_dir, "sbom", filename)
     if not os.path.exists(sbom_path):

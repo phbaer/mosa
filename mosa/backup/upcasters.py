@@ -7,7 +7,8 @@ upcasting. Every upcaster comes with frozen fixtures of the old version.
 Version 1 is the first version of every entity, so the table is empty.
 """
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from .errors import DumpError
 from .schemas import ENTITY_SCHEMA_VERSIONS

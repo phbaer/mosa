@@ -29,6 +29,8 @@ services:
       MOSA_DT_CACHE_PATH: ${MOSA_DT_CACHE_PATH:-data/dt_cache}
       MOSA_CONTEXT_PATH: ${MOSA_CONTEXT_PATH:-/mosa}
       MOSA_FRONTEND_URL: ${MOSA_FRONTEND_URL:?Set the public HTTPS frontend URL}
+      MOSA_LOG_LEVEL: ${MOSA_LOG_LEVEL:-INFO}
+      MOSA_LOG_FORMAT: ${MOSA_LOG_FORMAT:-text}
       MOSA_UVICORN_KEEP_ALIVE_SECONDS: ${MOSA_UVICORN_KEEP_ALIVE_SECONDS:-30}
       # The packaged deployment defaults to the verified CPython 3.15t image.
       # The application refuses to serve if the GIL is unexpectedly active.

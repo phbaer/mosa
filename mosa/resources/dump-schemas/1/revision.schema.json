@@ -29,6 +29,35 @@
     },
     "created_at": {
       "$ref": "urn:mosa:dump:1:common#/$defs/timestamp"
+    },
+    "pending_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finding_uuid",
+        "selections"
+      ],
+      "properties": {
+        "finding_uuid": {
+          "type": "string",
+          "minLength": 1
+        },
+        "selections": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          }
+        }
+      }
     }
   },
   "required": [

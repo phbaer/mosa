@@ -30,15 +30,12 @@ os.environ.pop("MOSA_SESSION_MAX_AGE_HOURS", None)
 os.environ["MOSA_CODE_ANALYSIS_RESULTS_PATH"] = os.path.join(
     _IMPORT_TIME_DATA.name, "code_analysis_results.sqlite"
 )
-os.environ["MOSA_TMRESCORE_CACHE_PATH"] = os.path.join(
-    _IMPORT_TIME_DATA.name, "tmrescore_proposals.json"
-)
 
 from mosa import dt_cache, main  # noqa: E402
 from mosa.access_token_services import access_token_store  # noqa: E402
-from mosa.saved_view_services import saved_view_store  # noqa: E402
 from mosa.dt_client import DTClient  # noqa: E402
 from mosa.local_store import DATABASE_FILENAME  # noqa: E402
+from mosa.saved_view_services import saved_view_store  # noqa: E402
 
 
 @pytest.fixture
@@ -79,10 +76,6 @@ def reset_cache_manager(tmp_path, monkeypatch, empty_cache_database):
     analysis_results_path = tmp_path / "code_analysis_results.json"
     monkeypatch.setenv("MOSA_DT_CACHE_PATH", str(cache_dir))
     monkeypatch.setenv("MOSA_CODE_ANALYSIS_RESULTS_PATH", str(analysis_results_path))
-    # Defaults to data/ in the working directory, the developer's real data.
-    monkeypatch.setenv(
-        "MOSA_TMRESCORE_CACHE_PATH", str(tmp_path / "tmrescore_proposals.json")
-    )
     monkeypatch.setenv(
         "MOSA_ACCESS_TOKENS_PATH", str(tmp_path / "access_tokens.sqlite")
     )

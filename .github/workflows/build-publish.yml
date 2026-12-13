@@ -35,7 +35,7 @@ jobs:
           cp tests/assets/index.html frontend/dist/index.html
       - name: Run tests with coverage
         run: >-
-          uv run pytest
+          uv run pytest --cov=. --cov-report=term-missing --cov-report=html
           --junitxml=test-results/pytest-junit.xml
           --cov-report=json:test-results/coverage.json
       - name: Measure concurrent project filtering

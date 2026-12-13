@@ -7,10 +7,11 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Callable, Iterable
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
 
 from .assessment_model import PENDING_REVIEW_MARKER, parse_assessment, version_override
 from .assessment_review import (
@@ -21,11 +22,10 @@ from .assessment_review import (
     normalize_changes_requests,
     with_changes_requests,
 )
-from .local_store import get_database_path
 from .dt_text import export_text, without_agent_labels
+from .local_store import get_database_path
 from .sqlite_migration_services import run_sqlite_migrations
 from .startup_progress import report_startup_progress
-
 
 ASSESSMENT_OUTBOX_MIGRATION_NAMESPACE = "assessment_outbox"
 AssessmentKey = tuple[str, str, str]
@@ -447,15 +447,16 @@ class AssessmentOutboxStore:
         origin: str,
         author: str | None,
         now: str,
-    ) -> None:
-        connection.execute(
+        pending_evidence: dict[str, Any] | None = None,
+    ) -> int:
+        cursor = connection.execute(
             """
             INSERT INTO assessment_revisions (
                 project_uuid, component_uuid, vulnerability_uuid, revision,
                 analysis_state, analysis_details, suppressed,
-                origin, author, created_at
+                origin, author, created_at, pending_evidence
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 *key,
@@ -466,8 +467,50 @@ class AssessmentOutboxStore:
                 origin,
                 author,
                 now,
+                json.dumps(pending_evidence) if pending_evidence else None,
             ),
         )
+        return int(cursor.lastrowid)
+
+    def has_pending_evidence(self, ids: list[int] | None = None) -> bool:
+        self._ensure_initialized()
+        restriction = "AND revision_id IN (" + ",".join("?" for _ in ids) + ")" if ids else ""
+        with closing(self._connect()) as db:
+            return db.execute(
+                f"SELECT 1 FROM assessment_revisions WHERE pending_evidence IS NOT NULL {restriction} LIMIT 1",
+                ids or (),
+            ).fetchone() is not None
+
+    def pending_evidence(self, *, after: int = 0, ids: list[int] | None = None) -> list[sqlite3.Row]:
+        """Only the earliest undelivered revision per finding can inherit prior selections."""
+        self._ensure_initialized()
+        if ids == []:
+            return []
+        restriction = "AND r.revision_id IN (" + ",".join("?" for _ in ids) + ")" if ids else ""
+        with closing(self._connect()) as db:
+            return db.execute(f"""
+                SELECT r.revision_id, r.revision, r.pending_evidence, r.author, r.origin, r.created_at
+                FROM assessment_revisions r
+                WHERE r.pending_evidence IS NOT NULL AND r.revision_id > ? {restriction}
+                  AND NOT EXISTS (
+                      SELECT 1 FROM assessment_revisions earlier
+                      WHERE earlier.pending_evidence IS NOT NULL
+                        AND earlier.project_uuid = r.project_uuid
+                        AND earlier.component_uuid = r.component_uuid
+                        AND earlier.vulnerability_uuid = r.vulnerability_uuid
+                        AND earlier.revision_id < r.revision_id
+                  )
+                ORDER BY r.revision_id LIMIT 100
+            """, (after, *(ids or []))).fetchall()
+
+    def acknowledge_evidence(self, ids: list[int]) -> None:
+        if not ids:
+            return
+        with self._lock, closing(self._connect()) as db, db:
+            db.executemany(
+                "UPDATE assessment_revisions SET pending_evidence = NULL WHERE revision_id = ?",
+                [(value,) for value in ids],
+            )
 
     def _reload_keys(
         self,
@@ -777,6 +820,7 @@ class AssessmentOutboxStore:
         supersedes: dict[AssessmentKey, list[AssessmentKey]] | None = None,
         expected_records: dict[AssessmentKey, int | None] | None = None,
         skip_changed: bool = False,
+        evidence: dict[AssessmentKey, dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """Record local assessment values and queue them for export.
 
@@ -787,6 +831,9 @@ class AssessmentOutboxStore:
         ``supersedes`` names, per saved finding, the records its value was
         carried over from. In the same transaction their queued exports are
         dropped and they become ``superseded``: kept, but no longer active.
+
+        With ``skip_changed``, a stale target revision skips only that
+        target. A changed dependency outside the batch always aborts.
 
         ``expected_records`` is what the caller read, checked in the same
         transaction: ``None`` for a finding that had no record, else the
@@ -855,6 +902,10 @@ class AssessmentOutboxStore:
                             expected_revision is not None
                             and expected_revision != current_revision
                         ):
+                            # Independent bulk targets may be skipped. Read-only
+                            # dependencies above still guard the entire transaction.
+                            if skip_changed:
+                                continue
                             raise AssessmentRevisionConflictError(
                                 key,
                                 expected_revision,
@@ -982,7 +1033,8 @@ class AssessmentOutboxStore:
                                 None if base is None else int(bool(base.get("suppressed"))),
                             ),
                         )
-                        self._append_revision(
+                        intent = (evidence or {}).get(key)
+                        revision_id = self._append_revision(
                             connection,
                             key,
                             revision,
@@ -990,6 +1042,7 @@ class AssessmentOutboxStore:
                             origin=origin,
                             author=author,
                             now=now,
+                            pending_evidence=intent,
                         )
                         connection.execute(
                             """
@@ -1039,6 +1092,8 @@ class AssessmentOutboxStore:
                             "last_error": None,
                             "payload": copy.deepcopy(payload),
                         }
+                        if intent:
+                            pending["evidence_revision_id"] = revision_id
                         records.append((key, pending))
                     superseded = [
                         old
@@ -1141,8 +1196,58 @@ class AssessmentOutboxStore:
             entries.append(entry)
         return entries
 
-    def list_pending(self) -> list[dict[str, Any]]:
+    def export_selection(self, update_ids: set[str] | None) -> dict[str, tuple[AssessmentKey, int]]:
+        """Pin the selected revisions without loading assessment text or display labels."""
         self._ensure_initialized()
+        selection = "" if update_ids is None else "WHERE update_id IN (SELECT value FROM json_each(?))"
+        params = () if update_ids is None else (json.dumps(sorted(update_ids)),)
+        with closing(self._connect()) as connection:
+            rows = connection.execute(f"""
+                SELECT update_id, project_uuid, component_uuid, vulnerability_uuid, revision
+                FROM assessment_outbox {selection} ORDER BY created_at, update_id
+            """, params)
+            return {row["update_id"]: (self._row_key(row), row["revision"]) for row in rows}
+
+    def export_result(
+        self, selection: dict[str, tuple[AssessmentKey, int]], attempted: set[str],
+    ) -> dict[str, Any]:
+        """Report a consistent outcome, ignoring assessments edited during the export."""
+        self._ensure_initialized()
+        exported = dropped = 0
+        failed = []
+        deferred = []
+        with self._lock:
+            for update_id, (key, revision) in selection.items():
+                state = self._states.get(key)
+                if state is None or state["revision"] != revision:
+                    continue
+                status = state["sync_status"]
+                pending = self._pending.get(key)
+                if status == SYNC_SYNCED:
+                    exported += 1
+                elif status == SYNC_INACTIVE:
+                    dropped += 1
+                elif pending and pending["id"] == update_id:
+                    if update_id not in attempted:
+                        deferred.append(update_id)
+                    elif status == SYNC_ERROR:
+                        failed.append({"update_id": update_id, "status": status, "error": pending["last_error"]})
+            remaining = len(self._pending)
+        return {
+            "exported": exported, "dropped": dropped, "remaining": remaining,
+            "failed": failed, "deferred": deferred,
+        }
+
+    def list_pending(self, *, update_ids: set[str] | None = None) -> list[dict[str, Any]]:
+        self._ensure_initialized()
+        if update_ids is not None:
+            with closing(self._connect()) as connection:
+                rows = connection.execute("""
+                    SELECT * FROM assessment_outbox
+                    WHERE update_id IN (SELECT value FROM json_each(?))
+                    ORDER BY created_at, update_id
+                """, (json.dumps(sorted(update_ids)),))
+                return [self._pending_record(row) for row in rows]
         with self._lock:
             values = sorted(
                 self._pending.values(),
@@ -1765,7 +1870,7 @@ class AssessmentOutboxStore:
             rows = connection.execute(
                 """
                 SELECT r.revision, r.analysis_state, r.suppressed, r.origin,
-                       r.author, r.created_at,
+                       r.author, r.created_at, r.pending_evidence IS NOT NULL AS evidence_pending,
                        CASE WHEN r.text_in_record
                             THEN s.analysis_details
                             ELSE r.analysis_details END AS analysis_details
@@ -1784,6 +1889,7 @@ class AssessmentOutboxStore:
         revisions = [
             {
                 "revision": int(row["revision"]),
+                **({"evidence_provenance_incomplete": True} if row["evidence_pending"] else {}),
                 "analysisState": str(row["analysis_state"]),
                 "analysisDetails": str(row["analysis_details"]),
                 "isSuppressed": bool(row["suppressed"]),

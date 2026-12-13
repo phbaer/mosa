@@ -51,7 +51,6 @@ When importing happens (implemented, checked against `mosa/dt_cache.py` and
   12 hours ([Sync scheduler](runtime.md#sync-scheduler)).
 - The dashboard is served the stored project list; only a list never read is
   fetched when it is asked for.
-- The automatic code-analysis sweep imports versions nobody opened.
 
 Source facts (projects, findings, vulnerability details, BOMs) replace the
 stored copy.
@@ -584,13 +583,23 @@ motives. Unchanged team approvals remain visible even while other work awaits
 review. Older records without explicit reviewer metadata retain their ordinary
 history entries but cannot supply a previous approver.
 
-`GET /api/assessments/history` adds `approvals` and `withdrawn_approvals` to each
-revision. Both contain `team`, `reviewer`, and nullable `reviewed_at_ms`; withdrawn
-approvals also contain `reason`. The revision's `author` and `created_at` identify
-who made the change and when. One extra predecessor is read to explain changes
-at the requested history window's oldest entry. No stored revisions are changed.
+`GET /api/assessments/history` returns the full `approvals` snapshot,
+`new_approvals` first recorded or replaced in that revision, and
+`withdrawn_approvals` removed or replaced since the preceding revision.
+Each approval contains `team`, `reviewer` and nullable `reviewed_at_ms`.
+Withdrawals also contain `reason`. The revision's `author` and `created_at`
+identify who made the change and when. One extra predecessor is read before
+applying the limit, so an unchanged approval at the oldest displayed entry
+does not appear as a fresh sign-off. An approval on the first available
+record shows when it was first observed in history. Its actual approval
+time may be earlier or unknown. Stored revisions are unchanged.
 
- Origins are `before-history`, `individual-assessment` (a save in the UI),
+A revision awaiting [evidence recovery](runtime.md#evidence-link-recovery)
+includes `evidence_provenance_incomplete: true`. Read the history again
+after recovery. The flag disappears when all intended links for that
+revision have been acknowledged. It does not certify older records.
+
+Origins are `before-history`, `individual-assessment` (a save in the UI),
 `mcp-assessment` (an agent), `bulk-workflow`, `assessment-deletion`,
 `export-discarded`, `import` (adopted from Dependency-Track), `import-review`
 (an adopted value with a version override marker, marked pending review),

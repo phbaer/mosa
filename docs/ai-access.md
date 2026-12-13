@@ -231,7 +231,10 @@ use the normal bearer header on:
   optional rationale, versioned files, provenance and a hash manifest. It also
   includes `appendix.md` and `appendix.html` with readable scope, rationale,
   report, authorship, withdrawal, file-version and use history. Extract the
-  package and open the static HTML to print; its untrusted text is escaped.
+  package and open the static HTML to print. Untrusted text is escaped.
+  Each ZIP uses one read snapshot of the evidence database. Later uploads,
+  withdrawals and application changes require a fresh download. The ZIP
+  does not freeze the separate assessment history or the QMS record.
 
 Individual files download as attachments with `nosniff`; they are never
 rendered as executable content. The browser also lets the author or a
@@ -254,6 +257,15 @@ A token acts as its owner. Code evidence follows the rules in
   `get_vulnerability` or `preview_assessment`, in `expected_revisions` keyed
   by `finding_uuid`. All findings are written in one transaction: if any
   changed since, nothing is saved and the client must read again.
+- Evidence associations are recorded separately after the assessment commits.
+  If recording fails, MCP `save_assessment` returns `saved: true`, the committed
+  revisions and `evidence_provenance_incomplete: true`. The MCP audit entry
+  includes the warning. REST `POST /api/assessment` returns the same warning
+  flag on each result in the affected save. Some links may already exist.
+  Preserve the response, reconcile every finding and team against the intended
+  selections, and avoid repeating the save. mosa retries outstanding links
+  automatically. Check each revision in [assessment history](import-export.md#history)
+  before handoff.
 - `finding_uuid` is mosa's key for a finding, not a Dependency-Track UUID:
   Dependency-Track's findings have none. It is Dependency-Track's composite
   `matrix`, `<project uuid>:<component uuid>:<vulnerability uuid>`, and is

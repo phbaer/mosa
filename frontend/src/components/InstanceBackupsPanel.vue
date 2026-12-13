@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
     getInstanceBackups, createInstanceBackup, checkInstance, previewInstanceRestore, confirmInstanceRestore,
@@ -8,6 +8,7 @@ import {
 
 const { t } = useI18n()
 const data = ref<BackupInventory>()
+const evidence = computed(() => data.value?.check?.evidence)
 const selected = ref('')
 const preview = ref<RestorePreview>()
 const busy = ref(false)
@@ -104,6 +105,32 @@ onMounted(() => run(async () => {
             <p v-for="(state, name) in data.check.stores" :key="name" class="text-sm">{{ name }} · {{ state }}</p>
             <p v-if="data.check.excluded?.length">{{ t('settings.backup.excluded') }} · {{ data.check.excluded.join(', ') }}</p>
             <p v-for="note in [...data.check.errors, ...data.check.warnings, ...data.check.differences]" :key="note">{{ note }}</p>
+        </section>
+        <section v-if="data?.check" class="space-y-2 border-t border-gray-700 pt-3 text-sm">
+            <h3 class="font-semibold">{{ t('settings.backup.history') }}</h3>
+            <template v-if="evidence">
+                <p class="text-gray-300">{{ t('settings.backup.historyHint') }}</p>
+                <dl class="flex flex-wrap gap-x-6 gap-y-2">
+                    <div v-for="(count, reason) in evidence.counts" :key="reason">
+                        <dt>{{ t('settings.backup.' + reason) }}</dt>
+                        <dd class="font-semibold tabular-nums">{{ count }}</dd>
+                    </div>
+                </dl>
+                <p>{{ t('settings.backup.coverage', { linked: evidence.revision_links, legacy: evidence.unversioned_links }) }}</p>
+                <details v-if="evidence.issues.length">
+                    <summary class="cursor-pointer text-blue-300">{{ t('settings.backup.examples', { n: evidence.issues.length }) }}</summary>
+                    <ul class="divide-y divide-gray-700 [overflow-wrap:anywhere]">
+                        <li v-for="(issue, i) in evidence.issues" :key="i" class="py-2">
+                            <strong>{{ t('settings.backup.' + issue.reason) }}</strong>
+                            · {{ t('settings.backup.revision', { n: issue.revision }) }}
+                            <span v-if="issue.team"> · {{ issue.team }}</span>
+                            <div class="font-mono text-xs">{{ issue.finding_uuid }}</div>
+                            <div v-if="issue.evidence_id" class="font-mono text-xs">{{ issue.evidence_id }}</div>
+                        </li>
+                    </ul>
+                </details>
+            </template>
+            <p v-else>{{ t('settings.backup.unavailable') }}</p>
         </section>
     </section>
 </template>

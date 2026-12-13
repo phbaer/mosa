@@ -564,6 +564,7 @@ const {
     copiedUrl,
     filterUrl,
     resetFilters,
+    clearFilters,
     savedViewQuery,
     applyFilterQuery,
     loadDefaultView,
@@ -2278,7 +2279,7 @@ watch(currentUserRole, (role) => {
                         <div v-else-if="filteredGroupCount === 0" class="text-gray-500 text-center py-16 font-medium min-h-[20rem] w-full min-w-full">
                             <p>No vulnerabilities found matching criteria.</p>
                             <p class="mt-2 text-sm">Filters combine. Try another overall status or assessment choice.</p>
-                            <button type="button" class="mt-3 text-blue-400 underline" @click="resetFilters">Clear filters</button>
+                            <button type="button" class="mt-3 text-blue-400 underline" @click="clearFilters">Clear filters</button>
                         </div>
                     </div>
                     <div v-else class="space-y-4">

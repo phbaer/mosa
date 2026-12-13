@@ -1,7 +1,8 @@
 """REST endpoints of saved views, short links and default views (ADR 0015)."""
 
 import asyncio
-from typing import Annotated, Any, Callable, Literal, Optional
+from collections.abc import Callable
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
@@ -23,22 +24,22 @@ class _Strict(BaseModel):
 class SavedViewCreateRequest(_Strict):
     name: str
     scope: Literal["personal", "global"] = "personal"
-    project: Optional[str] = None
+    project: str | None = None
     query: str = ""
 
 
 class SavedViewUpdateRequest(_Strict):
-    name: Optional[str] = None
-    scope: Optional[Literal["personal", "global"]] = None
-    project: Optional[str] = None
-    query: Optional[str] = None
+    name: str | None = None
+    scope: Literal["personal", "global"] | None = None
+    project: str | None = None
+    query: str | None = None
 
 
 class DefaultViewRequest(_Strict):
     target: Literal["user", "role"] = "user"
-    role: Optional[str] = None
-    project: Optional[str] = None
-    code: Optional[str] = None
+    role: str | None = None
+    project: str | None = None
+    code: str | None = None
 
 
 def create_saved_view_router(

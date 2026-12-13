@@ -4,7 +4,6 @@ from mosa.assessment_history import with_approval_history
 from mosa.assessment_outbox_services import AssessmentOutboxStore
 from mosa.assessment_review import with_changes_requests
 
-
 APPROVED = ('--- [Team: Core] [State: NOT_AFFECTED] [Assessed By: alice] '
             '[Reviewed By: rita] [Reviewed At: 1794900000000] ---\nNot reachable.')
 DRAFT = APPROVED.replace(' [Reviewed By: rita] [Reviewed At: 1794900000000]', '')

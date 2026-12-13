@@ -7,36 +7,35 @@ decision. It is never an assessment. A person reads it in the UI and decides
 whether to reference it in an assessment draft; saving that assessment
 records the use here as an application.
 
-The entries live beside the analyzer results, in the same SQLite file and
-migration namespace, but in their own tables: analyzer retention and the
-analyzer cleanup never touch them. Withdrawing is a soft delete that keeps
-the provenance.
+The entries live in the same SQLite file and migration namespace as the
+retired code-analysis tables, but in their own tables. Withdrawing is a soft
+delete that keeps the provenance.
 """
 
 import base64
 import hashlib
 import io
 import json
-import zipfile
 import os
 import re
 import sqlite3
 import threading
 import uuid
+import zipfile
+from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html import escape
-from typing import Any, Callable, Iterable, Optional
+from typing import Any
 
-from .finding_keys import instance_finding_key
 from .assessment_model import ANALYSIS_JUSTIFICATIONS, RESERVED_DETAIL_PATTERN
-from .code_analysis_result_services import (
-    CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE,
-    _sqlite_path_for_configured_path,
-    get_code_analysis_result_migrations_path,
+from .code_evidence_paths import (
+    CODE_EVIDENCE_MIGRATION_NAMESPACE,
     get_code_analysis_results_path,
+    get_code_evidence_migrations_path,
 )
+from .finding_keys import instance_finding_key
 from .logic import STATE_PRIORITY
 from .sqlite_migration_services import run_sqlite_migrations
 
@@ -127,7 +126,7 @@ def normalize_evidence_input(
     *,
     title: Any,
     body_markdown: Any,
-    references: Optional[Iterable[Any]] = None,
+    references: Iterable[Any] | None = None,
     suggested_state: Any = None,
     suggested_justification: Any = None,
     confidence: Any = None,
@@ -254,8 +253,8 @@ def _string_list(value: Any, name: str) -> list[str]:
 
 def resolve_targets(
     group: dict[str, Any],
-    components: Optional[Iterable[str]] = None,
-    finding_uuids: Optional[Iterable[str]] = None,
+    components: Iterable[str] | None = None,
+    finding_uuids: Iterable[str] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """The scope and the findings evidence is about, resolved against the
     server's own group: unknown values are rejected, never stored."""
@@ -414,10 +413,10 @@ class CodeEvidenceStore:
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
 
     def reset(self) -> None:
-        """Nothing is cached; kept for symmetry with the result store."""
+        """Nothing is cached, so there is nothing to clear."""
 
     def _path(self) -> str:
-        return _sqlite_path_for_configured_path(self.path_provider())
+        return self.path_provider()
 
     def _connect(self) -> sqlite3.Connection:
         path = self._path()
@@ -427,8 +426,8 @@ class CodeEvidenceStore:
         connection = sqlite3.connect(path, timeout=5)
         run_sqlite_migrations(
             connection,
-            namespace=CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE,
-            migrations_path=get_code_analysis_result_migrations_path(),
+            namespace=CODE_EVIDENCE_MIGRATION_NAMESPACE,
+            migrations_path=get_code_evidence_migrations_path(),
             logger=self.logger,
         )
         return connection
@@ -453,7 +452,7 @@ class CodeEvidenceStore:
 
     def _get_locked(
         self, connection: sqlite3.Connection, evidence_id: str
-    ) -> Optional[dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         row = connection.execute(
             f"{_SELECT} WHERE e.evidence_id = ?", (evidence_id,)
         ).fetchone()
@@ -472,16 +471,16 @@ class CodeEvidenceStore:
         title: str,
         body_markdown: str,
         references: list[str],
-        suggested_state: Optional[str],
-        suggested_justification: Optional[str],
-        confidence: Optional[str],
+        suggested_state: str | None,
+        suggested_justification: str | None,
+        confidence: str | None,
         author_username: str,
         token_id: str,
         agent_label: str,
         authority: str = EVIDENCE_AUTHORITY,
-        idempotency_key: Optional[str] = None,
+        idempotency_key: str | None = None,
         source: str = EVIDENCE_SOURCE_MCP,
-        assessment_summary: Optional[str] = None,
+        assessment_summary: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Store one entry. Returns ``(record, created)``; a repeat with the
         same token, idempotency key and content returns the first record. The
@@ -603,7 +602,7 @@ class CodeEvidenceStore:
                 raise
         return record, True
 
-    def get(self, evidence_id: str) -> Optional[dict[str, Any]]:
+    def get(self, evidence_id: str) -> dict[str, Any] | None:
         key = _text(evidence_id)
         if not key:
             return None
@@ -614,7 +613,7 @@ class CodeEvidenceStore:
         self,
         project_name: str,
         vuln_ids: Iterable[str],
-        component_names: Optional[Iterable[str]] = None,
+        component_names: Iterable[str] | None = None,
         include_withdrawn: bool = False,
     ) -> list[dict[str, Any]]:
         """Entries for a project and any of the ids, newest first. With
@@ -698,6 +697,7 @@ class CodeEvidenceStore:
         team: str = "",
         assessment_revision: int = -1,
         selected: bool = True,
+        committed_at: str | None = None,
     ) -> dict[str, Any]:
         key = _text(evidence_id)
         finding = _text(finding_uuid)
@@ -715,10 +715,23 @@ class CodeEvidenceStore:
             "workflow_id": _text(workflow_id),
             "status": normalized_status,
             "applied_by": _text(applied_by),
-            "applied_at": _utc_now_iso(),
+            "applied_at": committed_at or _utc_now_iso(),
         }
         with self._lock, closing(self._connect()) as connection:
             with connection:
+                if committed_at is not None:
+                    # A crash can leave a committed link awaiting acknowledgement.
+                    # Never replace a different historical decision during replay.
+                    connection.execute("BEGIN IMMEDIATE")
+                    existing = connection.execute("""
+                        SELECT workflow_id, applied_by, applied_at, selected
+                        FROM code_evidence_applications
+                        WHERE evidence_id=? AND finding_uuid=? AND team=? AND assessment_revision=?
+                    """, (key, finding, team, assessment_revision)).fetchone()
+                    if existing is not None:
+                        if existing != (workflow_id, applied_by, committed_at, int(selected)):
+                            raise CodeEvidenceError("Conflicting evidence application for saved revision")
+                        return application
                 connection.execute(
                     """
                     INSERT INTO code_evidence_applications (
@@ -757,18 +770,22 @@ class CodeEvidenceStore:
         ids = list(dict.fromkeys(_text(value) for value in evidence_ids if _text(value)))
         if not ids:
             return []
-        placeholders = ",".join("?" for _ in ids)
         with self._lock, closing(self._connect()) as connection:
-            rows = connection.execute(
-                f"""
-                SELECT evidence_id, finding_uuid, workflow_id, status,
-                       applied_by, applied_at, team, assessment_revision, selected
-                FROM code_evidence_applications
-                WHERE evidence_id IN ({placeholders})
-                ORDER BY applied_at DESC, evidence_id, finding_uuid
-                """,
-                ids,
-            ).fetchall()
+            return self._applications(connection, ids)
+
+    @staticmethod
+    def _applications(connection: sqlite3.Connection, ids: list[str]) -> list[dict[str, Any]]:
+        placeholders = ",".join("?" for _ in ids)
+        rows = connection.execute(
+            f"""
+            SELECT evidence_id, finding_uuid, workflow_id, status,
+                   applied_by, applied_at, team, assessment_revision, selected
+            FROM code_evidence_applications
+            WHERE evidence_id IN ({placeholders})
+            ORDER BY applied_at DESC, evidence_id, finding_uuid
+            """,
+            ids,
+        ).fetchall()
         return [
             {
                 "evidence_id": row[0],
@@ -796,21 +813,29 @@ class CodeEvidenceStore:
                     return True
         return False
 
-    def current_selection(self, finding_uuid: str, team: str) -> list[str]:
+    def current_selection(
+        self, finding_uuid: str, team: str, *, before_revision: int | None = None,
+    ) -> list[str]:
         with self._lock, closing(self._connect()) as db:
             rows = db.execute("""SELECT a.evidence_id, a.selected FROM code_evidence_applications a
                 WHERE a.finding_uuid = ? AND a.team = ? AND a.assessment_revision = (
                     SELECT MAX(b.assessment_revision) FROM code_evidence_applications b
                     WHERE b.finding_uuid = a.finding_uuid AND b.team = a.team
-                )""", (finding_uuid, team)).fetchall()
+                      AND (? IS NULL OR b.assessment_revision < ?)
+                )""", (finding_uuid, team, before_revision, before_revision)).fetchall()
         return [row[0] for row in rows if row[1]]
 
     def with_applications(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The records with an ``applications`` list each."""
+        applications = self.list_applications(record["evidence_id"] for record in records)
+        return self._attach_applications(records, applications)
+
+    @staticmethod
+    def _attach_applications(
+        records: list[dict[str, Any]], applications: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         by_id: dict[str, list[dict[str, Any]]] = {}
-        for application in self.list_applications(
-            record["evidence_id"] for record in records
-        ):
+        for application in applications:
             by_id.setdefault(application["evidence_id"], []).append(
                 {
                     "team": application["team"],
@@ -876,12 +901,23 @@ class CodeEvidenceStore:
                 raise
         return {k: v for k, v in attachment.items() if k != 'content_base64'}
 
-    def attachment_records(self, evidence_id: str) -> list[dict[str, Any]]:
-        with self._lock, closing(self._connect()) as db:
-            row = db.execute("SELECT attachments_json FROM code_evidence WHERE evidence_id = ?", (evidence_id,)).fetchone()
+    @staticmethod
+    def _attachment_json(db: sqlite3.Connection, evidence_id: str) -> str:
+        row = db.execute(
+            "SELECT attachments_json FROM code_evidence WHERE evidence_id = ?", (evidence_id,)
+        ).fetchone()
         if row is None:
             raise CodeEvidenceNotFoundError(evidence_id)
-        items = json.loads(row[0])
+        return row[0]
+
+    def attachment_records(self, evidence_id: str) -> list[dict[str, Any]]:
+        with self._lock, closing(self._connect()) as db:
+            raw = self._attachment_json(db, evidence_id)
+        return self._validated_attachments(raw)
+
+    @staticmethod
+    def _validated_attachments(raw: str) -> list[dict[str, Any]]:
+        items = json.loads(raw)
         validate_attachments(items)
         return items
 
@@ -937,11 +973,17 @@ class CodeEvidenceStore:
         return '\n'.join(lines) + '\n'
 
     def evidence_package(self, evidence_id: str) -> bytes:
-        record = self.get(evidence_id)
-        if record is None:
-            raise CodeEvidenceNotFoundError(evidence_id)
-        record = self.with_applications([record])[0]
-        items = self.attachment_records(evidence_id)
+        # A concurrent upload or withdrawal must not split the appendix, file
+        # bytes and use history across revisions. Release SQLite before hashing.
+        with self._lock, closing(self._connect()) as db:
+            db.execute("BEGIN")
+            record = self._get_locked(db, evidence_id)
+            if record is None:
+                raise CodeEvidenceNotFoundError(evidence_id)
+            applications = self._applications(db, [evidence_id])
+            raw = self._attachment_json(db, evidence_id)
+        record = self._attach_applications([record], applications)[0]
+        items = self._validated_attachments(raw)
         appendix = self._evidence_appendix(record, items)
         # Source reports and filenames are untrusted. The printable HTML is
         # escaped text with no scripts, active links or external resources.

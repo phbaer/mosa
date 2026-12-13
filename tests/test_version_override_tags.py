@@ -1,8 +1,8 @@
 """Version override tags (ADR 0010, step 4): a field of the finding that
 every writer keeps, and that a save cannot change."""
 
-from contextlib import closing
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import pytest

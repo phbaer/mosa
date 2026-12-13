@@ -74,6 +74,9 @@ def test_export_list_and_indexed_preview(queue, measure, monkeypatch):
 
     monkeypatch.setattr(outbox, "_connect", bounded_connection)
     assert preview() == [row]
+    assert list(outbox.export_selection({target})) == [target]
+    [pending] = outbox.list_pending(update_ids={target})
+    assert pending["id"] == target
 
 
 def test_finding_labels_in_large_project(make_cache_manager, tmp_path, measure):

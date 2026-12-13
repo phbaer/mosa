@@ -89,6 +89,9 @@ def test_startup_gate_returns_503_for_api_routes(client):
 
     assert response.status_code == 503
     assert response.headers["retry-after"] == "2"
+    assert response.headers["x-request-id"]
+    assert "app;dur=" in response.headers["server-timing"]
+    assert "set-cookie" not in response.headers
     assert response.json()["ready"] is False
 
 
@@ -110,9 +113,7 @@ def test_main_context_path_reload():
 
     # We need to simulate MOSA_CONTEXT_PATH="myctx" (no slash)
     # Since main imports auth_settings, we need to patch that or env before reload
-
-    from mosa import auth
-    from mosa import main
+    from mosa import auth, main
 
     try:
         with patch.dict(os.environ, {"MOSA_CONTEXT_PATH": "myctx"}):

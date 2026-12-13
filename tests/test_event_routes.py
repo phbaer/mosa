@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from mosa.access_token_services import access_token_store
 from mosa.auth import get_current_user
 from mosa.event_hub import EventHub
-from mosa.event_routes import EventRouteDeps, create_event_router
+from mosa.event_routes import EventRouteDeps, create_event_router, progress_stream
 
 
 class FakeAuth:
@@ -123,6 +123,7 @@ def test_live_events_arrive_and_heartbeats_are_sent():
     assert live[0]["id"] == "boot1:1"
     assert live[0]["data"]["data"] == {"count": 3}
     assert any("hb" in frame["comments"] for frame in frames)
+    assert "auth" not in [frame["event"] for frame in events(frames)]
 
 
 def test_resume_replays_exactly_the_events_after_the_cursor():
@@ -181,7 +182,7 @@ def test_unservable_cursor_sends_one_resync(since, reason):
 
 
 def test_reviewer_events_are_filtered_for_analysts():
-    env = Env()
+    env = Env(max_stream_seconds=0)
     env.hub.publish("export.state", {"failed": 1}, audience="reviewer")
     env.hub.publish("projects.changed", {})
 
@@ -195,8 +196,10 @@ def test_reviewer_events_are_filtered_for_analysts():
         "projects.changed",
     ]
 
-    # The analyst skips the reviewer event live, too, and still receives the
-    # next one.
+
+def test_analyst_receives_live_events_after_a_hidden_reviewer_event():
+    env = Env()
+
     def publish_both():
         env.hub.publish("export.state", {"failed": 2}, audience="reviewer")
         env.hub.publish("projects.changed", {"n": 2})
@@ -406,12 +409,6 @@ def test_session_hook_ends_the_stream_at_the_heartbeat():
     assert env.hub.connection_count == 0
 
 
-def test_without_a_session_hook_a_cookie_session_streams_until_rotation():
-    env = Env(heartbeat_seconds=0.05, max_stream_seconds=0.3)
-    _response, frames = env.stream()
-    assert "auth" not in [frame["event"] for frame in events(frames)]
-
-
 def test_per_user_cap_answers_429_and_leaves_room_for_others():
     env = Env(hub=EventHub(boot_id="boot1", max_connections=10, max_connections_per_user=1),
               max_stream_seconds=0)
@@ -443,3 +440,24 @@ def test_stream_lifetime_is_shortened_by_the_jitter():
 
     assert response.status_code == 200
     wait.assert_awaited_once_with(0, timeout_seconds=pytest.approx(0.9))
+
+@pytest.mark.parametrize("reason", ["revoked", "demoted", "rotated"])
+async def test_progress_checks_access_before_sending_the_next_update(reason):
+    app = FastAPI()
+    hub = app.state.event_hub = EventHub()
+    request = Request({"type": "http", "app": app, "headers": [(b"x-user", b"rita")]})
+    auth = FakeAuth()
+    auth.fail = reason == "revoked"
+
+    async def updates():
+        yield "first"
+        yield "later"
+
+    response = progress_stream(
+        request, "rita", auth, updates(),
+        reviewer_role=lambda _: "ANALYST" if reason == "demoted" else "REVIEWER",
+    )
+    with patch("mosa.event_routes.time") as clock:
+        clock.monotonic.side_effect = [0, 0, 1801 if reason == "rotated" else 16]
+        assert [line async for line in response.body_iterator] == ["first"]
+    assert hub.connection_count == 0

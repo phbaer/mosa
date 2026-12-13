@@ -17,7 +17,10 @@ from mosa.instance_stores import (
     unlock,
     write_instance_registry,
 )
-from tests.backup_instance import backup_instance, configure_instance
+from tests.backup_instance import (
+    backup_instance,  # noqa: F401 (pytest fixture)
+    configure_instance,
+)
 from tests.dump_helpers import build_dump
 
 

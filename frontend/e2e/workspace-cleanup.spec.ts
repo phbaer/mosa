@@ -6,10 +6,10 @@ test('sysadmin previews a workspace file and confirms removal', async ({ page })
     await page.route('**/auth/me', route => route.fulfill({
         json: { username: 'operator', role: 'ANALYST', sysadmin: true },
     }))
-    const file = { id: 'guidance', path: 'data/auto_analysis_guidance.json', bytes: 42, revision: 'v1' }
+    const file = { id: 'old-notes.txt', path: 'data/old-notes.txt', bytes: 42, revision: 'v1' }
     let removed = false
     await page.route('**/api/settings/workspace-cleanup', route => route.fulfill({ json: { files: removed ? [] : [file] } }))
-    await page.route('**/api/settings/workspace-cleanup/guidance?revision=v1', route => {
+    await page.route('**/api/settings/workspace-cleanup/old-notes.txt?revision=v1', route => {
         expect(route.request().method()).toBe('DELETE')
         removed = true
         return route.fulfill({ status: 204 })
@@ -24,5 +24,5 @@ test('sysadmin previews a workspace file and confirms removal', async ({ page })
     page.once('dialog', dialog => dialog.accept())
     await remove.click()
     await expect(page.getByText('Removed ' + file.path + '.')).toBeVisible()
-    await expect(page.getByText(/No retired integration files found/)).toBeVisible()
+    await expect(page.getByText(/No unused files in the workspace data directory/)).toBeVisible()
 })

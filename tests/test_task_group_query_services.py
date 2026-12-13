@@ -198,6 +198,7 @@ def test_identical_concurrent_queries_share_one_computation(monkeypatch):
     call_count = 0
     count_lock = threading.Lock()
     query_threads: set[int] = set()
+    start = threading.Barrier(2, timeout=5)
 
     def counting_matcher(*args, **kwargs):
         nonlocal call_count
@@ -215,6 +216,7 @@ def test_identical_concurrent_queries_share_one_computation(monkeypatch):
 
     def tracked_query(index):
         query_threads.add(threading.get_ident())
+        start.wait()
         return _query(index)
 
     monkeypatch.setattr(
@@ -233,6 +235,32 @@ def test_identical_concurrent_queries_share_one_computation(monkeypatch):
     assert first_result == second_result
 
 
+def test_save_during_index_rebuild_cannot_publish_stale_rows(monkeypatch):
+    task = {"result": [_group(0)]}
+    entered = threading.Event()
+    release = threading.Event()
+    build = query_services.build_task_group_query_index
+
+    def slow_build(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(query_services, "build_task_group_query_index", slow_build)
+    get = query_services.get_or_build_task_group_query_index
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        reader = pool.submit(get, task)
+        assert entered.wait(5)
+        with query_services.TASK_SNAPSHOT_REFRESH_LOCK:
+            task["result"][0] = _group(1)
+            query_services.invalidate_patched_index(task)
+        assert get(task, cache_only=True) is None
+        release.set()
+        assert reader.result()["rows"][0]["group"]["id"] == _group(0)["id"]
+    assert get(task, cache_only=True) is None
+    assert get(task)["rows"][0]["group"]["id"] == _group(1)["id"]
+
+
 def test_evidence_filters_counts_bulk_and_cache_invalidation(tmp_path, monkeypatch):
     now = [1_800_000_000.0]
     service = SsvcEnrichmentService(str(tmp_path / "sources.sqlite3"), clock=lambda: now[0])
@@ -240,12 +268,15 @@ def test_evidence_filters_counts_bulk_and_cache_invalidation(tmp_path, monkeypat
     groups = [_group(i) for i in range(4)]
     groups[0].update(id="GHSA-alias", aliases=["CVE-2026-1000", "CVE-2026-1000"])
     index = query_services.build_task_group_query_index(groups)
-    assert _query(index, evidence=["KEV"])["filtered"] == 0
+    empty = _query(index, evidence=["KEV"])
+    assert empty["filtered"] == 0
+    assert empty["counts"]["all"]["flags"].get("KEV", 0) == 0
     service._cache("kev", {"checked": now[0], "data": {"CVE-2026-1000": {"value": "A"}}})
     service._cache(groups[1]["id"], {"checked": now[0], "data": {"value": "N"}})
     service._cache(groups[2]["id"], {"checked": now[0], "data": None})
     result = _query(index, evidence=["kev", "CISA_SSVC"], limit=1)
     assert result["filtered"] == 2
+    assert result["counts"]["all"]["flags"]["KEV"] == 1
     assert result["items"][0]["id"] == groups[1]["id"]
     assert result["items"][0]["evidence_sources"] == ["CISA_SSVC"]
     assert result["counts"]["all"]["evidence"] == {
@@ -367,8 +398,14 @@ def test_full_query_upgrades_countless_cached_filter(monkeypatch):
         counting_matcher,
     )
 
+    assert _query(query_index, cache_only=True) is None
+    assert not query_index.get("_query_inflight")
     countless = _query(query_index, include_counts=False)
+    assert _query(query_index, cache_only=True) is None
+    assert _query(query_index, cache_only=True, include_counts=False) == countless
     counted = _query(query_index, include_counts=True)
+    assert _query(query_index, cache_only=True) == counted
+    assert _query(query_index, cache_only=True, dynamic_context_key="changed") is None
 
     assert "counts" not in countless
     assert counted["counts"]["filtered"]["total"] == 3

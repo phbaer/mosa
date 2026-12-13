@@ -412,11 +412,12 @@ export interface TaskVulnGroupListQuery {
     limit?: number;
     include_counts?: boolean;
     generation?: number;
+    view_id?: string;
 }
 
 export type BulkWorkflowFilters = Omit<
     TaskVulnGroupListQuery,
-    'sort' | 'order' | 'offset' | 'cursor' | 'limit' | 'include_counts' | 'generation'
+    'sort' | 'order' | 'offset' | 'cursor' | 'limit' | 'include_counts' | 'generation' | 'view_id'
 > & {
     /** One vulnerability group by its exact id (the card's Repair…). */
     group_id?: string;
@@ -705,6 +706,8 @@ export const bulkWorkflowFilters = (
         cursor: _cursor,
         limit: _limit,
         include_counts: _includeCounts,
+        generation: _generation,
+        view_id: _viewId,
         ...filters
     } = query;
     return filters;
@@ -1332,6 +1335,8 @@ export interface AssessmentApproval {
 }
 
 export interface AssessmentRevision {
+    evidence_provenance_incomplete?: boolean;
+    new_approvals?: AssessmentApproval[];
     approvals?: AssessmentApproval[];
     withdrawn_approvals?: (AssessmentApproval & { reason: string })[];
     revision: number;
@@ -1362,9 +1367,9 @@ export const getAssessmentHistory = async (instance: {
 export const getDependencyChains = async (
     project_uuid: string,
     component_uuid: string,
-): Promise<string[]> => {
+): Promise<{ paths: string[], truncated: boolean }> => {
     const res = await api.get(`/project/${project_uuid}/component/${component_uuid}/dependency-chains`);
-    return res.data;
+    return { paths: res.data, truncated: res.headers?.['x-mosa-paths-truncated'] === 'true' };
 };
 
 export const getAssessmentDetails = async (instances: any[]) => {
@@ -1990,7 +1995,8 @@ export async function setDefaultView(request: {
 }
 
 export interface CleanupArtifact {
-    id: 'guidance' | 'reports' | 'proposals' | 'diagnostics';
+    /** The file name in the workspace data directory. */
+    id: string;
     path: string;
     bytes: number;
     revision: string;
@@ -2005,7 +2011,21 @@ export async function removeCleanupArtifact(file: CleanupArtifact): Promise<void
 }
 
 const backupPath = '/settings/instance-backups'
+type EvidenceIssueReason = 'possible_gap' | 'unmatched_revision' | 'pending'
+
 export interface InstanceCheck {
+    evidence?: {
+        counts: Record<EvidenceIssueReason, number>
+        revision_links: number
+        unversioned_links: number
+        issues: Array<{
+            reason: EvidenceIssueReason
+            finding_uuid: string
+            revision: number
+            team?: string
+            evidence_id?: string
+        }>
+    }
     at: string
     integrity: string
     completeness: string

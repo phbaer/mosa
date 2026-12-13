@@ -1,13 +1,13 @@
 from dataclasses import dataclass, replace
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import unquote
 
 
 @dataclass(frozen=True)
 class ComponentIdentity:
     name: str
-    group: Optional[str] = None
-    purl: Optional[str] = None
+    group: str | None = None
+    purl: str | None = None
     group_known: bool = False
 
 
@@ -15,21 +15,21 @@ class ComponentIdentity:
 class TeamMappingSelector:
     raw_key: str
     name: str = ""
-    group: Optional[str] = None
-    purl: Optional[str] = None
+    group: str | None = None
+    purl: str | None = None
     require_no_group: bool = False
     case_sensitive: bool = False
     wildcard: bool = False
     # ``project:<name>::<selector>``: the component selector applies only in
     # this Dependency-Track project.
-    project: Optional[str] = None
+    project: str | None = None
     # ``project::<name>``: owns the project's findings no component selector
     # owns (``project`` holds the name).
     project_fallback: bool = False
     # Why the key is not a valid selector; ``None`` when it is. Saving a
     # mapping rejects invalid keys; one already stored still matches as it
     # did before (an unknown modifier part is read as part of the name).
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -100,11 +100,11 @@ _KNOWN_MODIFIERS = (
 PROJECT_PREFIX = "project:"
 
 
-def _parse_component_key(raw_key: str, remaining: str, project: Optional[str]) -> TeamMappingSelector:
+def _parse_component_key(raw_key: str, remaining: str, project: str | None) -> TeamMappingSelector:
     case_sensitive = False
     require_no_group = False
     match_purl = False
-    error: Optional[str] = None
+    error: str | None = None
 
     if "::" in remaining:
         modifier_part, identity_part = remaining.split("::", 1)
@@ -137,8 +137,8 @@ def _parse_component_key(raw_key: str, remaining: str, project: Optional[str]) -
                     match_purl = True
             remaining = identity_part
 
-    group: Optional[str] = None
-    purl: Optional[str] = None
+    group: str | None = None
+    purl: str | None = None
     name = remaining.strip()
     if match_purl:
         purl = remaining.strip()
@@ -236,7 +236,7 @@ def team_mapping_key_errors(mapping: Any) -> list[str]:
     return errors
 
 
-def _same_project(selector_project: Optional[str], project: Optional[str]) -> bool:
+def _same_project(selector_project: str | None, project: str | None) -> bool:
     if not selector_project or not project:
         return False
     return selector_project.strip().lower() == str(project).strip().lower()
@@ -295,7 +295,7 @@ def selector_matches_identity(
     identity: ComponentIdentity,
     *,
     include_wildcard: bool = False,
-    project: Optional[str] = None,
+    project: str | None = None,
 ) -> bool:
     """Whether a component selector matches the component. ``project`` is
     the Dependency-Track project the component is in; a project-scoped
@@ -368,7 +368,7 @@ def _match_sort_key(
     )
 
 
-def purl_package_identity(identity: ComponentIdentity) -> Optional[ComponentIdentity]:
+def purl_package_identity(identity: ComponentIdentity) -> ComponentIdentity | None:
     """The identity the component's package URL names: its package name and
     namespace (as the group). ``None`` without a package URL, or when it
     names the same name and group as the component already has."""
@@ -399,8 +399,8 @@ def _best_match(
     identity: ComponentIdentity,
     *,
     include_wildcard: bool,
-    project: Optional[str] = None,
-) -> Optional[TeamMappingMatch]:
+    project: str | None = None,
+) -> TeamMappingMatch | None:
     matches = [
         entry
         for entry in entries
@@ -418,8 +418,8 @@ def _best_match(
 
 def project_fallback_match(
     team_mapping: dict[str, Any] | tuple[TeamMappingMatch, ...] | None,
-    project: Optional[str],
-) -> Optional[TeamMappingMatch]:
+    project: str | None,
+) -> TeamMappingMatch | None:
     """The ``project::<project>`` entry of a project, if any."""
     if not project:
         return None
@@ -445,14 +445,16 @@ def find_component_mapping_match(
     team_mapping: dict[str, Any] | tuple[TeamMappingMatch, ...] | None,
     identity: ComponentIdentity,
     *,
-    project: Optional[str] = None,
-) -> Optional[TeamMappingMatch]:
+    project: str | None = None,
+) -> TeamMappingMatch | None:
     """The component selector that owns a component, without fallbacks: by
     its name, group or package URL (selectors scoped to ``project`` first);
     else by the package name and namespace its package URL names (a BOM may
     name a component differently from its package, for example
     "stats-app" for pkg:npm/vp-stats-app)."""
     entries = compile_team_mapping(team_mapping)
+    if not entries:
+        return None
     match = _best_match(entries, identity, include_wildcard=False, project=project)
     if match is None:
         package = purl_package_identity(identity)
@@ -468,8 +470,8 @@ def find_team_mapping_match(
     identity: ComponentIdentity,
     *,
     include_wildcard: bool = False,
-    project: Optional[str] = None,
-) -> Optional[TeamMappingMatch]:
+    project: str | None = None,
+) -> TeamMappingMatch | None:
     """The mapping entry for a component. Precedence: a selector scoped to
     ``project``, a component selector, the package its purl names (both in
     ``find_component_mapping_match``); with ``include_wildcard`` then
@@ -491,7 +493,7 @@ def get_team_mapping_tags(
     *,
     group_known: bool = False,
     include_wildcard: bool = False,
-    project: Optional[str] = None,
+    project: str | None = None,
 ) -> tuple[str, ...]:
     match = find_team_mapping_match(
         team_mapping,
@@ -519,7 +521,7 @@ def get_primary_team_for_identity(
     *,
     group_known: bool = False,
     include_wildcard: bool = False,
-    project: Optional[str] = None,
+    project: str | None = None,
 ) -> str:
     tags = get_team_mapping_tags(
         team_mapping,

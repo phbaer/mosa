@@ -183,7 +183,7 @@ def test_the_history_task_reads_every_finding_in_view(
                   "group_fingerprints": preview["group_fingerprints"]},
     )
     assert applied.status_code == 200, applied.text
-    [pending] = main.cache_manager._load_pending_updates()
+    [pending] = main.cache_manager.assessment_outbox.list_pending()
     assert "[Team: R-Web]" in pending["payload"]["details"]
     assert "VP-66089" in pending["payload"]["details"]
     main.tasks.pop(task_id, None)
@@ -205,12 +205,33 @@ def test_the_history_task_is_for_reviewers_only(client, mock_dt_client):
 
 
 def test_too_many_findings_are_refused(client, reviewer, monkeypatch):
-    from mosa import general_api_routes
+    from mosa import bulk_workflow_routes
 
-    monkeypatch.setattr(general_api_routes, "HISTORY_SOURCE_MAX_FINDINGS", 1)
+    monkeypatch.setattr(bulk_workflow_routes, "HISTORY_SOURCE_MAX_FINDINGS", 1)
     task_id = _task([_group("CVE-1", _instance("c-1", "v-1"), _instance("c-2", "v-1"))])
     response = client.post(
         "/api/bulk-workflows/sources/history-task", json={"task_id": task_id}
     )
     main.tasks.pop(task_id, None)
     assert response.status_code == 413
+
+
+def test_bulk_and_archive_jobs_share_capacity_but_leave_polling_available(client, reviewer):
+    pool = main.review_capacity
+    held = pool.stats()["per_user"]
+    for _ in range(held):
+        pool.acquire("rita")
+    try:
+        for path, body in [
+            ("project-archives/exports", {"project_name": "Example"}),
+            ("bulk-workflows/sources/history-task", {"task_id": "test"}),
+            ("bulk-workflows/assessment-repair/preview", {"task_id": "test"}),
+        ]:
+            response = client.post("/api/" + path, json=body)
+            assert response.status_code == 429
+            assert response.headers["Retry-After"] == "1"
+        assert client.get("/api/project-archives/tasks/absent").status_code == 404
+    finally:
+        for _ in range(held):
+            pool.release("rita")
+    assert pool.stats()["active"] == 0

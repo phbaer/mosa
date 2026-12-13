@@ -17,7 +17,6 @@ from pathlib import Path
 import httpx
 from jose import JWTError, jwt
 
-
 logger = logging.getLogger(__name__)
 CVE = re.compile(r"CVE-\d{4}-\d{4,19}\Z")
 SOURCES = json.loads((Path(__file__).parent / "resources/ssvc-sources.json").read_text())
@@ -247,6 +246,11 @@ class SsvcEnrichmentService:
                 "retry_after": max((item["retry_after"] for item in sources), default=0)}
 
 
+# lru_cache may construct multiple instances on concurrent misses. They would
+# have independent network limits and different filter snapshot revisions.
+_service_lock = threading.Lock()
+
+
 @lru_cache(maxsize=1)
 def _service(path: str) -> SsvcEnrichmentService:
     return SsvcEnrichmentService(path)
@@ -257,7 +261,9 @@ def get_ssvc_cache_path() -> str:
 
 
 def get_service() -> SsvcEnrichmentService:
-    return _service(get_ssvc_cache_path())
+    path = get_ssvc_cache_path()
+    with _service_lock:
+        return _service(path)
 
 
 async def run_kev_refresh_loop() -> None:

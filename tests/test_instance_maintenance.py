@@ -9,12 +9,14 @@ from mosa.backup import instance_check, maintenance
 from mosa.backup.errors import DumpError
 from mosa.backup.export import export_dump
 from mosa.instance_stores import resolve_instance_stores, write_instance_registry
-from tests.backup_instance import backup_instance
+from tests.backup_instance import backup_instance  # noqa: F401 (pytest fixture)
 
 
-def test_after_update_checks(backup_instance):
+def test_after_update_checks(backup_instance, monkeypatch):
     first = instance_check.run_check()
     assert first["errors"] == []
+    assert first["evidence"]["unversioned_links"] == 1
+    assert first["evidence"]["issues"] == []
     assert first["completeness"] == "unverified"
     assert instance_check.run_check()["completeness"] == "matches"
     dump = export_dump()
@@ -28,6 +30,12 @@ def test_after_update_checks(backup_instance):
     assert any("team_mapping" in key for key in report["differences"])
     instance_check.run_check(checkpoint=True)
     assert instance_check.run_check()["completeness"] == "matches"
+    def unavailable(*args):
+        raise sqlite3.OperationalError("diagnostic failed")
+
+    monkeypatch.setattr(instance_check, "snapshot_summary", unavailable)
+    report = instance_check.run_check()
+    assert report["integrity"] == "passed" and "evidence" not in report
     Path(backup_instance.database).write_bytes(b"damaged")
     report = instance_check.run_check()
     assert report["errors"]
@@ -69,8 +77,9 @@ def test_supervised_restore(backup_instance, tmp_path, monkeypatch):
 def test_settings_api_requires_session_and_sysadmin(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from mosa.access_token_services import TOKEN_PREFIX
+
     from mosa import auth
+    from mosa.access_token_services import TOKEN_PREFIX
     from mosa.backup_routes import backup_router
 
     app = FastAPI()

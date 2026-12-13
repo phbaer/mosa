@@ -15,14 +15,10 @@ import os
 import shutil
 import tempfile
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from ..bundle_io import jsonl_line
-from ..code_analysis_result_services import (
-    get_code_analysis_results_max_records,
-    get_code_analysis_results_retention_days,
-)
 from ..file_io_services import atomic_write_bytes, fsync_directory
 from ..instance_stores import (
     InstanceStores,
@@ -33,7 +29,6 @@ from ..instance_stores import (
     unlock,
 )
 from ..settings_files import SETTINGS_FILE_NAMES
-from ..tmrescore_cache_services import serialize_tmrescore_cache
 from . import schemas
 from .container import DumpReader
 from .entities import ENTITIES, INSTANCE_METADATA_KEYS
@@ -41,11 +36,10 @@ from .errors import DumpError, Finding
 from .manifest import sanitize_dependency_track_url
 from .sqlite_source import SqliteDumpSource, direct_store
 from .sqlite_target import (
-    as_restored,
     SIDE_FILES,
     SqliteDumpTarget,
+    as_restored,
     remove_stale,
-    result_row,
     staged_path,
     table_has_rows,
 )
@@ -63,7 +57,6 @@ class RestoreOptions:
     replace: bool = False
     new_instance: bool = False
     accept_dt_url_change: bool = False
-    accept_pruning: bool = False
     accept_path_change: bool = False
     allow_unknown: bool = False
 
@@ -136,8 +129,6 @@ def plan_actions(
 
     for store in stores.sqlite_records:
         add_database(store.path, staged_databases[store.path], "database")
-    for item in stores.json_records:
-        add(item.path, staged_files.get(item.path), "record-file", aside_path(item.path, run_id))
     for item in stores.config:
         add(item.path, staged_files.get(item.path), "settings", aside_path(item.path, run_id))
     for item in stores.caches:
@@ -340,9 +331,8 @@ def check_target(
     stores: InstanceStores,
     manifest: dict[str, Any],
     options: RestoreOptions,
-    results: list[tuple[str, str, str, str]],
 ) -> tuple[list[Finding], list[Finding]]:
-    """T3, T4, T5. Returns (refusals, warnings); an override turns a refusal
+    """T3 and T4. Returns (refusals, warnings); an override turns a refusal
     into a warning."""
     refusals: list[Finding] = []
     warnings: list[Finding] = []
@@ -360,9 +350,6 @@ def check_target(
         for namespace in store.namespaces:
             wanted.update(tables.get(namespace, {}))
         occupied += [f"{store.path}:{table}" for table in table_has_rows(store.path, wanted)]
-    for item in stores.json_records:
-        if os.path.exists(item.path):
-            occupied.append(item.path)
     if occupied:
         rule(
             "T3",
@@ -394,31 +381,7 @@ def check_target(
             "--accept-dt-url-change",
         )
 
-    pruned = would_prune(results)
-    if pruned:
-        rule(
-            "T5",
-            f"{len(pruned)} restored code-analysis result(s) would be deleted by this "
-            "mosa's MOSA_CODE_ANALYSIS_RESULTS_MAX_RECORDS or RETENTION_DAYS",
-            options.accept_pruning,
-            "--accept-pruning",
-        )
     return refusals, warnings
-
-
-def would_prune(results: list[tuple[str, str, str, str]]) -> list[str]:
-    """The run ids the target's pruning would delete, computed like
-    ``CodeAnalysisResultStore._prune_locked`` from (run id, finished_at,
-    submitted_at, record_timestamp)."""
-    removed = set()
-    retention_days = get_code_analysis_results_retention_days()
-    if retention_days > 0:
-        cutoff = (datetime.now(UTC) - timedelta(days=retention_days)).isoformat()
-        removed |= {run for run, _f, _s, stamp in results if stamp != "" and stamp < cutoff}
-    kept = [row for row in results if row[0] not in removed]
-    kept.sort(key=lambda row: (row[1], row[2], row[0]), reverse=True)
-    removed |= {row[0] for row in kept[get_code_analysis_results_max_records():]}
-    return sorted(removed)
 
 
 # -- the restore -------------------------------------------------------------------
@@ -432,16 +395,12 @@ class _Expected:
     def __init__(self) -> None:
         self.digests: dict[str, Any] = {name: hashlib.sha256() for name in schemas.ENTITY_ORDER}
         self.counts: dict[str, int] = dict.fromkeys(schemas.ENTITY_ORDER, 0)
-        self.results: list[tuple[str, str, str, str]] = []
 
     def observe(self, entity: str, record: dict[str, Any]) -> None:
         # Compared with what the staged files hold, which is the record as
         # a restore writes it.
         self.digests[entity].update(jsonl_line(as_restored(entity, record)))
         self.counts[entity] += 1
-        if entity == "code_analysis_result":
-            row = result_row(record)
-            self.results.append((row[0], row[6], row[7], row[9]))
 
 
 def _stage(
@@ -463,14 +422,6 @@ def _stage(
     for item in stores.config:
         data = reader.read_config(item.name)
         staged_files[item.path] = _stage_file(item.path, dump_id, data)
-    proposals = {
-        record["project_name"]: record["snapshot"]
-        for record in reader.iter_records("tmrescore_proposal")
-    }
-    path = stores.json_record_path("tmrescore_proposals")
-    staged_files[path] = _stage_file(
-        path, dump_id, serialize_tmrescore_cache(proposals) if proposals else None
-    )
     return dict(target.staged), staged_files
 
 
@@ -502,10 +453,8 @@ def prove_round_trip(
         direct_store(SqliteStore(store.name, staged_databases[store.path], store.namespaces))
         for store in stores.sqlite_records
     ]
-    tmrescore_path = staged_files.get(stores.json_record_path("tmrescore_proposals"))
     source = SqliteDumpSource(
         snapshots,
-        tmrescore=_read(tmrescore_path),
         config={item.name: _read(staged_files.get(item.path)) for item in stores.config},
         include_access_tokens=manifest["contains_credentials"],
         include_source="source" not in manifest["excluded"],
@@ -547,7 +496,7 @@ def _read(path: str | None) -> bytes | None:
 def _cleanup_staged(stores: InstanceStores, dump_id: str) -> None:
     """Remove every staged file of a restore that stopped before its swap."""
     targets = [store.path for store in stores.sqlite_records]
-    targets += [item.path for item in (*stores.json_records, *stores.config)]
+    targets += [item.path for item in stores.config]
     for target in targets:
         remove_stale(staged_path(target, dump_id))
 
@@ -580,7 +529,7 @@ def restore_dump(
             verified = read_all(reader, allow_unknown=options.allow_unknown, observe=expected.observe)
             if verified.errors:
                 raise DumpError(verified.errors[0].code, verified.errors[0].message)
-            refusals, target_warnings = check_target(stores, reader.manifest, options, expected.results)
+            refusals, target_warnings = check_target(stores, reader.manifest, options)
             if refusals:
                 raise DumpError(refusals[0].code, refusals[0].message)
             warnings += verified.warnings + target_warnings
@@ -634,12 +583,6 @@ def _planned_actions(
         item.path: (None if manifest["config"][item.name]["absent"] else staged_path(item.path, dump_id))
         for item in stores.config
     }
-    proposals_path = stores.json_record_path("tmrescore_proposals")
-    staged_files[proposals_path] = (
-        staged_path(proposals_path, dump_id)
-        if manifest["entities"]["tmrescore_proposal"]["records"]
-        else None
-    )
     return plan_actions(
         stores,
         run_id,
@@ -663,7 +606,7 @@ def _dry_run(path: str, stores: InstanceStores, options: RestoreOptions) -> Rest
         verified = read_all(reader, allow_unknown=options.allow_unknown, observe=expected.observe)
         refusals += verified.errors
         warnings += verified.warnings
-        target_refusals, target_warnings = check_target(stores, reader.manifest, options, expected.results)
+        target_refusals, target_warnings = check_target(stores, reader.manifest, options)
         refusals += target_refusals
         warnings += target_warnings
         dump_id = reader.checked.dump_id
@@ -701,7 +644,7 @@ def recover(mode: str, *, stores: InstanceStores | None = None) -> dict[str, Any
         if len(journals) > 1:
             raise DumpError("T2", f"More than one restore journal: {', '.join(journals)}")
         journal = journals[0]
-        with open(journal, "r", encoding="utf-8") as handle:
+        with open(journal, encoding="utf-8") as handle:
             document = json.load(handle)
         actions = document["actions"]
         if mode == "resume":
@@ -760,7 +703,6 @@ def _scratch_stores(directory: str) -> InstanceStores:
     return InstanceStores(
         dt_cache_dir=real,
         sqlite_records=(main, results),
-        json_records=(FileStore("tmrescore_proposals", os.path.join(real, "tmrescore_proposals.json")),),
         config=tuple(FileStore(name, os.path.join(real, f"{name}.json")) for name in SETTINGS_FILE_NAMES),
         caches=(),
         legacy_inputs=(),

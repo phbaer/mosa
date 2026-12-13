@@ -4,10 +4,53 @@
 
 Paths and commands refer to the repository root unless stated otherwise.
 
+- [Request diagnostics](#request-diagnostics)
 - [Runtime Shape](#runtime-shape)
 - [Runtime Behaviour](#runtime-behaviour)
 - [Event Channel](#event-channel)
 - [Capacity Planning](#capacity-planning)
+
+## Request diagnostics
+
+A single HTTP middleware checks startup readiness, applies any session
+renewal to the response and records API and authentication diagnostics.
+Startup refusals carry the same timing and correlation headers as other
+API responses. Streaming responses are timed through headers only.
+
+The running FastAPI app assigns a fresh `X-Request-ID` to API and auth responses
+that reach its timing middleware. Copy it from the browser network panel and
+look for `request_id` in the container output. With Compose, use
+`docker compose logs --since 10m mosa nginx`. For Podman, use
+`podman logs --since 10m CONTAINER` with the relevant container name.
+
+The backend writes diagnostic events to stderr. The [logging settings](configuration.md#authentication-runtime-and-frontend)
+apply only to these events. The default `INFO` includes startup and HTTP 409
+conflicts. `WARNING` includes throttling (429) and requests taking at least
+one second to produce response headers. Group query throttling includes active,
+queued and capacity counts. `ERROR` covers 5xx responses and exceptions before
+headers. Enable `DEBUG` temporarily to include ordinary requests. Invalid
+levels or formats prevent application startup.
+
+For HTTP events, `duration_ms` measures time to headers. Operation events
+measure the local outbox save (`assessment_save`) and each remote write
+(`assessment_export`) separately. They include item count and the request ID
+when run in a request context. Background exports may have no request ID.
+Slow operations (at least one second) log at WARNING, conflicts at INFO,
+and failures at ERROR with the exception class. An export attempt can fail
+and later succeed on retry. Enable DEBUG to see successful attempts.
+
+Tracked archive and bulk jobs log the initiating request ID, job ID,
+operation and elapsed time on completion. Look for `review_job_failed`
+(with the error class) and `review_job_slow` (at least one second).
+DEBUG includes ordinary completions. HTTPX and HTTP Core log at WARNING
+or above so routine upstream URLs stay out of container logs.
+
+Packaged nginx writes total
+request time in seconds, status and upstream request ID to stdout. Long-lived
+streams can have a large total time even when headers arrived promptly.
+Packaged Uvicorn access logging is disabled. Other application, server and
+proxy error logs keep their existing formats. Restrict access to all container
+output and configure retention in the runtime. mosa writes no diagnostic files.
 
 ## Runtime Shape
 
@@ -24,12 +67,14 @@ Important backend components:
 | :--- | :--- |
 | `mosa/boot.py` | Binds early, serves startup status, then loads the real ASGI app |
 | `mosa/main.py` and `app_wiring.py` | App lifecycle, middleware, dependency construction, routers, and task stores |
+| `mosa/bulk_workflow_routes.py` | Bulk HTTP requests, preview checks and task results. [Task access](../mosa/task_access.py) checks ownership for grouped and bulk routes. |
 | `mosa/general_api_routes.py` | Projects, grouped tasks, task windows, statistics, assessments, and dependency chains |
 | `mosa/grouped_vuln_services.py` | Concurrent finding, vulnerability, and BOM collection before grouping |
 | `mosa/task_group_query_services.py` | Backend filtering, sorting, facets, pagination, and task-window queries |
 | `mosa/logic.py` | Grouping, ownership, assessment parsing, CVSS, statistics, and dependency analysis |
 | `mosa/assessment_*` and `rescore_rule_services.py` | Assessment writes, conflict handling, metadata recovery, and CVSS rules |
-| `mosa/assessment_use_cases.py` | Transport-independent assessment save rules shared by the REST route and the MCP tools |
+| `mosa/assessment_use_cases.py` | Assessment save rules and review scope validation. HTTP routes resolve the authorized task before passing its group to `assessment_save_scope`. |
+| `mosa/assessment_snapshot_services.py` | Finding identity indexes and related full groups used to include sibling findings in approval checks |
 | `mosa/auth.py` and `session_services.py` | OIDC login, session tokens (expiry, sliding renewal, per-user revocation) and the signing-key check |
 | `mosa/access_token_*` and `mcp_server.py` | Personal access tokens, their audit log, per-user browser session versions, and the MCP endpoint for AI agents |
 | `mosa/assessment_outbox_services.py` | Local assessments with their base value and history, the export queue, the merge with source values, and conflict resolution |
@@ -64,14 +109,39 @@ Important frontend components:
 - Grouped-vulnerability tasks use `response_mode=summary` for compact list
   rows. `/api/tasks/{task_id}/events` streams progress,
   `/api/tasks/{task_id}/groups` serves filtered windows and facets, and
-  `/api/tasks/{task_id}/groups/{group_id}` hydrates full details. Task
-  mutations wake all event-stream clients through one shared event hub instead
-  of one polling loop per client. Serialized status is reused across clients,
+  `/api/tasks/{task_id}/groups/{group_id}` hydrates full details. Both
+  group pages and full windows (`/api/tasks/{task_id}/group-details`)
+  declare JSON object responses so FastAPI can serialize the nested data
+  directly through Pydantic. Task mutations wake all event-stream clients
+  through one shared event hub instead of one polling loop per client.
+  Serialized status is reused across clients,
   progress streams carry only the latest 20 log entries, and a 15-second blank
   heartbeat keeps idle streams open. The backend also emits
   `X-Accel-Buffering: no`; if an outer proxy still buffers or leaves the stream
   idle for 35 seconds, the browser cancels it and resumes through status
   polling.
+- Every minute, cleanup evicts least recently used finished snapshots above
+  `MOSA_GROUPED_VULN_TASK_MAX_ROWS` (500,000 BOM components plus findings
+  across versions). One recent snapshot can exceed that budget until expiry.
+  This count excludes builds in progress during eviction and does not
+  measure bytes. Performance status reports the row limit, published snapshot
+  rows including partial results, and memory pressure.
+- Where the container exposes a finite cgroup v2 limit at `/sys/fs/cgroup`,
+  new project builds and statistics requests return 429 at 90% usage after
+  subtracting inactive file cache. Reuse and reads remain available. This
+  check cannot reserve memory for jobs already admitted. For constrained
+  deployments start with one build worker and zero pending builds and
+  measure headroom during backup and refresh. Group, summary and index
+  operations log slow phases at one second with counts and duration.
+- Owner resolution memoizes unbranched dependency chains. Bounded detail
+  requests walk paths iteratively and report truncation when more work
+  remains at the requested path limit or after the larger of 10,000 visits
+  and four times the number of child refs. This limits work in cycles and
+  branching graphs. Only requested paths are cached as rendered strings.
+  The dependency-chains endpoint keeps the list body and sets
+  `X-Mosa-Paths-Truncated: true` for partial lists. The viewer warns on
+  either that header or the embedded `dependency_chains_truncated` flag.
+  A viewer fetches missing chains for at most two versions at a time.
 - Partial version results appear while grouping continues. Summary tasks
   publish at the first version, roughly one-third milestones, and completion
   instead of rebuilding cumulative snapshots after every tenth of the project.
@@ -84,12 +154,57 @@ Important frontend components:
   in-flight queries, and reuse sort orders across filter changes. They run in a
   dedicated bounded executor so cold searches cannot exhaust the default
   application thread pool; queued browser searches are discarded when a newer
-  generation supersedes them. Cached result indexes use packed integers and
+  accepted generation supersedes them. A rejected search leaves the previous
+  generation intact. Simultaneous first queries share one evidence service
+  so they see the same snapshot revision and network limits. Distinct filters
+  share unchanged row fields after assessment edits. A single reader rebuilds
+  the index per task. If a save overlaps the rebuild, the current reader can
+  finish its captured snapshot without publishing stale rows to later readers.
+  Filters on the same index also share the index-wide flag and evidence counts for that revision. Filtered
+  counts still use the matching rows. Cached result indexes use packed integers and
   are evicted against both entry-count and approximate byte budgets. Exact
   Team filters start from a per-task inverted index instead of scanning every
   vulnerability, and a count-less cached result reuses its filtered order when
   the corresponding facet-count request arrives.
 - For a project opened with `response_mode=summary&include_completed=true`, the task-start response includes a compact `completed` status object alongside the task ID when mosa reuses a finished snapshot. The browser requests the first filtered window directly and refreshes cache status independently. Source revision and team mapping reads for task submission run on worker threads.
+- Each browser view uses a random `view_id` for grouped list and facet
+  requests. Both `groups` and `group-details` accept up to 64 ASCII letters,
+  digits, hyphens or underscores. A newer generation supersedes only work for
+  the same user, task, operation and view. Omitting the ID preserves the
+  previous shared scope. It grants no permissions or extra capacity.
+- Each authenticated identity may hold up to half of each pool, rounded
+  up. Grouped list and detail queries share one per-user allowance, including
+  callers waiting for admission. Snapshot builds and standalone statistics
+  share another. Joining existing work takes no additional build slot. See
+  `group_queries.per_user` and `project_jobs.per_user` on
+  `/api/performance-status`. A one-slot pool still permits one caller.
+- Reviewer archive export, import preview and apply share `review_jobs`
+  with bulk source uploads, history reads, previews, applies and documents.
+  This includes inline requests. Busy callers receive HTTP 429 with a
+  one-second retry hint. Polling, event streams and the single scheduled
+  snapshot loop remain independent. A history job uses at most six readers.
+  See [configuration](configuration.md) and `/api/performance-status`.
+- When grouped query workers and their pending slots are full, up to one
+  additional caller per worker can wait in arrival order for up to 200 ms
+  before submission. Zero pending slots disables waiting. Excess or timed-out
+  callers receive HTTP 429 with a one-second retry hint. A waiter holds no
+  worker or generation reservation. See `group_queries.waiting` on
+  `/api/performance-status`. Queue timing includes admission for accepted work.
+- Under contention one extra thread checks for complete cached group pages.
+  It uses the same index, configuration digest, evidence revision and filter
+  key as the normal query. Missing indexes, stale contexts, in-flight filters
+  and missing counts go to the regular workers. Both stages share a single
+  admission slot and browser generation. In `group_queries`, `active` includes
+  that thread and `cache_probe_hits` counts only pages served by it.
+- A snapshot build or standalone statistics request holds one project job
+  slot across version loading and CPU work. The default is six slots.
+  Matching builds can still be joined when all slots are occupied. Excess
+  new jobs and full detail queues return 429 with a one-second retry hint.
+  MCP project tools report a busy error. See `project_jobs` in
+  `/api/performance-status` for active, capacity and rejected counts.
+  Each build uses at most `MOSA_VERSION_FETCH_CONCURRENCY` version workers.
+  A worker reads the source revision outside the registry lock at completion
+  and checks that the original task and key still match before publication.
 - Grouped snapshot construction runs in a separate bounded worker pool from
   foreground filters and vulnerability-detail hydration. This prevents several
   simultaneous project builds from filling the application thread pool; two
@@ -123,8 +238,7 @@ Important frontend components:
   export lock only, so the backend keeps serving requests.
 - The cache manager takes the instance locks (`flock` on
   `<MOSA_DT_CACHE_PATH>/.mosa-instance.lock` and on `.mosa-instance.lock`
-  in every other directory holding a record database, the proposals file or
-  a cache; settings directories are not locked) before it opens or migrates
+  in every other directory holding a record database or a cache; settings directories are not locked) before it opens or migrates
   a database, at import time, and holds them until it is closed. Opening
   stores on the same directories again in one process shares the locks;
   another process fails with `InstanceBusyError`, and an unfinished restore journal
@@ -147,8 +261,7 @@ Important frontend components:
   reuse one application-lifetime HTTP connection pool. The sync scheduler
   also retains its client between passes. A version not yet imported in the
   background is imported when it is opened and served from the database
-  afterwards. The automatic code-analysis sweep uses its own
-  cache manager and imports versions nobody opened. Each caller still receives an
+  afterwards. Each caller still receives an
   isolated mutable snapshot. The last step of a project refresh reads the
   affected version ranges of the project's vulnerabilities that have no
   recommendation and are missing or stale in the table
@@ -238,6 +351,29 @@ Important frontend components:
 - Startup status exists at `/startup` and `/api/startup`, in the static first
   paint, and in the Vue initialization view.
 
+
+## Evidence link recovery
+
+REST and MCP saves record pending evidence choices with the assessment
+revision. The save attempts delivery before notifying readers. On startup
+and 60 seconds after each sweep, `mosa/evidence_recovery.py` retries in
+pages of up to 100 revisions. A finding waits for its earlier revisions.
+Other findings can proceed. Recovery does not repeat assessment saves,
+approvals or Dependency-Track exports. See [ADR 0022](adr/0022-evidence-recovery.md).
+
+For a warning, preserve the original save response. Check container logs
+for `Evidence links pending` and `Evidence reconciliation`. Counts describe
+each page. The logged `revision_id` is the database history row ID, distinct
+from the per-finding revision. Check the mounted assessment and evidence
+stores, permissions and available space. Restore access to the original
+stores and let recovery retry. A missing evidence record or conflicting
+historical link requires investigation. Preserve both stores and escalate
+the discrepancy before handoff. Do not remove pending markers manually.
+
+Assessment migration 0011 adds nullable delivery metadata and partial indexes.
+Existing revisions start without markers. Earlier missing links cannot be
+inferred. [Backup compatibility](backup-and-restore.md#pending-evidence-links-dump-minor-6)
+applies to instance dumps.
 
 ## Sync state
 
@@ -394,12 +530,12 @@ within the budget, closes it again; a failed probe waits another 30 s. A
 user's read with other credentials succeeding says nothing about the
 scheduler's key.
 
-Per project, export writes share a gate and a findings read holds it alone
+Per project, export writes share a [gate](../mosa/project_exchange.py) and a findings read holds it alone
 (a waiting read goes before new writes), so mosa's own export, including
 the record of an export a newer save overtook, cannot land between a read
 and its classification and count as a change in Dependency-Track. A batch
 skips the keys of a project being read; they go with the next batch. Gates
-of idle projects are dropped. The automatic export runs as a task of its
+of idle projects are dropped. Cancelling a waiting read wakes queued writers. The automatic export runs as a task of its
 own, one at a time, so an export waiting on a read never holds up the list
 reads, the planning or new syncs.
 
@@ -463,6 +599,11 @@ analysis return HTTP 409. See [export modes](import-export.md#export).
   source's name and `can_request_analysis`; the menu hides the analysis then.
 - **Export now** in the menu calls `POST /api/export` (all queued
   assessments), as **Settings → Export** does.
+  Manual export reads the selected update IDs and revisions before sending.
+  The outbox loads only selected payloads, then checks the revisions under its
+  lock to separate successful, dropped, deferred and failed updates. A replacement
+  edit stays queued. The manual action and discard count skip display labels and
+  full queue previews.
 - `POST /api/sync/cancel` (reviewers only; body `{"scope": [...]}` with
   `pass`, `requests`, `running`, all three when left out) stops the running
   portfolio pass, withdraws the waiting requests (their last request shows
@@ -579,7 +720,7 @@ form `<boot id>:<seq>`, an `event` type, and one `data` line holding the
 envelope `{seq, at, type, product, data}`. Events carry identifiers, counts,
 and times, never data; clients fetch the data from the usual endpoints.
 
-The session-only sysadmin directory includes the distinct usernames with open live-update streams on this instance. Settings → User roles refreshes that list every 15 seconds while visible. Multiple streams for one identity count once. Clients using only ordinary HTTP requests do not appear.
+The session-only sysadmin directory includes the distinct usernames with open live-update or task progress streams on this instance. Settings → User roles refreshes that list every 15 seconds while visible. Multiple streams for one identity count once. Clients using only ordinary HTTP requests do not appear.
 
 | Event | Data | Sent |
 | :--- | :--- | :--- |
@@ -587,7 +728,7 @@ The session-only sysadmin directory includes the distinct usernames with open li
 | `resync` | `{seq, reason}`: `restart`, `gap`, or `invalid_cursor` | When the cursor sent cannot be served; refetch everything |
 | `auth` | `{status}` | The heartbeat check failed; the stream ends |
 | `projects.changed` | `{added, removed, changed, truncated, count}` with `{uuid, name, version}` entries (`changed` adds `fields`), or `{initial: true, count}` for the first list | After a stored project-list change. Risk score and metrics alone are no change |
-| `assessments.changed` | `{product, project_uuids, keys_count, origin: "local"}` | After an import merge or a discarded export changed mosa's records, once the open views were updated. `dt` and `export_echo` are reserved for the scheduler |
+| `assessments.changed` | `{product, project_uuids, keys_count, origin}` | After snapshot refresh, including HTTP, bulk and MCP saves. A detail read alone emits no local save event. The origin distinguishes local changes (`local`), source changes (`dt`) and confirmation of an export (`export_echo`) |
 | `export.state` | `{pending, failed, oldest_pending_at}` | Reviewers only, when the export queue numbers change (checked at most every 2 s, and every 60 s) |
 | `cache.refreshed` | `{last_refreshed_at}` | When the cache's refresh time moved, for example after the background refresh of active versions saved new data (checked at most every 2 s, and every 60 s) |
 | `source.state` | `{dt: unknown\|ok\|down\|misconfigured, since, last_success_at, error_class}` | When a project-list read from Dependency-Track changes the state; 401/403 is `misconfigured` |
@@ -596,12 +737,10 @@ The session-only sysadmin directory includes the distinct usernames with open li
   comment `: hb` with the current cursor as `id:`, re-runs the authentication
   of the request that opened the stream, and re-reads the role. A failed check
   sends `auth` and closes the stream: a revoked or expired access token ends
-  it, and a role change switches the reviewer filter in place. A browser
-  session cookie cannot fail this check: the session is a stateless token
-  without expiry and the open request keeps its cookie, so a logout in another
-  browser does not end the stream on the server. Server-side session
-  revocation and expiry plug into the `session_valid` hook of the event routes
-  when sessions get server-side state (branch `fix/session-key-and-expiry`).
+  it, and a role change switches the reviewer filter in place. For browser sessions,
+  authentication checks the original cookie's expiry and the user's persisted
+  session version. Revocation therefore ends the stream at the next check.
+  A new cookie takes effect when the browser reconnects.
   A logout in the browser itself stops the stream in every tab (see the
   browser client below). Streams end after 27 to 30 minutes (the lifetime is
   shortened by up to 10 % at random, so streams opened together do not
@@ -614,6 +753,12 @@ The session-only sysadmin directory includes the distinct usernames with open li
   `Last-Event-ID` header (the query wins) and receives every event after it.
   A cursor from another process start (`restart`), one older than the buffer
   (`gap`), or a malformed one (`invalid_cursor`) gets one `resync`.
+- **Progress feeds.** Grouped task and archive NDJSON streams share the
+  live connection limits and connected-user list. On the first update or
+  keepalive at least 15 seconds after the last check, they recheck the
+  original credentials and identity. Archive streams also require the
+  reviewer role. A failed check ends the feed. They rotate after 30 minutes.
+  Retrieve the task status with fresh credentials if the feed ends early.
 - **Limits.** The last `MOSA_EVENT_BUFFER_SIZE` (2,000) events are kept for
   replay. Each connection is a cursor into that buffer, so a slow client only
   falls behind. Above `MOSA_EVENT_MAX_CONNECTIONS` (200) open streams the
@@ -659,13 +804,8 @@ The session-only sysadmin directory includes the distinct usernames with open li
   safety net while it is. The reviewers' export warning takes its numbers
   from `export.state`, refetches when its tab becomes visible, and polls
   every 60 seconds only while the stream is not live.
-- **Known limits.** Saves by users publish no event yet. The project-list
-  reads of the automatic code-analysis sweep, which uses its own cache
-  manager, are not announced. A background refresh announces only that the
-  cache's refresh time moved (`cache.refreshed`), not which products
-  changed. Per-product events come with the scheduler of ADR 0004. A cookie
-  session ends a stream server-side only once sessions have server-side state
-  (see the heartbeat above).
+- **Refresh scope.** `cache.refreshed` reports a change in refresh time.
+  Use `assessments.changed` for product-specific assessment changes.
 
 ## Backend performance review
 
@@ -684,13 +824,18 @@ The table reports local medians over three warm runs on disposable SQLite databa
 
 These measure backend storage work. Network, provider latency and browser rendering are outside the measurement. Indexing 10,000 synthetic summary rows took about 280 ms on the same host. Moving it to a worker frees the event loop during that interval.
 
-Run the retained storage fixtures with `uv run pytest -q --no-cov tests/test_backend_performance.py --junitxml=/tmp/mosa-performance.xml`. Each operation warms once and records its median over three runs as a `backend_perf.*.median_ms` JUnit property. The tests reject enumeration of unrelated queued exports and apply SQLite instruction budgets to individual preview and label lookups. The export API test also checks that listing the queue opens one outbox connection. These work limits apply on every runner; compare wall times on comparable hardware with the same coverage settings.
+Run the retained storage fixtures with `uv run pytest -q tests/test_backend_performance.py --junitxml=/tmp/mosa-performance.xml`. Each operation warms once and records its median over three runs as a `backend_perf.*.median_ms` JUnit property. The tests reject enumeration of unrelated queued exports and apply SQLite instruction budgets to individual preview and label lookups. The export API test also checks that listing the queue opens one outbox connection. These work limits apply on every runner; compare wall times on comparable hardware with the same coverage settings.
 
 A separate concurrent filter run used `scripts/benchmark_group_queries.py --groups 10000 --concurrency 1 4 8 --queries-per-worker 8` on that GIL-enabled runtime. The p95 for a new filter was 120 ms with one searcher, 739 ms with four and 1,116 ms with eight. At eight searchers the cached p95 was 2.3 ms. Measure the deployed interpreter and real project mix before applying these numbers to production.
 
 Backend CI shows the storage medians and the cold and cached filter p95s in the job summary. The `python-test-results` artifact retains the JUnit measurements and `group-queries.json` (runtime, parameters, index build time, memory, throughput and latency) for 30 days.
 
-Remaining candidates for production profiling are the event-loop time spent copying cached BOMs and findings, the source-revision read under the snapshot registry lock at build completion, and memory retained by several distinct large projects. Capture event-loop lag and process memory alongside cold and warm project-open latency under representative concurrent load before changing worker counts.
+The [product size benchmark](#product-size-benchmark) measures cold builds
+from decoded inputs and concurrent queries. The [container benchmark](#container-review-benchmark)
+measures the HTTP path on a separate fixture. On the deployment host, check
+cold and warm opens, single-version refresh with the configured source,
+event-loop lag and container memory when several distinct products are open.
+Cache-copy time and source response time are outside the build timer.
 
 ## Capacity Planning
 
@@ -737,8 +882,6 @@ For conservative per-instance planning:
 - medium projects: 30-50 active users;
 - mostly browsing or dashboard use: 100-300 sessions, assuming few retained
   large tasks;
-- code-analysis jobs: one runs concurrently by default through
-  `MOSA_ANALYSIS_QUEUE_CAPACITY`; additional jobs wait in the shared queue.
 
 Before increasing those ranges, use production-shaped load tests. The next
 scaling steps are validating the free-threaded image with real project mixes,
@@ -767,6 +910,261 @@ the same host (the benchmark itself has no third-party dependencies):
 uv run python scripts/benchmark_group_queries.py
 uv run --no-project --python 3.14t python scripts/benchmark_group_queries.py
 ```
+
+### Product size benchmark
+
+Run `uv run python scripts/benchmark_product.py --components 100000 --findings 50000 --versions 30 --groups 5000 --text-size 2000 --users 4 --rounds 10`.
+Components and findings count occurrences across versions. Groups count
+distinct vulnerabilities. Each finding has its own synthetic team text.
+The dependency tree has five children per parent. The timer starts with
+decoded inputs and covers BOM preparation, grouping, summary and search
+index creation. Peak process memory includes those inputs and a second
+index rebuilt after replacing one summary. The reindex duration excludes
+saving and the source refresh. The fixture fixes the assessment policy at
+its defaults and uses an empty temporary evidence cache. Search threads
+measure query execution directly, outside the HTTP admission queue.
+Use a fresh process for each size. This excludes storage, partial builds,
+source I/O, evidence, and browser work.
+
+Measured on 12 December 2026 with CPython 3.15.2, free threading enabled,
+30 versions, 5,000 vulnerability groups, roughly 2 KB per assessment and
+16 search threads making four distinct queries each.
+
+| Component occurrences | Assessed findings | Build | Search p95 | Reindex after one change | Peak RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 3,000 | 5,000 | 0.78 s | 52 ms | 23 ms | 442 MiB |
+| 90,000 | 150,000 | 9.62 s | 54 ms | 33 ms | 1,617 MiB |
+| 100,000 | 50,000 | 3.80 s | 62 ms | 28 ms | 950 MiB |
+| 100,000 | 200,000 | 12.06 s | 69 ms | 39 ms | 1,925 MiB |
+
+A follow-up processing pass replaced distinct-date list scans with ordered
+deduplication and reused restore metadata on the summary path. In a separate
+one-version fixture with 40,000 distinct attribution dates, date indexing
+took 38 ms, down from 5.98 seconds. The old and new date indexes matched.
+Canonical alias selection now picks each group's preferred ID in one pass.
+Global decision calculation only sorts the distinct teams tied at the worst state.
+
+The follow-up run of the 200,000-finding fixture took 10.56 seconds to
+build, with 69 ms search p95 and 1,923 MiB peak RSS. The build remains
+above the 10-second cold-open target before source and HTTP work. For a container near this size, start sizing with
+one active build and allow memory for the old snapshot, new build,
+source cache and normal application traffic. The row budget applies to
+retained snapshots and cannot reserve memory for in-flight work.
+
+Use `uv run python scripts/benchmark_backup.py --assessments 5000 --revisions 5`
+to exercise backup, verification and restore with an initial import
+and subsequent local revisions. In the 5,000-assessment run, export took
+6.4 seconds, verification 6.0 seconds and restore 14.7 seconds. The
+verified dump had 25,000 revisions. Both benchmarks are opt-in. Larger
+revision counts require additional temporary disk space.
+
+### Mixed review benchmark
+
+Run from the repository root on an otherwise idle host. Keep the interpreter,
+query cache settings and temporary filesystem the same for comparisons.
+
+```bash
+uv run python scripts/benchmark_mixed_review.py --rounds 20 > review.json
+uv run python scripts/benchmark_mixed_review.py --users 16 --rounds 20 --pending 12 > larger-queue.json
+```
+
+Each case starts with a fresh index of 5,000 synthetic groups and one
+assessment per user in a temporary SQLite database. Users start together.
+Each round attempts a new search with counts, a shared prewarmed query,
+a read of the user's assessment fields and a revision-checked save. Queries
+share the bounded executor. Reads and saves use the asyncio thread pool.
+A refused query is counted separately and the user proceeds to the next
+operation without retry or think time. Saves are independent of search
+results. After timing, the script reopens the database and checks revisions.
+
+The JSON report includes successful operation counts and p50/p95 times
+including queue delays, refusals, executor counters and completed searches
+per user. Compare refusals and per-user counts before comparing latency or
+throughput. Fast refusals can shift the mix toward cheaper operations.
+This is a backend stress test. It excludes HTTP, live streams, browser
+retries, external services and changes to the search index after a save.
+
+Baseline before admission changes at `cbcc3358` on 2026-12-12 with free-threaded CPython 3.15.2, 12 logical
+CPUs available, four workers and 20 rounds per user. Times are p95 in ms.
+
+| Users | Pending slots | Search | Shared query | Read | Save | Queries refused / attempted |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 8 | 45.0 | 0.6 | 0.8 | 1.7 | 0 / 40 |
+| 4 | 8 | 89.1 | 1.5 | 1.9 | 3.0 | 0 / 160 |
+| 8 | 8 | 151.2 | 64.7 | 3.4 | 6.4 | 0 / 320 |
+| 16 | 8 | 187.3 | 97.7 | 4.6 | 6.5 | 319 / 640 |
+| 16 | 12 | 242.9 | 181.4 | 8.1 | 13.2 | 0 / 640 |
+
+Across three 16-user runs with eight pending slots, 183 to 319 of 640
+queries were refused. Two or three users completed no new searches in
+each run. With 12 pending slots the executor could admit all 16 users at
+once, at the cost of longer waits in this sample. Verify queue behavior
+with real client pacing and retry delays before changing deployment limits.
+
+With the 200 ms admission wait and the original eight pending slots, a
+repeat at 16 users completed all 640 queries. Search and shared query
+p95 rose to 254 and 177 ms respectively. The queue still reached its
+limit of 12 outstanding queries.
+
+After adding the cache check, the same workload completed every query.
+The shared query improved under contention. New searches at 16 users
+took longer than in the admission-only run. These single-host measurements
+include queue time and exclude API configuration loading and serialization.
+
+| Users | Search p95 ms | Shared query p95 ms | Read p95 ms | Save p95 ms | Queries refused / attempted |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 48.5 | 0.6 | 0.8 | 1.3 | 0 / 40 |
+| 4 | 88.0 | 2.0 | 1.6 | 2.9 | 0 / 160 |
+| 8 | 170.4 | 2.4 | 1.9 | 3.3 | 0 / 320 |
+| 16 | 299.2 | 71.0 | 3.6 | 6.1 | 0 / 640 |
+
+Across three 16-user runs with the cache check, every user completed
+all 20 new searches and all 20 shared queries. Search p95 ranged from
+295 to 303 ms and shared query p95 from 70 to 72 ms. These runs used
+the same four filtering workers and eight pending slots as the baseline.
+
+### Container review benchmark
+
+Use Linux with a uv-managed standalone Python and a locally cached
+`debian:trixie` image. Run from the repository root. The script defaults
+to Docker and also accepts `--engine podman`. The client and container
+engine must see the same local paths. Run cases sequentially.
+
+```bash
+uv sync --frozen
+mkdir -p test-results
+for users in 1 4 8 16; do
+  uv run python scripts/benchmark_container.py --users "$users" --rounds 10 \
+    > "test-results/http-review-$users.json" || break
+done
+```
+
+The runner uses a disposable container with external networking disabled,
+no published ports and read-only mounts for application code, fixtures,
+the interpreter and installed dependencies. It starts separate Uvicorn
+processes for mosa and the repository's mock Dependency-Track service.
+Sessions are signed inside the container with a fresh key. The database,
+mock state and session files disappear with the container. The image ID,
+server Python runtime and query executor counters are included in JSON.
+Keep stderr separate from the report.
+
+Each reviewer holds an HTTP event stream open while searching a shared
+5,000-group synthetic task and editing a distinct mock finding. The mock
+starts without the demonstration assessments. After an initial sync and a
+warm query, each round issues a unique search, repeats the shared search,
+reads assessment details and saves against the displayed revision. A second
+sync runs concurrently. Export is manual and network enrichment is off.
+
+The runner checks each save response, waits for the requested sync to finish
+and compares the local update sequence numbers seen by every stream. With
+two or more reviewers it then submits two edits against one revision,
+requires one HTTP 200 and one HTTP 409, and reads back the winner. This
+conflict check is outside the timings. HTTP 429 responses to searches are
+counted separately. Other failed requests stop the run.
+
+Add `--mixed` to run a bulk repair preview across the entire synthetic task
+and export, download and preview a ZIP of one mock version while reviewers
+edit. The runner checks the returned task and project selection. It stops
+before applying either preview to preserve the editors' revision expectations.
+The `mixed` result includes archive bytes, preview item count and wall time.
+`review_jobs` reports final admission counters.
+
+On 12 December 2026 the mixed run with 16 reviewers and 10 rounds delivered
+all 160 updates to every stream and verified the concurrent edit conflict.
+Search p95 was 92 ms and save p95 was 123 ms. No searches were refused.
+The mock sync finished in 3.37 seconds during review.
+
+This exercises HTTP over container loopback. It excludes the production
+image launcher, gateway, TLS, browser, OIDC sign-in and external systems.
+The search task is independent of the edited findings. Clients and both
+servers share CPU resources. Use the results for comparisons on the same
+host and filesystem, outside formal site acceptance.
+
+Add `--profile` to collect server-side timings in the disposable process.
+For example, run `uv run python scripts/benchmark_container.py --users 16 --profile`.
+The JSON `phases` section reports completed samples and p50/p95 milliseconds
+per operation. Compare runs with the same profiling setting. The wrappers
+instrument the installed FastAPI and Starlette functions only in this runner.
+Recheck phase sample counts when changing framework versions.
+
+- `app` measures server time to response headers. Client operation times
+  include receiving the body and exclude decoding the JSON.
+- `session` includes the SQLite version check (`session_db`), signature
+  verification and scheduling. The database timing includes its lock.
+- `endpoint` includes the route's work and waits, including `persist` for
+  assessment writes. `serialize` covers framework conversion and JSON rendering.
+
+These timings overlap. Percentiles may come from different requests.
+Use them to locate delays, without adding them or subtracting one from another.
+
+Local Docker sample on 2026-12-12 with backend `d679b294`, free-threaded
+CPython 3.15.2, 5,000 groups and ten rounds per reviewer. HTTP times are
+p95 in ms. Sync time includes polling for the completed request. Each row
+is a single run, so small differences have limited significance.
+
+| Reviewers | New search | Shared query | Read | Save | Sync (s) | Updates per stream |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 108 | 36 | 24 | 47 | 3.20 | 10 |
+| 4 | 96 | 60 | 54 | 46 | 3.34 | 40 |
+| 8 | 175 | 114 | 122 | 104 | 3.30 | 80 |
+| 16 | 303 | 233 | 217 | 201 | 3.39 | 160 |
+
+All 580 timed searches and shared queries completed without refusal. All
+290 timed saves advanced the expected revision. The streams agreed in
+every run, and all three multi-user runs verified conflict handling.
+
+Profiling the same 16-reviewer case before and after declaring object
+responses reduced median serialization for new searches from 10.04 to
+0.81 ms and for shared queries from 11.29 to 0.95 ms. The SQLite session
+version lookup stayed below 2 ms at p95 in both runs. These are elapsed
+times in the benchmark process. Every authenticated session still checks
+the current revocation version.
+
+After direct serialization and combining the startup, session renewal
+and diagnostics middleware, the same Docker workload on 2026-12-12 gave
+the following unprofiled results. Each row is a separate run. Review time
+ends when the last editor finishes and excludes the final conflict check
+and any remaining wait for sync.
+
+| Reviewers | New search p95 ms | Shared query p95 ms | Read p95 ms | Save p95 ms | Review seconds |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 46 | 7 | 17 | 52 | 0.77 |
+| 4 | 83 | 17 | 31 | 29 | 1.28 |
+| 8 | 101 | 37 | 63 | 53 | 1.96 |
+| 16 | 161 | 77 | 147 | 113 | 3.88 |
+| 16 | 177 | 74 | 138 | 110 | 3.84 |
+
+All five runs completed with zero query refusals, matching stream updates
+and successful sync. Both 16-reviewer runs finished the edits about 41%
+faster than the earlier 6.55 s sample. The single-reviewer save p95 was
+higher than the earlier 47 ms. With only ten saves that percentile is the
+slowest individual save. Repeat on the deployment hardware before sizing.
+
+Two follow-up runs on 2026-12-12 used the same 16-reviewer workload,
+per-user admission limits, outbox changes and operation diagnostics.
+The backend was mounted from the checkout into the benchmark container.
+
+| Backend | New search p95 ms | Shared query p95 ms | Read p95 ms | Save p95 ms | Review seconds | Sync seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `9a6dbdef` | 162 | 67 | 144 | 125 | 3.73 | 3.73 |
+| `f035c9f0` | 182 | 62 | 127 | 108 | 3.67 | 3.24 |
+
+Each run completed all 160 saves with zero query refusals, 160 matching
+updates per stream and a verified same-revision conflict. The save p95
+varied across runs. These samples cover the HTTP workload with a simulated
+source and do not establish capacity for a particular deployment.
+
+Two local Docker runs with `--mixed --users 16 --rounds 10` on 2026-12-12
+returned 1,250 bulk preview items each. The single-version ZIP was about
+9 KB. All streams saw 160 saves, both conflict checks passed, and neither
+run refused queries or reviewer jobs. The archive and bulk jobs overlapped
+only the first part of the review. Large uploads and remote writes require
+separate sizing.
+
+| Backend | New search p95 ms | Shared query p95 ms | Read p95 ms | Save p95 ms | Review seconds | Archive and bulk seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `4486b43f` | 169 | 69 | 130 | 106 | 3.57 | 0.61 |
+| `39672829` | 176 | 69 | 135 | 108 | 3.75 | 0.59 |
 
 ### Assessment Record
 

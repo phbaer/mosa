@@ -23,7 +23,10 @@ from mosa.assessment_use_cases import (
     clean_up_assessment,
     save_assessment,
 )
-from mosa.grouped_vuln_services import comparable_assessment_text, summarize_grouped_vulnerabilities
+from mosa.grouped_vuln_services import (
+    comparable_assessment_text,
+    summarize_grouped_vulnerabilities,
+)
 from mosa.logic import calculate_aggregated_state, process_assessment_details
 from mosa.ssvc_services import SsvcInput, new_record, read_record, write_record
 
@@ -559,7 +562,11 @@ async def test_a_save_gives_a_later_finding_the_response_the_others_agree_on(dep
 
 
 async def test_global_cleanup_preview_removes_pending_only_without_changing_teams(deps):
-    from mosa.assessment_model import parse_assessment, version_override, with_version_override
+    from mosa.assessment_model import (
+        parse_assessment,
+        version_override,
+        with_version_override,
+    )
     from mosa.assessment_review import changes_requests, with_changes_requests
 
     requests = [{'team': 'Identity', 'rationale': 'More evidence', 'reviewer': 'rita', 'requested_at_ms': 1794822866568}]

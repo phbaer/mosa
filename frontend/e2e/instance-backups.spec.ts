@@ -7,9 +7,15 @@ test('sysadmin checks data and confirms a previewed restore', async ({ page }) =
         json: { username: 'operator', role: 'ANALYST', sysadmin: true },
     }))
     const filename = 'before-update.mosa-dump.zip'
+    const check = { at: new Date().toISOString(), integrity: 'passed', completeness: 'matches',
+        stores: {}, warnings: [], errors: [], differences: [], evidence: {
+            counts: { possible_gap: 1, unmatched_revision: 0, pending: 0 },
+            revision_links: 2, unversioned_links: 1,
+            issues: [{ reason: 'possible_gap', revision: 3, team: 'Core', finding_uuid: 'project:component:vuln', evidence_id: 'ev-42' }],
+        } }
     let restored = false
     await page.route('**/api/settings/instance-backups', route => route.fulfill({ json: {
-        automated: true, files: [filename], job: restored ? { filename, state: 'restored' } : null,
+        check, automated: true, files: [filename], job: restored ? { filename, state: 'restored' } : null,
     } }))
     await page.route('**/api/settings/instance-backups/check', route => {
         expect(route.request().postDataJSON()).toEqual({ filename })
@@ -26,9 +32,14 @@ test('sysadmin checks data and confirms a previewed restore', async ({ page }) =
     })
     await page.goto('/settings')
     await page.getByRole('tab', { name: 'Backup and restore' }).click()
+    await page.getByText('Show examples (1)').click()
+    await expect(page.getByText('ev-42')).toBeVisible()
+    await expect(page.getByText('project:component:vuln')).toBeVisible()
     await page.getByLabel('Backup file').selectOption(filename)
     await page.getByRole('button', { name: 'Check instance' }).click()
     await expect(page.getByText('config/team_mapping')).toBeVisible()
+    await expect(page.getByText('No evidence scan available.', { exact: false })).toBeVisible()
+    await expect(page.getByText('ev-42')).toHaveCount(0)
     await page.getByRole('button', { name: 'Preview restore' }).click()
     const confirm = page.getByRole('button', { name: 'Replace instance and restart' })
     page.once('dialog', dialog => dialog.dismiss())

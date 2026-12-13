@@ -19,79 +19,35 @@ def rules():
     return json.loads(Path("data/rescore_rules.json").read_text())
 
 
-@pytest.mark.parametrize(
-    ("version", "vector", "expected_metrics"),
-    [
-        (
-            "4.0",
-            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H",
-            (
-                "MVC:N",
-                "MVI:N",
-                "MVA:N",
-                "MSC:N",
-                "MSI:N",
-                "MSA:N",
-                "CR:L",
-                "IR:L",
-                "AR:L",
-            ),
-        ),
-        (
-            "3.1",
-            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
-            ("MC:N", "MI:N", "MA:N", "CR:L", "IR:L", "AR:L"),
-        ),
-        (
-            "3.0",
-            "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
-            ("MC:N", "MI:N", "MA:N", "CR:L", "IR:L", "AR:L"),
-        ),
-        (
-            "2.0",
-            "AV:N/AC:L/Au:N/C:C/I:C/A:C",
-            ("CDP:N", "TD:N", "CR:L", "IR:L", "AR:L"),
-        ),
-    ],
-)
-def test_build_rescored_vector_uses_configured_relationships(
-    rules, version, vector, expected_metrics
-):
-    result = build_rescored_vector_for_state(
-        rules,
-        state="NOT_AFFECTED",
-        base_vector=vector,
-        current_vector=vector,
-    )
-
-    assert result is not None
-    rescored_vector, detected_version = result
-    assert detected_version == version
-    for metric in expected_metrics:
-        assert metric in rescored_vector
-    assert calculate_cvss_score(rescored_vector, version) == 0.0
+CASES = json.loads(Path("tests/fixtures/cvss_rescore.json").read_text())
 
 
-@pytest.mark.parametrize(
-    "vector",
-    [
-        "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H",
-        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
-        "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
-        "AV:N/AC:L/Au:N/C:C/I:C/A:C",
-    ],
-)
+@pytest.mark.parametrize("case", CASES["valid"], ids=lambda case: case["vector"])
 @pytest.mark.parametrize("state", ["NOT_AFFECTED", "FALSE_POSITIVE"])
-def test_every_shipped_transition_produces_zero_score(rules, vector, state):
+def test_shipped_rescore_transitions(rules, case, state):
     result = build_rescored_vector_for_state(
         rules,
         state=state,
-        base_vector=vector,
+        base_vector=case["vector"],
+        current_vector=case["vector"] if state == "NOT_AFFECTED" else None,
     )
 
     assert result is not None
-    rescored_vector, version = result
-    assert calculate_cvss_score(rescored_vector, version) == 0.0
+    vector, version = result
+    assert version == case["version"]
+    assert set(case["metrics"]) <= set(vector.split("/"))
+    assert calculate_cvss_score(vector, version) == 0.0
+
+
+@pytest.mark.parametrize("case", CASES["invalid"], ids=lambda case: case["reason"])
+def test_rejects_incompatible_rescore_inputs(rules, case):
+    with pytest.raises(RescoreRuleError, match=case["reason"]):
+        build_rescored_vector_for_state(
+            rules,
+            state="NOT_AFFECTED",
+            base_vector=case["base"],
+            current_vector=case["current"],
+        )
 
 
 def test_requirement_relationships_are_not_inferred_from_metric_names(rules):

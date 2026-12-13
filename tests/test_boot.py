@@ -1,47 +1,20 @@
+import threading
 import time
 
 import pytest
-
 from fastapi.testclient import TestClient
 
 from mosa import boot
 
 
-def test_boot_serves_startup_page_before_real_app_import_finishes(monkeypatch):
-    def slow_import(path=boot.REAL_APP_PATH):
-        time.sleep(0.5)
-        raise RuntimeError("delayed import")
+def test_boot_serves_startup_responses_then_hands_off_to_the_application(monkeypatch):
+    release = threading.Event()
 
-    monkeypatch.setattr(boot, "_import_real_app", slow_import)
-    app = boot.BootApp()
+    def delayed_import(path=boot.REAL_APP_PATH):
+        if not release.wait(timeout=5):
+            raise TimeoutError("Startup checks did not finish")
+        return fake_app
 
-    with TestClient(app) as client:
-        response = client.get("/")
-        status_response = client.get("/api/startup")
-
-    assert response.status_code == 200
-    assert "mosa is starting" in response.text
-    assert status_response.status_code == 200
-    assert status_response.json()["ready"] is False
-
-
-def test_boot_returns_503_for_api_routes_before_real_app_is_ready(monkeypatch):
-    def slow_import(path=boot.REAL_APP_PATH):
-        time.sleep(0.5)
-        raise RuntimeError("delayed import")
-
-    monkeypatch.setattr(boot, "_import_real_app", slow_import)
-    app = boot.BootApp()
-
-    with TestClient(app) as client:
-        response = client.get("/api/version")
-
-    assert response.status_code == 503
-    assert response.headers["retry-after"] == "2"
-    assert response.json()["ready"] is False
-
-
-def test_boot_hands_http_to_real_app_after_import(monkeypatch):
     async def fake_app(scope, receive, send):
         body = b"real app"
         await send(
@@ -56,10 +29,22 @@ def test_boot_hands_http_to_real_app_after_import(monkeypatch):
         )
         await send({"type": "http.response.body", "body": body})
 
-    monkeypatch.setattr(boot, "_import_real_app", lambda path=boot.REAL_APP_PATH: fake_app)
+    monkeypatch.setattr(boot, "_import_real_app", delayed_import)
     app = boot.BootApp()
 
     with TestClient(app) as client:
+        try:
+            page = client.get("/")
+            assert page.status_code == 200 and "mosa is starting" in page.text
+            status = client.get("/api/startup")
+            assert status.status_code == 200 and status.json()["ready"] is False
+            unavailable = client.get("/api/version")
+            assert unavailable.status_code == 503
+            assert unavailable.headers["retry-after"] == "2"
+            assert unavailable.json()["ready"] is False
+        finally:
+            release.set()
+
         response = client.get("/anything")
         deadline = time.monotonic() + 1
         while response.text != "real app" and time.monotonic() < deadline:

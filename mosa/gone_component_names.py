@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable, Mapping
+from contextlib import closing
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, Optional
+from typing import Any
 
 from .finding_lifecycle_services import (
     STATUS_GONE,
@@ -20,11 +22,11 @@ from .finding_lifecycle_services import (
     component_identity,
     index_bom,
 )
-from .project_archive_services import ARCHIVE_FILE_SUFFIX, load_project_archive
+from .project_archive_reader import ARCHIVE_FILE_SUFFIX, ProjectArchiveReader
 
 logger = logging.getLogger(__name__)
 
-Fields = dict[str, Optional[str]]
+Fields = dict[str, str | None]
 
 # Lookups that found nothing, per project: not repeated while the missing
 # components and the archives stay the same.
@@ -33,7 +35,7 @@ _attempted_lock = threading.Lock()
 
 
 def _fields(component: Mapping[str, Any]) -> Fields:
-    def text(value: Any) -> Optional[str]:
+    def text(value: Any) -> str | None:
         return str(value) if isinstance(value, str) and value else None
 
     return {
@@ -58,7 +60,7 @@ def _from_findings(findings: Any) -> dict[str, Fields]:
     return found
 
 
-def _archives(archive_dir: Optional[str]) -> list[Path]:
+def _archives(archive_dir: str | None) -> list[Path]:
     if not archive_dir:
         return []
     base = Path(archive_dir)
@@ -76,25 +78,25 @@ _archive_cache_lock = threading.Lock()
 
 
 def _parse_archive(path: Path) -> dict[str, dict[str, Fields]]:
-    archive = load_project_archive(str(path))
     by_project: dict[str, dict[str, Fields]] = {}
-    for version in archive.get("versions") or []:
-        entry = version.get("entry") or {}
-        project_uuid = str((entry.get("project") or {}).get("uuid") or "")
-        if not project_uuid:
-            continue
-        components = by_project.setdefault(project_uuid, {})
-        # The BOM first, the findings over it: what a finding said wins.
-        components.update(_from_bom(version.get("bom")))
-        for uuid, fields in _from_findings(version.get("findings")).items():
-            if fields.get("component_name"):
-                components[uuid] = fields
+    with closing(ProjectArchiveReader(str(path))) as archive:
+        for entry in archive.entries:
+            version = archive.version(entry)
+            project_uuid = str((entry.get("project") or {}).get("uuid") or "")
+            if not project_uuid:
+                continue
+            components = by_project.setdefault(project_uuid, {})
+            # The BOM first, the findings over it: what a finding said wins.
+            components.update(_from_bom(version.get("bom")))
+            for uuid, fields in _from_findings(version.get("findings")).items():
+                if fields.get("component_name"):
+                    components[uuid] = fields
     return by_project
 
 
 def _archive_components(
     path: Path, mtime: float, budget: list[int]
-) -> Optional[dict[str, dict[str, Fields]]]:
+) -> dict[str, dict[str, Fields]] | None:
     """The parsed archive, from the cache or read now while ``budget``
     allows (``budget[0]`` archives left to read). ``None`` when the budget
     is spent; ``{}`` for an archive that cannot be read."""
@@ -121,10 +123,10 @@ def resolve_gone_component_names(
     project_uuid: str,
     *,
     stored_bom: Callable[[], Any],
-    archive_dir: Optional[str],
-    max_archive_reads: Optional[int] = None,
-    stored_findings: Optional[Callable[[], Any]] = None,
-    stats: Optional[dict[str, Any]] = None,
+    archive_dir: str | None,
+    max_archive_reads: int | None = None,
+    stored_findings: Callable[[], Any] | None = None,
+    stats: dict[str, Any] | None = None,
 ) -> int:
     """Fill in the components of the project's gone findings that have no
     name, from local sources. Returns how many rows were filled.

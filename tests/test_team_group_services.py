@@ -5,7 +5,6 @@ from mosa.team_group_services import (
     validate_team_group_config,
 )
 
-
 TEAM_MAPPING = {
     "core-component": "Core-MUC",
     "vendor-component": ["3rd Party", "Third Party Legacy"],

@@ -1,7 +1,7 @@
 import asyncio
 import json
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -10,7 +10,7 @@ from mosa.event_hub import EventHub
 
 def _hub(**kwargs):
     kwargs.setdefault("boot_id", "boot1")
-    kwargs.setdefault("clock", lambda: datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc))
+    kwargs.setdefault("clock", lambda: datetime(2026, 11, 20, 12, 0, tzinfo=UTC))
     return EventHub(**kwargs)
 
 

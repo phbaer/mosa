@@ -27,7 +27,7 @@ editor, and a save writes the team format.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from .team_mapping import normalize_team_values, parse_team_mapping_key
 
@@ -211,7 +211,7 @@ def team_config_errors(document: Any) -> list[str]:
     alias_owner: dict[str, str] = {}
     selector_owner: dict[str, str] = {}
     project_owner: dict[str, str] = {}
-    wildcard_owner: Optional[str] = None
+    wildcard_owner: str | None = None
     for team in teams:
         for alias in team.aliases:
             lowered = alias.lower()

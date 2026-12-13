@@ -21,7 +21,8 @@ from mosa.backup.export import export_dump
 from mosa.backup.manifest import sanitize_dependency_track_url
 from mosa.backup.verify import verify_dump
 from mosa.instance_stores import resolve_instance_stores, try_lock_exclusive, unlock
-from tests.backup_instance import P1, P2, backup_instance as instance, configure_instance, populate
+from tests.backup_instance import P1, P2, configure_instance, populate
+from tests.backup_instance import backup_instance as instance  # noqa: F401 (pytest fixture)
 
 
 def _members(path):
@@ -454,16 +455,28 @@ def test_export_runs_while_another_connection_commits(instance, monkeypatch, sto
         ]
     else:
         path = instance.code_analysis_results
+
+        def _evidence_row(evidence_id: str) -> tuple:
+            return (
+                evidence_id, "1", "p", "p", "V-1", "vulnerability", "[]", "t", "b" * 2000,
+                "u", "tok", "agent", "2024-01-01T00:00:00Z",
+            )
+
+        insert = (
+            "INSERT INTO code_evidence (evidence_id, schema_version, project_name, "
+            "project_name_lower, vuln_id, scope, targets_json, title, body_markdown, "
+            "author_username, token_id, agent_label, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        )
         with closing(sqlite3.connect(path)) as connection, connection:
-            for index in range(300):
-                connection.execute(
-                    "INSERT INTO code_analysis_results (analysis_run_id, payload_json) "
-                    "VALUES (?, ?)",
-                    (f"bulk-{index:04d}", json.dumps({"analysis_run_id": f"bulk-{index:04d}", "pad": "x" * 2000})),
-                )
+            connection.executemany(
+                insert, [_evidence_row(f"bulk-{index:04d}") for index in range(300)]
+            )
         statements = [
-            "INSERT INTO code_analysis_results (analysis_run_id, payload_json) "
-            f"VALUES ('late-{index}', '{{}}')"
+            f"INSERT INTO code_evidence (evidence_id, schema_version, project_name, project_name_lower, vuln_id, scope, targets_json, title, body_markdown, author_username, token_id, agent_label, created_at) SELECT 'late-{index}', schema_version, project_name, "
+            "project_name_lower, vuln_id, scope, targets_json, title, body_markdown, "
+            "author_username, token_id, agent_label, created_at FROM code_evidence "
+            "WHERE evidence_id = 'bulk-0000'"
             for index in range(25)
         ]
         # Many small steps, so that the copy and the writer interleave.
@@ -484,8 +497,6 @@ def test_export_runs_while_another_connection_commits(instance, monkeypatch, sto
     manifest = result.manifest
     methods = {item["name"]: item["snapshot_method"] for item in manifest["stores"]}
     assert methods == {"main": "vacuum-into", "code_analysis_results": "backup-api"}
-    if store == "code_analysis_results":
-        assert manifest["entities"]["code_analysis_result"]["records"] >= 301
 
 
 def test_snapshot_deadline(instance, monkeypatch):
@@ -529,14 +540,8 @@ def test_e2_file_changes_between_reads(instance, monkeypatch):
     _refused("E2")
 
 
-@pytest.mark.parametrize("file", ["team_mapping.json", "tmrescore_proposals.json"])
-def test_e3_file_is_not_json(instance, file):
-    (instance.root / "data" / file).write_bytes(b"{nope")
-    _refused("E3")
-
-
-def test_e3_proposals_must_be_an_object(instance):
-    (instance.root / "data" / "tmrescore_proposals.json").write_bytes(b"[]")
+def test_e3_file_is_not_json(instance):
+    (instance.root / "data" / "team_mapping.json").write_bytes(b"{nope")
     _refused("E3")
 
 

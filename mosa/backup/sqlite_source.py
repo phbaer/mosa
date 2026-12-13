@@ -6,13 +6,14 @@ import os
 import shutil
 import sqlite3
 import time
+from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Iterator
+from typing import Any
 
 from ..assessment_outbox_services import AssessmentOutboxStore, assessment_value
-from ..instance_stores import InstanceStores, SqliteStore
+from ..instance_stores import SqliteStore
 from ..sqlite_migration_services import load_sqlite_migrations
 from .entities import ENTITIES, INSTANCE_METADATA_KEYS, MIGRATION_PATHS
 from .errors import DumpError
@@ -231,13 +232,11 @@ class SqliteDumpSource:
         self,
         stores: list[SnapshotStore],
         *,
-        tmrescore: bytes | None,
         config: dict[str, bytes | None],
         include_access_tokens: bool,
         include_source: bool,
     ) -> None:
         self._stores = stores
-        self._tmrescore = tmrescore
         self._config = config
         self.include_access_tokens = include_access_tokens
         self.include_source = include_source
@@ -299,8 +298,6 @@ class SqliteDumpSource:
             return iter(())
         if spec.group == "credentials" and not self.include_access_tokens:
             return iter(())
-        if name == "tmrescore_proposal":
-            return self._tmrescore_records()
         connection = self._connection(spec.namespace)
         if connection is None:
             return iter(())
@@ -337,7 +334,7 @@ class SqliteDumpSource:
             """
             SELECT r.revision_id, r.project_uuid, r.component_uuid,
                    r.vulnerability_uuid, r.revision, r.analysis_state,
-                   r.suppressed, r.origin, r.author, r.created_at,
+                   r.suppressed, r.origin, r.author, r.created_at, r.pending_evidence,
                    r.text_in_record, s.project_uuid IS NOT NULL AS has_state,
                    CASE WHEN r.text_in_record
                         THEN s.analysis_details
@@ -358,6 +355,8 @@ class SqliteDumpSource:
                 )
             yield {
                 "revision_id": int(row["revision_id"]),
+                **({"pending_evidence": json.loads(row["pending_evidence"])}
+                   if row["pending_evidence"] is not None else {}),
                 "key": _key(row),
                 "revision": int(row["revision"]),
                 "value": _value(row["analysis_state"], row["analysis_details"], row["suppressed"]),
@@ -485,16 +484,6 @@ class SqliteDumpSource:
                 "expires_at": row["expires_at"],
                 "last_used_at": row["last_used_at"],
                 "revoked_at": row["revoked_at"],
-            }
-
-    def _code_analysis_result(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
-        for row in connection.execute(
-            "SELECT analysis_run_id, payload_json FROM code_analysis_results "
-            "ORDER BY analysis_run_id"
-        ):
-            yield {
-                "analysis_run_id": row["analysis_run_id"],
-                **embedded(row["payload_json"], require_object=True),
             }
 
     def _code_evidence(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
@@ -649,27 +638,6 @@ class SqliteDumpSource:
                 )
             }
 
-    def _code_analysis_application(
-        self, connection: sqlite3.Connection
-    ) -> Iterator[dict[str, Any]]:
-        for row in connection.execute(
-            "SELECT * FROM code_analysis_result_applications "
-            "ORDER BY analysis_run_id, finding_uuid"
-        ):
-            yield {
-                column: row[column]
-                for column in (
-                    "analysis_run_id",
-                    "finding_uuid",
-                    "group_id_lower",
-                    "workflow_id",
-                    "status",
-                    "applied_by",
-                    "applied_at",
-                    "payload_fingerprint",
-                )
-            }
-
     def _instance_metadata(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
         placeholders = ",".join("?" for _ in INSTANCE_METADATA_KEYS)
         for row in connection.execute(
@@ -682,13 +650,6 @@ class SqliteDumpSource:
             except ValueError as exc:
                 raise DumpError("S1", f"store_metadata {row['key']} is not JSON") from exc
             yield {"key": row["key"], "value": value}
-
-    def _tmrescore_records(self) -> Iterator[dict[str, Any]]:
-        if self._tmrescore is None:
-            return
-        cache = json.loads(self._tmrescore)
-        for project_name in sorted(cache):
-            yield {"project_name": project_name, "snapshot": cache[project_name]}
 
 
 def copy_tree_free_space_needed(paths: list[str]) -> int:

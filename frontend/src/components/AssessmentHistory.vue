@@ -46,6 +46,7 @@ interface HistoryEntry {
     isSuppressed: boolean
     approvals: NonNullable<AssessmentRevision['approvals']>
     withdrawn_approvals: NonNullable<AssessmentRevision['withdrawn_approvals']>
+    pendingEvidenceRevision?: number
     findings: string[]
 }
 
@@ -89,13 +90,15 @@ const load = async (append = false) => {
         const merged = new Map(append ? entries.value.map(entry => [entry.key, entry] as const) : [])
         for (const history of histories) {
             for (const [index, revision] of history.revisions.entries()) {
-                // A revision carries an approval snapshot. Repeating the same
-                // reviewer and timestamp on a later save is not a new sign-off.
+                // The server can compare the oldest row with its hidden predecessor.
+                // Older servers only supply snapshots inside the visible window.
                 const prior = history.revisions[index + 1]?.approvals || []
-                const approvals = (revision.approvals || []).filter(approval => !prior.some(previous =>
+                const approvals = revision.new_approvals ?? (revision.approvals || []).filter(approval => !prior.some(previous =>
                     previous.team.toLowerCase() === approval.team.toLowerCase()
                     && previous.reviewer === approval.reviewer && previous.reviewed_at_ms === approval.reviewed_at_ms))
+                const pendingEvidenceRevision = revision.evidence_provenance_incomplete ? revision.revision : undefined
                 const key = [
+                    pendingEvidenceRevision,
                     revision.created_at,
                     revision.author || '',
                     revision.origin,
@@ -117,6 +120,7 @@ const load = async (append = false) => {
                         analysisState: revision.analysisState,
                         analysisDetails: revision.analysisDetails,
                         isSuppressed: revision.isSuppressed,
+                        pendingEvidenceRevision,
                         approvals,
                         withdrawn_approvals: revision.withdrawn_approvals || [],
                         findings: [history.label],
@@ -229,6 +233,11 @@ watch([() => props.refreshKey, () => eligible.value.map(i => [i.project_uuid, i.
                             {{ expanded.has(entry.key) ? 'Hide text' : 'Show text' }}
                         </button>
                     </div>
+                    <p v-if="entry.pendingEvidenceRevision !== undefined" role="status"
+                       class="mt-2 text-xs text-amber-200" data-testid="history-evidence-pending">
+                        Evidence links pending for revision {{ entry.pendingEvidenceRevision }}.
+                        mosa retries automatically. Reload history before handoff.
+                    </p>
                     <ul v-if="entry.approvals.length || entry.withdrawn_approvals.length" class="mt-2 space-y-1 text-xs" aria-label="Approval history">
                         <li v-for="(approval, index) in entry.approvals" :key="`approved-${index}`" class="text-gray-300" data-testid="history-approval">
                             {{ approval.team === 'General' ? 'Global' : approval.team }} · Approved by {{ displayIdentity(approval.reviewer) }}

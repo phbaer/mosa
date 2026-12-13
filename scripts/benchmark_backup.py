@@ -49,14 +49,12 @@ def configure(root: Path) -> None:
         {
             "MOSA_DT_CACHE_PATH": str(data / "dt_cache"),
             "MOSA_CODE_ANALYSIS_RESULTS_PATH": str(data / "code_analysis_results.sqlite"),
-            "MOSA_TMRESCORE_CACHE_PATH": str(data / "tmrescore_proposals.json"),
             "MOSA_GROUPED_VULN_SUMMARY_INDEX_PATH": str(data / "grouped_vuln_summary_index.sqlite"),
             "MOSA_SSVC_CACHE_PATH": str(data / "dt_cache" / "ssvc_enrichment.sqlite3"),
             "TEAM_MAPPING_PATH": str(data / "team_mapping.json"),
             "TEAM_GROUPS_PATH": str(data / "team_groups.json"),
             "USER_ROLES_PATH": str(data / "user_roles.json"),
             "RESCORE_RULES_PATH": str(data / "rescore_rules.json"),
-            "MOSA_AUTO_ANALYSIS_GUIDANCE_PATH": str(data / "auto_analysis_guidance.json"),
             "MOSA_BACKUP_PATH": str(root / "backups"),
             "MOSA_DT_API_URL": "http://localhost:8081",
         }
@@ -81,20 +79,33 @@ def phase_timer(phases: dict[str, float], name: str, owner: Any, attribute: str)
         setattr(owner, attribute, original)
 
 
-def run(count: int, per_project: int, size: int, directory: str) -> dict[str, Any]:
+def run(count: int, per_project: int, size: int, directory: str, revisions: int = 1) -> dict[str, Any]:
     source = Path(directory) / "source"
     configure(source)
     store = AssessmentOutboxStore(str(source / "data" / "dt_cache" / "mosa.sqlite3"))
     later = lambda: datetime.now(UTC) + timedelta(seconds=5)  # noqa: E731
     for start in range(0, count, per_project):
         batch = remote_batch(start, min(per_project, count - start), per_project, size)
-        store.reconcile_remote(batch, fetched_at=later())
+        outcome = store.reconcile_remote(batch, fetched_at=later())
+        if len(outcome["adopted"]) != len(batch):
+            raise RuntimeError("The initial assessment was not adopted")
+        for revision in range(1, revisions):
+            updates = [
+                {**value, "project_uuid": project, "component_uuid": component,
+                 "vulnerability_uuid": vulnerability,
+                 "details": value["details"] + f"\nRevision {revision + 1}"}
+                for (project, component, vulnerability), value in batch.items()
+            ]
+            if len(store.enqueue_many(updates)) != len(batch):
+                raise RuntimeError("Missing local revisions")
     del store
     database = source / "data" / "dt_cache" / "mosa.sqlite3"
     database_mib = os.path.getsize(database) / 2**20
 
     exported = export_dump()
     started = time.perf_counter()
+    if exported.records.get("revision") != count * revisions:
+        raise RuntimeError("Unexpected revision count in export")
     verified = verify_dump(exported.path)
     verify_seconds = time.perf_counter() - started
     assert verified.ok, verified.errors
@@ -124,6 +135,7 @@ def run(count: int, per_project: int, size: int, directory: str) -> dict[str, An
         "restore_seconds": round(restore_seconds, 2),
         "restore_phases_seconds": {name: round(value, 2) for name, value in phases.items()},
         "restored_database_mib": round(restored_mib, 1),
+        "revisions_per_finding": revisions,
         "records": {name: value for name, value in exported.records.items() if value},
     }
 
@@ -134,12 +146,15 @@ def main() -> None:
     parser.add_argument("--per-project", type=int, default=1_000)
     parser.add_argument("--text-size", type=int, default=2_000,
                         help="approximate characters per assessment text")
+    parser.add_argument("--revisions", type=int, default=1)
     parser.add_argument("--output", help="write the JSON result to this file")
     args = parser.parse_args()
+    if min(*args.assessments, args.revisions, args.text_size, args.per_project) < 1:
+        parser.error("Counts and text size must be positive")
     results = []
     for count in args.assessments:
         with tempfile.TemporaryDirectory(prefix="mosa-backup-benchmark-") as directory:
-            results.append(run(count, args.per_project, args.text_size, directory))
+            results.append(run(count, args.per_project, args.text_size, directory, args.revisions))
             print(json.dumps(results[-1]), flush=True)
     document = {
         "schema_version": SCHEMA_VERSION,

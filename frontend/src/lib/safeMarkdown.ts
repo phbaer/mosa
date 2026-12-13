@@ -3,8 +3,8 @@ import { marked } from 'marked'
 /**
  * Renders Markdown to HTML through an allow-list: anything not listed is
  * removed with its content, every attribute is dropped, and links survive
- * only as plain http(s) URLs without credentials. Used for analyzer reports
- * and for code evidence written by agents, both untrusted text.
+ * only as plain http(s) URLs without credentials. Used for code evidence
+ * written by agents, untrusted text.
  */
 const ALLOWED_TAGS = new Set([
     'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'LI', 'TABLE', 'THEAD',

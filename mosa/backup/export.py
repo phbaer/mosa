@@ -17,9 +17,10 @@ import sys
 import tempfile
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import IO, Any, Callable
+from typing import IO, Any
 
 from ..bundle_io import atomic_output
 from ..file_io_services import atomic_write_bytes
@@ -268,6 +269,8 @@ def _write_dump(
     features = [schemas.FEATURE_CREDENTIALS] if source.include_access_tokens else []
     if getattr(checker, "has_evidence_material", False):
         features.append(schemas.FEATURE_EVIDENCE_MATERIAL)
+    if checker.has_pending_evidence:
+        features.append(schemas.FEATURE_PENDING_EVIDENCE)
     excluded = []
     if not source.include_source:
         excluded.append("source")
@@ -307,7 +310,7 @@ def open_snapshot_source(
     include_access_tokens: bool,
     include_source: bool,
 ) -> SqliteDumpSource:
-    """Snapshot every store (outbox, main, tokens, code analysis), check
+    """Snapshot every store (outbox, main, tokens, code evidence), check
     their migration state, and read the record files and settings."""
     order = {"assessment_outbox": 0, "main": 1, "access_tokens": 2, "code_analysis_results": 3}
     snapshots = []
@@ -319,7 +322,6 @@ def open_snapshot_source(
     snapshots = [by_name[store.name] for store in stores.sqlite_records]
     return SqliteDumpSource(
         snapshots,
-        tmrescore=read_stable(stores.json_record_path("tmrescore_proposals"), must_be_object=True),
         config={item.name: read_stable(item.path) for item in stores.config},
         include_access_tokens=include_access_tokens,
         include_source=include_source,
@@ -338,6 +340,7 @@ def export_dump(
     created_by: str | None = None,
     stores: InstanceStores | None = None,
     stdout: IO[bytes] | None = None,
+    inspect_snapshot: Callable[[SqliteDumpSource, dict[str, Any]], None] | None = None,
 ) -> ExportResult:
     """Write a dump of the instance. ``out`` is a file, or ``-`` for
     standard output; otherwise a new file in ``directory`` (default
@@ -417,6 +420,8 @@ def export_dump(
                 f"{_file_sha256(path)}  {os.path.basename(path)}\n".encode(),
                 mode=0o600,
             )
+        if inspect_snapshot is not None:
+            inspect_snapshot(source, manifest)
     finally:
         if source is not None:
             source.close()

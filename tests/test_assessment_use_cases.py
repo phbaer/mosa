@@ -184,7 +184,6 @@ async def test_the_payload_the_web_form_sends_is_accepted(deps):
         "team": "Team A",
         "original_analysis": {},
         "force": False,
-        "analysis_run_ids": [],
     }
     results = await save_assessment(
         deps, AssessmentRequest(**payload), user="alice", client=None
@@ -332,14 +331,6 @@ async def test_invalid_ssvc_is_a_validation_error(deps):
             client=None,
             role="REVIEWER",
         )
-
-
-async def test_unknown_analysis_run_is_a_validation_error(deps):
-    with pytest.raises(ValueError, match="can no longer be applied"):
-        await save_assessment(
-            deps, _request(analysis_run_ids=["missing"]), user="alice", client=None
-        )
-    assert dt_cache.cache_manager.get_assessment_overlay("p1", "c1", "v1") is None
 
 
 async def test_stale_revision_is_a_conflict(deps):
@@ -613,6 +604,78 @@ async def test_code_evidence_applications_are_recorded_after_the_save(deps, tmp_
     assert application["applied_by"] == "bob"
     assert application["status"] == "queued"
     assert application["workflow_id"] == "individual-assessment"
+
+
+async def test_failed_evidence_write_reports_the_committed_revision(deps, tmp_path, monkeypatch):
+    store = _evidence_store(tmp_path)
+    deps.code_evidence_store = store
+    evidence_id = _add_evidence(store)["evidence_id"]
+
+    def fail(**kwargs):
+        raise OSError("Evidence store unavailable")
+
+    monkeypatch.setattr(store, "record_application", fail)
+    [result] = await save_assessment(
+        deps, _request(instances=[dict(EVIDENCE_INSTANCE)], code_evidence_ids=[evidence_id]),
+        user="bob", client=None,
+    )
+    assert result["status"] == "success"
+    assert result["evidence_provenance_incomplete"] is True
+    assert result["revision"] == dt_cache.cache_manager.get_assessment_overlay("p1", "c1", "v1")["mosaRevision"]
+    assert store.list_applications([evidence_id]) == []
+
+    # Later saves coalesce the export but must retain every link decision.
+    from mosa.assessment_outbox_services import AssessmentOutboxStore
+    from mosa.evidence_recovery import recover_evidence_once
+
+    for changes in ({}, {"code_evidence_by_team": {"Team A": []}}):
+        [later] = await save_assessment(
+            deps, _request(instances=[dict(EVIDENCE_INSTANCE)], **changes),
+            user="alice", client=None,
+        )
+        assert later["evidence_provenance_incomplete"] is True
+
+    restarted = AssessmentOutboxStore(deps.cache_manager.assessment_outbox.path)
+    evidence = _evidence_store(tmp_path)
+    key = ("p1", "c1", "v1")
+    history = restarted.list_revisions(key)
+    assert len(history) == 3 and all(row["evidence_provenance_incomplete"] for row in history)
+    assert restarted.mark_synced(key, later["revision"])
+    await recover_evidence_once(restarted, evidence, deps.logger)
+    assert not restarted.has_pending_evidence()
+    assert all("evidence_provenance_incomplete" not in row for row in restarted.list_revisions(key))
+    uses = sorted(evidence.list_applications([evidence_id]), key=lambda use: use["assessment_revision"])
+    assert [(use["assessment_revision"], use["selected"], use["applied_by"]) for use in uses] == [
+        (1, True, "bob"), (2, True, "alice"), (3, False, "alice"),
+    ]
+    assert [use["applied_at"] for use in uses] == [row["created_at"] for row in reversed(history)]
+    assert restarted.pending_count() == 0
+
+
+async def test_replay_after_lost_ack_keeps_the_original_evidence_link(deps, tmp_path, monkeypatch):
+    from mosa.evidence_recovery import recover_evidence_once
+
+    store = _evidence_store(tmp_path)
+    deps.code_evidence_store = store
+    evidence_id = _add_evidence(store)["evidence_id"]
+    outbox = deps.cache_manager.assessment_outbox
+
+    def lost_ack(ids):
+        raise OSError("Interrupted after recording evidence")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outbox, "acknowledge_evidence", lost_ack)
+        [result] = await save_assessment(
+            deps, _request(instances=[dict(EVIDENCE_INSTANCE)], code_evidence_ids=[evidence_id]),
+            user="bob", client=None,
+        )
+    assert result["evidence_provenance_incomplete"]
+    before = store.list_applications([evidence_id])
+    assert len(before) == 1
+    await recover_evidence_once(outbox, store, deps.logger)
+    assert not outbox.has_pending_evidence()
+    assert store.list_applications([evidence_id]) == before
+    assert outbox.get_revision(("p1", "c1", "v1")) == result["revision"]
 
 
 # --- A save never drops another team's block ------------------------------
@@ -1080,7 +1143,8 @@ _RACING = {
     {"force": True, "original_analysis": {}},
     {"force": True, "original_analysis": {"f1": {"mosaRevision": 0}}},
     {"force": False},
-], ids=["forced", "forced-with-a-stale-view", "no-view-given"])
+    {"original_analysis": {"f1": {"analysisState": "IN_TRIAGE"}}},
+], ids=["forced", "forced-with-a-stale-view", "no-view-given", "missing-revision"])
 async def test_a_save_without_a_view_fails_when_another_save_lands_first(
     deps, request_options
 ):
@@ -1325,7 +1389,6 @@ async def test_legacy_evidence_selection_requires_standalone_rationale(deps, tmp
 
 @pytest.mark.parametrize('how', ['fields', 'replace', 'merge'])
 async def test_approval_stamps_all_active_blocks_separately_from_assessor_and_history(deps, monkeypatch, how):
-    from mosa.logic import parse_assessment_blocks
 
     historical = {**_TEAM_A_STORED, 'historical': True, 'details': 'Earlier decision.',
                   'reviewed_by': 'former-reviewer', 'reviewed_at_ms': 1700000000000}

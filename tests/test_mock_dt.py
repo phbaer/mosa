@@ -237,6 +237,7 @@ def test_dependency_track_contract(analysis_client, monkeypatch, major, export_f
 @pytest.mark.parametrize("major", ["4", "5"])
 async def test_client_reads_all_mock_project_findings(monkeypatch, major):
     import httpx
+
     from mosa.dt_client import DTClient
 
     monkeypatch.setattr(mock_dt, "DT_MAJOR", major)

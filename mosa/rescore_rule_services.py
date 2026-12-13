@@ -1,8 +1,8 @@
 import re
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from cvss import CVSS2, CVSS3, CVSS4, constants2, constants3, constants4
-
 
 _RE_SCORE = re.compile(r"\[Rescored:\s*([\d.]+)\]")
 _RE_VECTOR = re.compile(r"\[Rescored Vector:\s*([^\]]+)\]")

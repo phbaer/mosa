@@ -430,6 +430,10 @@ SSE carries nothing from the client, so the subscription is its own request:
 
 ### Stream authentication
 
+**Implementation update, 2026-12-12.** The original browser cookie limitation
+below is historical. See [current heartbeat checks](../runtime.md#event-channel)
+for session expiry and revocation.
+
 Each `/api/events` connection re-runs the existing current-user dependency
 (`dtvp.auth.get_current_user`) on every heartbeat and re-derives the role with
 `get_user_role`. A 401 or 403 sends `event: auth` and closes the stream; a

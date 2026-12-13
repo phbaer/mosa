@@ -16,6 +16,7 @@ import re
 from typing import Any
 
 from .assessment_review import (
+    MARKER_NAME,
     changes_requests,
     normalize_changes_requests,
     render_changes_request,
@@ -163,9 +164,14 @@ def _head_and_blocks(details: Any) -> tuple[str, str]:
 
 def version_override(details: Any) -> dict[str, str | None] | None:
     """The version override an assessment text carries beside its blocks."""
-    from .logic import parse_assessment_blocks
+    from .logic import _assessment_blocks_for_read
 
-    shared, _blocks = parse_assessment_blocks(str(details or ""))
+    text = str(details or "")
+    # Marker removal can join lines. Keep the parser as the authority for
+    # texts carrying that markup or the requested tag.
+    if MARKER_NAME not in text and not _VERSION_OVERRIDE.search(text):
+        return None
+    shared, _blocks = _assessment_blocks_for_read(text)
     return _shared_version_override(shared)
 
 
@@ -227,9 +233,14 @@ def normalize_response(value: Any) -> str | None:
 
 def analysis_response(details: Any) -> str | None:
     """The response an assessment text carries beside its team blocks."""
-    from .logic import parse_assessment_blocks  # logic imports nothing from here
+    from .logic import _assessment_blocks_for_read  # logic imports nothing from here
 
-    shared, _blocks = parse_assessment_blocks(str(details or ""))
+    text = str(details or "")
+    # Marker removal can join lines. Keep the parser as the authority for
+    # texts carrying that markup or the requested tag.
+    if MARKER_NAME not in text and not _RESPONSE.search(text):
+        return None
+    shared, _blocks = _assessment_blocks_for_read(text)
     return _shared_response(shared)
 
 

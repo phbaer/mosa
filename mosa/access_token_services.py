@@ -12,7 +12,6 @@ docs/adr/0004).
 """
 
 import hashlib
-from itertools import batched
 import hmac
 import json
 import os
@@ -23,6 +22,7 @@ import uuid
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from pathlib import Path
 from typing import Any
 

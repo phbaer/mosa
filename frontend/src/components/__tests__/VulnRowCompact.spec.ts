@@ -103,12 +103,6 @@ describe('VulnRowCompact', () => {
 
 
 
-    it('keeps the header clear when there is no code-analysis result', () => {
-        const wrapper = mount(VulnRowCompact, { props: { item: buildVulnListItem(group, {}) } })
-        expect(wrapper.find('[data-testid="tmrescore-analysis-badge"]').exists()).toBe(false)
-        expect(wrapper.find('[data-testid="automatic-assessment-badge"]').exists()).toBe(false)
-    })
-
     it('uses the original severity for the rail and current score until a rescore is saved', async () => {
         const original = { ...group, original_severity: 'CRITICAL' }
         const wrapper = mount(VulnRowCompact, { props: { item: buildVulnListItem(original, {}) } })

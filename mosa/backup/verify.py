@@ -2,8 +2,9 @@
 record against its schema, and the referential and semantic rules."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from ..settings_files import SETTINGS_FILE_NAMES, validate_settings_document
 from . import schemas

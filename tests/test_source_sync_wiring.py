@@ -1,9 +1,10 @@
 """How the app wires the sync scheduler (ADR 0004 step 5): interest from a
 user's reads, the breaker on list reads, and the echo filter."""
 
+import asyncio
 import dataclasses
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -34,14 +35,22 @@ async def test_opening_a_project_makes_it_watched(client):
         assert threading.get_ident() != request_thread
         return {}
 
+    def cancel_immediately(coro):
+        job = asyncio.create_task(coro)
+        job.cancel()
+        return job
+
     deps = dataclasses.replace(
-        main.general_api_route_deps, create_tracked_task=lambda coro: coro.close(),
+        main.general_api_route_deps, create_tracked_task=cancel_immediately,
         get_grouped_vuln_cache_revision=read_revision,
     )
     started = await start_grouped_vuln_task(
         deps, name="Opened", cve=None, response_mode="summary", user="reader",
     )
-    main.tasks.pop(started["task_id"], None)
+    async with asyncio.timeout(2):
+        while main.build_capacity.stats()["active"]:
+            await asyncio.sleep(0)
+    assert main.tasks.pop(started["task_id"])["status"] == "failed"
     assert "Opened" in main.product_interest.watched()
 
 
@@ -49,7 +58,7 @@ def test_polling_a_task_keeps_its_product_watched(client):
     task_id = "interest-task"
     main.tasks[task_id] = {
         "_owner": "reader", "id": task_id, "status": "completed", "result": [],
-        "_project_name": "Polled", "completed_at": datetime.now(timezone.utc),
+        "_project_name": "Polled", "completed_at": datetime.now(UTC),
     }
     try:
         assert client.get(f"/api/tasks/{task_id}").status_code == 200

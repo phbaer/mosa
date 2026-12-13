@@ -1,7 +1,6 @@
 """The portfolio pass (ADR 0004, "Portfolio pass"): one portfolio-wide
 findings list tells which versions changed; only those are read one by one."""
 
-import asyncio
 
 import httpx
 

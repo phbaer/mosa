@@ -7,7 +7,11 @@ from fastapi.testclient import TestClient
 
 from mosa.event_hub import EventHub
 from mosa.event_routes import EventRouteDeps, create_event_router
-from mosa.product_interest import MAX_LEASES_PER_USER, ProductInterest, watch_ttl_seconds
+from mosa.product_interest import (
+    MAX_LEASES_PER_USER,
+    ProductInterest,
+    watch_ttl_seconds,
+)
 from tests.test_event_routes import FakeAuth
 
 

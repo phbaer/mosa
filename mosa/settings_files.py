@@ -7,14 +7,15 @@ interrupted write leaves the previous file as it was. The instance dump
 """
 
 import json
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping
+from typing import Any
 
 from . import assessment_emails, logic
 from .file_io_services import atomic_write_bytes, json_document_bytes
 from .rescore_rule_services import validate_rescore_rule_config
-from .team_group_services import validate_team_group_config
 from .team_config import is_team_format, team_config_errors
+from .team_group_services import validate_team_group_config
 from .team_mapping import team_mapping_key_errors
 
 Validator = Callable[[Any, Mapping[str, Any]], list[str]]
@@ -116,11 +117,6 @@ SETTINGS_FILES: tuple[SettingsFile, ...] = (
         "rescore_rules",
         lambda: logic.get_rescore_rules_path(),
         _rescore_rules,
-    ),
-    SettingsFile(
-        "auto_analysis_guidance",
-        lambda: logic.get_auto_analysis_guidance_path(),
-        _object("Auto-analysis guidance JSON must be an object"),
     ),
     SettingsFile("assessment_emails", assessment_emails.settings_path, assessment_emails.settings_errors),
 )

@@ -650,6 +650,15 @@ export function useProjectVulnFilters({
         router.replace({ path: route.path || '/', query: { ...nonFilterQuery(), ...parsed } as any }).catch(() => {})
     }
 
+    // A reviewer or saved default can itself be the reason no rows match.
+    const clearFilters = () => {
+        resetToBuiltInDefaults()
+        lifecycleFollowsRole = false
+        awaitingReviewFollowsRole = false
+        lifecycleFilters.value = [...ALL_LIFECYCLE_FILTERS]
+        awaitingReviewOnly.value = false
+    }
+
     /** Reset returns to the effective default view, else the built-in one. */
     const resetFilters = () => {
         if (defaultViewQuery.value != null) {
@@ -747,6 +756,7 @@ export function useProjectVulnFilters({
         filterUrl,
         copyFilterUrl,
         resetFilters,
+        clearFilters,
         resetToBuiltInDefaults,
         savedViewQuery,
         applyFilterQuery,

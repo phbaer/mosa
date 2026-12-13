@@ -2,7 +2,6 @@
 
 import json
 import logging
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -960,6 +959,21 @@ def test_unknown_assessment_arguments_fail_over_http_without_writes(client, proj
     assert result["isError"] is True
     assert "Unknown arguments: justificaton" in str(result["content"])
     assert main.cache_manager.get_assessment_overlay("p1", "component-1", "vuln-1") is None
+
+
+async def test_mcp_save_warns_when_evidence_history_cannot_be_recorded(service, monkeypatch):
+    token = _token()
+    added = await service.add_code_evidence(token, **EVIDENCE)
+    args = {**ARGS, "code_evidence_ids": [added["evidence_id"]]}
+    preview = await service.preview_assessment(token, **args)
+
+    def fail(**kwargs):
+        raise OSError("Evidence store unavailable")
+
+    monkeypatch.setattr(main.code_evidence_store, "record_application", fail)
+    saved = await service.save_assessment(token, **args, expected_revisions=preview["expected_revisions"])
+    assert saved["saved"] and saved["revisions"]
+    assert saved["evidence_provenance_incomplete"] is True
 
 
 async def test_mcp_evidence_selection_is_team_scoped_preserved_and_explicitly_removed(service):

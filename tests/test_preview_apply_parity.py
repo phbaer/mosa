@@ -15,8 +15,12 @@ def _context(group, include=()):
 
 
 def test_an_apply_that_includes_the_new_findings_accepts_the_preview_as_shown():
-    from mosa.bulk_workflows.base import build_preview_token, group_fingerprints, preview_as_shown
-    from mosa.general_api_routes import BulkWorkflowApplyRequest, check_preview
+    from mosa.bulk_workflow_routes import BulkWorkflowApplyRequest, check_preview
+    from mosa.bulk_workflows.base import (
+        build_preview_token,
+        group_fingerprints,
+        preview_as_shown,
+    )
 
     class Plugin:
         id = "assessment-repair"

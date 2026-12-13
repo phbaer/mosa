@@ -955,12 +955,12 @@ describe('api.ts', () => {
 
     it('getDependencyChains calls correct endpoint', async () => {
         const mockResponse = ['A->B']
-        mocks.get.mockResolvedValue({ data: mockResponse })
+        mocks.get.mockResolvedValue({ data: mockResponse, headers: { 'x-mosa-paths-truncated': 'true' } })
 
         const result = await getDependencyChains('p1', 'c1')
 
         expect(mocks.get).toHaveBeenCalledWith('/project/p1/component/c1/dependency-chains')
-        expect(result).toEqual(mockResponse)
+        expect(result).toEqual({ paths: mockResponse, truncated: true })
     })
 
     it('getGroupedVulns handles missing result in completed task', async () => {

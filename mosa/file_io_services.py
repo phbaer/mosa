@@ -9,7 +9,7 @@ DEFAULT_FILE_MODE = 0o644
 
 
 def read_text(path: str, encoding: str = "utf-8") -> str:
-    with open(path, "r", encoding=encoding) as file_handle:
+    with open(path, encoding=encoding) as file_handle:
         return file_handle.read()
 
 

@@ -10,8 +10,9 @@ import json
 import logging
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from .errors import DumpError
 
@@ -66,13 +67,16 @@ def _parser() -> argparse.ArgumentParser:
     restore.add_argument("--replace", action="store_true", help="move the target's records aside")
     restore.add_argument("--new-instance", action="store_true", help="no backend has run here yet")
     restore.add_argument("--accept-dt-url-change", action="store_true")
-    restore.add_argument("--accept-pruning", action="store_true")
     restore.add_argument("--accept-path-change", action="store_true")
     restore.add_argument(
         "--allow-unknown",
         action="store_true",
         help="drop entities and fields of a newer minor format version",
     )
+
+    commands.add_parser("inventory", help="list available backups, restore status and the latest instance check")
+    audit = commands.add_parser("audit-evidence", help="list pending and suspect evidence links in a verified dump")
+    audit.add_argument("file")
 
     check = commands.add_parser("check-instance", help="verify the live databases and compare logical data to a baseline")
     reference = check.add_mutually_exclusive_group()
@@ -179,7 +183,6 @@ def _restore(args: argparse.Namespace) -> int:
         replace=args.replace,
         new_instance=args.new_instance,
         accept_dt_url_change=args.accept_dt_url_change,
-        accept_pruning=args.accept_pruning,
         accept_path_change=args.accept_path_change,
         allow_unknown=args.allow_unknown,
     )
@@ -274,7 +277,23 @@ def _check_instance(args):
     return EXIT_FAILED if report["errors"] or report["differences"] else EXIT_OK
 
 
+def _audit_evidence(args):
+    from .evidence_audit import audit_evidence
+
+    print(json.dumps(audit_evidence(args.file), indent=2))
+    return EXIT_OK
+
+
+def _inventory(args):
+    from .maintenance import inventory
+
+    print(json.dumps(inventory(), indent=2))
+    return EXIT_OK
+
+
 COMMANDS = {
+    "inventory": _inventory,
+    "audit-evidence": _audit_evidence,
     "check-instance": _check_instance,
     "restore-status": _restore_status,
     "prune": _prune,

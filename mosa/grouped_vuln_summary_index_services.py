@@ -2,13 +2,14 @@ import hashlib
 import json
 import os
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+
 from .assessment_review import flag_self_approved_assessments, non_compliant_lifecycle
 from .ports import change_hint
-
 
 GROUPED_VULN_SUMMARY_INDEX_SCHEMA_VERSION = 23
 
@@ -144,7 +145,7 @@ class GroupedVulnSummaryIndex:
         statistics_rollup: dict[str, Any],
         total_versions: int,
     ) -> None:
-        created_at = datetime.now(timezone.utc).isoformat()
+        created_at = datetime.now(UTC).isoformat()
         try:
             with closing(self._connect()) as connection:
                 with connection:

@@ -34,11 +34,9 @@ from .assessment_outbox_services import (
     get_assessment_outbox_path,
     get_legacy_assessment_outbox_path,
 )
-from .code_analysis_result_services import (
-    CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE,
-    _legacy_json_path_for_configured_path,
+from .code_evidence_paths import (
+    CODE_EVIDENCE_MIGRATION_NAMESPACE,
     get_code_analysis_results_path,
-    get_code_analysis_results_sqlite_path,
 )
 from .file_io_services import atomic_write_bytes
 from .finding_lifecycle_services import FINDING_LIFECYCLE_MIGRATION_NAMESPACE
@@ -47,7 +45,6 @@ from .local_store import LOCAL_STORE_MIGRATION_NAMESPACE, get_database_path
 from .saved_view_services import SAVED_VIEWS_MIGRATION_NAMESPACE
 from .settings_files import SETTINGS_FILES
 from .ssvc_enrichment_services import get_ssvc_cache_path
-from .tmrescore_cache_services import get_tmrescore_cache_path
 
 LOCK_FILENAME = ".mosa-instance.lock"
 EXPORT_LOCK_FILENAME = ".mosa-export.lock"
@@ -82,7 +79,6 @@ class FileStore:
 class InstanceStores:
     dt_cache_dir: str
     sqlite_records: tuple[SqliteStore, ...]
-    json_records: tuple[FileStore, ...]
     config: tuple[FileStore, ...]
     caches: tuple[FileStore, ...]
     legacy_inputs: tuple[FileStore, ...]
@@ -109,12 +105,6 @@ class InstanceStores:
                 return item.path
         raise KeyError(name)
 
-    def json_record_path(self, name: str) -> str:
-        for item in self.json_records:
-            if item.name == name:
-                return item.path
-        raise KeyError(name)
-
     def instance_lock_paths(self) -> tuple[str, ...]:
         """The instance lock of ``dt_cache`` first, then one lock file in
         every other directory holding a record database (with its side
@@ -125,7 +115,6 @@ class InstanceStores:
             os.path.dirname(path)
             for path in (
                 *(store.path for store in self.sqlite_records),
-                *(item.path for item in self.json_records),
                 *(item.path for item in self.caches),
             )
         }
@@ -144,8 +133,6 @@ class InstanceStores:
         comparable: dict[str, str] = {}
         for store in self.sqlite_records:
             comparable[f"sqlite:{store.name}"] = store.path
-        for item in self.json_records:
-            comparable[f"json:{item.name}"] = item.path
         for item in self.config:
             comparable[f"config:{item.name}"] = item.path
         for item in self.caches:
@@ -177,8 +164,8 @@ def resolve_instance_stores(dt_cache_dir: str | None = None) -> InstanceStores:
         ("main", get_database_path(dt_cache), SAVED_VIEWS_MIGRATION_NAMESPACE),
         (
             "code_analysis_results",
-            get_code_analysis_results_sqlite_path(),
-            CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE,
+            get_code_analysis_results_path(),
+            CODE_EVIDENCE_MIGRATION_NAMESPACE,
         ),
     )
     merged: dict[str, tuple[str, list[str]]] = {}
@@ -195,9 +182,6 @@ def resolve_instance_stores(dt_cache_dir: str | None = None) -> InstanceStores:
     return InstanceStores(
         dt_cache_dir=dt_cache,
         sqlite_records=sqlite_records,
-        json_records=(
-            FileStore("tmrescore_proposals", _real(get_tmrescore_cache_path())),
-        ),
         config=tuple(
             FileStore(item.name, _real(item.path())) for item in SETTINGS_FILES
         ),
@@ -207,10 +191,6 @@ def resolve_instance_stores(dt_cache_dir: str | None = None) -> InstanceStores:
                 _real(get_grouped_vuln_summary_index_path()),
             ),
             FileStore("ssvc_enrichment", _real(get_ssvc_cache_path())),
-            FileStore(
-                "code_analysis_diagnostics",
-                _real(get_code_analysis_results_path() + ".diagnostics.sqlite"),
-            ),
         ),
         legacy_inputs=(
             FileStore("dt_cache_json", dt_cache),
@@ -220,14 +200,6 @@ def resolve_instance_stores(dt_cache_dir: str | None = None) -> InstanceStores:
             ),
             FileStore(
                 "pending_updates", _real(os.path.join(dt_cache, "pending_updates.json"))
-            ),
-            FileStore(
-                "code_analysis_results_json",
-                _real(
-                    _legacy_json_path_for_configured_path(
-                        get_code_analysis_results_path()
-                    )
-                ),
             ),
         ),
         lock_path=os.path.join(dt_cache, LOCK_FILENAME),
@@ -292,7 +264,7 @@ def write_instance_registry(stores: InstanceStores) -> None:
 
 def read_instance_registry(stores: InstanceStores) -> dict[str, Any] | None:
     try:
-        with open(stores.registry_path, "r", encoding="utf-8") as handle:
+        with open(stores.registry_path, encoding="utf-8") as handle:
             document = json.load(handle)
     except FileNotFoundError:
         return None

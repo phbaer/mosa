@@ -3,9 +3,10 @@ import functools
 import inspect
 import math
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from .assessment_model import RESPONSE_TAG_PATTERN, analysis_response
 from .assessment_restore_services import refresh_group_restore_metadata
@@ -15,33 +16,33 @@ from .assessment_scopes import (
     ScopeView,
     assessment_scopes,
     combine_lifecycles,
-    finding_key as scope_finding_key,
     has_pending_review_marker,
     is_untouched,
     scoped_group,
 )
+from .assessment_scopes import finding_key as scope_finding_key
 from .assessment_snapshot_services import build_assessment_group_index
 from .dt_client import DTClient
+from .first_seen import annotate_first_seen, parse_timestamp_ms
+from .grouped_vuln_summary_index_services import (
+    build_grouped_vuln_summary_cache_key,
+)
 from .inconsistency import (
     INCONSISTENCY_REASON_ANALYSIS_STATE_MISMATCH,
     INCONSISTENCY_REASON_ASSESSMENT_DETAILS_MISMATCH,
     INCONSISTENCY_REASON_MISSING_RESCORING_VECTOR,
     INCONSISTENCY_REASON_TEAM_ASSESSMENT_MISMATCH,
 )
-from .grouped_vuln_summary_index_services import (
-    build_grouped_vuln_summary_cache_key,
-)
 from .logic import (
     STATE_PRIORITY,
-    _parse_assessment_blocks,
-    global_decision,
+    _assessment_blocks_for_read,
     assessment_compliance_fields,
-    populate_group_dependency_chains,
     blocks_in_team_order,
+    global_decision,
     without_historical_blocks,
 )
+from .request_diagnostics import trace_operation
 from .task_group_query_services import build_task_group_query_index
-from .first_seen import annotate_first_seen, parse_timestamp_ms
 
 
 @dataclass(frozen=True)
@@ -52,11 +53,11 @@ class GroupedVulnServiceDeps:
     bom_analysis_cache_cls: type
     get_version_fetch_concurrency: Callable[[], int]
     merge_vulnerability_details: Callable[
-        [List[Dict[str, Any]], List[Dict[str, Any]]], Dict[str, int]
+        [list[dict[str, Any]], list[dict[str, Any]]], dict[str, int]
     ]
-    sort_projects_by_version: Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]
-    load_team_mapping: Callable[[], Dict[str, Any]]
-    group_vulnerabilities: Callable[..., List[Dict[str, Any]]]
+    sort_projects_by_version: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
+    load_team_mapping: Callable[[], dict[str, Any]]
+    group_vulnerabilities: Callable[..., list[dict[str, Any]]]
     summary_index: Any = None
     summary_index_cache_revision: Callable[..., Any] = lambda **_kwargs: None
     notify_task_update: Callable[[str], None] = lambda _task_id: None
@@ -66,29 +67,29 @@ class GroupedVulnServiceDeps:
 GROUPED_TASK_LOG_LIMIT = 100
 
 
-def _append_task_log(task: Dict[str, Any], message: str) -> None:
+def _append_task_log(task: dict[str, Any], message: str) -> None:
     log = task.setdefault("log", [])
     log.append(message)
     if len(log) > GROUPED_TASK_LOG_LIMIT:
         del log[: len(log) - GROUPED_TASK_LOG_LIMIT]
 
 
-def _instance_state(instance: Dict[str, Any]) -> str:
+def _instance_state(instance: dict[str, Any]) -> str:
     return instance.get("analysis_state") or instance.get("analysisState") or "NOT_SET"
 
 
-def _instance_details(instance: Dict[str, Any]) -> str:
+def _instance_details(instance: dict[str, Any]) -> str:
     return instance.get("analysis_details") or instance.get("analysisDetails") or ""
 
 
 def _normalize_group_tags(
-    tags: List[Any] | None,
-    team_mapping: Dict[str, Any],
-) -> List[str]:
+    tags: list[Any] | None,
+    team_mapping: dict[str, Any],
+) -> list[str]:
     if not tags:
         return []
 
-    normalized: List[str] = []
+    normalized: list[str] = []
     seen: set[str] = set()
     for tag in tags:
         tag_text = str(tag or "").strip()
@@ -112,8 +113,8 @@ def _normalize_group_tags(
     return normalized
 
 
-def _unique_non_empty_strings(values: List[Any]) -> List[str]:
-    unique: List[str] = []
+def _unique_non_empty_strings(values: list[Any]) -> list[str]:
+    unique: list[str] = []
     seen: set[str] = set()
     for value in values:
         text = str(value or "").strip()
@@ -127,7 +128,7 @@ def _unique_non_empty_strings(values: List[Any]) -> List[str]:
 _parse_attribution_timestamp_ms = parse_timestamp_ms
 
 
-def _cvss_major_version(vector: Any) -> Optional[str]:
+def _cvss_major_version(vector: Any) -> str | None:
     raw = str(vector or "").strip()
     if raw.startswith("CVSS:4."):
         return "4"
@@ -138,7 +139,7 @@ def _cvss_major_version(vector: Any) -> Optional[str]:
     return None
 
 
-def _has_cvss_version_mismatch(group: Dict[str, Any]) -> bool:
+def _has_cvss_version_mismatch(group: dict[str, Any]) -> bool:
     original_version = _cvss_major_version(group.get("cvss_vector"))
     rescored_version = _cvss_major_version(group.get("rescored_vector"))
     return bool(
@@ -148,7 +149,7 @@ def _has_cvss_version_mismatch(group: Dict[str, Any]) -> bool:
     )
 
 
-def _dependency_relationship(components: List[Dict[str, Any]]) -> str:
+def _dependency_relationship(components: list[dict[str, Any]]) -> str:
     direct_flags = [
         component.get("is_direct_dependency")
         for component in components
@@ -161,13 +162,13 @@ def _dependency_relationship(components: List[Dict[str, Any]]) -> str:
     return "UNKNOWN"
 
 
-def _sort_states_by_priority(states: List[str]) -> List[str]:
+def _sort_states_by_priority(states: list[str]) -> list[str]:
     # The name breaks ties, so that the result does not depend on the order
     # the states were collected in.
     return sorted(states, key=lambda state: (STATE_PRIORITY.get(state, 10), str(state)))
 
 
-def _finding_order_key(instance: Dict[str, Any]) -> tuple[str, str, str]:
+def _finding_order_key(instance: dict[str, Any]) -> tuple[str, str, str]:
     return tuple(  # type: ignore[return-value]
         str(instance.get(name) or "")
         for name in ("project_uuid", "component_uuid", "vulnerability_uuid")
@@ -201,12 +202,14 @@ def _without_optional_decisions(details: str) -> str:
     from .ssvc_services import SUMMARY as SSVC_SUMMARY
     from .ssvc_services import TAG as SSVC_TAG
 
-    text = SSVC_SUMMARY.sub("", SSVC_DETAILS.sub("", str(details or "")))
-    text = SSVC_TAG.sub("", text)
+    text = str(details or "")
+    if "[SSVC" in text:
+        text = SSVC_SUMMARY.sub("", SSVC_DETAILS.sub("", text))
+        text = SSVC_TAG.sub("", text)
     return _RESPONSE_TAG.sub("", text)
 
 
-def ssvc_comparison_key(details: str) -> Optional[str]:
+def ssvc_comparison_key(details: str) -> str | None:
     """The SSVC record of a text as compared between findings (its tag and
     its details, whitespace aside); ``None`` when the text has none."""
     from .ssvc_services import DETAILS as SSVC_DETAILS
@@ -214,6 +217,8 @@ def ssvc_comparison_key(details: str) -> Optional[str]:
     from .ssvc_services import TAG as SSVC_TAG
 
     text = str(details or "")
+    if "[SSVC" not in text:
+        return None
     header = GENERAL_HEADER.search(mask_details(text))
     tags = [tag.strip() for tag in SSVC_TAG.findall(header[0])] if header else []
     blocks = [" ".join(block.split()) for block in SSVC_DETAILS.findall(text)]
@@ -256,7 +261,7 @@ def assessment_comparison_parts(details: str) -> tuple[str, tuple[tuple[str, str
     missing SSVC record or response. The web client compares the same way
     (``assessmentComparisonParts``)."""
     cleaned = without_historical_blocks(_without_optional_decisions(details))
-    shared, blocks = _parse_assessment_blocks(cleaned)
+    shared, blocks = _assessment_blocks_for_read(cleaned)
     lead = comparable_assessment_text(shared) if str(shared or "").strip() else ""
     signatures = tuple(
         (str(block.get("team") or "").strip().casefold(), _normalize_block_signature(block))
@@ -266,7 +271,7 @@ def assessment_comparison_parts(details: str) -> tuple[str, tuple[tuple[str, str
     return lead, signatures
 
 
-def _normalize_block_signature(block: Dict[str, Any]) -> str:
+def _normalize_block_signature(block: dict[str, Any]) -> str:
     details = " ".join(str(block.get("details") or "").split())
     justification = str(block.get("justification") or "")
     return "|".join(
@@ -279,7 +284,7 @@ def _normalize_block_signature(block: Dict[str, Any]) -> str:
     )
 
 
-def _build_assessment_summary(group: Dict[str, Any]) -> Dict[str, Any]:
+def _build_assessment_summary(group: dict[str, Any]) -> dict[str, Any]:
     from .assessment_review import changes_requests
 
     instances = [
@@ -288,11 +293,11 @@ def _build_assessment_summary(group: Dict[str, Any]) -> Dict[str, Any]:
         for component in affected_version.get("components", [])
     ]
     component_states = [_instance_state(instance) for instance in instances]
-    instance_blocks: List[List[Dict[str, Any]]] = []
-    blocks: List[Dict[str, Any]] = []
+    instance_blocks: list[list[dict[str, Any]]] = []
+    blocks: list[dict[str, Any]] = []
 
     for instance in instances:
-        _shared, parsed_blocks = _parse_assessment_blocks(_instance_details(instance))
+        _shared, parsed_blocks = _assessment_blocks_for_read(_instance_details(instance))
         active_blocks = [block for block in parsed_blocks if not block.get("historical")]
         instance_blocks.append(active_blocks)
         blocks.extend(active_blocks)
@@ -306,13 +311,13 @@ def _build_assessment_summary(group: Dict[str, Any]) -> Dict[str, Any]:
         and block.get("state") != "NOT_SET"
     }
     team_states = _sort_states_by_priority(
-        [
+        list({
             block.get("state")
             for block in blocks
             if block.get("team") != "General"
             and block.get("state")
             and block.get("state") != "NOT_SET"
-        ]
+        })
     )
     raw_states = _sort_states_by_priority(
         list({state for state in component_states if state != "NOT_SET"})
@@ -375,15 +380,15 @@ def _build_assessment_summary(group: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _derive_group_inconsistency_reasons(
-    group: Dict[str, Any],
-    summary: Dict[str, Any],
-) -> List[str]:
+    group: dict[str, Any],
+    summary: dict[str, Any],
+) -> list[str]:
     instances = summary["instances"]
     component_states = summary["component_states"]
     blocks = summary["blocks"]
     has_any = summary["has_any_assessment"]
     has_global = summary["has_global_assessment"]
-    reasons: List[str] = []
+    reasons: list[str] = []
 
     if not instances:
         return reasons
@@ -409,7 +414,7 @@ def _derive_group_inconsistency_reasons(
         # vulnerability affects components differently. A team's block that
         # some findings lack is a gap for Synchronize (Incomplete), not a
         # contradiction.
-        by_team: Dict[str, set[str]] = {}
+        by_team: dict[str, set[str]] = {}
         for instance_blocks in summary["instance_blocks"]:
             for block in instance_blocks:
                 if block.get("state") == "NOT_SET" or block.get("team") == "General":
@@ -428,20 +433,20 @@ def _derive_group_inconsistency_reasons(
         for instance in instances
         if _instance_state(instance) != "NOT_SET"
     ]
-    leads: set[str] = set()
-    block_signatures: Dict[str, set[str]] = {}
+    seen: dict[tuple[str, str], str] = {}
+    details_mismatch = False
     for text in assessed_texts:
         lead, signatures = assessment_comparison_parts(text)
-        if lead:
-            leads.add(lead)
-        for team, signature in signatures:
-            block_signatures.setdefault(team, set()).add(signature)
-    details_mismatch = len(leads) > 1 or any(
-        len(signatures) > 1 for signatures in block_signatures.values()
-    )
-    ssvc_keys = {key for text in assessed_texts if (key := ssvc_comparison_key(text))}
-    responses = {value for text in assessed_texts if (value := analysis_response(text))}
-    details_mismatch = details_mismatch or len(ssvc_keys) > 1 or len(responses) > 1
+        parts = [("team", team, value) for team, value in signatures]
+        parts.extend([
+            ("lead", "", lead),
+            ("ssvc", "", ssvc_comparison_key(text)),
+            ("response", "", analysis_response(text)),
+        ])
+        if any(value and seen.setdefault((kind, key), value) != value
+               for kind, key, value in parts):
+            details_mismatch = True
+            break
     # Preserve the existing legacy-assessment classification: differing legacy
     # plaintext alone did not make a group inconsistent. Once another supported
     # inconsistency is present, retaining this diagnostic is still useful.
@@ -452,7 +457,7 @@ def _derive_group_inconsistency_reasons(
 
 
 def _assessed_team_keys(
-    assessed_teams: Any, team_mapping: Optional[Dict[str, Any]]
+    assessed_teams: Any, team_mapping: dict[str, Any] | None
 ) -> set[str]:
     """The assessed teams as the required teams name them: a block under a
     team's alias (an earlier name in the team mapping) counts for the team,
@@ -463,30 +468,31 @@ def _assessed_team_keys(
     }
 
 
-def _has_team_block_gap(summary: Dict[str, Any]) -> bool:
+def _has_team_block_gap(summary: dict[str, Any]) -> bool:
     """Whether a team's current block (with a decision) is on some assessed
     findings and missing on others."""
-    teams_per_finding = [
-        {
+    expected = None
+    for state, blocks in zip(summary["component_states"], summary["instance_blocks"]):
+        if state == "NOT_SET":
+            continue
+        teams = {
             str(block.get("team") or "").strip().casefold()
             for block in blocks
             if block.get("team") != "General" and block.get("state") != "NOT_SET"
         }
-        for state, blocks in zip(summary["component_states"], summary["instance_blocks"])
-        if state != "NOT_SET"
-    ]
-    if len(teams_per_finding) < 2:
-        return False
-    every = set.union(*teams_per_finding)
-    return any(teams != every for teams in teams_per_finding)
+        if expected is None:
+            expected = teams
+        elif teams != expected:
+            return True
+    return False
 
 
 def _derive_group_lifecycle(
-    group: Dict[str, Any],
-    summary: Dict[str, Any],
-    required_teams: List[str],
-    inconsistency_reasons: Optional[List[str]] = None,
-    team_mapping: Optional[Dict[str, Any]] = None,
+    group: dict[str, Any],
+    summary: dict[str, Any],
+    required_teams: list[str],
+    inconsistency_reasons: list[str] | None = None,
+    team_mapping: dict[str, Any] | None = None,
 ) -> str:
     instances = summary["instances"]
     blocks = summary["blocks"]
@@ -566,7 +572,7 @@ def _derive_group_lifecycle(
     return "ASSESSED" if has_any else "OPEN"
 
 
-def refresh_new_finding_flags(group: Dict[str, Any]) -> int:
+def refresh_new_finding_flags(group: dict[str, Any]) -> int:
     """Mark findings that were added after the vulnerability was assessed.
 
     Dependency-Track creates a new finding, with new identifiers and no
@@ -591,16 +597,14 @@ def refresh_new_finding_flags(group: Dict[str, Any]) -> int:
         for component in components
         if _instance_state(component) != "NOT_SET"
     ]
-    # Text without a state is work in progress: neither assessed nor new.
-    untouched_ids = {id(component) for component in components if is_untouched(component)}
 
-    reference_ms: Optional[int] = None
+    reference_ms: int | None = None
     if assessed and len(assessed) < len(components):
         # The moment the first assessment existed: the oldest team block date.
         block_dates = [
             int(block["timestamp"])
             for component in assessed
-            for block in _parse_assessment_blocks(_instance_details(component))[1]
+            for block in _assessment_blocks_for_read(_instance_details(component))[1]
             if not block.get("historical")
             and isinstance(block.get("timestamp"), (int, float))
             and block["timestamp"] > 0
@@ -619,13 +623,11 @@ def refresh_new_finding_flags(group: Dict[str, Any]) -> int:
 
     count = 0
     for component in components:
-        reported_ms = _parse_attribution_timestamp_ms(component.get("attributed_on"))
-        is_new = (
-            reference_ms is not None
-            and id(component) in untouched_ids
-            and reported_ms is not None
-            and reported_ms > reference_ms
-        )
+        is_new = False
+        # Text without a state is work in progress and cannot be new.
+        if reference_ms is not None and is_untouched(component):
+            reported_ms = _parse_attribution_timestamp_ms(component.get("attributed_on"))
+            is_new = reported_ms is not None and reported_ms > reference_ms
         if is_new:
             component["is_new_finding"] = True
             count += 1
@@ -635,10 +637,11 @@ def refresh_new_finding_flags(group: Dict[str, Any]) -> int:
 
 
 def _build_group_list_metadata(
-    group: Dict[str, Any],
-    team_mapping: Dict[str, Any],
-    compliance_lifecycle: Optional[str] = None,
-) -> Dict[str, Any]:
+    group: dict[str, Any],
+    team_mapping: dict[str, Any],
+    view: ScopeView,
+    compliance_lifecycle: str | None = None,
+) -> dict[str, Any]:
     affected_versions = group.get("affected_versions") or []
     components = [
         component
@@ -661,8 +664,7 @@ def _build_group_list_metadata(
     required_teams = [
         team for team in normalized_tags if team.casefold() != "unassigned"
     ]
-    view = assessment_scopes(group)
-    scopes_metadata: Optional[List[Dict[str, Any]]] = None
+    scopes_metadata: list[dict[str, Any]] | None = None
     if view.has_overrides:
         lifecycle, inconsistency_reasons, scopes_metadata, primary = _scoped_lifecycle(
             group, view, team_mapping, required_teams
@@ -703,7 +705,7 @@ def _build_group_list_metadata(
 
     decision = summary["global_decision"]
     derived = decision["derived"] or {}
-    metadata: Dict[str, Any] = {
+    metadata: dict[str, Any] = {
         "lifecycle": lifecycle,
         "covers_all_teams": covers_all_teams,
         # The effective Global decision: set by a reviewer (manual), the
@@ -770,10 +772,10 @@ def _build_group_list_metadata(
 
 
 def _scope_required_teams(
-    instances: List[Dict[str, Any]],
-    team_mapping: Dict[str, Any],
-    fallback: List[str],
-) -> List[str]:
+    instances: list[dict[str, Any]],
+    team_mapping: dict[str, Any],
+    fallback: list[str],
+) -> list[str]:
     """The teams owning the scope's findings, else the group's teams."""
     if not any("tags" in instance for instance in instances):
         return fallback
@@ -785,18 +787,18 @@ def _scope_required_teams(
 
 
 def _scoped_lifecycle(
-    group: Dict[str, Any],
+    group: dict[str, Any],
     view: ScopeView,
-    team_mapping: Dict[str, Any],
-    required_teams: List[str],
-) -> tuple[str, List[str], List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    team_mapping: dict[str, Any],
+    required_teams: list[str],
+) -> tuple[str, list[str], list[dict[str, Any]], dict[str, Any] | None]:
     """Lifecycle and reasons with version overrides: the rules run inside
     each scope, and the results are combined (ADR 0010 section 5)."""
-    reasons: List[str] = []
-    lifecycles: List[str] = []
-    scopes: List[Dict[str, Any]] = []
+    reasons: list[str] = []
+    lifecycles: list[str] = []
+    scopes: list[dict[str, Any]] = []
     primary_scope = view.primary
-    primary: Optional[Dict[str, Any]] = None
+    primary: dict[str, Any] | None = None
 
     def add(reason: str) -> None:
         if reason not in reasons:
@@ -844,7 +846,7 @@ def _scoped_lifecycle(
     return lifecycle, reasons, scopes, primary
 
 
-def _summarize_component(component: Dict[str, Any]) -> Dict[str, Any]:
+def _summarize_component(component: dict[str, Any]) -> dict[str, Any]:
     return {
         "project_uuid": component.get("project_uuid"),
         "project_name": component.get("project_name"),
@@ -882,12 +884,17 @@ def _summarize_component(component: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def summarize_grouped_vulnerabilities(
-    groups: List[Dict[str, Any]],
-    team_mapping: Dict[str, Any],
-) -> List[Dict[str, Any]]:
-    summaries: List[Dict[str, Any]] = []
+    groups: list[dict[str, Any]],
+    team_mapping: dict[str, Any],
+    *,
+    refresh_restore: bool = True,
+) -> list[dict[str, Any]]:
+    summaries: list[dict[str, Any]] = []
     for group in groups:
-        refresh_group_restore_metadata(group)
+        # Freshly grouped findings already carry this metadata. Other callers
+        # can pass a group edited in memory, so refresh by default.
+        if refresh_restore:
+            refresh_group_restore_metadata(group)
         summary = {
             key: group.get(key)
             for key in [
@@ -914,13 +921,16 @@ def summarize_grouped_vulnerabilities(
                 "assessment_restore_status",
             ]
         }
+        view = assessment_scopes(group)
         if "non_compliant_lifecycle" in group:
             summary["non_compliant_lifecycle"] = group["non_compliant_lifecycle"]
             summary["non_compliant_assessment_teams"] = group["non_compliant_assessment_teams"]
         else:
-            summary.update(assessment_compliance_fields(group))
+            compliance = assessment_compliance_fields(group, view=view)
+            group.update(compliance)
+            summary.update(compliance)
         summary["list_metadata"] = _build_group_list_metadata(
-            group, team_mapping, summary["non_compliant_lifecycle"]
+            group, team_mapping, view, summary["non_compliant_lifecycle"]
         )
         summary["affected_versions"] = [
             {
@@ -939,14 +949,14 @@ def summarize_grouped_vulnerabilities(
 
 
 def build_grouped_vuln_statistics_rollup(
-    versions: List[Dict[str, Any]],
-    combined_data: List[Dict[str, Any]],
-    version_counts: Dict[str, int],
-    version_severity_counts: Dict[str, Dict[str, int]],
-) -> Dict[str, Any]:
-    major_version_counts: Dict[str, int] = {}
-    version_major_details: Dict[str, Dict[str, int]] = {}
-    major_version_severity_counts: Dict[str, Dict[str, int]] = {}
+    versions: list[dict[str, Any]],
+    combined_data: list[dict[str, Any]],
+    version_counts: dict[str, int],
+    version_severity_counts: dict[str, dict[str, int]],
+) -> dict[str, Any]:
+    major_version_counts: dict[str, int] = {}
+    version_major_details: dict[str, dict[str, int]] = {}
+    major_version_severity_counts: dict[str, dict[str, int]] = {}
     findings_by_version_uuid = {
         combined_entry["version"].get("uuid"): combined_entry.get("vulnerabilities")
         or []
@@ -989,25 +999,34 @@ def build_grouped_vuln_statistics_rollup(
 
 
 def _build_grouped_vuln_task_artifacts(
-    group_vulnerabilities: Callable[..., List[Dict[str, Any]]],
-    combined_data: List[Dict[str, Any]],
-    bom_cache_map: Dict[str, Any],
-    team_mapping: Dict[str, Any],
-    versions_for_rollup: List[Dict[str, Any]],
-    version_severity_counts: Dict[str, Dict[str, int]],
+    group_vulnerabilities: Callable[..., list[dict[str, Any]]],
+    combined_data: list[dict[str, Any]],
+    bom_cache_map: dict[str, Any],
+    team_mapping: dict[str, Any],
+    versions_for_rollup: list[dict[str, Any]],
+    version_severity_counts: dict[str, dict[str, int]],
     response_mode: str,
-) -> Dict[str, Any]:
-    grouped_result = group_vulnerabilities(
-        combined_data,
-        project_boms={},
-        processed_boms=bom_cache_map,
-        include_dependency_paths=response_mode != "summary",
-    )
-    visible_result = (
-        summarize_grouped_vulnerabilities(grouped_result, team_mapping)
-        if response_mode == "summary"
-        else grouped_result
-    )
+) -> dict[str, Any]:
+    findings = sum(len(entry["vulnerabilities"]) for entry in combined_data)
+    components = sum(len((getattr(cache, "bom", None) or {}).get("components") or [])
+                     for cache in bom_cache_map.values())
+    with trace_operation("snapshot_group", count=findings):
+        grouped_result = group_vulnerabilities(
+            combined_data,
+            project_boms={},
+            processed_boms=bom_cache_map,
+            include_dependency_paths=response_mode != "summary",
+            defer_compliance=response_mode == "summary",
+        )
+    with trace_operation("snapshot_summary", count=len(grouped_result)):
+        visible_result = (
+            summarize_grouped_vulnerabilities(grouped_result, team_mapping, refresh_restore=False)
+            if response_mode == "summary"
+            else grouped_result
+        )
+    with trace_operation("snapshot_index", count=len(visible_result)):
+        query_index = build_task_group_query_index(visible_result)
+        assessment_index = build_assessment_group_index(grouped_result)
     version_counts = {
         entry["version"].get("version"): len(entry["vulnerabilities"])
         for entry in combined_data
@@ -1015,8 +1034,9 @@ def _build_grouped_vuln_task_artifacts(
     return {
         "full_result": grouped_result,
         "visible_result": visible_result,
-        "query_index": build_task_group_query_index(visible_result),
-        "assessment_group_index": build_assessment_group_index(grouped_result),
+        "snapshot_rows": components + findings,
+        "query_index": query_index,
+        "assessment_group_index": assessment_index,
         "statistics_rollup": build_grouped_vuln_statistics_rollup(
             versions_for_rollup,
             combined_data,
@@ -1031,10 +1051,10 @@ def _build_grouped_vuln_task_artifacts(
 async def fetch_version_snapshot(
     deps: GroupedVulnServiceDeps,
     client: DTClient,
-    version_info: Dict[str, Any],
-    cve: Optional[str],
-    team_mapping: Dict[str, Any],
-) -> tuple[Dict[str, Any], Any, Dict[str, int]]:
+    version_info: dict[str, Any],
+    cve: str | None,
+    team_mapping: dict[str, Any],
+) -> tuple[dict[str, Any], Any, dict[str, int]]:
     findings_result, full_vulns_result, bom_result = await asyncio.gather(
         deps.cache_manager.get_vulnerabilities(client, version_info["uuid"], cve=cve),
         deps.cache_manager.get_project_vulnerabilities(client, version_info["uuid"]),
@@ -1058,104 +1078,93 @@ async def fetch_version_snapshot(
 
 async def collect_version_snapshots(
     deps: GroupedVulnServiceDeps,
-    versions: List[Dict[str, Any]],
+    versions: list[dict[str, Any]],
     client: DTClient,
-    cve: Optional[str],
-    team_mapping: Dict[str, Any],
-    progress_callback: Callable[[int, int, Dict[str, Any]], None] | None = None,
+    cve: str | None,
+    team_mapping: dict[str, Any],
+    progress_callback: Callable[[int, int, dict[str, Any]], None] | None = None,
     partial_callback: (
         Callable[
-            [List[Dict[str, Any]], Dict[str, Any], Dict[str, Dict[str, int]]],
+            [list[dict[str, Any]], dict[str, Any], dict[str, dict[str, int]]],
             None | Awaitable[None],
         ]
         | None
     ) = None,
-) -> tuple[List[Dict[str, Any]], Dict[str, Any], Dict[str, Dict[str, int]]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, dict[str, int]]]:
     concurrency = (
         min(deps.get_version_fetch_concurrency(), len(versions)) if versions else 1
     )
-    semaphore = asyncio.Semaphore(concurrency)
-    results: List[Optional[tuple[Dict[str, Any], Any, Dict[str, int]]]] = [None] * len(
+    results: list[tuple[dict[str, Any], Any, dict[str, int]] | None] = [None] * len(
         versions
     )
-
-    async def worker(index: int, version_info: Dict[str, Any]):
-        async with semaphore:
-            combined_entry, bom_cache, severity_counts = await fetch_version_snapshot(
-                deps,
-                client,
-                version_info,
-                cve,
-                team_mapping,
-            )
-            return index, version_info, combined_entry, bom_cache, severity_counts
-
-    pending = [
-        asyncio.create_task(worker(index, version_info))
-        for index, version_info in enumerate(versions)
-    ]
-
+    # A worker claims the next version only after finishing its previous
+    # one. Serialize publication even when a partial callback awaits I/O.
+    publication = asyncio.Lock()
+    remaining = iter(enumerate(versions))
     completed = 0
     last_partial_publish_completed = 0
     partial_publish_step = max(1, math.ceil(len(versions) / 3)) if versions else 1
-    try:
-        for pending_task in asyncio.as_completed(pending):
-            (
-                index,
-                version_info,
-                combined_entry,
-                bom_cache,
-                severity_counts,
-            ) = await pending_task
-            results[index] = (combined_entry, bom_cache, severity_counts)
-            completed += 1
-            if progress_callback:
-                progress_callback(completed, len(versions), version_info)
-            should_publish_partial = (
-                partial_callback is not None
-                and (
-                    completed == 1
-                    or completed == len(versions)
-                    or completed - last_partial_publish_completed
-                    >= partial_publish_step
-                )
-            )
-            if should_publish_partial:
-                partial_combined_data: List[Dict[str, Any]] = []
-                partial_bom_cache_map: Dict[str, Any] = {}
-                partial_version_severity_counts: Dict[str, Dict[str, int]] = {}
-                for result in results:
-                    if result is None:
-                        continue
-                    (
-                        partial_combined_entry,
-                        partial_bom_cache,
-                        partial_severity_counts,
-                    ) = result
-                    partial_version_info = partial_combined_entry["version"]
-                    partial_combined_data.append(partial_combined_entry)
-                    partial_bom_cache_map[partial_version_info["uuid"]] = (
-                        partial_bom_cache
-                    )
-                    partial_version_severity_counts[
-                        partial_version_info.get("version")
-                    ] = partial_severity_counts
-                maybe_awaitable = partial_callback(
-                    partial_combined_data,
-                    partial_bom_cache_map,
-                    partial_version_severity_counts,
-                )
-                if inspect.isawaitable(maybe_awaitable):
-                    await maybe_awaitable
-                last_partial_publish_completed = completed
-    finally:
-        for pending_task in pending:
-            if not pending_task.done():
-                pending_task.cancel()
 
-    combined_data: List[Dict[str, Any]] = []
-    bom_cache_map: Dict[str, Any] = {}
-    version_severity_counts: Dict[str, Dict[str, int]] = {}
+    async def worker():
+        nonlocal completed, last_partial_publish_completed
+        for index, version_info in remaining:
+            combined_entry, bom_cache, severity_counts = await fetch_version_snapshot(
+                deps, client, version_info, cve, team_mapping,
+            )
+            async with publication:
+                results[index] = (combined_entry, bom_cache, severity_counts)
+                completed += 1
+                if progress_callback:
+                    progress_callback(completed, len(versions), version_info)
+                should_publish_partial = (
+                    partial_callback is not None
+                    and (
+                        completed == 1
+                        or completed == len(versions)
+                        or completed - last_partial_publish_completed
+                        >= partial_publish_step
+                    )
+                )
+                if should_publish_partial:
+                    partial_combined_data: list[dict[str, Any]] = []
+                    partial_bom_cache_map: dict[str, Any] = {}
+                    partial_version_severity_counts: dict[str, dict[str, int]] = {}
+                    for result in results:
+                        if result is None:
+                            continue
+                        (
+                            partial_combined_entry,
+                            partial_bom_cache,
+                            partial_severity_counts,
+                        ) = result
+                        partial_version_info = partial_combined_entry["version"]
+                        partial_combined_data.append(partial_combined_entry)
+                        partial_bom_cache_map[partial_version_info["uuid"]] = (
+                            partial_bom_cache
+                        )
+                        partial_version_severity_counts[
+                            partial_version_info.get("version")
+                        ] = partial_severity_counts
+                    maybe_awaitable = partial_callback(
+                        partial_combined_data,
+                        partial_bom_cache_map,
+                        partial_version_severity_counts,
+                    )
+                    if inspect.isawaitable(maybe_awaitable):
+                        await maybe_awaitable
+                    last_partial_publish_completed = completed
+
+    pending = [asyncio.create_task(worker()) for _ in range(concurrency)]
+    try:
+        await asyncio.gather(*pending)
+    finally:
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
+    combined_data: list[dict[str, Any]] = []
+    bom_cache_map: dict[str, Any] = {}
+    version_severity_counts: dict[str, dict[str, int]] = {}
     for result in results:
         if result is None:
             continue
@@ -1172,7 +1181,7 @@ async def process_grouped_vulns_task(
     deps: GroupedVulnServiceDeps,
     task_id: str,
     name: str,
-    cve: Optional[str],
+    cve: str | None,
     client: DTClient,
     response_mode: str = "full",
 ) -> None:
@@ -1195,7 +1204,7 @@ async def process_grouped_vulns_task(
         versions = deps.sort_projects_by_version(versions)
 
         if not versions:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             deps.tasks[task_id]["status"] = "completed"
             deps.tasks[task_id]["progress"] = 100
             deps.tasks[task_id]["result"] = []
@@ -1222,7 +1231,7 @@ async def process_grouped_vulns_task(
 
         team_mapping = await asyncio.to_thread(deps.load_team_mapping)
         summary_cache_key = None
-        summary_cache_scope: Dict[str, Any] | None = None
+        summary_cache_scope: dict[str, Any] | None = None
 
         if response_mode == "summary" and deps.summary_index is not None:
             cache_revision = deps.summary_index_cache_revision(
@@ -1276,12 +1285,12 @@ async def process_grouped_vulns_task(
                 deps.notify_task_update(task_id)
 
         def update_progress(
-            completed: int, total: int, version_info: Dict[str, Any]
+            completed: int, total: int, version_info: dict[str, Any]
         ) -> None:
             deps.tasks[task_id]["progress"] = int((completed / total) * 90)
             deps.tasks[task_id]["versions_completed"] = completed
             deps.tasks[task_id]["versions_total"] = total
-            deps.tasks[task_id]["updated_at"] = datetime.now(timezone.utc)
+            deps.tasks[task_id]["updated_at"] = datetime.now(UTC)
             msg = (
                 "Fetched vulnerability data for project version "
                 f"{version_info.get('version')} ({completed}/{total})..."
@@ -1290,11 +1299,11 @@ async def process_grouped_vulns_task(
             _append_task_log(deps.tasks[task_id], msg)
             deps.notify_task_update(task_id)
 
-        complete_partial_artifacts: Dict[str, Any] | None = None
+        complete_partial_artifacts: dict[str, Any] | None = None
         pending_partial_snapshot: tuple[
-            List[Dict[str, Any]],
-            Dict[str, Any],
-            Dict[str, Dict[str, int]],
+            list[dict[str, Any]],
+            dict[str, Any],
+            dict[str, dict[str, int]],
         ] | None = None
         partial_publisher_task: asyncio.Task[None] | None = None
 
@@ -1311,7 +1320,7 @@ async def process_grouped_vulns_task(
                     entry["version"] for entry in partial_combined_data
                 ]
                 partial_completed = len(partial_combined_data)
-                now = datetime.now(timezone.utc)
+                now = datetime.now(UTC)
                 deps.tasks[task_id]["message"] = (
                     "Preparing partial vulnerability window "
                     f"for {partial_completed}/{len(versions)} project versions..."
@@ -1336,7 +1345,7 @@ async def process_grouped_vulns_task(
                 if pending_partial_snapshot is not None:
                     continue
 
-                now = datetime.now(timezone.utc)
+                now = datetime.now(UTC)
                 deps.tasks[task_id]["result_mode"] = response_mode
                 deps.tasks[task_id]["result"] = artifacts["visible_result"]
                 deps.tasks[task_id]["partial_result_available"] = True
@@ -1349,6 +1358,7 @@ async def process_grouped_vulns_task(
                     "Published partial vulnerability window "
                     f"for {partial_completed}/{len(versions)} project versions."
                 )
+                deps.tasks[task_id]["_snapshot_rows"] = artifacts["snapshot_rows"]
                 deps.tasks[task_id]["_partial_full_result"] = artifacts[
                     "full_result"
                 ]
@@ -1364,9 +1374,9 @@ async def process_grouped_vulns_task(
                 deps.notify_task_update(task_id)
 
         def queue_partial_summary(
-            partial_combined_data: List[Dict[str, Any]],
-            partial_bom_cache_map: Dict[str, Any],
-            partial_version_severity_counts: Dict[str, Dict[str, int]],
+            partial_combined_data: list[dict[str, Any]],
+            partial_bom_cache_map: dict[str, Any],
+            partial_version_severity_counts: dict[str, dict[str, int]],
         ) -> None:
             nonlocal pending_partial_snapshot, partial_publisher_task
             if response_mode != "summary" or not partial_combined_data:
@@ -1408,7 +1418,7 @@ async def process_grouped_vulns_task(
             raise
         if partial_publisher_task is not None:
             await partial_publisher_task
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         deps.tasks[task_id]["message"] = (
             "Grouping vulnerabilities and preparing filtered result windows..."
         )
@@ -1437,7 +1447,7 @@ async def process_grouped_vulns_task(
             )
         result = artifacts["full_result"]
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         deps.tasks[task_id]["status"] = "completed"
         deps.tasks[task_id]["progress"] = 100
         deps.tasks[task_id]["result_mode"] = response_mode
@@ -1445,11 +1455,13 @@ async def process_grouped_vulns_task(
         deps.tasks[task_id]["versions_total"] = len(versions)
         deps.tasks[task_id]["updated_at"] = now
         deps.tasks[task_id]["completed_at"] = now
+        deps.tasks[task_id]["_last_accessed_at"] = now
         deps.tasks[task_id]["partial_result_available"] = False
         deps.tasks[task_id]["partial_publish_in_progress"] = False
         deps.tasks[task_id].pop("_partial_full_result", None)
         deps.tasks[task_id].pop("_assessment_partial_group_index", None)
         deps.tasks[task_id]["_statistics_rollup"] = artifacts["statistics_rollup"]
+        deps.tasks[task_id]["_snapshot_rows"] = artifacts["snapshot_rows"]
         deps.tasks[task_id]["_full_result"] = result
         deps.tasks[task_id]["_full_result_by_id"] = {
             item.get("id"): item for item in result if item.get("id")
@@ -1488,7 +1500,7 @@ async def process_grouped_vulns_task(
 
         deps.notify_task_update(task_id)
     except Exception as exc:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         deps.tasks[task_id]["status"] = "failed"
         deps.tasks[task_id]["message"] = str(exc)
         deps.tasks[task_id]["updated_at"] = now

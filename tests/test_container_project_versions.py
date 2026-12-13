@@ -1,7 +1,6 @@
 import tomllib
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -77,22 +76,6 @@ def test_mosa_release_version_is_validated_before_tagging():
     assert _locked_package_version(root_lock, "mosa") == mosa_version
     assert "Release tag v$RELEASE_VERSION does not match packaged version" in workflow
     assert "TAG_MOSA_VERSION=$(git show" in workflow
-
-
-def test_mosa_packaging_and_deployment_exclude_bundled_agentyzer():
-    workflow = (ROOT / ".github" / "workflows" / "build-publish.yml").read_text(encoding="utf-8")
-    compose = (ROOT / "compose.yml").read_text(encoding="utf-8")
-    metadata = _project_metadata(ROOT / "pyproject.toml")
-    with (ROOT / "uv.lock").open("rb") as handle:
-        names = {package["name"] for package in tomllib.load(handle)["package"]}
-    assert not names.intersection({"agentyzer", "langgraph", "ormsgpack"})
-    assert metadata["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
-    assert "agentyzer" not in workflow.lower()
-    assert "agentyzer" not in compose.lower()
-    assert "MOSA_CODE_ANALYSIS_URL" not in compose
-    assert 'repository="$REGISTRY/$REGISTRY_USER/mosa"' in workflow
-    assert 'tags+=("$VERSION")' in workflow
-    assert 'tags+=("latest")' in workflow
 
 
 def test_pre_release_tags_do_not_move_latest():

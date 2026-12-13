@@ -58,7 +58,88 @@ uv run python -m uvicorn --app-dir test_setup mock_dt:app --host 127.0.0.1 --por
 No virtual-environment activation is needed. The Python-module form also avoids
 a stale `uvicorn` launcher after a checkout was moved or renamed.
 
+## Synthetic Workloads
+
+To exercise mosa with a large or unusual project, start the mock with a
+workload bundle. A bundle is a directory with a `workload.json` manifest. Point
+the mock at it with `MOSA_MOCK_DT_WORKLOAD`; relative paths resolve from the
+mock's working directory. Without the variable, the mock serves only its
+hand-written demo data.
+
+```bash
+MOSA_MOCK_DT_WORKLOAD=/path/to/bundle uv run python -m uvicorn --app-dir test_setup mock_dt:app --port 8081
+```
+
+In VS Code, **mosa: Mock Dependency-Track (workload)** asks for the bundle
+directory (default: `test_setup/workloads/heavy`). **mosa: Play locally
+(workload)** starts that mock with the backend and frontend. Both serve
+Dependency-Track 5.x (`MOSA_MOCK_DT_MAJOR=5`); see the limits below for 4.x.
+
+Bundles can live anywhere. Keep them outside the repository if they are large or
+private. The repository ships `workloads/heavy/workload.json`, which expands to
+about 145,000 findings in five projects and runs in a few seconds.
+
+### Manifest
+
+The manifest sets `"schema": 1`, a `name`, an optional `seed` (default `1`), an
+optional `anchor` timestamp (default `2026-01-01T00:00:00Z`) that ages
+attributions and comments, a `vulnerabilities` catalogue and a list of
+`projects`. Unknown keys are rejected.
+
+| Setting | Meaning |
+| --- | --- |
+| `vulnerabilities.count` | Size of the shared catalogue. Sources, severities, CVSS v3 presence and descriptions follow the `*_ratio` and weight settings. |
+| `components`, `direct_dependencies` | Components in the project and how many the root depends on directly (clamped to `components`). |
+| `max_depth`, `branching` | Maximum dependency depth, and the maximum number of dependents per component. |
+| `cycles` | Back edges that close dependency cycles. |
+| `orphan_ratio` | Share of components that no other component depends on. They are listed but not reachable from the root. |
+| `purl_ratio` | Share of components with a package URL. Generic components never have one. |
+| `findings` | Component–vulnerability pairs; must stay below half of all pairs. |
+| `analysis_states` | Weights for `NOT_SET`, `IN_TRIAGE`, `EXPLOITABLE`, `FALSE_POSITIVE`, `NOT_AFFECTED` and `RESOLVED`. |
+| `suppressed_ratio`, `detail_ratio`, `detail_size`, `comment_ratio` | Suppression, analysis details and comments. |
+| `attribution_ages_days` | Ages, in days before `anchor`, chosen at random for each finding's attribution. |
+| `uuid`, `classifier` | Optional fixed project UUID (otherwise derived from the bundle) and the DT classifier. |
+
+Everything is generated from `seed`, so the same manifest always produces the
+same data. Each project gets its own random stream, so editing one project does
+not change the others.
+
+### Analysis state
+
+Generated analysis is the default for each finding. An analysis edit made
+through the mock is saved in `runtime-analysis.json` inside the bundle
+directory, not in `workload.json`. `POST /api/v1/mock/analysis/reset` restores
+the generated defaults. Add `runtime-analysis.json` to any external bundle you
+version-control.
+
+### Inspect a bundle
+
+Print what a bundle expands to, including counts per analysis state, source,
+severity and project, to check that a workload covers the configurations you
+need:
+
+```bash
+uv run python test_setup/mock_workload.py summarize test_setup/workloads/heavy
+```
+
+### Limits
+
+- Findings are sampled at random from each project's components and the shared
+  catalogue. Single axes are covered by weights; combinations are not guaranteed
+  to appear, so check the summary for the combinations you need.
+- Team mappings use the mosa data files as usual. Generated component names do
+  not match them, so team-specific behaviour needs hand-written demo data.
+- A 4.x mock returns all findings of a project in one response, and its export
+  omits analysis details. mosa then reads the analysis of every assessed
+  finding separately, at most 4 requests per second. For the heavy bundle that
+  is about 77,000 requests, roughly five hours, so the project shows no findings
+  for that long. This is the same path a large real 4.x instance takes. Use
+  `MOSA_MOCK_DT_MAJOR=5` for a quick load, or reduce the counts.
+- A 4.x mock response for the heavy bundle carries about 100,000 findings in one
+  request. Reduce the counts to scale it down.
+
 ## Files
 
 - `mock_dt.py`: In-memory Dependency-Track and OIDC mock.
-- `mock_code_analysis.py`: In-memory code analysis mock.
+- `mock_workload.py`: Loads and expands synthetic workload bundles for `mock_dt.py`; `summarize` prints a bundle's coverage.
+- `workloads/heavy/workload.json`: Example heavy workload manifest.

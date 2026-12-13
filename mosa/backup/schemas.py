@@ -5,7 +5,7 @@ the tests validate against the same files.
 """
 
 import json
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -16,10 +16,11 @@ from referencing import Registry, Resource
 FORMAT = "mosa.dump"
 FORMAT_VERSION = 1
 # The highest minor version this reader knows.
-FORMAT_MINOR = 5
+FORMAT_MINOR = 6
 FEATURE_CREDENTIALS = "credentials"
 FEATURE_EVIDENCE_MATERIAL = "evidence-supporting-material"
-KNOWN_FEATURES = frozenset({FEATURE_CREDENTIALS, FEATURE_EVIDENCE_MATERIAL})
+FEATURE_PENDING_EVIDENCE = "pending-evidence-links"
+KNOWN_FEATURES = frozenset({FEATURE_CREDENTIALS, FEATURE_EVIDENCE_MATERIAL, FEATURE_PENDING_EVIDENCE})
 SCOPE_INSTANCE = "instance"
 
 # The fixed order of the entities in a dump.
@@ -36,8 +37,6 @@ ENTITY_ORDER: tuple[str, ...] = (
     "source_analysis",
     "token_audit",
     "access_token",
-    "code_analysis_result",
-    "code_analysis_application",
     "code_evidence",
     "code_evidence_application",
     "finding_presence",
@@ -47,7 +46,6 @@ ENTITY_ORDER: tuple[str, ...] = (
     "session_version",
     "saved_view",
     "saved_view_default",
-    "tmrescore_proposal",
     "instance_metadata",
 )
 
@@ -79,9 +77,9 @@ def schema_names() -> list[str]:
     return sorted(path.name[: -len(".schema.json")] for path in SCHEMA_DIR.glob("*.schema.json"))
 
 
-@lru_cache(maxsize=None)
+@cache
 def load_schema(name: str) -> dict[str, Any]:
-    with open(SCHEMA_DIR / f"{name}.schema.json", "r", encoding="utf-8") as handle:
+    with open(SCHEMA_DIR / f"{name}.schema.json", encoding="utf-8") as handle:
         return json.load(handle)
 
 
@@ -94,7 +92,7 @@ def registry() -> Registry:
     return Registry().with_resources(resources)
 
 
-@lru_cache(maxsize=None)
+@cache
 def validator(name: str) -> Draft202012Validator:
     """A compiled validator for ``manifest`` or an entity."""
     return Draft202012Validator(load_schema(name), registry=registry())

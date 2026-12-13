@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 import { sourceWritesDisabled } from '../../lib/sourceWritePolicy'
@@ -74,6 +74,11 @@ vi.mock('../DependencyChainViewer.vue', () => ({
 
 import { updateAssessment } from '../../lib/api'
 import { renderAssessmentFields } from '../../lib/__tests__/assessmentFieldsText'
+
+function useApprovalClock() {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+}
 
 describe('VulnGroupCard', () => {
     const mockComponents = [
@@ -1809,6 +1814,7 @@ describe('VulnGroupCard', () => {
     })
 
     it('requires a delayed confirmation before a reviewer approves a pending assessment', async () => {
+        useApprovalClock()
         const pending = JSON.parse(JSON.stringify(mockGroup))
         pending.affected_versions[0].components[0].analysis_state = 'NOT_AFFECTED'
         pending.affected_versions[0].components[0].analysis_details =
@@ -1835,7 +1841,7 @@ describe('VulnGroupCard', () => {
         expect(approve.attributes('disabled')).toBeDefined()
         await approve.trigger('click')
         expect(updateAssessment).not.toHaveBeenCalled()
-        await new Promise(resolve => setTimeout(resolve, 710))
+        await vi.advanceTimersByTimeAsync(700)
         await flushPromises()
         await approve.trigger('click')
         await flushPromises()
@@ -1941,10 +1947,14 @@ describe('VulnGroupCard', () => {
             global: { provide: { user: ref({ role, username: 'rita' }), teamMapping: ref({}), vulnTaskId: ref('task-1') } },
         })
 
+        vi.mocked(api.previewGroupRepair).mockClear()
         const wrapper = mountAs('REVIEWER')
+        await flushPromises()
+        expect(api.previewGroupRepair).not.toHaveBeenCalled()
         await wrapper.find('.cursor-pointer').trigger('click')
         await flushPromises()
 
+        expect(api.previewGroupRepair).toHaveBeenCalledTimes(1)
         expect(api.previewGroupRepair).toHaveBeenCalledWith('task-1', mockGroup.id)
         const repair = wrapper.get('[data-testid="card-differences-repair"]')
         expect(repair.attributes('title')).toBe('Repair Assessments for this vulnerability: Synchronize, Rescoring')
@@ -2472,6 +2482,7 @@ describe('VulnGroupCard', () => {
         })
 
         it('approves the Global form in place and leads from a team to the Global form', async () => {
+            useApprovalClock()
             const wrapper = await mountCard({ group: pendingGroup(), role: 'REVIEWER' })
 
             expect((wrapper.vm as any).activeDetailTab).toBe('overview')
@@ -2489,7 +2500,7 @@ describe('VulnGroupCard', () => {
             expect((wrapper.vm as any).activeDetailTab).toBe('overview')
             expect(approve().text()).toBe('Confirm approval')
             expect(updateAssessment).not.toHaveBeenCalled()
-            await new Promise(resolve => setTimeout(resolve, 710))
+            await vi.advanceTimersByTimeAsync(700)
             await flushPromises()
             await approve().trigger('click')
             await flushPromises()
@@ -2521,7 +2532,7 @@ describe('VulnGroupCard', () => {
             await approve().trigger('click')
             await flushPromises()
             const newer = JSON.parse(JSON.stringify(group))
-            newer.affected_versions[0].components[0].dtvp_revision = 99
+            newer.affected_versions[0].components[0].mosa_revision = 99
             await wrapper.setProps({ group: newer })
             expect(wrapper.find('[data-testid="approval-confirmation"]').exists()).toBe(false)
             expect(updateAssessment).not.toHaveBeenCalled()
@@ -2529,11 +2540,12 @@ describe('VulnGroupCard', () => {
         })
 
         it('ignores repeated activations and never approves when the delay alone expires', async () => {
+            useApprovalClock()
             const wrapper = await mountCard({ group: pendingGroup(), role: 'REVIEWER' })
             const approve = wrapper.get('[data-testid="assessment-approve-button"]')
             await approve.trigger('click')
             await flushPromises()
-            await new Promise(resolve => setTimeout(resolve, 710))
+            await vi.advanceTimersByTimeAsync(700)
             await flushPromises()
             expect(updateAssessment).not.toHaveBeenCalled()
             await approve.trigger('click', { detail: 2 })
@@ -2561,6 +2573,32 @@ describe('VulnGroupCard', () => {
             const payload = vi.mocked(updateAssessment).mock.calls[0]![0] as any
             expect(payload.approve).toBeUndefined()
             expect(payload.fields.pending_review).toBe(true)
+        })
+
+        it('cancels an old preview and ignores late conflicts after navigation', async () => {
+            const wrapper = await mountCard({ group: pendingGroup(), role: 'REVIEWER' })
+            const vm = wrapper.vm as any
+            const preview = vm.handleUpdate()
+            expect(vm.reviewModal.show).toBe(true)
+            await wrapper.setProps({ group: { ...pendingGroup(), id: 'next' } })
+            await preview
+            expect(vm.reviewModal.show).toBe(false)
+            expect(updateAssessment).not.toHaveBeenCalled()
+
+            let rejectSave!: (error: unknown) => void
+            vi.mocked(updateAssessment).mockImplementationOnce(() => new Promise((_, reject) => {
+                rejectSave = reject
+            }))
+            const saving = vm.handleUpdate()
+            vm.handleReviewConfirm()
+            await flushPromises()
+            expect(vm.updating).toBe(true)
+            await wrapper.setProps({ group: { ...pendingGroup(), id: 'last' } })
+            rejectSave({ response: { status: 409, data: { conflicts: [] } } })
+            await saving
+            expect(vm.updating).toBe(false)
+            expect(vm.showConflictModal).toBe(false)
+            wrapper.unmount()
         })
 
         it('activates the SSVC evidence while the form is visible', async () => {

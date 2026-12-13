@@ -1,21 +1,22 @@
-import httpx
 import asyncio
-import os
-import logging
 import json
+import logging
+import os
 import threading
-from typing import List, Dict, Any, Optional, AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable
+from typing import Any
 from urllib.parse import quote, urlsplit
+
+import httpx
 from fastapi import Request
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from .assessment_emails import for_export, without_export_emails
 from . import production_security
-from .fixed_versions import slim_affected_components
+from .assessment_emails import for_export, without_export_emails
 from .dt_text import export_text
+from .fixed_versions import slim_affected_components
 from .source_write_policy import require_source_writes
-
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def _without_export_emails(analysis):
     return analysis
 
 
-def _normalize_finding_analysis(finding: Dict[str, Any]) -> Dict[str, Any]:
+def _normalize_finding_analysis(finding: dict[str, Any]) -> dict[str, Any]:
     analysis = finding.get("analysis")
     if not isinstance(analysis, dict):
         return finding
@@ -50,7 +51,7 @@ def _normalize_finding_analysis(finding: Dict[str, Any]) -> Dict[str, Any]:
     return finding
 
 
-def _finding_matches_cve(finding: Dict[str, Any], cve_upper: str) -> bool:
+def _finding_matches_cve(finding: dict[str, Any], cve_upper: str) -> bool:
     vulnerability = finding.get("vulnerability", {})
     if cve_upper in (vulnerability.get("vulnId") or "").upper():
         return True
@@ -178,7 +179,7 @@ class DTClient:
         response.raise_for_status()
         return True
 
-    async def request_analysis(self, project_uuid: str) -> Optional[str]:
+    async def request_analysis(self, project_uuid: str) -> str | None:
         """Ask Dependency-Track to analyse a project version again
         (``POST /api/v1/finding/project/{uuid}/analyze``, Dependency-Track
         4.x ``FindingResource.analyzeProject``; needs the
@@ -209,8 +210,8 @@ class DTClient:
         self,
         *,
         page_size: int = 1000,
-        on_page: Optional[Callable[[int, int], None]] = None,
-    ) -> Dict[str, List[Dict[str, Any]]]:
+        on_page: Callable[[int, int], None] | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
         """``BulkFindings`` (mosa/ports.py): every finding of every active
         project version, by project UUID, from ``GET /api/v1/finding``
         (Dependency-Track 4.x ``FindingResource.getAllFindings``, permission
@@ -222,10 +223,10 @@ class DTClient:
         vulnerability, the attribution and the analysis (``state``,
         ``isSuppressed``, ``detail``). Every page is one HTTP request, so a
         budget hook pays for each."""
-        by_project: Dict[str, List[Dict[str, Any]]] = {}
+        by_project: dict[str, list[dict[str, Any]]] = {}
         page_number = 1
         read = 0
-        total: Optional[int] = None
+        total: int | None = None
         while True:
             response = await self.client.get(
                 f"{self.base_url}/api/v1/finding",
@@ -269,7 +270,7 @@ class DTClient:
         if self.client:
             await self.client.aclose()
 
-    async def get_current_user_profile(self) -> Dict[str, Any]:
+    async def get_current_user_profile(self) -> dict[str, Any]:
         """
         Get the profile of the currently authenticated user in DT.
         """
@@ -283,7 +284,7 @@ class DTClient:
         return ("bom", "analysis")
 
     @staticmethod
-    def _with_source_marks(project: Dict[str, Any]) -> Dict[str, Any]:
+    def _with_source_marks(project: dict[str, Any]) -> dict[str, Any]:
         """Add ``mosaSourceMarks``: a value that changes whenever
         Dependency-Track's data for the version changes (a BOM upload or a
         new analysis). Generic code compares it without knowing the fields."""
@@ -294,7 +295,7 @@ class DTClient:
             }
         return project
 
-    async def get_projects(self, name: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def get_projects(self, name: str | None = None) -> list[dict[str, Any]]:
         """
         Search for projects by name.
         Handles pagination to retrieve ALL matching projects.
@@ -336,7 +337,7 @@ class DTClient:
 
         return all_projects
 
-    async def get_project_versions(self, project_uuid: str) -> List[Dict[str, Any]]:
+    async def get_project_versions(self, project_uuid: str) -> list[dict[str, Any]]:
         """
         Get all versions for a project.
         """
@@ -346,8 +347,8 @@ class DTClient:
     async def find_project_by_name_version(
         self,
         name: str,
-        version: Optional[str],
-    ) -> Optional[Dict[str, Any]]:
+        version: str | None,
+    ) -> dict[str, Any] | None:
         """
         Find one active project version by exact name and version.
         """
@@ -361,20 +362,20 @@ class DTClient:
 
     async def upload_bom(
         self,
-        bom: Dict[str, Any],
+        bom: dict[str, Any],
         *,
-        project_uuid: Optional[str] = None,
-        project_name: Optional[str] = None,
-        project_version: Optional[str] = None,
+        project_uuid: str | None = None,
+        project_name: str | None = None,
+        project_version: str | None = None,
         auto_create: bool = True,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Upload a CycloneDX BOM to Dependency-Track.
 
         When project_uuid is omitted, projectName/projectVersion and autoCreate
         let Dependency-Track create the missing project version.
         """
-        data: Dict[str, str] = {}
+        data: dict[str, str] = {}
         if project_uuid:
             data["project"] = project_uuid
         else:
@@ -398,11 +399,11 @@ class DTClient:
     async def wait_for_project_version(
         self,
         name: str,
-        version: Optional[str],
+        version: str | None,
         *,
         timeout_seconds: float = 30.0,
         interval_seconds: float = 1.0,
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         deadline = asyncio.get_running_loop().time() + timeout_seconds
         while True:
             project = await self.find_project_by_name_version(name, version)
@@ -419,9 +420,9 @@ class DTClient:
         expected_min_findings: int = 0,
         timeout_seconds: float = 60.0,
         interval_seconds: float = 2.0,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         deadline = asyncio.get_running_loop().time() + timeout_seconds
-        latest: List[Dict[str, Any]] = []
+        latest: list[dict[str, Any]] = []
         while True:
             latest = await self.get_vulnerabilities(project_uuid)
             if len(latest) >= expected_min_findings:
@@ -433,10 +434,10 @@ class DTClient:
     async def get_vulnerabilities(
         self,
         project_uuid: str,
-        cve: Optional[str] = None,
+        cve: str | None = None,
         *,
         analysis_details: bool = True,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Get all findings for a project version, including analysis data.
 
@@ -498,7 +499,7 @@ class DTClient:
                 "Dependency-Track findings export unavailable for %s; "
                 "falling back to legacy findings API: %s",
                 project_uuid,
-                exc,
+                type(exc).__name__,
             )
 
         findings = await self._project_findings(project_uuid)
@@ -557,10 +558,7 @@ class DTClient:
             # Merge results
             for finding, analysis_result in zip(findings_to_enrich, results):
                 if isinstance(analysis_result, Exception):
-                    # Log error to help debugging
-                    logger.error(
-                        f"Error fetching analysis for finding {finding.get('uuid')}: {analysis_result}"
-                    )
+                    logger.error("Analysis read failed (%s)", type(analysis_result).__name__)
                     continue
 
                 if analysis_result:
@@ -570,7 +568,7 @@ class DTClient:
 
     async def get_project_vulnerabilities(
         self, project_uuid: str
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Get all vulnerabilities for a specific project version with full details (including vectors).
         Uses /api/v1/vulnerability/project/{project_uuid}
@@ -583,7 +581,7 @@ class DTClient:
 
     async def get_vulnerability_affected(
         self, source: str, vuln_id: str
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """The affected version ranges Dependency-Track holds for one
         vulnerability, as ``{"affectedComponents": [...]}``, or None when it
         does not know the vulnerability.
@@ -682,7 +680,7 @@ class DTClient:
             return False
         return isinstance(body, dict) and "version" in body
 
-    async def get_bom(self, project_uuid: str) -> Dict[str, Any]:
+    async def get_bom(self, project_uuid: str) -> dict[str, Any]:
         """
         Get project BOM in CycloneDX JSON format.
         """
@@ -698,12 +696,12 @@ class DTClient:
         project_uuid: str,
         component_uuid: str,
         vulnerability_uuid: str,
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """
         Get analysis for a specific finding.
         """
-        import time
         import random
+        import time
 
         response = await self.client.get(
             f"{self.base_url}/api/v1/analysis",
@@ -729,12 +727,12 @@ class DTClient:
         project_uuid: str,
         component_uuid: str,
         vulnerability_uuid: str,
-    ) -> list[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """The texts the finding's analysis held, from its audit trail."""
         analysis = await self.get_analysis(project_uuid, component_uuid, vulnerability_uuid)
         if not isinstance(analysis, dict):
             return []
-        history: list[Dict[str, Any]] = []
+        history: list[dict[str, Any]] = []
         for comment in analysis.get("analysisComments") or []:
             if not isinstance(comment, dict):
                 continue
@@ -759,10 +757,10 @@ class DTClient:
         vulnerability_uuid: str,
         state: str,
         details: str,
-        comment: Optional[str] = None,
-        justification: Optional[str] = None,
+        comment: str | None = None,
+        justification: str | None = None,
         suppressed: bool = False,
-        response: Optional[str] = None,
+        response: str | None = None,
     ):
         """
         Update analysis for a finding.
@@ -807,13 +805,13 @@ class DTSettings(BaseSettings):
         alias="MOSA_DT_API_URL", default=""
     )
     MOSA_DT_API_KEY: str = Field(alias="MOSA_DT_API_KEY", default="change_me")
-    MOSA_DT_API_KEY_FILE: Optional[str] = Field(
+    MOSA_DT_API_KEY_FILE: str | None = Field(
         alias="MOSA_DT_API_KEY_FILE", default=None
     )
 
     # Support aliases from the deployment compose file
-    DEPENDENCY_TRACK_URL: Optional[str] = Field(default=None)
-    DEPENDENCY_TRACK_API_KEY: Optional[str] = Field(default=None)
+    DEPENDENCY_TRACK_URL: str | None = Field(default=None)
+    DEPENDENCY_TRACK_API_KEY: str | None = Field(default=None)
 
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
@@ -836,7 +834,7 @@ class DTSettings(BaseSettings):
         key = self.MOSA_DT_API_KEY
         if key == "change_me" and self.MOSA_DT_API_KEY_FILE:
             if os.path.exists(self.MOSA_DT_API_KEY_FILE):
-                with open(self.MOSA_DT_API_KEY_FILE, "r") as f:
+                with open(self.MOSA_DT_API_KEY_FILE) as f:
                     key = f.read().strip()
 
         if key == "change_me":
@@ -888,7 +886,7 @@ async def get_shared_client() -> DTClient:
     )
 
 
-async def get_client(request: Request) -> AsyncGenerator[DTClient, None]:
+async def get_client(request: Request) -> AsyncGenerator[DTClient]:
     yield await get_shared_client()
 
 

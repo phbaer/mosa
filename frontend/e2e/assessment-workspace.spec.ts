@@ -212,7 +212,7 @@ test.describe('Assessment workspace', () => {
             await page.route('**/api/settings/mapping', route => route.fulfill({ json: mapping }));
             const group = {
                 ...workspaceGroup,
-                affected_versions: [{ ...workspaceGroup.affected_versions[0], components: [component({ dependency_chains: paths })] }],
+                affected_versions: [{ ...workspaceGroup.affected_versions[0], components: [component({ dependency_chains: paths, dependency_chains_truncated: branching })] }],
             };
             await mockGroupedVulnTask(page, { taskId: 'task-ws', groups: [group] });
             await page.route('**/api/tasks/task-ws/groups/*', route => route.fulfill({ json: group }));
@@ -220,6 +220,7 @@ test.describe('Assessment workspace', () => {
             await inspector.getByRole('button', { name: 'Inspect finding locations' }).click();
             await inspector.getByTestId('finding-matrix-row-toggle').first().click();
             await inspector.getByRole('button', { name: 'chains', exact: true }).first().click();
+            await expect(inspector.getByText('Dependency paths are incomplete.', { exact: false })).toHaveCount(branching ? 1 : 0);
             const viewport = inspector.getByTestId('dependency-viewport').first();
             await expect(viewport).toBeVisible();
             for (const width of [430, 1440]) {

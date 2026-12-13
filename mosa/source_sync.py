@@ -30,14 +30,14 @@ import inspect
 import logging
 import os
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from typing import Any, Awaitable, Callable, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
 
 from .ports import AnalysisTrigger, BulkFindings, ChangeHints, source_display_name
-from .source_write_policy import EXPORT_MODE_DISABLED, get_export_mode, require_source_writes
 from .source_sync_state import (
     FULL_ANALYSIS_DETAILS,
     KIND_BOM,
@@ -45,10 +45,15 @@ from .source_sync_state import (
     KIND_VULNS,
     STATUS_FAILED,
     STATUS_GONE,
-        STATUS_QUEUED,
+    STATUS_QUEUED,
     SourceUnavailable,
     finding_key,
     portfolio_digest,
+)
+from .source_write_policy import (
+    EXPORT_MODE_DISABLED,
+    get_export_mode,
+    require_source_writes,
 )
 
 logger = logging.getLogger(__name__)
@@ -92,7 +97,7 @@ class Schedule:
     concurrency: int = 2
 
     @classmethod
-    def from_env(cls) -> "Schedule":
+    def from_env(cls) -> Schedule:
         for name in RETIRED_SETTINGS:
             if os.getenv(name) is not None:
                 logger.warning(
@@ -114,7 +119,7 @@ class Schedule:
 # What the requests of the current sync or pass cost: set by ``SourceSync``
 # around a version sync or a portfolio pass, filled by ``TokenBucket`` and
 # ``LimitedSource`` (one dict per task, so concurrent syncs keep apart).
-_METRICS: contextvars.ContextVar[Optional[dict[str, float]]] = contextvars.ContextVar(
+_METRICS: contextvars.ContextVar[dict[str, float] | None] = contextvars.ContextVar(
     "source_sync_metrics", default=None
 )
 # Work that only uses the budget nobody else wants (the version ranges of
@@ -186,7 +191,7 @@ class TokenBucket:
 BREAKER_OK, BREAKER_DOWN, BREAKER_MISCONFIGURED = "ok", "down", "misconfigured"
 
 
-def _status_code(exc: BaseException) -> Optional[int]:
+def _status_code(exc: BaseException) -> int | None:
     if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
         return exc.response.status_code
     return None
@@ -204,7 +209,7 @@ class CircuitBreaker:
         probe_interval: float = 30.0,
         *,
         clock: Callable[[], float] = time.monotonic,
-        on_change: Callable[[str, Optional[str]], None] = lambda *_: None,
+        on_change: Callable[[str, str | None], None] = lambda *_: None,
     ) -> None:
         self.threshold = threshold
         self.probe_interval = probe_interval
@@ -212,8 +217,8 @@ class CircuitBreaker:
         self._on_change = on_change
         self.state = BREAKER_OK
         self.failures = 0
-        self.opened_at: Optional[float] = None
-        self.error_class: Optional[str] = None
+        self.opened_at: float | None = None
+        self.error_class: str | None = None
 
     @property
     def open(self) -> bool:
@@ -224,7 +229,7 @@ class CircuitBreaker:
             self.opened_at is None or self._clock() - self.opened_at >= self.probe_interval
         )
 
-    def _set(self, state: str, error_class: Optional[str]) -> None:
+    def _set(self, state: str, error_class: str | None) -> None:
         changed = state != self.state
         self.state = state
         self.error_class = error_class
@@ -327,14 +332,14 @@ class LimitedSource:
 # -- planning ------------------------------------------------------------------
 
 
-def _parse(value: Optional[str]) -> Optional[datetime]:
+def _parse(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
         parsed = datetime.fromisoformat(str(value))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 # How long after a read its documents are surely stored (they are written
@@ -342,7 +347,7 @@ def _parse(value: Optional[str]) -> Optional[datetime]:
 STORE_SETTLE_SECONDS = 300.0
 
 
-def _older(value: Optional[str], now: datetime, seconds: float) -> bool:
+def _older(value: str | None, now: datetime, seconds: float) -> bool:
     at = _parse(value)
     return at is None or (now - at).total_seconds() >= seconds
 
@@ -374,9 +379,9 @@ def plan_version(
     now: datetime,
     schedule: Schedule,
     hinted: bool = True,
-    stored_findings_at: Optional[str] = "unknown",
-    active_since: Optional[datetime] = None,
-) -> Optional[tuple[int, tuple[str, ...], str]]:
+    stored_findings_at: str | None = "unknown",
+    active_since: datetime | None = None,
+) -> tuple[int, tuple[str, ...], str] | None:
     """What is due for one version: its priority, the kinds and the reason
     (what the queue and the log say), or ``None``.
 
@@ -441,7 +446,7 @@ def plan_version(
 
 
 def _older_in_use(
-    value: Optional[str], active_since: Optional[datetime], now: datetime, seconds: float
+    value: str | None, active_since: datetime | None, now: datetime, seconds: float
 ) -> bool:
     """Older than ``seconds`` counted from the later of ``value`` and
     ``active_since``: only time in which mosa was in use counts. A kind never
@@ -486,10 +491,10 @@ class SourceSync:
         hub: Any = None,
         interest: Any = None,
         source_state: Any = None,
-        schedule: Optional[Schedule] = None,
-        bucket: Optional[TokenBucket] = None,
-        breaker: Optional[CircuitBreaker] = None,
-        now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        schedule: Schedule | None = None,
+        bucket: TokenBucket | None = None,
+        breaker: CircuitBreaker | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.cache = cache
@@ -507,14 +512,14 @@ class SourceSync:
         self.queue: dict[str, SyncItem] = {}
         self.running: set[str] = set()
         self._tasks: set[asyncio.Task] = set()
-        self._export: Optional[asyncio.Task] = None
+        self._export: asyncio.Task | None = None
         self._state_throttle = _Throttle(5.0)
-        self._backlog: Optional[int] = None
+        self._backlog: int | None = None
         self._next_list_read = 0.0
         self._next_plan = 0.0
         self._plan_dirty = True
-        self._watched_seen: Optional[frozenset[str]] = None
-        self._limited: Optional[tuple[Any, LimitedSource]] = None
+        self._watched_seen: frozenset[str] | None = None
+        self._limited: tuple[Any, LimitedSource] | None = None
         # Analyses the source was asked for, followed until they finish.
         self._analyses: dict[str, asyncio.Task] = {}
         # Whether the source offers change hints (ports.ChangeHints); known
@@ -522,36 +527,36 @@ class SourceSync:
         self.hinted = True
         # The portfolio pass (ADR 0004): the running one, the versions it
         # holds back, when the last one ended, and how many pages it read.
-        self._pass: Optional[asyncio.Task] = None
+        self._pass: asyncio.Task | None = None
         self._pass_holds: set[str] = set()
         # Versions the last pass could not settle: read one by one, and not
         # put into another pass until that read is done (else every pass
         # re-lists the whole portfolio for the same few versions).
         self._pass_judged: set[str] = set()
         self._pass_ended = float("-inf")
-        self._pass_pages: Optional[int] = None
-        self.pass_progress: Optional[dict[str, Any]] = None
+        self._pass_pages: int | None = None
+        self.pass_progress: dict[str, Any] | None = None
         # What runs now, per version: its task, phase and timings (status,
         # progress events, cancel); the last pass's and syncs' timings.
         self._items: dict[str, dict[str, Any]] = {}
-        self.last_pass: Optional[dict[str, Any]] = None
+        self.last_pass: dict[str, Any] | None = None
         self.recent: list[dict[str, Any]] = []
         # The version ranges of the recommendation, read in the budget
         # nobody else wants, between syncs (``_maybe_enrich``).
-        self._enrich: Optional[asyncio.Task] = None
+        self._enrich: asyncio.Task | None = None
         self._next_enrich = 0.0
-        self.enrich_progress: Optional[dict[str, Any]] = None
+        self.enrich_progress: dict[str, Any] | None = None
         self._progress_sent = float("-inf")
         # After a cancel: nothing new starts until Resume, the end of the
         # pause, or a person's request (which runs on its own).
-        self.paused_until: Optional[float] = None
-        self.paused: Optional[dict[str, Any]] = None
+        self.paused_until: float | None = None
+        self.paused: dict[str, Any] | None = None
         # Whether mosa is in use (an interest lease or a recent authenticated
         # request), and since when (wall clock): without users the scheduler
         # reads nothing but what the export and explicit requests need.
-        self.active: Optional[bool] = None
-        self.active_since: Optional[datetime] = None
-        self._progress_pending: Optional[asyncio.TimerHandle] = None
+        self.active: bool | None = None
+        self.active_since: datetime | None = None
+        self._progress_pending: asyncio.TimerHandle | None = None
 
     def limited(self, client: Any) -> LimitedSource:
         """The budgeted view of ``client``, built once per client (its
@@ -582,7 +587,7 @@ class SourceSync:
     ANALYSIS_MAX_SECONDS = 1800.0
 
     def request_reads(
-        self, project_uuids: list[str], *, by: Optional[str]
+        self, project_uuids: list[str], *, by: str | None
     ) -> list[dict[str, Any]]:
         """Read these versions before anything else (P0). Returns one entry
         per version with its ``request_id``; ``new`` is False for a request
@@ -608,7 +613,7 @@ class SourceSync:
             and isinstance(self._limited[0], AnalysisTrigger)
         )
 
-    async def request_analysis(self, project_uuids: list[str], *, by: Optional[str]) -> list[str]:
+    async def request_analysis(self, project_uuids: list[str], *, by: str | None) -> list[str]:
         """Ask the source to analyse these versions again, within the shared
         budget and breaker; each version is read when its analysis has
         finished (or after ``ANALYSIS_MAX_SECONDS``). Returns the versions
@@ -637,7 +642,7 @@ class SourceSync:
         return accepted
 
     async def _follow_analysis(
-        self, limited: Any, uuid: str, token: Optional[str], by: Optional[str]
+        self, limited: Any, uuid: str, token: str | None, by: str | None
     ) -> None:
         """Wait for the source's analysis, then request the read."""
         waited = 0.0
@@ -648,7 +653,7 @@ class SourceSync:
                 if not await limited.analysis_running(token):
                     break
             except Exception as exc:
-                logger.info("Could not follow the analysis of %s: %s", uuid, exc)
+                logger.info("Could not follow the analysis of %s: %s", uuid, type(exc).__name__)
                 break
         self.request_reads([uuid], by=by)
 
@@ -948,7 +953,7 @@ class SourceSync:
                 },
                 product=row.get("product_name"),
             )
-        logger.info("Sync of %s failed (%d in a row): %s", uuid, failures, exc)
+        logger.info("Sync of %s failed (%d in a row): %s", uuid, failures, type(exc).__name__)
 
     # -- the loop --------------------------------------------------------------
 
@@ -1179,7 +1184,7 @@ class SourceSync:
             raise
         except Exception as exc:
             # The versions are read one by one, as without a pass.
-            logger.warning("Portfolio pass failed, reading versions one by one: %s", exc)
+            logger.warning("Portfolio pass failed, reading versions one by one: %s", type(exc).__name__)
             self._publish("source.portfolio_pass", {"phase": "failed", "error_class": type(exc).__name__})
         finally:
             _METRICS.reset(token)
@@ -1215,7 +1220,7 @@ class SourceSync:
             try:
                 await self.cache.export_if_automatic(client)
             except Exception as exc:
-                logger.warning("Automatic export failed: %s", exc)
+                logger.warning("Automatic export failed: %s", type(exc).__name__)
 
         self._export = asyncio.create_task(export())
         self._tasks.add(self._export)
@@ -1282,7 +1287,7 @@ class SourceSync:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning("Reading the version ranges failed: %s", exc)
+            logger.warning("Reading the version ranges failed: %s", type(exc).__name__)
         finally:
             _LOW_PRIORITY.reset(token)
             self.enrich_progress = None
@@ -1334,7 +1339,7 @@ class SourceSync:
             return False
         return True
 
-    def resume(self, *, by: Optional[str]) -> None:
+    def resume(self, *, by: str | None) -> None:
         """End the pause of a cancel: the versions are planned as usual."""
         if self.paused_until is None:
             return
@@ -1348,7 +1353,7 @@ class SourceSync:
 
     CANCEL_SCOPES = ("pass", "requests", "running")
 
-    def cancel(self, scope: Optional[list[str]] = None, *, by: Optional[str] = None) -> dict[str, Any]:
+    def cancel(self, scope: list[str] | None = None, *, by: str | None = None) -> dict[str, Any]:
         """Stop what runs on a person's word: the portfolio pass, the waiting
         requests, the running version syncs (their staged reads are dropped,
         each version keeps what it had). Nothing of it counts as a failure:
@@ -1504,10 +1509,9 @@ class SourceSync:
             row = store.row(uuid) or {"project_uuid": uuid}
             self._publish_state(row, "cancelled", force=True)
             logger.info("Sync of %s cancelled", uuid)
-        except Exception:
-            # Not a failure of the source (no backoff): the staged reads are
-            # dropped, so the version settles and is planned again as due.
-            logger.exception("Sync of %s failed unexpectedly", uuid)
+        except Exception as exc:
+            # Drop staged reads and reschedule without penalizing the source.
+            logger.error("Sync of %s failed unexpectedly (%s)", uuid, type(exc).__name__)
             try:
                 store = self.cache.sync_state
                 store.drop_stage(uuid)
@@ -1530,7 +1534,7 @@ class SourceSync:
             return
         self.breaker.success()
 
-    async def run(self, client: Any, *, wakeup: Optional[asyncio.Event] = None) -> None:
+    async def run(self, client: Any, *, wakeup: asyncio.Event | None = None) -> None:
         self.recover()
         try:
             while True:
@@ -1539,7 +1543,7 @@ class SourceSync:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    logger.warning("Source sync cycle failed: %s", exc)
+                    logger.warning("Source sync cycle failed: %s", type(exc).__name__)
                 if wakeup is not None:
                     wakeup.clear()
                     try:
@@ -1562,7 +1566,7 @@ class SourceSync:
 
     # -- events ----------------------------------------------------------------
 
-    def _publish(self, type: str, data: dict, *, product: Optional[str] = None) -> None:
+    def _publish(self, type: str, data: dict, *, product: str | None = None) -> None:
         if self.hub is None:
             return
         try:
@@ -1576,7 +1580,7 @@ class SourceSync:
         status: str,
         *,
         force: bool = False,
-        position: Optional[int] = None,
+        position: int | None = None,
     ) -> None:
         uuid = row.get("project_uuid")
         if not uuid:
@@ -1604,7 +1608,7 @@ class SourceSync:
         if callable(set_backlog):
             set_backlog(backlog)
 
-    def _breaker_changed(self, state: str, error_class: Optional[str]) -> None:
+    def _breaker_changed(self, state: str, error_class: str | None) -> None:
         if state == BREAKER_OK:
             # Versions refused while it was open are planned again.
             self.mark_dirty()

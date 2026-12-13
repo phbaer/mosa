@@ -3,7 +3,11 @@ upstream mosa_backend {
     keepalive 64;
 }
 
+# Exclude request targets, query strings, referrers and client identities.
+log_format mosa_access 'status=$status duration_s=$request_time request_id=$upstream_http_x_request_id';
+
 server {
+    access_log /dev/stdout mosa_access;
     listen 80;
     server_name localhost;
     keepalive_timeout 65;

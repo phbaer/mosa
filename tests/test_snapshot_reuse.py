@@ -304,7 +304,7 @@ async def test_a_bulk_apply_keeps_the_snapshot(service, mock_dt_client):
 async def test_a_discarded_export_keeps_the_snapshot(service):
     token = _token()
     await _save(service, token)
-    pending = main.cache_manager._load_pending_updates()
+    pending = main.cache_manager.assessment_outbox.list_pending()
 
     await main.cache_manager.discard_exports([entry["id"] for entry in pending])
     after = await service.get_vulnerability(token, **READ)

@@ -11,9 +11,10 @@ applied again (``COMPACTION_SQL``) and the derived tables rebuilt.
 import json
 import os
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
 from datetime import UTC, datetime
-from typing import Any, Iterable
+from typing import Any
 
 from ..access_token_services import ACCESS_TOKEN_MIGRATION_NAMESPACE
 from ..assessment_outbox_services import (
@@ -22,13 +23,7 @@ from ..assessment_outbox_services import (
     AssessmentOutboxStore,
     _payload_json,
 )
-from ..code_analysis_result_services import (
-    CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE,
-    CodeAnalysisResultStore,
-    _legacy_json_path_for_configured_path,
-    code_analysis_result_row,
-    get_code_analysis_results_path,
-)
+from ..code_evidence_paths import CODE_EVIDENCE_MIGRATION_NAMESPACE
 from ..file_io_services import fsync_directory
 from ..finding_lifecycle_services import (
     FINDING_LIFECYCLE_MIGRATION_NAMESPACE,
@@ -213,8 +208,8 @@ class SqliteDumpTarget:
             INSERT INTO assessment_revisions (
                 revision_id, project_uuid, component_uuid, vulnerability_uuid,
                 revision, analysis_state, analysis_details, suppressed, origin,
-                author, created_at, text_in_record
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                author, created_at, text_in_record, pending_evidence
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
             """,
             (
                 record["revision_id"],
@@ -224,6 +219,7 @@ class SqliteDumpTarget:
                 record["origin"],
                 record["author"],
                 record["created_at"],
+                _dump(record["pending_evidence"]) if "pending_evidence" in record else None,
             ),
         )
 
@@ -370,38 +366,8 @@ class SqliteDumpTarget:
             ),
         )
 
-    def _write_code_analysis_result(self, record: dict[str, Any]) -> None:
-        self._db(CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE).execute(
-            """
-            INSERT INTO code_analysis_results (
-                analysis_run_id, project_name_lower, vuln_id_lower,
-                component_name_lower, source_lower, context_fingerprint,
-                finished_at, submitted_at, recorded_at, record_timestamp,
-                payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            result_row(record),
-        )
-
-    def _write_code_analysis_application(self, record: dict[str, Any]) -> None:
-        self._db(CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE).execute(
-            "INSERT INTO code_analysis_result_applications (analysis_run_id, finding_uuid, "
-            "group_id_lower, workflow_id, status, applied_by, applied_at, payload_fingerprint) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                record["analysis_run_id"],
-                record["finding_uuid"],
-                record["group_id_lower"],
-                record["workflow_id"],
-                record["status"],
-                record["applied_by"],
-                record["applied_at"],
-                record["payload_fingerprint"],
-            ),
-        )
-
     def _write_code_evidence(self, record: dict[str, Any]) -> None:
-        db = self._db(CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE)
+        db = self._db(CODE_EVIDENCE_MIGRATION_NAMESPACE)
         db.execute(
             """
             INSERT INTO code_evidence (
@@ -447,7 +413,7 @@ class SqliteDumpTarget:
         )
 
     def _write_code_evidence_application(self, record: dict[str, Any]) -> None:
-        self._db(CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE).execute(
+        self._db(CODE_EVIDENCE_MIGRATION_NAMESPACE).execute(
             "INSERT INTO code_evidence_applications (evidence_id, finding_uuid, "
             "workflow_id, status, applied_by, applied_at, team, assessment_revision, selected) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
@@ -622,18 +588,10 @@ class SqliteDumpTarget:
             "INSERT INTO finding_lifecycle_metadata (key, value, updated_at) VALUES (?, ?, ?)",
             (PRESENCE_BACKFILL_KEY, f"restored from dump {self.dump_id}", self.now),
         )
-        results = self._db(CODE_ANALYSIS_RESULT_MIGRATION_NAMESPACE)
-        legacy_json = _legacy_json_path_for_configured_path(get_code_analysis_results_path())
-        results.execute(
-            "INSERT INTO code_analysis_result_meta (key, value) VALUES (?, ?)",
-            (f"legacy_json_imported:{os.path.abspath(legacy_json)}", self.now),
-        )
         for connection in self._connections.values():
             connection.commit()
         # Derived tables, through the stores' own code.
         AssessmentOutboxStore(":unused:").rebuild_derived_fields(outbox)
-        with results:
-            CodeAnalysisResultStore().rebuild_assessment_metadata(results)
         for path, connection in self._connections.items():
             # The compaction freed the space of the texts written twice;
             # a fresh file is cheap to rewrite without it.
@@ -658,19 +616,6 @@ class SqliteDumpTarget:
             except sqlite3.Error:
                 pass
         self._connections = {}
-
-
-def result_row(record: dict[str, Any]) -> tuple[Any, ...]:
-    """The stored row of a dumped code-analysis result; the dumped run id
-    wins over one inside the payload."""
-    run_id = record["analysis_run_id"]
-    if "payload_raw" in record:
-        row = code_analysis_result_row({"analysis_run_id": run_id})
-        return (*row[:-1], record["payload_raw"])
-    row = code_analysis_result_row(record["payload"]) or code_analysis_result_row(
-        {**record["payload"], "analysis_run_id": run_id}
-    )
-    return (run_id, *row[1:])
 
 
 def fsync_file(path: str) -> None:

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
-import dataclasses
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
-
+from typing import Any
 
 PreviewBuilder = Callable[["BulkWorkflowContext"], dict[str, Any]]
 PayloadBuilder = Callable[
@@ -28,12 +28,11 @@ class BulkWorkflowContext:
     user: str
     team_mapping: dict[str, Any] = field(default_factory=dict)
     rescore_rules: dict[str, Any] = field(default_factory=dict)
-    result_store: Any = None
-    assessment_records: Optional[list[dict[str, Any]]] = None
+    assessment_records: list[dict[str, Any]] | None = None
     assessment_diagnostics: dict[str, int] = field(default_factory=dict)
     # The earlier versions of the assessments that ever named a ticket, per
     # finding (project, component, vulnerability), oldest first.
-    ticket_histories: Optional[Callable[[], dict[tuple[str, str, str], list[dict[str, Any]]]]] = None
+    ticket_histories: Callable[[], dict[tuple[str, str, str], list[dict[str, Any]]]] | None = None
     # Groups whose new findings (added by a new project version) the
     # reviewer chose to include; nothing is copied onto them otherwise.
     include_new_findings: frozenset[str] = frozenset()
@@ -43,11 +42,11 @@ class BulkWorkflowContext:
     # suppressed, revision), read when the payloads are built. A payload
     # may carry ``expected_revision``; it is written only if the finding
     # still has that revision, else it is skipped as changed since preview.
-    stored_assessments: Optional[Callable[[list[dict[str, Any]]], list[dict[str, Any]]]] = None
+    stored_assessments: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None
     # Per project version, the assessed gone findings whose component mosa
     # never knew and the reported findings of the same vulnerability
     # (``CacheManager.unknown_component_records``).
-    unknown_component_records: Optional[Callable[[str], dict[str, dict[str, Any]]]] = None
+    unknown_component_records: Callable[[str], dict[str, dict[str, Any]]] | None = None
 
 
 def _same_text(left: Any, right: Any) -> bool:
@@ -109,12 +108,12 @@ class BulkWorkflowPlugin:
     label: str
     description: str
     preview_builder: PreviewBuilder
-    payload_builder: Optional[PayloadBuilder] = None
-    document_builder: Optional[DocumentBuilder] = None
+    payload_builder: PayloadBuilder | None = None
+    document_builder: DocumentBuilder | None = None
     selection_predicate: SelectionPredicate = lambda _item: True
     version: int = 1
     # The kind of uploaded input the workflow reads; ``None`` for none.
-    source_kind: Optional[str] = None
+    source_kind: str | None = None
 
     def metadata(self) -> dict[str, Any]:
         return {

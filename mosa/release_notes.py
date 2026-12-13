@@ -19,8 +19,9 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timezone
-from typing import Any, Iterable, Optional
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
 
 from .file_io_services import read_text
 
@@ -54,7 +55,7 @@ def _sentence(text: str) -> str:
     return text[:1].upper() + text[1:] if text else text
 
 
-def _note(text: Optional[str], subject: str) -> Optional[str]:
+def _note(text: str | None, subject: str) -> str | None:
     if not text:
         return None
     note = " ".join(text.split())
@@ -67,8 +68,8 @@ def entry_from_message(
     message: str,
     *,
     breaking: bool = False,
-    breaking_note: Optional[str] = None,
-) -> Optional[tuple[str, dict[str, Any]]]:
+    breaking_note: str | None = None,
+) -> tuple[str, dict[str, Any]] | None:
     """``(group, entry)`` for one commit, or ``None`` when users don't need it.
     ``entry`` is ``{text, scope, pr, breaking, note}``."""
     header = _HEADER_RE.match(_subject(message))
@@ -106,7 +107,7 @@ def entry_from_message(
     )
 
 
-def _release(version: Optional[str], date: Optional[str]) -> dict[str, Any]:
+def _release(version: str | None, date: str | None) -> dict[str, Any]:
     name = version.strip().lstrip("vV") if version else None
     return {
         "version": name,
@@ -117,7 +118,7 @@ def _release(version: Optional[str], date: Optional[str]) -> dict[str, Any]:
     }
 
 
-def _add(release: dict[str, Any], result: Optional[tuple[str, dict[str, Any]]]) -> None:
+def _add(release: dict[str, Any], result: tuple[str, dict[str, Any]] | None) -> None:
     if result is None:
         return
     group, entry = result
@@ -129,10 +130,10 @@ def _add(release: dict[str, Any], result: Optional[tuple[str, dict[str, Any]]]) 
         entries.append(entry)
 
 
-def _date(timestamp: Any) -> Optional[str]:
+def _date(timestamp: Any) -> str | None:
     if not isinstance(timestamp, (int, float)) or timestamp <= 0:
         return None
-    return datetime.fromtimestamp(timestamp, tz=timezone.utc).date().isoformat()
+    return datetime.fromtimestamp(timestamp, tz=UTC).date().isoformat()
 
 
 def releases_from_context(context: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -165,8 +166,8 @@ _MD_SCOPE_RE = re.compile(r"^\*\*(?P<scope>[^*]+):\*\*\s*(?P<text>.+)$")
 
 
 def _markdown_entry(
-    text: str, section: Optional[str], breaking: bool
-) -> Optional[tuple[str, dict[str, Any]]]:
+    text: str, section: str | None, breaking: bool
+) -> tuple[str, dict[str, Any]] | None:
     # Lines whose commit git-cliff could not parse keep "type(scope): ".
     parsed = entry_from_message(text, breaking=breaking)
     if parsed is not None or _HEADER_RE.match(_subject(text)):
@@ -195,8 +196,8 @@ def releases_from_markdown(content: str) -> list[dict[str, Any]]:
     without ``CHANGELOG.json``: the section says the group, a breaking marker
     makes an entry breaking, other sections are left out."""
     releases: list[dict[str, Any]] = []
-    current: Optional[dict[str, Any]] = None
-    section: Optional[str] = None
+    current: dict[str, Any] | None = None
+    section: str | None = None
     for line in content.splitlines():
         heading = _MD_RELEASE_RE.match(line)
         if heading:
@@ -247,7 +248,7 @@ def _from_context_text(text: str) -> list[dict[str, Any]]:
     return releases_from_context(context)
 
 
-def load_releases(cwd: Optional[str] = None) -> list[dict[str, Any]]:
+def load_releases(cwd: str | None = None) -> list[dict[str, Any]]:
     """Build releases from the generated changelog and attach optional posts.
 
     Prefer ``CHANGELOG.json``, fall back to ``CHANGELOG.md``, then look for
