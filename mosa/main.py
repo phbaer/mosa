@@ -112,6 +112,7 @@ from .logic import (
     load_user_roles,
     process_assessment_details,
 )
+from .mcp_openapi import describe_mcp_endpoint
 from .mcp_server import McpEndpoint, McpServerDeps
 from .product_interest import ProductInterest
 from .project_archive_routes import create_project_archive_router, prune_archive_tasks
@@ -878,8 +879,18 @@ mcp_endpoint = McpEndpoint(
 )
 # Registered before the frontend catch-all; answers 404 while tokens are
 # disabled. Exact paths only: MCP clients are configured with one URL.
-for _mcp_path in (f"{context_path}/mcp", f"{context_path}/mcp/"):
-    app.router.routes.append(Route(_mcp_path, endpoint=mcp_endpoint))
+mcp_path = f"{context_path}/mcp"
+for path in (mcp_path, f"{mcp_path}/"):
+    app.router.routes.append(Route(path, endpoint=mcp_endpoint))
+
+_generate_openapi = app.openapi
+
+
+def openapi_with_mcp() -> dict[str, Any]:
+    return describe_mcp_endpoint(_generate_openapi(), mcp_path)
+
+
+app.openapi = openapi_with_mcp
 
 register_frontend_routes(
     app,

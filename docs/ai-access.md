@@ -73,6 +73,11 @@ only; `GET` and `DELETE` answer 405 because there is no stream to open and no
 session to end. A reverse proxy needs no special handling beyond forwarding
 the path and the header.
 
+The OpenAPI document at `<mosa base URL>/api/openapi.json` describes
+`POST /mcp`, including bearer authentication and JSON-RPC schemas generated
+from the MCP SDK.
+An authenticated `tools/list` request returns the deployed tool schemas.
+
 Example for Claude Code:
 
 ```bash

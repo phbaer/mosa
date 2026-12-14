@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, HTTPException
-from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, HTMLResponse
 
 from .source_write_policy import get_export_mode
@@ -129,12 +128,6 @@ def create_app_info_router(
 
     @router.get("/openapi.json")
     def get_open_api_endpoint():
-        return get_openapi(
-            title=app.title,
-            version=app.version,
-            openapi_version=app.openapi_version,
-            description=app.description,
-            routes=app.routes,
-        )
+        return app.openapi()
 
     return router

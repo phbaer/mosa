@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 
 from mosa import main
 
@@ -18,7 +19,30 @@ def override_auth():
 def test_openapi_endpoint(client):
     response = client.get("/api/openapi.json")
     assert response.status_code == 200
-    assert "openapi" in response.json()
+    schema = response.json()
+    assert "openapi" in schema
+
+    mcp = schema["paths"]["/mcp"]["post"]
+    assert "/mcp/" not in schema["paths"]
+    assert client.get("/openapi.json").json()["paths"]["/mcp"]["post"] == mcp
+    scheme = mcp["security"][0]["MosaMcpBearer"]
+    assert scheme == []
+    assert schema["components"]["securitySchemes"]["MosaMcpBearer"]["scheme"] == "bearer"
+    body = mcp["requestBody"]["content"]["application/json"]
+    assert body["example"]["method"] == "tools/list"
+    assert {"200", "202", "401", "404"} <= mcp["responses"].keys()
+
+    request = Draft202012Validator({**body["schema"], "components": schema["components"]})
+    request.validate(body["example"])
+    request.validate({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    assert not request.is_valid({"method": "tools/list", "id": 1})
+    assert not request.is_valid({"jsonrpc": "2.0", "method": "tools/call", "params": []})
+
+    success = mcp["responses"]["200"]["content"]["application/json"]["schema"]
+    reply = Draft202012Validator({**success, "components": schema["components"]})
+    reply.validate({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}})
+    reply.validate({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}})
+    assert not reply.is_valid(body["example"])
 
 
 def test_get_version(client):
@@ -107,17 +131,16 @@ def test_lifespan_serves_startup_page_while_runtime_initializes():
     assert "mosa is starting" in response.text
 
 
-def test_main_context_path_reload():
-    # Test line 28: context_path = "/" + context_path
-    from unittest.mock import patch
-
-    # We need to simulate MOSA_CONTEXT_PATH="myctx" (no slash)
-    # Since main imports auth_settings, we need to patch that or env before reload
+def test_main_context_path_reload(tmp_path, monkeypatch):
     from mosa import auth, main
 
+    frontend = tmp_path / "frontend" / "dist"
+    frontend.mkdir(parents=True)
+    (frontend / "index.html").write_text("<html></html>")
     try:
-        with patch.dict(os.environ, {"MOSA_CONTEXT_PATH": "myctx"}):
-            # We must also reload auth to pick up new env vars into AuthSettings if it's instantiated at module level
+        with monkeypatch.context() as scenario:
+            scenario.chdir(tmp_path)
+            scenario.setenv("MOSA_CONTEXT_PATH", "myctx")
             importlib.reload(auth)
             importlib.reload(main)
 
@@ -127,8 +150,10 @@ def test_main_context_path_reload():
             resp = client.get("/myctx/api/version")
             assert resp.status_code == 200
 
-            # Also check redirect_to_context_path (lines 161-163)
-            # app.get(context_path) -> redirect to context_path/
+            paths = client.get("/myctx/api/openapi.json").json()["paths"]
+            assert "post" in paths["/myctx/mcp"]
+            assert "/mcp" not in paths
+
             resp = client.get("/myctx", follow_redirects=False)
             assert resp.status_code == 307
             assert resp.headers["location"] == "/myctx/"
