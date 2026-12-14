@@ -3,10 +3,14 @@ import time
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlencode
+
+import pytest
 
 from mosa import general_api_routes
 from mosa import task_group_query_services as query_services
 from mosa.general_api_routes import _query_task_group_window, _task_for_user
+from mosa.saved_view_services import SavedViewError, canonical_query
 from mosa.ssvc_enrichment_services import SOURCES, SsvcEnrichmentService
 
 
@@ -638,6 +642,39 @@ def test_team_and_version_filters_require_ownership_in_the_same_release():
         team_aliases=aliases,
     )
     assert [group["id"] for group in bulk] == [groups[1]["id"], groups[2]["id"]]
+    range_result = _query(
+        index, q="", teams=["Security"], version_ranges=[">=1.0 <2.0"], team_aliases=aliases,
+    )
+    assert [group["id"] for group in range_result["items"]] == [groups[1]["id"], groups[2]["id"]]
+    assert range_result["counts"]["filtered"] == result["counts"]["filtered"]
+
+
+def test_version_ranges_union_exact_versions_and_keep_empty_scope():
+    labels = ["5.9.9", "6.15.5", "6.15.6", "6.15.10", "7.0.0", "7.1.0", "7.1.1", "nightly"]
+    groups = [_group(i) for i in range(len(labels))]
+    for group, label in zip(groups, labels):
+        group["list_metadata"]["versions"] = [label]
+    index = query_services.build_task_group_query_index(groups)
+    ranges = [">=6.0.0 <=6.15.6", ">7.0.0 <7.1.1"]
+    exact = ["NIGHTLY"]
+    expected = [groups[i]["id"] for i in [1, 2, 5, 7]]
+    result = _query(index, version_ranges=ranges, versions=exact)
+    assert [group["id"] for group in result["items"]] == expected
+    bulk = general_api_routes._filter_bulk_workflow_groups(
+        index, general_api_routes.BulkWorkflowFilters(versions=exact, version_ranges=ranges),
+    )
+    assert [group["id"] for group in bulk] == expected
+    assert _query(index, version_ranges=[">9.0.0"])["counts"]["filtered"]["total"] == 0
+    assert _query(index)["filtered"] == len(groups)
+    assert _query(index, versions=["6.15.6"])["filtered"] == 1
+    upper_bounds = _query(index, version_ranges=["<=6.15.6 <=7.1.0"])
+    assert [group["id"] for group in upper_bounds["items"]] == [groups[i]["id"] for i in [0, 1, 2]]
+    lower_bounds = _query(index, version_ranges=[">=7.1.0 >=7.0.0"])
+    assert [group["id"] for group in lower_bounds["items"]] == [groups[i]["id"] for i in [5, 6]]
+    query = urlencode({"versions": "NIGHTLY", "version_ranges": ranges}, doseq=True)
+    assert parse_qs(canonical_query(query)) == {"versions": ["NIGHTLY"], "version_ranges": sorted(ranges)}
+    with pytest.raises(SavedViewError, match="range is empty"):
+        canonical_query(urlencode({"version_ranges": ">=6.15.6 <6.15.6"}))
 
 
 def test_group_window_query_enforces_task_ownership_and_returns_local_items():

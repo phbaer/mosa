@@ -35,6 +35,7 @@ from .first_seen import (
     normalize_cutoff_range_date,
 )
 from .local_store import get_default_database_path
+from .project_version_ranges import parse_project_version_ranges
 from .sqlite_migration_services import run_sqlite_migrations
 
 SAVED_VIEWS_MIGRATION_NAMESPACE = "saved_views"
@@ -74,6 +75,7 @@ FILTER_PARAMETERS: dict[str, Any] = {
     "product_component": _TEXT,
     "assignee": _TEXT,
     "versions": _TEXT,
+    "version_ranges": _LIST,
     "lifecycle": _LIST,
     "flags": _LIST,
     "analysis": _LIST,
@@ -161,6 +163,11 @@ def canonical_query(query: Any) -> str:
         if rule == _LIST:
             if len(items) > MAX_VALUES_PER_PARAMETER:
                 raise SavedViewError(f"Too many values for {key}")
+            if key == "version_ranges":
+                try:
+                    parse_project_version_ranges(items)
+                except ValueError as exc:
+                    raise SavedViewError(str(exc)) from exc
             result.extend((key, item) for item in sorted(set(items)))
             continue
         if len(items) > 1:

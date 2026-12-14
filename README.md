@@ -25,6 +25,7 @@ The backlog search matches any listed CVE, component, team, assignee, or version
 its field. Different fields combine. For example, `component:openssl component:curl team:Core`
 finds either library for Core. Bare CVE IDs also work as alternatives. Use quotes to
 keep a phrase together, as in `assignee:"Alice Smith"`.
+The Project versions filter combines exact releases and [numeric ranges](docs/review-workflows.md#project-version-ranges).
 
 Filtered statistics show counts for Open, Incomplete, Ready for approval, and Assessed even when the Status dropdown is closed.
 

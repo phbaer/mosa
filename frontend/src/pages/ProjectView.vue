@@ -7,6 +7,7 @@ import {
     getGroupedVulns,
     getAssessmentDetails,
     getProjectArchiveTaskDownloadUrl,
+    getProjects,
     getRescoreRules,
     getStatistics,
     getTaskStatistics,
@@ -18,6 +19,7 @@ import {
 } from '../lib/api'
 import type { BulkWorkflowApplyResponse, TaskResponse, TaskVulnGroupListCounts, TaskVulnGroupListQuery } from '../lib/api'
 import { calculateScoreFromVector } from '../lib/cvss'
+import { versionsInRanges } from '../lib/projectVersionRanges'
 import { useCacheStatus } from '../lib/useCacheStatus'
 import type { GroupedVuln, ProjectArchiveTask, Statistics } from '../types'
 import { projectHeaderState } from '../lib/projectHeaderStore'
@@ -560,6 +562,7 @@ const {
     sortOrder,
     versionFilterInput,
     versionFilterList,
+    versionRanges,
     selectedDependencyFilters,
     copiedUrl,
     filterUrl,
@@ -673,6 +676,7 @@ const taskGroupListQuery = computed<TaskVulnGroupListQuery>(() => buildTaskVulnG
     assigneeFilter: assigneeFilter.value,
     dependencyFilters: selectedDependencyFilters.value,
     versionFilters: versionFilterList.value,
+    versionRanges: versionRanges.value,
     cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
     notRescoredOnly: notRescoredOnly.value,
     newFindingsOnly: newFindingsOnly.value,
@@ -752,10 +756,15 @@ const taskWideFacets = computed(() => {
     }
 })
 
+const trackedProjectVersions = ref<string[]>([])
 const availableVersions = computed(() => {
-    return [...taskWideFacets.value.availableVersions]
+    return [...new Set([...trackedProjectVersions.value, ...taskWideFacets.value.availableVersions])]
         .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
 })
+const resolvedVersionFilters = computed(() => [
+    ...versionFilterList.value,
+    ...versionsInRanges(availableVersions.value, versionRanges.value),
+])
 
 const {
     showSearchTokenMenu,
@@ -815,7 +824,8 @@ const listFilterOptions = computed(() => ({
     ssvcFilters: ssvcFilters.value,
     evidenceFilters: evidenceFilters.value,
     flagFilters: flagFilters.value,
-    versionFilterList: versionFilterList.value,
+    versionFilterList: resolvedVersionFilters.value,
+    versionFilterActive: versionRanges.value.length > 0,
     cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
     notRescoredOnly: notRescoredOnly.value,
     newFindingsOnly: newFindingsOnly.value,
@@ -983,7 +993,7 @@ const taskListStatusMessage = computed(() => {
 
 const localVisibleResultCounts = computed(() =>
     deriveVulnListResultCounts(listView.value.matchingItems, {
-        versions: versionFilterList.value,
+        versions: resolvedVersionFilters.value,
         terms: parsedSmartSearch.value.versionTerms,
         teams: teamFilters.value.map(team => resolveCanonicalTeamName(teamMapping.value, team, teamRoster.value)),
     })
@@ -1526,7 +1536,7 @@ const activeFilterChips = computed(() => buildActiveFilterChips({
     productComponentFilter: productComponentFilter.value,
     componentFilter: componentFilter.value,
     assigneeFilter: assigneeFilter.value,
-    versionFilters: versionFilterList.value,
+    versionFilters: [...versionFilterList.value, ...versionRanges.value],
     cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
     notRescoredOnly: notRescoredOnly.value,
     newFindingsOnly: newFindingsOnly.value,
@@ -1582,6 +1592,7 @@ const removeActiveFilterChip = (key: ActiveFilterChipKey) => {
             break
         case 'versions':
             versionFilterInput.value = ''
+            versionRanges.value = []
             break
         case 'cvss':
             cvssVersionMismatchOnly.value = false
@@ -1631,7 +1642,7 @@ const customFilterArgs = computed(() => ({
     productComponentFilter: productComponentFilter.value,
     componentFilter: componentFilter.value,
     assigneeFilter: assigneeFilter.value,
-    versionFilters: versionFilterList.value,
+    versionFilters: [...versionFilterList.value, ...versionRanges.value],
     cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
     notRescoredOnly: notRescoredOnly.value,
     newFindingsOnly: newFindingsOnly.value,
@@ -1712,6 +1723,21 @@ const filterSidebarProps = computed(() => ({
     dependencyOptions: DEPENDENCY_OPTIONS,
 }))
 
+let trackedVersionRequest = 0
+const loadTrackedProjectVersions = async (name: string) => {
+    const request = ++trackedVersionRequest
+    trackedProjectVersions.value = []
+    if (!name || name === '_all_') return
+    try {
+        const projects = await getProjects(name)
+        if (request !== trackedVersionRequest) return
+        trackedProjectVersions.value = projects.filter(project => project.name === name)
+            .map(project => project.version).filter(Boolean)
+    } catch {
+        // The task facets still provide the versions represented in findings.
+    }
+}
+
 const syncProjectHeaderState = () => {
     const name = routeProjectName()
     const isAllProjects = name === '_all_'
@@ -1759,6 +1785,7 @@ const loadProjectRouteState = () => {
         return
     }
 
+    void loadTrackedProjectVersions(name)
     void fetchVulns()
     syncStatsForProjectRoute()
 }

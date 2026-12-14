@@ -46,6 +46,7 @@ export interface VulnListViewFilters {
     teamAssessmentFilter?: string
     inconsistencyReasonFilter?: InconsistencyReason[]
     versionFilterList: readonly string[]
+    versionFilterActive?: boolean
     cvssVersionMismatchOnly: boolean
     notRescoredOnly?: boolean
     newFindingsOnly?: boolean
@@ -521,6 +522,7 @@ export const deriveVulnListFilterModel = (
         dependencyFilter: filters.dependencyFilter,
         inconsistencyReasonFilter: filters.inconsistencyReasonFilter,
         versionFilterList: filters.versionFilterList,
+        versionFilterActive: filters.versionFilterActive,
         cvssVersionMismatchOnly: filters.cvssVersionMismatchOnly,
         notRescoredOnly: filters.notRescoredOnly,
         newFindingsOnly: filters.newFindingsOnly,

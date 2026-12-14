@@ -36,6 +36,15 @@ const baseInput = (overrides: Partial<BuildTaskVulnGroupListQueryInput> = {}): B
 })
 
 describe('projectVulnTaskQuery', () => {
+    it('sends exact releases and range expressions independently', () => {
+        expect(buildTaskVulnGroupListQuery(baseInput({
+            versionFilters: ['7.1.0'],
+            versionRanges: ['>=6.0.0 <=6.15.6', '>8.0.0'],
+        }))).toMatchObject({
+            versions: ['7.1.0'],
+            version_ranges: ['>=6.0.0 <=6.15.6', '>8.0.0'],
+        })
+    })
     it('keeps each quoted alternative together in server queries', () => {
         const parsedSearch = parseVulnSearchQuery('component:"Spring Core" component:openssl "memory leak" timeout')
         expect(buildTaskVulnGroupListQuery(baseInput({ parsedSearch }))).toMatchObject({

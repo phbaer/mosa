@@ -33,7 +33,7 @@ counts leave out their own category. The sidebar is described in the
 | MCP assessments | Sidebar → Flags | `flags=MCP_ASSESSMENTS` (older links with `mcp_assessments=true` also work) |
 | Status: Open, Incomplete (with Conflicting), Ready for approval, Assessed | Sidebar | `lifecycle` (role default; old values `CONFLICTING`, `INCONSISTENT`, `ASSESSED_LEGACY` are mapped, `NEEDS_APPROVAL` see Awaiting review) |
 | Analysis state | Sidebar | `analysis` (all) |
-| Project versions | Sidebar | `versions` (all) |
+| [Project versions](#project-version-ranges) | Sidebar | `versions`, repeated `version_ranges` (all) |
 | [Cutoff](#cutoff) | Sidebar | `cutoff` (`YYYY-MM-DD` or `<N>d`) with `cutoff_mode` (`before`, `after`), or inclusive `cutoff_start` + `cutoff_end` with `cutoff_mode=between`; `cutoff_basis` (`published`; or `attributed`); old links: `attributed_before_days`, `attribution_mode`, `age_days`, `attribution_age_days` |
 | Sort | Sidebar | `sort`, `order` (defaults: `rescored-severity`, `desc`). Use `sort=component` for the alphabetically first affected component name. |
 | Conflict reason | More filters | `inconsistency_reason` (none) |
@@ -133,6 +133,27 @@ find decisions that still lack a rescoring. The same filter is available as the
 `has:no_rescore` or `cvss:not-rescored` search token and the `not_rescored=true`
 URL and API parameter, and it also narrows Bulk Changes candidates (current
 list scope).
+
+### Project version ranges
+
+Select exact releases under **Project versions**, or choose **Add range**.
+Enter one or two bounds with `<`, `<=`, `>` or `>=`, separated by a space,
+then review the matching releases before applying the range. Bounds within one
+range must both match. For example, `<=1.2 <=2.1` selects releases up to `1.2`.
+Enter `>2.1.0 OR <=1.2` to select releases on either side in one step.
+A finding is included when any affected release matches
+an exact selection or any selected range.
+
+For ViewPoint, use `>=6.0.0 <=6.15.6` and select `7.1.0` exactly to cover
+those two release lines. Comparisons use dotted numeric versions, with an
+optional `v` prefix. For example, `6.15.10` follows `6.15.6`, and `6.0`
+and `6.0.0` compare equally. Use the exact picker for labels with suffixes
+or names such as `nightly`.
+
+Shared URLs and saved views keep the expressions. Both can match new releases
+as they appear. Repeat `version_ranges` once per expression in the task API.
+List-scoped [Bulk Changes](#bulk-changes) uses the selection to choose
+vulnerabilities. Workflows then operate on those vulnerabilities as a whole.
 
 ### Cutoff
 

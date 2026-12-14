@@ -29,6 +29,7 @@ export interface BuildTaskVulnGroupListQueryInput {
     assigneeFilter: string
     dependencyFilters: readonly DependencyRelationship[]
     versionFilters: readonly string[]
+    versionRanges?: string[]
     cvssVersionMismatchOnly: boolean
     notRescoredOnly?: boolean
     newFindingsOnly?: boolean
@@ -96,6 +97,7 @@ export function buildTaskVulnGroupListQuery({
     assigneeFilter,
     dependencyFilters,
     versionFilters,
+    versionRanges,
     cvssVersionMismatchOnly,
     notRescoredOnly,
     newFindingsOnly,
@@ -144,6 +146,7 @@ export function buildTaskVulnGroupListQuery({
         assignee: joinSearchTerms([assigneeFilter, ...parsedSearch.assigneeTerms]),
         dependency,
         versions: uniqueStrings([...versionFilters, ...parsedSearch.versionTerms]),
+        ...(versionRanges?.length ? { version_ranges: versionRanges } : {}),
         cvss_mismatch: cvssVersionMismatchOnly || parsedSearch.cvssMismatchOnly,
         not_rescored: notRescoredOnly || parsedSearch.notRescoredOnly,
         new_findings: newFindingsOnly || parsedSearch.newFindingsOnly,

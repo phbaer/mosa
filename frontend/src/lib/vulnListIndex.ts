@@ -96,6 +96,7 @@ export interface VulnListFilterInput {
     dependencyFilter?: FilterSelection<DependencyRelationship>
     inconsistencyReasonFilter?: FilterSelection<InconsistencyReason>
     versionFilterList?: readonly string[]
+    versionFilterActive?: boolean
     cvssVersionMismatchOnly?: boolean
     notRescoredOnly?: boolean
     reopenReasonFilter?: string
@@ -126,6 +127,7 @@ export interface CompiledVulnListFilters {
     tagFilterLower: string
     productComponentFilterLower: string
     versionFilterSet: Set<string>
+    versionFilterActive: boolean
     versionSearchTerms: readonly string[]
     cvssVersionMismatchOnly: boolean
     notRescoredOnly?: boolean
@@ -835,6 +837,7 @@ export function compileVulnListFilters(
         tagFilterLower: lower(filters.tagFilter),
         productComponentFilterLower: lower(filters.productComponentFilter),
         versionFilterSet: new Set((filters.versionFilterList || []).map(lower)),
+        versionFilterActive: Boolean(filters.versionFilterActive || filters.versionFilterList?.length),
         versionSearchTerms: parsedSearch?.versionTerms || [],
         cvssVersionMismatchOnly: !!filters.cvssVersionMismatchOnly,
         notRescoredOnly: !!filters.notRescoredOnly,
@@ -970,7 +973,7 @@ export function matchesCompiledListFilters(
 
     if (filters.productComponentFilterLower && !filters.productComponentFilterLower.split(/\s+/).every(term => item.productComponentsLower.some(name => name.includes(term)))) return false
 
-    if (filters.versionFilterSet.size > 0 && !item.versionsLower.some(version => filters.versionFilterSet.has(version))) {
+    if (filters.versionFilterActive && !item.versionsLower.some(version => filters.versionFilterSet.has(version))) {
         return false
     }
     const selectedTeams = filters.teamFiltersLower.length ? filters.teamFiltersLower : (filters.tagFilterLower ? [filters.tagFilterLower] : [])

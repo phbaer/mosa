@@ -18,6 +18,7 @@ export interface FilterState {
     componentFilter: string
     assigneeFilter: string
     versionFilterInput: string
+    versionRanges?: string[]
     lifecycleFilters: string[]
     inconsistencyReasonFilters?: InconsistencyReason[]
     analysisFilters: string[]

@@ -87,6 +87,9 @@ claude mcp add --transport http mosa https://mosa.example.com/mosa/mcp \
 
 ## MCP Tools
 
+`search_vulnerabilities` accepts exact `versions` and `version_ranges`.
+See [Project version ranges](review-workflows.md#project-version-ranges) for syntax and matching rules.
+
 | Tool | Scope | Purpose |
 | :--- | :--- | :--- |
 | `list_projects` | read | Projects and their versions |

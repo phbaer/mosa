@@ -392,6 +392,7 @@ export interface TaskVulnGroupListQuery {
     assignee?: string;
     dependency?: string[];
     versions?: string[];
+    version_ranges?: string[];
     cvss_mismatch?: boolean;
     not_rescored?: boolean;
     new_findings?: boolean;

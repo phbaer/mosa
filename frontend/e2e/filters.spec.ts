@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockGroupedVulnTask } from './helpers/grouped-task';
+import { routeMappingTeams } from './helpers/mapping-teams';
 
 const finding = (id: string, team: string) => ({
     project_name: 'TestProject',
@@ -54,6 +55,8 @@ async function mockShell(page: Page) {
     await page.route('**/api/tasks/group-vulns*', route => route.fulfill({ json: { task_id: 'task-filters' } }));
     await mockGroupedVulnTask(page, { taskId: 'task-filters', groups });
     await page.route('**/api/settings/mapping', route => route.fulfill({ json: { 'core-lib': 'Core' } }));
+    await routeMappingTeams(page, { 'core-lib': 'Core' });
+    await page.route('**/api/cache-status', route => route.fulfill({ json: { fully_cached: true } }));
     await page.route('**/api/settings/rescore-rules', route => route.fulfill({ json: { transitions: [] } }));
     await page.addInitScript(() => {
         window.localStorage.setItem('mosa_last_seen_version', '1.0.0');
@@ -67,6 +70,62 @@ const cardIds = async (page: Page) => (await cards(page).allTextContents())
     .sort();
 
 test.describe('Project filters', () => {
+    test('previews ORed release ranges, combines exact releases, and restores the scope', async ({ page }) => {
+        const releases = ['5.9.9', '6.15.5', '6.15.6', '6.15.10', '7.0.0', '7.1.0', '7.1.1'];
+        const findings = releases.map((release, index) => {
+            const id = `CVE-2026-01${String(index).padStart(2, '0')}`;
+            return { ...group(id, 'OPEN', false, 7), affected_versions: [
+                { ...finding(id, 'Core'), project_version: release, project_uuid: `p${index}` },
+            ] };
+        });
+        await page.route('**/api/projects?name=TestProject', route => route.fulfill({
+            json: releases.map((version, index) => ({ name: 'TestProject', uuid: `p${index}`, version })),
+        }));
+        await mockGroupedVulnTask(page, { taskId: 'task-filters', groups: findings });
+        await page.goto('/project/TestProject?awaiting_review=false');
+        await expect(cards(page)).toHaveCount(releases.length);
+
+        const picker = page.getByTestId('stats-sidebar').getByTestId('version-filter');
+        await picker.getByRole('button', { name: 'Add range' }).click();
+        await picker.getByRole('textbox', { name: 'Version range' }).fill('>7.1.0 <=5.9.9');
+        await expect(picker.getByRole('button', { name: 'Apply range' })).toBeDisabled();
+        const preview = picker.getByRole('list', { name: 'Matching project releases' });
+        await picker.getByRole('textbox', { name: 'Version range' }).fill('>7.1.0 OR <=5.9.9');
+        await expect(preview.getByRole('listitem')).toHaveText(['7.1.1', '5.9.9']);
+        await picker.getByRole('button', { name: 'Apply ranges', exact: true }).click();
+        await expect(cards(page)).toHaveCount(2);
+        await picker.getByRole('button', { name: 'Remove range >7.1.0' }).click();
+        await picker.getByRole('button', { name: 'Remove range <=5.9.9' }).click();
+        await expect(cards(page)).toHaveCount(releases.length);
+
+        await picker.getByRole('button', { name: 'Add range' }).click();
+        await picker.getByRole('textbox', { name: 'Version range' }).fill('<=6.15.6 <=7.1.0');
+        await expect(preview.getByRole('listitem')).toHaveText(['6.15.6', '6.15.5', '5.9.9']);
+        await expect(picker.getByRole('button', { name: 'Apply range' })).toBeEnabled();
+        await picker.getByRole('textbox', { name: 'Version range' }).fill('>=6.0.0 <=6.15.6');
+        await expect(preview.getByRole('listitem')).toHaveText(['6.15.6', '6.15.5']);
+        await expect(cards(page)).toHaveCount(releases.length);
+        await picker.getByRole('button', { name: 'Apply range' }).click();
+        await expect(cards(page)).toHaveCount(2);
+
+        await picker.getByRole('button', { name: 'Add range' }).click();
+        await picker.getByRole('textbox', { name: 'Version range' }).fill('>7.0.0 <7.1.1');
+        await expect(preview.getByRole('listitem')).toHaveText(['7.1.0']);
+        await picker.getByRole('button', { name: 'Apply range' }).click();
+        await expect(cards(page)).toHaveCount(3);
+
+        await picker.getByRole('button', { name: 'Project versions' }).click();
+        await page.getByRole('option', { name: '5.9.9' }).click();
+        await expect(cards(page)).toHaveCount(4);
+        await expect.poll(() => new URL(page.url()).searchParams.get('versions')).toBe('5.9.9');
+        await expect.poll(() => new URL(page.url()).searchParams.getAll('version_ranges')).toHaveLength(2);
+        await page.reload();
+        await expect(cards(page)).toHaveCount(4);
+        await expect.poll(() => cardIds(page)).toEqual([0, 1, 2, 5].map(i => findings[i]!.id));
+        await picker.getByRole('button', { name: 'Remove range >7.0.0 <7.1.1' }).click();
+        await expect(cards(page)).toHaveCount(3);
+    });
+
     test('gives the sort field and its menu the full filter width', async ({ page }) => {
         await page.setViewportSize({ width: 1280, height: 900 });
         await page.goto('/project/TestProject?awaiting_review=false');

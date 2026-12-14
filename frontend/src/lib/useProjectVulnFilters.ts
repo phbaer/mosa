@@ -94,6 +94,7 @@ const FILTER_QUERY_KEYS = new Set([
     'assignee',
     'dependency',
     'versions',
+    'version_ranges',
     'sort',
     'order',
     'auto_assessment',
@@ -199,6 +200,7 @@ export function useProjectVulnFilters({
     const sortBy = ref('rescored-severity')
     const sortOrder = ref<'asc' | 'desc'>('desc')
     const versionFilterInput = ref('')
+    const versionRanges = ref<string[]>([])
     const copiedUrl = ref(false)
 
     let filterUrlSyncTimer: ReturnType<typeof setTimeout> | null = null
@@ -246,6 +248,7 @@ export function useProjectVulnFilters({
         assigneeFilter.value = ''
         dependencyFilter.value = ['DIRECT', 'TRANSITIVE', 'UNKNOWN']
         versionFilterInput.value = ''
+        versionRanges.value = []
         cvssVersionMismatchOnly.value = false
         notRescoredOnly.value = false
         newFindingsOnly.value = false
@@ -335,6 +338,7 @@ export function useProjectVulnFilters({
                 .map(v => v.toUpperCase() as DependencyRelationship)
         }
         if (q.versions) versionFilterInput.value = queryStringList(q.versions).join(',')
+        versionRanges.value = queryStringList(q.version_ranges)
         if (q.cvss_mismatch === 'true') cvssVersionMismatchOnly.value = true
         if (q.not_rescored === 'true') notRescoredOnly.value = true
         if (q.new_findings === 'true') newFindingsOnly.value = true
@@ -412,6 +416,7 @@ export function useProjectVulnFilters({
         if (teamFilters.value.length && !teamAssessmentFollowsRole) query.team_assessment = teamAssessmentFilter.value
         else delete query.team_assessment
         setText('versions', versionFilterInput.value)
+        setList('version_ranges', versionRanges.value)
         setText('id', idFilter.value)
         setText('product_component', productComponentFilter.value)
         setText('component', componentFilter.value)
@@ -503,6 +508,7 @@ export function useProjectVulnFilters({
         componentFilter: componentFilter.value,
         assigneeFilter: assigneeFilter.value,
         versionFilterInput: versionFilterInput.value,
+        versionRanges: versionRanges.value,
         lifecycleFilters: lifecycleFilters.value,
         teamAssessmentFilter: teamAssessmentFilter.value,
         inconsistencyReasonFilters: inconsistencyReasonFilters.value,
@@ -546,6 +552,7 @@ export function useProjectVulnFilters({
         componentFilter.value = newFilters.componentFilter
         assigneeFilter.value = newFilters.assigneeFilter
         versionFilterInput.value = newFilters.versionFilterInput
+        versionRanges.value = newFilters.versionRanges || []
         inconsistencyReasonFilters.value = newFilters.inconsistencyReasonFilters || []
         lifecycleFilters.value = [...newFilters.lifecycleFilters]
         teamAssessmentFilter.value = !teamFilters.value.length ? 'ANY'
@@ -595,6 +602,7 @@ export function useProjectVulnFilters({
         assigneeFilter,
         dependencyFilter,
         versionFilterInput,
+        versionRanges,
         cvssVersionMismatchOnly,
         notRescoredOnly,
         newFindingsOnly,
@@ -751,6 +759,7 @@ export function useProjectVulnFilters({
         sortOrder,
         versionFilterInput,
         versionFilterList,
+        versionRanges,
         selectedDependencyFilters,
         copiedUrl,
         filterUrl,

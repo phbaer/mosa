@@ -25,6 +25,10 @@ from .first_seen import cutoff_range_end_ms as _cutoff_range_end_ms
 from .first_seen import cutoff_range_start_ms as _cutoff_range_start_ms
 from .inconsistency import INCONSISTENCY_REASONS
 from .logic import STATE_PRIORITY, _parse_assessment_blocks
+from .project_version_ranges import (
+    parse_project_version_ranges,
+    project_versions_in_ranges,
+)
 from .severity_services import SEVERITIES, group_original_severity
 from .ssvc_enrichment_services import get_service as get_ssvc_enrichment_service
 from .ssvc_services import FILTER_VALUES as SSVC_FILTER_VALUES
@@ -481,14 +485,6 @@ def _matches_any_term(values: list[str], terms: tuple[str, ...]) -> bool:
     return any(term in value for term in terms for value in values)
 
 
-def _matches_versions(values: set[str], filters: set[str]) -> bool:
-    if not filters:
-        return True
-    return not values.isdisjoint(filters)
-
-
-
-
 def _card_flags(fields, evidence_snapshot):
     flags = set()
     if fields["mcp_assessment_teams_lower"]:
@@ -544,7 +540,7 @@ def _matches_task_group_fields(
     product_component_terms: tuple[str, ...] = (),
     assignee_terms: tuple[str, ...],
     dependency: set[str],
-    versions: set[str],
+    versions: set[str] | None,
     cvss_mismatch: bool,
     not_rescored: bool = False,
     new_findings: bool = False,
@@ -605,7 +601,7 @@ def _matches_task_group_fields(
         return False
     if dependency and fields["dependency_relationship"] not in dependency:
         return False
-    if not _matches_versions(fields["versions_lower_set"], versions):
+    if versions is not None and fields["versions_lower_set"].isdisjoint(versions):
         return False
     if scope and versions and fields["team_tags_by_version"] is not None:
         version_tags = set().union(*(
@@ -1492,6 +1488,7 @@ def query_task_groups(
     assignee: str,
     dependency: list[str],
     versions: list[str],
+    version_ranges: list[str] | None = None,
     cvss_mismatch: bool,
     not_rescored: bool = False,
     new_findings: bool = False,
@@ -1530,6 +1527,7 @@ def query_task_groups(
     dynamic_context_key: str = "",
     cache_only: bool = False,
 ) -> dict[str, Any] | None:
+    ranges = parse_project_version_ranges(version_ranges or [])
     effective_offset = decode_task_group_cursor(cursor) if cursor else offset
     cutoff, normalized_mode, basis = resolve_cutoff(
         cutoff, cutoff_mode, attributed_before_days, attribution_mode,
@@ -1606,6 +1604,7 @@ def query_task_groups(
     selected_teams = _normalized_lower_set([*(teams or []), *([team] if team else [])])
     team_assessment = str(team_assessment or "ANY").upper() if selected_teams else "ANY"
     cache_key += (tuple(sorted(flag_set)),)
+    cache_key += (tuple(sorted(set(ranges))),)
     cache_key += (tuple(sorted(evidence_set)), evidence_snapshot["revision"], team_assessment, tuple(sorted(selected_teams)))
     while True:
         reservation = _reserve_query_cache_entry(
@@ -1644,7 +1643,10 @@ def query_task_groups(
             component_terms = _search_terms(component)
             assignee_terms = _search_terms(assignee)
             dependency_set = _normalized_upper_set(dependency)
-            version_set = _normalized_lower_set(versions)
+            exact_versions = _normalized_lower_set(versions)
+            version_set = exact_versions or None
+            if ranges:
+                version_set = exact_versions | project_versions_in_ranges(index["counts"]["versions"], ranges)
             normalized_team_aliases = _normalized_team_aliases(team_aliases)
             normalized_team_groups = _normalized_team_groups(team_groups)
             normalized_team_group_structure = (
@@ -1667,7 +1669,7 @@ def query_task_groups(
                 or component_terms
                 or assignee_terms
                 or dependency_set
-                or version_set
+                or version_set is not None
                 or cvss_mismatch
                 or not_rescored
                 or new_findings

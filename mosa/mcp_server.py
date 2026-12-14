@@ -357,6 +357,8 @@ class McpToolService:
         teams: list[str] | None = None,
         severity: list[str] | None = None,
         analysis_state: list[str] | None = None,
+        versions: list[str] | None = None,
+        version_ranges: list[str] | None = None,
         awaiting_review: bool = False,
         non_compliant: bool = False,
         cutoff: str = "",
@@ -384,6 +386,8 @@ class McpToolService:
                 teams=[str(v) for v in teams or []],
                 original_severity=[str(v).upper() for v in severity or []],
                 analysis=[str(v).upper() for v in analysis_state or []],
+                versions=versions or [],
+                version_ranges=version_ranges,
                 awaiting_review=bool(awaiting_review),
                 non_compliant=bool(non_compliant),
                 cutoff=str(cutoff or ""),
@@ -1178,6 +1182,8 @@ def build_mcp_server(service: McpToolService) -> Any:
         teams: list[str] | None = None,
         severity: list[str] | None = None,
         analysis_state: list[str] | None = None,
+        versions: list[str] | None = None,
+        version_ranges: list[str] | None = None,
         awaiting_review: bool = False,
         non_compliant: bool = False,
         cutoff: str = "",
@@ -1195,6 +1201,9 @@ def build_mcp_server(service: McpToolService) -> Any:
         product_component: team-mapped product module name; component: affected
         library name. Both match case-insensitive substrings (all words required).
         Project and catch-all ownership do not imply a product module.
+        versions matches exact release labels. version_ranges adds alternatives,
+        e.g. [">=6.0.0 <=6.15.6", ">=7.0.0 <7.2.0"]. Bounds in one range
+        must both match a numeric release label.
         lifecycle: OPEN, INCOMPLETE, INCONSISTENT (Conflicting),
         READY_FOR_APPROVAL, ASSESSED. Rows report the lifecycle; Ready for
         approval is reported as NEEDS_APPROVAL. As a filter value
@@ -1229,6 +1238,8 @@ def build_mcp_server(service: McpToolService) -> Any:
             teams=teams,
             severity=severity,
             analysis_state=analysis_state,
+            versions=versions,
+            version_ranges=version_ranges,
             awaiting_review=awaiting_review,
             non_compliant=non_compliant,
             cutoff=cutoff,

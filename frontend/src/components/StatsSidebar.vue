@@ -8,6 +8,7 @@ import { REOPEN_REASON_LABELS } from '../lib/assessmentReopening'
 import FacetFilter from './FacetFilter.vue'
 import TeamFilter from './TeamFilter.vue'
 import CutoffFilter from './CutoffFilter.vue'
+import ProjectVersionRanges from './ProjectVersionRanges.vue'
 import DonutChart from './DonutChart.vue'
 import { distributionSegments, SEVERITY_CHART_COLORS, ANALYSIS_CHART_COLORS } from '../lib/statisticsCharts'
 import { ORIGINAL_SEVERITIES, SSVC_STATUSES, ssvcLabel } from '../lib/ssvc'
@@ -153,6 +154,11 @@ const toggleVersionDropdown = (toggle: () => void, isOpen: boolean) => {
 }
 const selectedVersions = computed(() => props.filters.versionFilterInput
     .split(',').map(v => v.trim()).filter(Boolean))
+const selectedVersionLabel = computed(() => {
+    const ranges = props.filters.versionRanges?.length || 0
+    const rangeLabel = ranges === 1 ? '1 range' : `${ranges} ranges`
+    return [...selectedVersions.value, ...(ranges ? [rangeLabel] : [])].join(', ') || 'All versions'
+})
 const isVersionSelected = (version: string) =>
     selectedVersions.value.some(v => v.toLowerCase() === version.toLowerCase())
 const versionOptions = computed(() => {
@@ -541,12 +547,12 @@ const cutoffCount = computed(() => facets.value.cutoff ?? props.resultCounts.tot
                                         :aria-controls="isOpen ? menuId : undefined"
                                         aria-haspopup="listbox"
                                         aria-label="Project versions"
-                                        :title="selectedVersions.join(', ') || 'All versions'"
+                                        :title="selectedVersionLabel"
                                         :data-connected-dropdown-trigger="isOpen ? (opensAbove ? 'above' : 'below') : undefined"
                                         class="flex min-h-10 w-full items-center justify-between rounded-lg border border-gray-600/50 bg-gray-950/30 px-3 text-sm font-medium text-gray-200 outline-none transition-colors hover:border-gray-600/60 hover:bg-gray-950/40 focus:border-[var(--mosa-action)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400"
                                         @click="toggleVersionDropdown(toggle, isOpen)"
                                     >
-                                        <span class="min-w-0 truncate text-left">{{ selectedVersions.length ? selectedVersions.join(', ') : 'All versions' }}</span>
+                                        <span class="min-w-0 truncate text-left">{{ selectedVersionLabel }}</span>
                                         <ChevronDown :size="14" class="ml-2 shrink-0 text-gray-400 transition-transform" :class="isOpen ? 'rotate-180' : ''" aria-hidden="true" />
                                     </button>
                                 </template>
@@ -580,6 +586,8 @@ const cutoffCount = computed(() => facets.value.cutoff ?? props.resultCounts.tot
                                     </div>
                                 </template>
                             </CustomSelect>
+                            <ProjectVersionRanges :ranges="filters.versionRanges || []" :versions="availableVersions"
+                                @update:ranges="updateFilter('versionRanges', $event)" />
                         </div>
 
                         <div class="space-y-1.5">

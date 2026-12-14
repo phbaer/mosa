@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { versionsInRanges } from '../../src/lib/projectVersionRanges';
 
 type GroupedTaskItem = Record<string, any>;
 
@@ -161,6 +162,13 @@ export async function mockGroupedVulnTask(
         const cutoffMode = url.searchParams.get('cutoff_mode') || 'before';
         const cutoffBasis = url.searchParams.get('cutoff_basis') || 'published';
         const versions = url.searchParams.getAll('versions').flatMap(value => value.split(',')).filter(Boolean);
+        const ranges = url.searchParams.getAll('version_ranges');
+        const hasVersionFilter = !!(versions.length || ranges.length);
+        if (ranges.length) versions.push(...versionsInRanges(
+            [...new Set<string>(groups.flatMap(group => (group.affected_versions || [])
+                .map((version: any) => version.project_version)))],
+            ranges,
+        ));
         const filteredGroups = groups.filter(group => {
             for (const [parameter, values] of [
                 ['product_component', group.list_metadata?.product_components || (group.affected_versions || []).flatMap((v: any) => (v.components || []).flatMap((c: any) => c.product_components || []))],
@@ -171,7 +179,7 @@ export async function mockGroupedVulnTask(
             }
             if (reopened && !group.list_metadata?.reopened) return false;
             if (reopenReason && !group.list_metadata?.reopen_reasons?.includes(reopenReason)) return false;
-            if (versions.length && !(group.affected_versions || []).some((v: any) => versions.includes(v.project_version))) return false;
+            if (hasVersionFilter && !(group.affected_versions || []).some((v: any) => versions.includes(v.project_version))) return false;
             if (cutoffStatus(group, cutoff, cutoffMode, versions, cutoffBasis) === null) return false;
             const tags = (group.tags || []).map((tag: string) => tag.toLowerCase());
             if (selectedTeams.length && !selectedTeams.some(name => tags.includes(name))) return false;

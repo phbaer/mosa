@@ -29,6 +29,7 @@ from .bulk_workflows.team_assessment_restore import (
 from .dt_client import DTClient
 from .first_seen import cutoff_range_start_ms, normalize_cutoff
 from .ports import AssessmentHistorySource
+from .project_version_ranges import parse_project_version_ranges
 from .review_jobs import ReviewJob, reviewer_job
 from .task_access import completed_task_full_groups as _completed_task_full_groups
 from .task_access import task_for_user as _task_for_user
@@ -68,6 +69,7 @@ class BulkWorkflowFilters(BaseModel):
     assignee: str = ""
     dependency: list[str] = Field(default_factory=list)
     versions: list[str] = Field(default_factory=list)
+    version_ranges: list[str] = Field(default_factory=list)
     cvss_mismatch: bool = False
     not_rescored: bool = False
     new_findings: bool = False
@@ -86,6 +88,12 @@ class BulkWorkflowFilters(BaseModel):
     # Retired (ADR 0015): read as ``cutoff=<N>d`` when no cutoff is given.
     attributed_before_days: int | None = None
     attribution_mode: str = "older"
+
+    @field_validator("version_ranges")
+    @classmethod
+    def _valid_version_ranges(cls, value: list[str]) -> list[str]:
+        parse_project_version_ranges(value)
+        return value
 
     @field_validator("cutoff")
     @classmethod
