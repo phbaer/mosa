@@ -563,4 +563,4 @@ as routing hints; the generic entry point is `skills/project-entrypoint/SKILL.md
 [MIT License](LICENSE). The mosa image includes CycloneDX frontend/backend SBOMs,
 served at `/api/sbom` and `/api/sbom/html`.
 
-The proposed [mCVAF framework](docs/mCVAF-formal-framework-specification.md) describes a future contextual prioritisation layer. Its [implementation specification](docs/mCVAF-specification-en.md) and [acceptance cases](docs/validation/mcvaf-context-cases.md) are drafts awaiting validation.
+The proposed [mCVAF framework](docs/mCVAF-formal-framework-specification.md) describes a future prioritisation in three levels: an automatic baseline from CVSS, EPSS and KEV, context configured per product and team-owned component, and assessments of individual findings. Its [implementation specification](docs/mCVAF-specification-en.md) and [acceptance cases](docs/validation/mcvaf-context-cases.md) are drafts awaiting validation.

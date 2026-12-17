@@ -1,9 +1,9 @@
 ---
 title: mosa Contextual Vulnerability Assessment Framework (mCVAF)
-subtitle: Formal framework specification and concept paper foundation
-version: 0.2-draft
+subtitle: Formal framework specification
+version: 0.3-draft
 status: Proposed — not validated
-companion: mCVAF-specification-en.md (revision 0.2)
+companion: mCVAF-specification-en.md (revision 0.3)
 date: 2026-12-17
 ---
 
@@ -11,289 +11,195 @@ date: 2026-12-17
 
 ## Abstract
 
-Existing vulnerability assessment standards address different questions: Common Vulnerability Scoring System (CVSS) [[1]](#ref-1) characterizes technical severity, the Exploit Prediction Scoring System (EPSS) [[3]](#ref-3) predicts exploitation activity in the wild, Stakeholder-Specific Vulnerability Categorization (SSVC) [[4]](#ref-4) supports stakeholder-specific decisions, and Vulnerability Exploitability eXchange (VEX) [[7]](#ref-7) communicates product applicability. None of these inputs alone establishes the importance of a vulnerability in a particular organizational deployment. mCVAF proposes a standards-aware semantic abstraction layer that integrates these inputs with product knowledge, deployment evidence and structured expert judgment. A versioned resolution process produces canonical assessment factors, which independent evaluation policies transform into contextual severity and remediation importance. The framework preserves source semantics, uncertainty, provenance and reproducibility. This document defines the proposed conceptual model, formal contracts, reference policy and validation agenda. It is opinionated and probabilistic, hence it cannot claim predictive accuracy or standardization.
+Public scores answer different questions. CVSS [[1]](#ref-1) [[2]](#ref-2) describes technical severity, EPSS [[3]](#ref-3) estimates exploitation activity in the wild, and the KEV catalog [[5]](#ref-5) records known exploitation. None of them says how urgent a vulnerability is in a particular product. mCVAF prioritises findings in three levels. Level 1 classifies every finding automatically from public facts. Level 2 narrows the result with a few properties that product owners and component teams configure once, such as exposure and the protection needs of the data a component processes. Level 3 adds assessments of individual findings. Levels 1 and 2 already classify findings that nobody has assessed. Each level can refine the result of the one below; missing information never lowers it.
 
-**Keywords:** vulnerability management, contextual severity, risk-based prioritization, CVSS, SSVC, EPSS, VEX, evidence provenance, decision support.
+mCVAF is a proposal. Its thresholds and priority table are policy choices that have not been validated against real findings.
 
-## 1. Motivation and research questions
+## 1. Goals and principles
 
-A vulnerability identifier describes a weakness, not the actual, concrete organizational risk scenario. Identical vulnerabilities may have different consequences and remediation urgency across product releases and deployments. Manual assessment is expensive and inconsistent; direct aggregation of external scores can double-count information or conflate severity with threat.
+mCVAF helps teams decide what to address first. It follows these principles:
 
-mCVAF tries to answer the question whether a shared semantic model can (1) reuse heterogeneous assessment evidence without losing meaning, (2) minimize manual assessment through contextual inheritance, (3) produce transparent, reproducible decisions and (4) support different organizational policies without re-collecting the same evidence.
+1. **Classified from the start.** Every finding receives a priority as soon as public facts are available, without manual work.
+2. **Two dimensions, not one number.** Severity (how bad a successful attack would be here) and threat (how likely an attack is) stay separate classes. The priority is looked up from both, so a team can see which of them changed.
+3. **Context refines, absence never lowers.** Context can raise or lower severity. A missing or expired fact leaves the result of the level below unchanged.
+4. **Standard semantics where possible.** Context is expressed as CVSS environmental metrics. A level 2 or 3 change is a recognisable metric, not a private formula.
+5. **No automatic rescoring from derived data.** Properties derived from a threat model or another source are proposals. They change a priority only after the owner of the scope confirms them.
+6. **Low priority is not closure.** Affected findings stay visible and owned at every priority. Only a separately reviewed *not affected* or *fixed* decision closes its exact scope, with evidence and history retained.
 
-The proposed approach is the combination of canonical semantics, evidence resolution and policy separation. There are quite some established, existing frameworks; this approach tries to abstract from some, inherit from others, and provide a simplification layer for those assessing risks in a concrete product setup.
+MUST, SHOULD and MAY express requirements, recommendations and permissions within this proposal. They do not refer to external standards. The [implementation specification](mCVAF-specification-en.md) defines fields, rules and interfaces.
 
-## 2. Scope and normative language
+## 2. Relationship to existing approaches
 
-mCVAF prioritizes vulnerability response so teams can decide what to address first across products and deployments. An assessment MUST keep affected and unresolved findings visible and actionable throughout their lifecycle. A lower priority, an approved assessment, an exception or an accepted risk MUST NOT mark a finding fixed, remove it from the backlog, or eliminate ownership and follow-up. Mitigations can inform ordering when supported by evidence, but do not by themselves establish remediation. Reassessment MUST occur when material evidence, controls or circumstances change.
-
-Applicability and remediation are distinct decisions. A separately authorized workflow MAY mark an exact scope fixed or not affected when supported by evidence and review. It MUST retain the finding, evidence, scope and history, and MUST NOT extend that conclusion to other scopes. Unknown or unverified applicability stays open. mCVAF does not provide a shortcut for dismissing vulnerabilities.
-
-mCVAF applies to identified software vulnerabilities in products and deployments. Medical products are the first application. The core applies to regulated and unregulated uses. A product assessment can be complete and approved for its declared release scope while deployment risk remains undetermined. The framework does not replace incident response, business impact analysis, safety analysis or formal risk acceptance. It does not estimate an asset-specific probability of compromise without a separately validated model.
-
-MUST, SHOULD and MAY express requirements, recommendations and permissions within this proposed framework. They do not imply requirements imposed by external standards. The companion implementation specification defines engineering details. This paper may propose refinements which then require adjustments before implementation.
-
-## 3. Relationship to existing approaches
-
-| Source | Semantic contribution | Boundary |
+| Source | Used for | Boundary |
 |---|---|---|
-| CVSS v3.1/v4.0 [[2]](#ref-2) [[1]](#ref-1) | Technical characteristics and severity, environmental and threat metrics where available | Base score is not organizational risk; versions differ |
-| SSVC | Decision points and stakeholder-specific action decisions | Tree identity and version matter; final decisions are not interchangeable scores |
-| EPSS | Estimated probability of exploitation activity in the wild in the next 30 days | Not probability of compromise of a particular asset |
-| Cybersecurity and Infrastructure Security Agency (CISA) Known Exploited Vulnerabilities (KEV) catalog [[5]](#ref-5) | Evidence of known exploitation | Non-listing does not establish absence of exploitation |
-| Common Security Advisory Framework (CSAF) [[6]](#ref-6) / VEX | Product-specific applicability and remediation assertions | Scope and justification must be checked |
-| Asset and product inventories | Identity, versions, architecture and deployment state | Inventory presence alone does not establish exploitability |
-| Business impact analysis | Security requirements and organizational consequences | Requires accountable business ownership |
+| CVSS v3.1 / v4.0 | Base severity; environmental metrics carry levels 2 and 3 | The base score is not the risk in a product |
+| EPSS | Threat class | Probability of exploitation activity in the wild within 30 days, not of compromise of a particular asset |
+| CISA KEV | Threat class *exploited* | Not being listed does not prove absence of exploitation |
+| CSAF / VEX [[6]](#ref-6) [[7]](#ref-7) | Applicability (level 3) | Valid only for the exact product and with its justification |
+| SSVC [[4]](#ref-4) | Exploitation and automation evidence | mCVAF does not claim SSVC conformance; its table is a simpler, comparable decision rule |
+| Threat model | Proposals for level 2 properties | Proposals only; see principle 5 |
 
-mCVAF MUST retain source-native records. It is an abstraction layer over those, not a replacement standard or a claim of SSVC/CVSS conformance.
+mCVAF keeps the source records unchanged and adds its own classes beside them. It does not replace CVSS or claim to predict compromise.
 
-## 4. Conceptual architecture
+## 3. The three levels
 
 ```mermaid
-flowchart TD
-  A[Public vulnerability intelligence] --> N[Versioned semantic mappings]
-  B[Product evidence] --> E[Canonical evidence assertions]
-  U[Domain profiles and intended use] --> E
-  O[Applicable obligations] --> P
-  C[Deployment evidence] --> E
-  D[Reviewer judgments] --> E
-  N --> E
-  E --> R[Scope-aware evidence resolution]
-  R --> F[Effective factor vector]
-  F --> S[Contextual severity policy]
-  F --> P[Remediation importance policy]
-  S --> P
-  S --> T[Decision and explanation]
-  P --> T
+flowchart LR
+  F[Public facts: CVSS, EPSS, KEV] --> L1[Level 1: public baseline]
+  TM[Threat model] -. proposals .-> L2
+  L1 --> L2[Level 2: product and component context]
+  L2 --> L3[Level 3: finding assessment]
+  L3 --> P[Severity, threat, priority and trace]
+  D[Domain profile] -. domain indicators .-> P
+  O[Obligations] -->|priority floors| P
 ```
 
-The mapping layer translates evidence; the resolver determines effective contextual values; policies determine outputs. No source adapter may silently impose a remediation policy.
-
-## 5. Formal domain model
-
-Let V be the set of vulnerabilities, P the set of product releases, D the set of deployments, C the set of component instances, and T the set of evaluation times. A finding is a tuple `x = (v, p, d, c)` with `d ∈ D ∪ {⊥}`. Release p identifies its product and build revision. Component instance c belongs to p and any specified deployment runs p. A product-only finding uses an absent deployment identifier, not a fictitious deployment. An evaluation is identified by the assessment context, evaluation time, evidence snapshot and policy versions.
-
-Let F be a registry of canonical factors. Each factor f has a typed domain `Dom(f)`, a definition, applicable scopes, permitted acquisition methods, resolution rules and dependencies. `unknown`, `conflict` and `not_applicable` are explicit semantic states distinct from domain values. A resolved assessment is a partial typed vector over F, not a sum of external scores.
-
-### 5.1 Canonical dimensions
-
-| Dimension | Definition | Representative factors | Role |
-|---|---|---|---|
-| Applicability | Presence of affected functionality and required conditions in scope | Component version, code presence, feature state, VEX | Gate |
-| Exposure | Accessibility to a plausible attacker | Network path, entry point, accessible population | Severity input |
-| Exploitability | Feasibility of successful exploitation given prerequisites and controls | Complexity, privileges, interaction, reachability, mitigations | Severity input |
-| Threat landscape | Observed or predicted exploitation activity | EPSS, KEV, exploit evidence, threat relevance | Importance input |
-| Security requirements | Required confidentiality, integrity and availability of the asset | confidentiality, integrity and availability (CIA) requirements, business criticality | Impact input |
-| Potential impact | Plausible consequences conditional on successful exploitation | Technical CIA effects, safety, propagation, business harm | Severity input |
-| Remediation effort | Resources, dependencies and operational constraints of treatment | Patch complexity, downtime, alternatives | Planning input |
-| Assessment confidence | Quality, completeness and consistency of evidence | Evidence strength, freshness, disagreement | Review input |
-
-These dimensions are semantically distinct, not statistically independent. A policy MUST document dependencies and avoid counting the same evidence twice.
-
-### 5.2 Evidence assertions
-
-An assertion is a tuple `a = (id, factor, value, scope, source, method, evidence, confidence, valid_from, valid_until, observed_at, review_state, mapping_version, assumptions, dependencies)`.
-
-Scope identifies vulnerability, product release, component, deployment, intended use, profile, scenario or a valid combination. Acquisition methods are imported, derived, inherited, discovered and estimated. Confirmation is an independent review state. Evidence may reference a raw advisory, inventory observation, test, analysis or documented expert rationale. Confidence is ordinal (low, medium, high, unknown) unless a calibrated alternative is approved.
-
-Assertions MUST be immutable or revisioned. Corrections supersede earlier assertions without erasing history. Unknown values MUST NOT be encoded as zero, false or low.
-
-### 5.3 Assessment contexts and scenarios
-
-Let U denote intended uses, G domain profiles, H consequence scenarios and B versioned sets of obligations. An assessment evaluates a finding in a context `κ = (x, u, Γ, h, b)`, where u and h may be absent, Γ is a finite set of applicable profile revisions and b identifies the obligations assessment. Each scenario records an entry path, prerequisites, affected asset, technical consequence and plausible operational consequence. Distinct outcomes such as disclosure and loss of service MUST remain individually traceable. An absent scenario permits shared evidence collection but cannot settle an unresolved material scenario.
-
-| Scope | Question answered | Reusable result |
-|---|---|---|
-| Vulnerability | What functionality and conditions does the advisory describe? | Technical facts with their source scope |
-| Product release | Which component instance and paths exist in this build? | Approved integration facts and conditional conclusions |
-| Intended use and domain | What depends on the affected function, and what harm could follow? | Protection requirements and consequence criteria for matching uses |
-| Deployment | Which conditions and controls actually hold here? | Verified local facts and a decision for this deployment and scenario |
-
-A profile can apply across products. A release can serve several uses, and one deployment can serve several workflows. Each material use and scenario MUST be evaluated separately. A deployment without a matching profile can use explicit local evidence for the same required factors. Missing requirements remain unknown.
-
-### 5.4 Domain profiles and obligations
-
-A domain profile MUST declare its identifier, revision, owner, approval and validity, applicability predicate over use and asset characteristics, required factors, protection needs by security property, consequence criteria and evidence requirements. Each extension declares its typed values, meaning, resolution rule and mapping to the common policy, or explicitly requires separate review. An unsupported material extension blocks a final decision. Profiles MUST NOT assert observed deployment conditions.
-
-Medical use is the initial focus. For example, a diagnostic workflow may require integrity of results and a separate assessment of patient harm. A profile for an unrelated service could instead consider loss of work or service interruption. These examples do not establish obligations or supply validated profiles.
-
-Obligations are independent of domain membership. Each rule records its source, applicability conditions (such as jurisdiction, intended use or contract), effective interval, owner, revision and required action or priority floor. The applicability assessment MUST distinguish an approved empty set from an unresolved set. An unregulated use can have contractual or internal obligations. A domain label alone neither imposes nor waives a rule. Unresolved applicability requires review. Apply all compatible actions and the most urgent applicable floor. Route incompatible actions to the accountable owner without silently dropping either.
-
-For overlapping profiles retain all applicable requirements. For the same asset, use and property, combine comparable minimum requirements by taking the highest minimum. Preserve incomparable scales or disputed applicability as a conflict pending review. A local observation cannot waive a protection requirement.
-
-
-## 6. Semantic mapping and prepopulation
-
-A mapping is a versioned partial function from a source record and its scope to zero or more canonical assertions. Each mapping declares its source schema, target factor, transformation, assumptions and relationship type: exact, partial, derived or unsupported. Exact means semantic equivalence under declared conditions, not merely identical labels.
-
-| Source metric | Canonical target | Mapping constraint |
-|---|---|---|
-| CVSS AV | Attack vector | Does not establish actual exposure |
-| CVSS AC, AT | Complexity, attack requirements | Preserve version-specific meaning; AT absent in v3.1 |
-| CVSS PR, UI | Privilege and interaction prerequisites | Do not infer actual IAM or user population |
-| CVSS impact metrics | Technical consequences | Do not infer business damage directly |
-| CVSS CR/IR/AR | Security requirements | Context-specific; preserve source scope |
-| CVSS E / SSVC Exploitation | Exploitation evidence | Version-specific mapping; preserve distinctions |
-| CVSS AU / SSVC Automatable | Automation potential | Related, not universally equivalent |
-| SSVC Technical Impact | Technical consequences | Partial mapping; retain original decision point |
-| SSVC mission or well-being points | Mission or safety context | Tree-specific; no automatic equivalence to local requirements |
-| EPSS probability and percentile | Threat indicators | Preserve date and distinct units |
-| KEV membership | Known exploitation evidence | Absence means not listed |
-| VEX status | Applicability candidate | Validate exact product and justification |
-
-A final CVSS score or SSVC action alone MUST NOT be reverse-engineered into underlying factors. Unsupported mappings produce no invented values. Mapping coverage and semantic loss SHOULD be measured.
-
-## 7. Context resolution and uncertainty
-
-For a context k = κ, time t and factor f, let `A_f(k,t)` be the set of eligible assertions matching the scope and validity interval. A versioned resolver `R_f(A_f, k, t)` returns an effective value or explicit unresolved state, supporting assertion IDs, conflict status and rationale.
-
-Resolution MUST apply factor-specific authority rules. Public facts favor authoritative sources for the fact; actual deployment state favors verified deployment evidence over product defaults. Inheritance is allowed only when scope and assumptions match. Estimates may fill gaps but may not silently override verified evidence. Material contradictions MUST remain visible and trigger review. Expired evidence remains in history but is not eligible as current evidence.
-
-Prepopulation is the process of acquiring, mapping and resolving assertions before human review. Reviewers receive only missing, disputed or policy-required questions, with existing evidence visible. Estimates use anchored ordinal scales and documented assumptions. For example, exposure high means broadly accessible through a relevant attack path; low means a demonstrably restricted path, not merely an undocumented one.
-
-The effective vector and any conservative policy substitutions MUST be stored separately. A provisional high-risk assumption is not a verified high-risk fact.
-
-### 7.1 Specialization and composition
-
-Let `M(s)` be the set of concrete contexts satisfying scope predicate s, including the authorized tenant boundary for private evidence. A context k specializes s when `M(k) ≠ ∅` and `M(k) ⊆ M(s)`. Missing information does not prove containment. A product assessment without a deployment can supply conditional product facts. It makes no claim that all installations satisfy a deployment condition.
-
-```text
-eligible(a,k,t) =
-    current(a,t) AND permitted(a,k) AND specializes(k,a.scope)
-    AND proven(a.assumptions,k,t) AND allowed(a.factor,a.method,k)
-A = union by (assertion ID, revision) of authorized team contributions
-A_f(k,t) = { a in A | a.factor = f AND eligible(a,k,t) }
-```
-
-Only proven predicates pass. Record failed and unknown predicates separately. Current excludes expired, superseded and rejected assertions. Drafts and estimates may inform provisional review but MUST NOT satisfy a requirement for verified evidence. A contradiction between verified claims about the same condition requires review. A verified local observation differing from a declared default specializes that default.
-
-| Evidence | Reuse condition |
-|---|---|
-| Component and architecture | Matching build, instance and relevant paths, or documented equivalence |
-| Conditional product mitigation | Required feature state and assumptions independently established |
-| Domain requirement | Matching approved profile, asset and use |
-| Actual exposure or local control | Matching deployment and relevant configuration revision |
-| Approval or risk acceptance | Exact authorized scope and decision revision only |
-
-Component teams supply code facts, architects supply paths, product owners confirm build coverage, and domain and deployment owners supply consequences and local state. The reviewer resolves the union against required contributions for the declared scope. Missing contributions and unresolved material conflicts block final approval. Submission order MUST NOT affect resolution. Store dependency links to supporting revisions and assumptions. A material change invalidates dependent approvals pending reevaluation while preserving prior decisions and unrelated scopes.
-
-
-## 8. Formal evaluation model
-
-Let `z = R(A,k,t)` denote the effective vector. Let `πs` and `πi` be versioned severity and importance policies. Define:
-
-```text
-S = πs(z)                  contextual severity
-I = πi(z, S, obligations)  remediation importance
-Q = review_policy(z)       review requirements
-W = planning_policy(I, effort, constraints)  treatment plan
-```
-
-The source-native technical severity is retained separately. S is a contextual severity class; I is an action priority. Neither is necessarily a probability or monetary loss. In the reference policy, threat indicators affect I but not S. A threat-inclusive risk policy MAY be defined as a distinct output with explicit semantics. Effort and confidence do not reduce computed severity.
-
-### 8.1 Reference ordinal policy
-
-This section restates the companion revision 0.2 policy and identifies refinements for approval. Applicability is affected, verified not affected, fixed, or under investigation. Verified not affected or fixed produces not-applicable severity for the verified scope. A separately authorized workflow may close that scope with supporting evidence and retained history. Confirmed exploitation of the deployment independently triggers incident response even if remediation is already closed.
-
-Exposure and exploitability are classified low, medium or high. Contextual likelihood is high when both are high, low when both are low, and medium otherwise. Here likelihood is an ordinal feasibility proxy, not a calibrated probability. Impact is classified low, medium, high or critical using technical consequences and security requirements; the proposed derivation in [DEC-05](mCVAF-specification-en.md) requires validation. Evaluate each affected asset and property against its applicable protection needs and operational consequences before selecting the highest scenario impact. Credit each control mechanism once. Unknown material inputs receive conservative provisional substitutions under an approved policy.
-
-| Contextual likelihood / impact | Low | Medium | High | Critical |
+| Level | Scope | Supplied by | Effort | Contributes |
 |---|---|---|---|---|
-| Low | Low | Low | Medium | High |
-| Medium | Low | Medium | High | Critical |
-| High | Medium | High | Critical | Critical |
+| 1 Public baseline | Vulnerability | Feeds, automatically | None | Base severity, threat class |
+| 2 Context | Product or release; team-owned component group; optionally a deployment | Product owner; owning team; deployment owner | Once, then on change | Exposure, runtime role, protection needs |
+| 3 Assessment | Finding, or component version across releases | Owning team, reviewer | Per finding | Applicability, reachability, mitigations, specific impact |
 
-Base importance: Low=P3; Medium=P2; High or Critical=P1. Confirmed exploitation of the deployment triggers P0 and incident response. Credible active exploitation or KEV plus high exposure imposes P1 minimum. High threat imposes P1 for Medium or greater severity and P2 for Low severity. Approved regulatory and safety obligations may impose further floors. Choose the most urgent applicable floor. Unknown applicability cannot justify closure. Exceptions to deadlines are separate accountable decisions, not changes to computed severity.
+**Level 1** uses the preferred CVSS vector of the vulnerability for severity and KEV, exploitation evidence and EPSS for threat.
 
-Threat thresholds, factor classification anchors, impact derivation and service-level agreements (SLAs) remain configurable and require approval. The reference policy is not a validated risk model. Numerical scoring is optional; a 0–10 index would require explicit scale semantics, aggregation, sensitivity analysis and calibration. Ordinal classes must not be treated as interval measurements without justification.
+**Level 2** describes how a product and its components are built and used. A product owner sets defaults for a product or release. A team sets values for the components it owns, which override the product defaults for those components. The properties are few and coarse, so that they can be set without examining individual findings. Product and component values describe what the product itself enforces, for example an interface that only listens locally. Assumptions about the operator's environment, such as network segmentation in a hospital, are deployment values.
 
-### 8.2 Worked example
+**Deployments are optional.** A deployment scope MAY add values for one installation. Deployment values that raise severity always apply. Deployment values that lower it apply only where the domain profile permits it (section 4.5). For medical products the profile does not permit it by default: the operator's environment is usually not credited as a mitigation of the product.
 
-Two deployments share CVSS 9.8 and EPSS 0.65. Both are affected, with high exploitability and high potential impact after considering security requirements. Deployment A has high exposure; B has low exposure. A has high contextual likelihood and Critical severity; B has medium contextual likelihood and High severity. Both receive P1 under the reference policy. This illustrates that severity can differ while action priority remains equal. EPSS is not interpreted as a 65% chance of either deployment being compromised. A change to EPSS alone does not alter severity under this policy.
+**Level 3** records what a team found for one finding or one component version: whether it is affected, whether the vulnerable code is reachable, which mitigations apply and what a successful attack would do.
 
-### 8.3 Installed-base coverage
+## 4. Formal model
 
-Freeze the supported releases, relevant component instances, uses, deployments and scenarios at evaluation time. Let K be the expected contexts at the declared reporting scope and E the contexts with current evaluations. Report `K − E` as missing and distinguish unknown inventory coverage from an empty set. A release summary cannot establish installed-base coverage without a deployment inventory.
+### 4.1 Findings
 
-For each release retain affected, fixed, verified unaffected, unresolved and missing contexts, review status and contributing decision IDs. Report the highest applicable severity and most urgent priority separately with their originating contexts under comparable policies. Keep incomparable policies separate. A summary MUST NOT confer approval or risk acceptance. Claim complete coverage only for a known inventory with every required context reviewed and no material gaps. Coverage of assessments does not imply remediation.
+Let V be the vulnerabilities, P the product releases, C the component instances and D the deployments. A finding is `x = (v, p, c, d)` with c a component of release p and `d ∈ D ∪ {⊥}`: d is either a deployment that runs p, or `⊥` ("bottom"), meaning the finding has no deployment. A finding with `d = ⊥` assesses the release itself, not any particular installation; it MUST NOT be represented by a fictitious default deployment. `⊥` means "no deployment", which differs from a property whose value is unknown.
 
-## 9. Required properties and verification
+### 4.2 Context as environmental metrics
 
-| ID | Property | Verification approach |
+Let `b(v)` be the preferred base vector of v. Each level contributes a partial assignment of environmental metrics and mCVAF properties:
+
+```text
+e1(x) = ∅                                   level 1 adds no context
+e2(x) = e_product(p) ⊕ e_component(c) ⊕ e_deployment(d)
+e3(x) = e_assessment(x)                     finding or component-version assessment
+e(x)  = e2(x) ⊕ e3(x)                       a ⊕ b: b's values override a's, metric by metric
+```
+
+`e_product(p)` combines product and release values, release values overriding. `e_deployment(⊥) = ∅`, and `e_deployment(d)` contains only the values the domain profile admits (section 3).
+
+Only **confirmed** values that are **current** take part. Proposed, rejected and expired values are ignored, so the effective value falls back to the level below. An unknown value is never assigned; it leaves the metric at its CVSS default, which is the worst case for environmental metrics.
+
+Severity is the CVSS qualitative rating of the base vector with the effective environmental metrics:
+
+```text
+S(x) = rating(cvss(b(v), e(x)))   ∈ {None, Low, Medium, High, Critical}
+```
+
+Two mCVAF properties are outside CVSS and apply after this calculation, as defined in the implementation specification: a component that is not part of the delivered runtime has severity at most Low, and a vulnerability without any CVSS rating is treated as High and flagged *unrated*.
+
+The CVSS version is recorded with the severity. Ratings of v4.0 and v3.1 are used as published, although v4.0 tends to score differently; the validation (section 6) compares them. A vulnerability with only a v2 vector is rated from its v2 base score with the v3.1 rating ranges, without environmental metrics, and flagged *v2 only*.
+
+### 4.3 Threat
+
+Threat depends on public facts and on exploitation observed by the owner:
+
+| Threat class | Condition |
+|---|---|
+| Exploited | Listed in KEV or credible reports of active exploitation |
+| Likely | EPSS ≥ 0.10 |
+| Possible | EPSS 0.01 to 0.10, a public proof of concept, or no EPSS value |
+| Unlikely | EPSS < 0.01, no proof of concept and no reported exploitation |
+
+EPSS and KEV apply only when the finding is linked to exactly one CVE. Otherwise both are unknown: the threat class is at least Possible and the finding is flagged *unlinked*. An ambiguous alias never establishes a KEV listing or an Unlikely class.
+
+Teams cannot change the threat class. Confirmed exploitation in a deployment the owner runs triggers incident response (P0) independently of the table.
+
+### 4.4 Priority
+
+CVSS rates network access the same whether it comes from the internet or from an internal network. mCVAF closes only this gap: when the effective attack vector is network and the exposure is confirmed as internal network, the lookup uses the next less urgent threat column. Adjacent, local and physical exposure already lower the CVSS attack vector and do not shift the column, so that one fact is not counted twice. The shift never applies to Exploited.
+
+```text
+T'(x) = next(T(x))      if exposure(x) = internal_network, MAV(x) = N and T(x) ≠ Exploited
+T'(x) = T(x)            otherwise                (next: Likely → Possible → Unlikely → Unlikely)
+P(x)  = most_urgent( M[S(x), T'(x)], floors(x) )
+```
+
+| Severity ↓ / Threat → | Exploited | Likely | Possible | Unlikely |
+|---|---|---|---|---|
+| Critical | P1 | P1 | P2 | P3 |
+| High | P1 | P2 | P3 | P4 |
+| Medium | P1 | P3 | P4 | P5 |
+| Low | P2 | P4 | P5 | P5 |
+
+Severity None yields P5. `floors(x)` are minimum priorities from approved legal, contractual or internal obligations that apply to the scope. Within a priority, findings are ordered by EPSS and then by CVSS score; this ordering carries no further meaning.
+
+Two records sit beside the computed priority without changing it:
+
+- An **exception**, such as an accepted risk for a limited time, with risk owner, reason and expiry.
+- A **working priority** set by a reviewer, with reason and expiry. It orders the backlog instead of the computed priority while it is valid. A working priority more urgent than the computed one needs only the reason; a less urgent one needs the same approval as an exception.
+
+### 4.5 Domain profiles
+
+mCVAF applies to regulated and unregulated domains alike. A domain profile, for example for medical, industrial, financial or general software, is versioned and approved. The implementation specification proposes a [catalog of profiles](mCVAF-specification-en.md#62-proposed-profile-catalog) with default values that owners confirm before they apply. A profile defines:
+
+- **Indicators** shown beside the priority, such as *patient-safety relevant* when a component processing clinical data has a vulnerability affecting integrity or availability. An indicator MUST NOT change S, T or P. It points the owner to a level 2 or level 3 setting, for example very high integrity requirements or safety impact on subsequent systems (CVSS v4 MSI:S), which changes the priority once confirmed.
+- **Floors** from approved obligations. They are part of `floors(x)` and apply to confirmed values only. Examples for medical use: a safety-relevant component with a High or Critical severity and an integrity or availability impact is at least P3 even when the threat is Unlikely; a Critical network-reachable flaw in such a component, or a network-reachable disclosure of health data, is at least P2. This keeps high protection needs from being buried when public threat evidence is sparse.
+- **Default proposals** for level 2 values, which change nothing until confirmed (section 4.6).
+- **Admitted deployment values**, that is, whether deployment values may lower severity. The medical profile admits none by default.
+
+A product can have several profiles. All their floors apply and the most urgent wins; deployment values are admitted only if every profile admits them.
+
+### 4.6 Proposals and confirmation
+
+A source such as a threat model can produce a proposal `q = (scope, property, value, source, source_revision)`. A proposal is shown with the priorities it would produce, but it does not take part in `e(x)`. The owner of the scope confirms or rejects it. A confirmed value records who confirmed it and when, and keeps its source. When the source changes, new proposals are created; confirmed values stay until the owner acts, and any difference is flagged.
+
+### 4.7 Summaries and missing context
+
+A release, product or component group reports its most urgent priority together with the findings and versions that cause it, separately for each policy version. A summary lists releases without current results as gaps; it confers no approval.
+
+Each finding lists the level 2 properties that are unset for its scope and the priority each value would produce. This shows owners which settings matter most. The list is a hint: it changes nothing.
+
+## 5. Required properties
+
+| ID | Property | Verified by |
 |---|---|---|
-| F-01 | Source fidelity: native values remain unchanged | Round-trip and provenance tests |
-| F-02 | Scope isolation: unrelated deployment evidence cannot affect a finding | Cross-scope tests |
-| F-03 | Determinism: identical snapshots and policy versions yield identical outputs and traces | Replay tests |
-| F-04 | Missingness safety: missing evidence cannot alone justify lower priority or closure | Unknown/expiry tests |
-| F-05 | Explainability: every output identifies effective inputs, substitutions and rules | Trace completeness tests |
-| F-06 | Policy independence: policy changes do not mutate source assertions | Version migration tests |
-| F-07 | Monotonicity: worsening a severity input cannot lower severity with other effective inputs fixed under the reference matrix | Exhaustive ordinal enumeration |
-| F-08 | Threat separation: threat-only updates do not alter reference severity | Metamorphic tests |
-| F-09 | Non-discounting: effort or lower confidence cannot reduce computed severity | Metamorphic tests |
-| F-10 | Conflict visibility: contradictory material assertions cannot be silently resolved as verified | Conflict fixtures |
-| F-11 | Inherit only on proven assumptions | CT-01, CT-02 |
-| F-12 | Specialization preserves parent evidence | CT-02 |
-| F-13 | Local conclusions remain local | CT-02 |
-| F-14 | Isolate domain requirements | CT-03, CT-04 |
-| F-15 | Invalidate dependent decisions on material change | CT-05 |
-| F-16 | Compose independently of submission order | CT-06 |
-| F-17 | Account for every supported context | CT-07 |
-| F-18 | Preserve distinct material scenarios | CT-08 |
-| F-19 | Bind approval to scope and revisions | CT-05 |
-| F-20 | Credit each control effect once | CT-09 |
-| F-21 | Keep acceptance within its authorized scope | CT-10 |
-| F-22 | Keep affected and unresolved findings visible and owned at every priority | CT-16, CT-17 |
-| F-23 | Require separate evidence and authorization for fixed or not-affected status | CT-18 |
+| F-01 | Every finding with public facts has a severity, threat and priority without manual input | AT-01 |
+| F-02 | Missing, unknown, proposed or expired context cannot lower a priority compared with the level below | AT-02, AT-07 |
+| F-03 | Derived proposals do not change priorities until confirmed | AT-05 |
+| F-04 | Domain indicators do not change priorities | AT-06 |
+| F-05 | A more severe input or a higher threat class never lowers the priority, other inputs fixed | Exhaustive enumeration of the table |
+| F-06 | Teams cannot change the threat class; only confirmed internal network exposure of a network vector shifts the column, never for Exploited | AT-09, AT-20, AT-26 |
+| F-07 | Context of one product or component group does not affect another | AT-04 |
+| F-08 | Identical inputs and policy versions give identical results | Replay tests |
+| F-09 | Each result names, per metric, the level and record that set it | Trace tests |
+| F-10 | Priority, exception and acceptance never close an affected finding | AT-11 |
+| F-11 | Not affected and fixed require evidence and review and close only their exact scope | AT-08 |
+| F-12 | A summary names the finding and version behind its priority and lists gaps | AT-18 |
+| F-13 | Deployment values lower severity only where the domain profile admits it | AT-22 |
+| F-14 | An ambiguous CVE link cannot establish KEV or an Unlikely threat class | AT-23 |
+| F-15 | A working priority and an exception are kept beside the computed priority, which stays unchanged | AT-11, AT-24 |
 
-See the [context acceptance cases](validation/mcvaf-context-cases.md) for worked inputs and expected results.
+## 6. Validation
 
-Monotonicity is conditional on fixed applicability and comparable factor values; it does not assert that every new piece of evidence must increase risk. A validated correction can legitimately reduce a previously conservative assessment. Missingness safety requires explicit handling of expiry and unresolved conflicts, not just a default value.
+The approach is useful only if levels 1 and 2 separate findings well. Before adoption, measure on real findings:
 
-## 10. Governance and operational semantics
+1. **Spread:** how many findings fall into each priority at level 1 and after typical level 2 settings.
+2. **Movement:** how many findings change priority through level 2, and how many through level 3.
+3. **Agreement:** whether experienced reviewers rank a sample of findings similarly to mCVAF.
+4. **Stability:** how often priorities change through daily EPSS updates.
 
-Public intelligence providers supply source facts; product teams own release-specific applicability and architecture; deployment owners own actual configuration and business owners approve security requirements. Analysts estimate unresolved factors and document evidence. Policy owners approve mappings, thresholds and escalation rules. Risk acceptance requires separate authorization, justification and expiry.
+The [worked example](validation/mcvaf-worked-example.md) shows the levels on one synthetic product. Compare against CVSS-only and EPSS-only ordering. If most findings remain in one or two priorities after level 2, the level 2 properties or the thresholds need revision. Freeze public facts as they were at each decision to avoid using later information.
 
-Evaluation records MUST include finding identity, source and evidence revisions, mapping/resolver/policy versions, evaluation time, effective values, provisional assumptions, output and rule trace. Changes to evidence, deployment or policies trigger reevaluation. Historical decisions remain reproducible. Access controls must protect sensitive deployment information and prevent unauthorized overrides.
+## 7. Limitations and open decisions
 
-## 11. Validation and research methodology
-
-The following are proposed hypotheses, not established results:
-
-- H1: prepopulation reduces reviewer effort without degrading assessment quality.
-- H2: anchored factors improve inter-reviewer agreement compared with unstructured judgment.
-- H3: contextual policies improve prioritization utility relative to CVSS-only or EPSS-only baselines under a fixed remediation capacity.
-- H4: provenance and rule traces improve reproducibility and auditability.
-
-Use a retrospective dataset of findings with time-stamped public evidence, product/deployment context, historical decisions and available outcomes. Freeze evidence as of each decision to avoid future-information leakage. Compare against CVSS-only, EPSS-only, an applicable SSVC tree and existing organizational practice. Include prospective shadow-mode evaluation before operational adoption.
-
-Measure prepopulation coverage (eligible factors resolved automatically / eligible factors), reviewer time, correction rate, missingness, conflict rate, ordinal agreement (weighted kappa or suitable multi-rater statistic), urgent-case recall, precision at fixed remediation capacity, and time to action. Evaluate decision utility using explicitly agreed costs of missed urgent cases and unnecessary remediation. Report confidence intervals, missing outcomes and subgroup performance. Historical remediation affects observed exploitation; absence of an incident is not proof of low risk. Do not treat reviewer consensus as objective ground truth.
-
-Perform sensitivity analysis of thresholds and conservative substitutions, test mapping correctness against source definitions, and audit correlated factors for double counting. If numerical probabilities are later introduced, use held-out calibration and proper scoring rules appropriate to the target event. No such validation has yet been performed.
-
-## 12. Limitations and open design questions
-
-- Canonical mappings may lose information; raw records and mapping limitations must remain available.
-- Product reachability and deployment controls can be incomplete or stale.
-- Expert estimates can be biased and inconsistent; confidence is not a statistical probability.
-- The reference likelihood proxy and matrix are policy choices, not empirical risk estimates.
-- Security requirements and technical consequences need a fully anchored impact derivation; the companion baseline is a starting point.
-- Incident response and remediation closure require independent workflow validation.
-- A single universal severity or importance policy may be unsuitable across enterprise IT, product security and safety-critical operational technology (OT).
-- External schema mappings and current source versions require verification before production.
-
-Open research decisions include factor granularity, proof of equivalence across builds, evidence authority, threat threshold calibration, treatment of correlated indicators, comparison across independent policy scales and whether a numerical index adds decision value beyond ordinal classes.
-
-## 13. Concept paper development roadmap
-
-Extend this specification into a paper with a systematic related-work review (including CVSS Environmental metrics, SSVC, VEX, risk-based vulnerability management and organizational risk methods), explicit research gap, formal model, implementation prototype, evaluation dataset and methodology, results, threats to validity, discussion and conclusion. Establish novelty only after literature review. Publish anonymized fixtures, policy definitions and mapping versions where permissible to support reproducibility. Reserve the results section until evidence is collected.
-
-## 14. Conclusion
-
-mCVAF proposes a separation between vulnerability intelligence, contextual evidence, normalized assessment semantics and organizational decisions. Its intended value is reusable evidence and explainable policy evaluation, not the creation of an unsupported universal risk number. The framework is ready for conceptual review and prototype design; production adoption depends on semantic verification, governance approval and empirical evaluation.
+- The thresholds, the table and the remediation targets are policy choices without calibration.
+- The exposure column shift is a local rule outside CVSS. Its effect must be checked in the validation.
+- v4.0 and v3.1 ratings are compared directly, which may rank equal vulnerabilities differently.
+- Findings are evaluated individually; chains of lower-rated vulnerabilities are not detected.
+- Context mostly lowers priorities, which creates an incentive to declare favourable values. Ownership, evidence, review and expiry limit this.
+- Combining severity and exploitation is not new; SSVC and risk-based tools do similar things. The intended contribution is the cheap level 2 context, its reuse across findings and releases, and the trace of why each priority changed.
 
 ## References
-
-The entries below provide primary source documentation.
 
 <span id="ref-1"></span>[1] FIRST. [Common Vulnerability Scoring System v4.0 Specification](https://www.first.org/cvss/v4.0/specification-document).
 
@@ -308,13 +214,3 @@ The entries below provide primary source documentation.
 <span id="ref-6"></span>[6] OASIS. [Common Security Advisory Framework Version 2.0](https://docs.oasis-open.org/csaf/csaf/v2.0/csaf-v2.0.html).
 
 <span id="ref-7"></span>[7] CISA. [When to Issue VEX Information](https://www.cisa.gov/sites/default/files/2023-11/When-to-Issue-a-VEX-508c.pdf).
-
-<span id="ref-8"></span>[8] CVE Program. [Common Vulnerabilities and Exposures](https://www.cve.org/).
-
-<span id="ref-9"></span>[9] MITRE. [Common Weakness Enumeration](https://cwe.mitre.org/).
-
-<span id="ref-10"></span>[10] NIST. [National Vulnerability Database](https://nvd.nist.gov/).
-
-<span id="ref-11"></span>[11] OSV. [Open Source Vulnerabilities](https://osv.dev/).
-
-<span id="ref-12"></span>[12] BSI. [IT-Grundschutz](https://www.bsi.bund.de/grundschutz).
