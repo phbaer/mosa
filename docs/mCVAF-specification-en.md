@@ -13,6 +13,7 @@ All thresholds, targets and tables in this document are proposed local policy, n
 - CVSS: Common Vulnerability Scoring System [[1]](#ref-1) [[2]](#ref-2). EPSS: Exploit Prediction Scoring System [[3]](#ref-3).
 - KEV: Known Exploited Vulnerabilities catalog [[5]](#ref-5) of the Cybersecurity and Infrastructure Security Agency (CISA).
 - SSVC: Stakeholder-Specific Vulnerability Categorization [[4]](#ref-4). CSAF: Common Security Advisory Framework [[6]](#ref-6). VEX: Vulnerability Exploitability eXchange [[7]](#ref-7).
+- Exposure (*Exponiertheit*), exploitability (*Ausnutzbarkeit*) and protection needs (*Schutzbedarf*) are the three context dimensions of the [formal framework](mCVAF-formal-framework-specification.md#3-the-three-levels).
 - CVE: Common Vulnerabilities and Exposures. OSV: Open Source Vulnerabilities. SBOM: software bill of materials. PoC: proof of concept.
 
 # 2. Level 1: public baseline
@@ -98,7 +99,25 @@ A threat model can propose level 2 values. Proposals never change a priority by 
 
 **TM-04 Changes.** A new threat model revision creates new proposals. Confirmed values stay until the owner acts; differences from the new proposals are flagged.
 
+**TM-05 Mitigations.** Match a finding's CWE and impact to the threats of the elements its component maps to. A threat the model records as mitigated proposes that mitigation as level 3 evidence, naming the metric it would change. The team confirms or rejects it under ASM-01.
+
+**TM-06 Attack paths.** When findings lie on one path of the model from an entry point to an asset, show an *attack path* indicator on each, naming the others. The indicator may propose a higher severity for the path's last finding; it never lowers anything.
+
+**TM-07 Assumptions.** When a finding contradicts an assumption recorded in the model, such as "the parser only receives trusted input", flag the threat model element for review and name the finding.
+
+## 3.5 Inherited protection needs
+
+**INH-01 Graph.** Build the graph from the classified data stores, flows and processes of the threat model to the components that serve them, then along the SBOM dependency tree to their dependencies.
+
+**INH-02 Maximum.** Propose for each component and property the highest need found along the graph (maximum principle). sensitive_data, safety_relevant and essential_service are inherited the same way.
+
+**INH-03 Adjustments.** The owner may raise a proposal for many dependencies adding up (cumulation effect) or lower it for a component handling only a less sensitive part (distribution effect), with a reason. Lowering follows CTX-03.
+
+**INH-04 Other sources.** Listening interfaces and network policies in container and deployment files propose exposure. SBOM scope (CycloneDX `required`, `optional`, `excluded`) and lockfile development dependencies propose runtime_role.
+
 # 4. Level 3: finding assessment
+
+Level 3 values come from teams or are proposed by analysis tools (section 4.1).
 
 | Field | Values |
 |---|---|
@@ -118,6 +137,16 @@ A threat model can propose level 2 values. Proposals never change a priority by 
 
 **ASM-04 Expiry.** Assumptions expire after 90 days, other values after 12 months or on a material change of the component, release or level 2 value they depend on. On expiry the finding falls back to level 2.
 
+## 4.1 Automated evidence
+
+**AUT-01 Proposals only.** Reachability analysis, build configuration and supplier VEX produce level 3 proposals. A team confirms them; *not_affected* still needs evidence and a second person (ASM-02).
+
+**AUT-02 Tool record.** Record the tool, its version, the ecosystem, the analysed build and the result: reachable, not reachable, not compiled in, or not analysed. Reachability needs language- and platform-specific tools, for example call-graph analysis for Go, Java or JavaScript; for many ecosystems, native code and vendored binaries no tool may be available.
+
+**AUT-03 No result is unknown.** A missing, failed or unsupported analysis leaves the finding unchanged and is shown as *not analysed*. Analysis coverage per ecosystem is reported.
+
+**AUT-04 Justification.** A confirmed *not reachable* result becomes *not_affected* with the VEX justification *vulnerable code not in execute path*; *not compiled in* becomes *vulnerable code not present*. Both are tied to the analysed build and expire with it.
+
 **ASM-05 Reuse.** An assessment of a component version applies in another release only when the component version and the level 2 values it relies on match. Otherwise it is shown there as a suggestion.
 
 # 5. Decision
@@ -136,9 +165,11 @@ A threat model can propose level 2 values. Proposals never change a priority by 
 
 **DEC-07 Summaries.** For a release, product and component group, report the most urgent priority with the findings and versions behind it, per policy version. List releases without current results as gaps.
 
-See the [worked example](validation/mcvaf-worked-example.md) for these rules applied to one synthetic product.
-
 **DEC-08 Missing context.** For each finding, list the unset level 2 properties of its scope and the priority each possible value would give. Order the list by the largest possible change.
+
+**DEC-09 Remediation units.** Group the findings of a release line that one change resolves, typically an upgrade of one component to a version fixing all of them, into a remediation unit. A unit takes the most urgent priority of its findings and orders the backlog when the view groups by unit. For each still-supported release line that contains the findings, show whether a fix is planned (upgrade, patch release or backport) or the line stays affected. A unit is resolved per release line; resolving it for the current release changes nothing for the older ones. A quick upgrade instead of an assessment is sensible only where no supported older release contains the finding, or where the change is planned for all of them.
+
+See the [worked example](validation/mcvaf-worked-example.md) for these rules applied to one synthetic product.
 
 Proposed remediation targets: P0 24 hours, P1 7 days, P2 30 days, P3 90 days, P4 180 days, P5 with the next planned update. Targets start when the finding is first classified. A higher priority may shorten a target, never extend it.
 
@@ -192,6 +223,8 @@ Cross-domain obligation: for products with digital elements placed on the EU mar
 | Decision | Finding, input revisions, effective metrics with the level and record per metric, severity, threat, priority, floors, indicators, exceptions, policy version, time |
 | Exception | Finding scope, risk owner, reason, measures, expiry |
 | WorkingPriority | Finding, priority, reviewer, approver if less urgent, reason, expiry |
+| AnalysisResult | Finding, tool, version, ecosystem, build, result, time |
+| RemediationUnit | Release line, change, findings, priority, planned fix per supported release line |
 
 # 8. Interfaces
 
@@ -200,6 +233,8 @@ Cross-domain obligation: for products with digital elements placed on the EU mar
 - Threat model import: upload a revision and receive proposals.
 - Decision trace per finding, with the unset properties that would change it.
 - Summaries per release, product and component group.
+- Backlog grouped by remediation unit, with the supported release lines each unit covers.
+- Analysis results import, with coverage per ecosystem.
 
 # 9. Mapping to mosa (proposed, unverified)
 
@@ -210,14 +245,17 @@ Cross-domain obligation: for products with digital elements placed on the EU mar
 | Component group | Team mapping entries of a team |
 | Level 1 facts | CVSS vectors of the findings; KEV from SSVC enrichment; EPSS where the source provides it |
 | Level 3 | Assessments, including their CVSS rescoring |
+| Dependency graph for INH-01 | SBOM dependency tree of a project version |
+| First threat model to test TM-01 to TM-07 | mosa's own [threat model](threat-model/README.md) |
 
 # 10. Delivery sequence
 
 1. Level 1 classification and priority for all findings, shown beside the existing data.
 2. Level 2 values per product, release and team, with impact preview.
-3. Threat model proposals.
-4. Level 3 metric changes and applicability on top of existing assessments.
-5. Domain profiles, indicators and obligation floors.
+3. Threat model proposals and inherited protection needs.
+4. Remediation units across supported release lines.
+5. Level 3 metric changes and applicability on top of existing assessments, then analysis tool proposals for the ecosystems with tools.
+6. Domain profiles, indicators and obligation floors.
 
 Measure the spread of priorities after steps 1 and 2 before continuing (formal framework, section 6).
 

@@ -48,3 +48,16 @@ Product and component exposure values describe what the product enforces.
 | AT-29 | Viewer uses the medical and personal-data profiles. A deployment owner sets exposure adjacent. | All floors of both profiles apply. The deployment value is not credited, because the medical profile admits no deployment credit. |
 | AT-30 | The medical profile proposes integrity_need very_high for the components of team Import. | The proposal is shown with its impact preview. Nothing changes until team Import confirms it. |
 | AT-31 | Viewer uses only the general profile. Team Import sets safety_relevant yes. | No floor applies; CVE-X stays P2. No safety indicator is shown. |
+
+## Derived evidence and remediation
+
+| Case | Given or change | Expected result |
+|---|---|---|
+| AT-32 | The threat model classifies diagnostic results as integrity very_high and reports as confidentiality high. `parser` serves both through the report service. | `parser` receives proposals integrity_need very_high and confidentiality_need high (maximum principle), with the path that gave them. Nothing changes until team Import confirms. |
+| AT-33 | No reachability tool exists for the ecosystem of `parser`. | The finding is shown as *not analysed*; its priority is unchanged. Coverage lists the ecosystem as not covered. |
+| AT-34 | A call-graph tool reports the vulnerable function of CVE-X as not reachable in build 5.2.0. Repeat with the tool failing. | A *not_affected* proposal with justification *vulnerable code not in execute path*, tied to build 5.2.0, awaiting confirmation and a second person. On failure: *not analysed*, unchanged. |
+| AT-35 | The threat model records input validation as a mitigation of the import threat. CVE-X's CWE matches that threat. | A level 3 proposal naming the mitigation and the metric it would change. No change until confirmed. |
+| AT-36 | The model has a path from the portal to the image store. Medium findings exist in the portal and in `parser` on that path. | Both show the *attack path* indicator naming the other. A proposal to raise the `parser` finding is shown; neither priority is lowered. |
+| AT-37 | The model assumes that `parser` only receives trusted input; CVE-X is exploited by untrusted input. | The threat model element is flagged for review, naming CVE-X. |
+| AT-38 | Upgrading `parser` to 2.4 fixes CVE-X and two other findings in release 6.0. Releases 5.2 and 4.8 are still supported and contain the same findings. | One remediation unit for 6.0 at the most urgent priority of the three. 5.2 and 4.8 each show *fix not planned* and stay affected. |
+| AT-39 | After AT-38, a patch release 5.2.1 with the upgrade is planned; 4.8 reaches end of support. | The unit shows planned for 5.2 and not applicable for 4.8. The 5.2 findings stay open until 5.2.1 is released. |
