@@ -42,6 +42,8 @@ Level 1 runs without manual input for every finding.
 
 **L1-05 Freshness.** Fetch EPSS and KEV daily and other feeds at least daily. Keep the raw record, issuer, retrieval time and content hash. On a failed import keep the last values and flag them stale (EPSS and KEV after 48 hours, other feeds after 7 days). Stale values cannot lower a threat class.
 
+**L1-07 Threat changes.** When the threat class of a vulnerability changes, re-evaluate every release that contains it, in the installed base and in forward production. Keep all level 2 and level 3 values in force; do not reopen, expire or re-request assessments. Notify the owners of the releases whose priority rose, starting with releases in the field.
+
 **L1-06 Supplier VEX.** A supplier's *not_affected* or *fixed* status is shown as a proposal for level 3. It closes nothing by itself.
 
 # 3. Level 2: product and component context
@@ -67,6 +69,7 @@ When the component groups of two teams cover the same component with different v
 | safety_relevant | yes / no / unknown | A failure could harm people or the environment. Used by indicators and floors (section 6) |
 | essential_service | yes / no / unknown | The component supports a service others depend on, such as supply, care or payment. Used by floors |
 | sensitive_data | none / personal / health / financial / credentials / unknown, several allowed | Data the component processes. Used by floors |
+| release_model | installed_base (default) / no_installed_base | Product scope only. no_installed_base: every deployment is controlled by the owner and runs the current release (DEC-09) |
 | domains | One or more domain profile IDs | Selects indicators, floors, default proposals and deployment credit |
 
 `unknown` assigns nothing; the metric stays *Not Defined*.
@@ -163,11 +166,15 @@ Level 3 values come from teams or are proposed by analysis tools (section 4.1).
 
 **DEC-06 Working priority.** A reviewer may set a working priority with reason and expiry. It orders the backlog while valid; the computed priority stays visible. A less urgent working priority needs the approval required for an exception. On expiry or a change of the computed priority, the working priority is flagged for review.
 
-**DEC-07 Summaries.** For a release, product and component group, report the most urgent priority with the findings and versions behind it, per policy version. List releases without current results as gaps.
+**DEC-07 Summaries.** Report the installed base (supported releases in the field) and forward production (releases in development) separately. For a release, product and component group, report the most urgent priority with the findings and versions behind it, per policy version. List releases without current results as gaps.
 
 **DEC-08 Missing context.** For each finding, list the unset level 2 properties of its scope and the priority each possible value would give. Order the list by the largest possible change.
 
 **DEC-09 Remediation units.** Group the findings of a release line that one change resolves, typically an upgrade of one component to a version fixing all of them, into a remediation unit. A unit takes the most urgent priority of its findings and orders the backlog when the view groups by unit. For each still-supported release line that contains the findings, show whether a fix is planned (upgrade, patch release or backport) or the line stays affected. A unit is resolved per release line; resolving it for the current release changes nothing for the older ones. A quick upgrade instead of an assessment is sensible only where no supported older release contains the finding, or where the change is planned for all of them.
+
+For each release line in the field that will not receive the change, because it has reached end of support or no fix is planned, create an **announcement** action: an advisory to its users naming the finding and the recommended upgrade. The finding stays affected for that line.
+
+With release_model no_installed_base, a unit covers the current release only, and no patch, backport or announcement entries are created. The value lowers effort, so it needs a reason under CTX-03 and must be withdrawn as soon as an older version is deployed anywhere.
 
 See the [worked example](validation/mcvaf-worked-example.md) for these rules applied to one synthetic product.
 
@@ -224,7 +231,7 @@ Cross-domain obligation: for products with digital elements placed on the EU mar
 | Exception | Finding scope, risk owner, reason, measures, expiry |
 | WorkingPriority | Finding, priority, reviewer, approver if less urgent, reason, expiry |
 | AnalysisResult | Finding, tool, version, ecosystem, build, result, time |
-| RemediationUnit | Release line, change, findings, priority, planned fix per supported release line |
+| RemediationUnit | Release line, change, findings, priority, planned fix or announcement per release line in the field |
 
 # 8. Interfaces
 

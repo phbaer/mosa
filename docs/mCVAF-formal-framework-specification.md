@@ -25,6 +25,7 @@ mCVAF helps teams decide what to address first. It follows these principles:
 4. **Standard semantics where possible.** Context is expressed as CVSS environmental metrics. A level 2 or 3 change is a recognisable metric, not a private formula.
 5. **No automatic rescoring from derived data.** Properties derived from a threat model or another source are proposals. They change a priority only after the owner of the scope confirms them.
 6. **Low priority is not closure.** Affected findings stay visible and owned at every priority. Only a separately reviewed *not affected* or *fixed* decision closes its exact scope, with evidence and history retained.
+7. **Assessments stay, threat moves.** Context and assessments describe conditions in a release and stay valid while that release is unchanged. EPSS and KEV describe activity in the wild and change daily. A threat change reprioritises every affected release at once, from the installed base of supported releases in the field to forward production, without reopening a single assessment.
 
 MUST, SHOULD and MAY express requirements, recommendations and permissions within this proposal. They do not refer to external standards. The [implementation specification](mCVAF-specification-en.md) defines fields, rules and interfaces.
 
@@ -135,6 +136,8 @@ Threat depends on public facts and on exploitation observed by the owner:
 
 EPSS and KEV apply only when the finding is linked to exactly one CVE. Otherwise both are unknown: the threat class is at least Possible and the finding is flagged *unlinked*. An ambiguous alias never establishes a KEV listing or an Unlikely class.
 
+The threat class belongs to the vulnerability, not to a release: every release containing the vulnerability has the same class, and a change applies to all of them at once. It never reopens, expires or overrides a level 2 or level 3 value; those change only with the release, its context or their own expiry.
+
 Teams cannot change the threat class. Confirmed exploitation in a deployment the owner runs triggers incident response (P0) independently of the table.
 
 ### 4.4 Priority
@@ -201,6 +204,18 @@ Each finding lists the level 2 properties that are unset for its scope and the p
 
 Findings that the same change resolves, typically one component upgrade, form a **remediation unit** per release line. A unit takes the most urgent priority of its findings, and the backlog can be ordered by unit rather than by finding. A unit is resolved only for the release lines that receive the change. Each still-supported older release needs its own change, such as a patch release or a backported fix, or remains affected. Upgrading the current release therefore does not make assessing the older releases unnecessary unless they are no longer supported.
 
+A release that stays in the field without a fix, because it has reached end of support or no fix is planned, still needs an **announcement** to its users, such as an advisory recommending an upgrade. End of support ends the duty to fix, not the duty to inform.
+
+### 4.9 Products without an installed base
+
+Most software is deployed in several versions at once, so mCVAF assumes an installed base by default. A product owner MAY declare that a product has **no installed base**: every deployment is controlled by the owner and runs the current release, as for a single hosted service. The declaration is a level 2 value at product scope, confirmed like any other, and must be withdrawn as soon as an older version runs anywhere. With it:
+
+- summaries show forward production only;
+- remediation units cover the current release only, without patch, backport or announcement entries;
+- upgrading instead of assessing is acceptable whenever the upgrade is the faster route.
+
+Everything else stays the same: priorities, threat changes, floors and the visibility of affected findings.
+
 ## 5. Required properties
 
 | ID | Property | Verified by |
@@ -223,6 +238,8 @@ Findings that the same change resolves, typically one component upgrade, form a 
 | F-16 | Inherited protection needs follow the maximum principle and apply only once confirmed | AT-32 |
 | F-17 | A missing or failed analysis never counts as evidence | AT-33, AT-34 |
 | F-18 | A remediation unit is resolved only for the release lines that received the change | AT-38, AT-39 |
+| F-19 | A threat change reprioritises all affected releases and leaves their assessments in force | AT-40, AT-41 |
+| F-20 | A release in the field without a planned fix requires an announcement; only a confirmed no-installed-base declaration removes older releases from remediation | AT-39, AT-42, AT-43 |
 
 ## 6. Validation
 
