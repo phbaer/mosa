@@ -3,7 +3,7 @@ import { useAssessmentIdentity } from '../lib/assessmentIdentity'
 
 import { originalSeverityOf, scoreSeverity, parseAttributionTimestamp } from '../lib/vulnListIndex'
 import { cardFlagLabel, workflowFlag } from '../lib/cardFlags'
-import { ref, computed, watch, inject, useId, onMounted, onUnmounted, nextTick, type Component, type Ref } from 'vue'
+import { ref, computed, watch, inject, onMounted, onUnmounted, nextTick, type Component, type Ref } from 'vue'
 import { updateAssessment, getAssessmentDetails, getKnownUsers, deleteAssessment } from '../lib/api'
 import type { EarlierAssessment } from '../lib/api'
 import { sourceWritesDisabled, ticketRequiredStates } from '../lib/sourceWritePolicy'
@@ -60,6 +60,7 @@ import DetailSection from './DetailSection.vue'
 import SavedAssessmentDecisions from './SavedAssessmentDecisions.vue'
 import { savedDecisionRows } from '../lib/savedDecisionRows'
 import VulnAboutSummary from './VulnAboutSummary.vue'
+import TicketTags from './TicketTags.vue'
 import TeamAssessmentOverview from './TeamAssessmentOverview.vue'
 import { buildTeamOverview, resolveTeamAlias, stateLabel as stateLabelOf } from '../lib/teamOverview'
 import { sortVersions } from '../lib/version'
@@ -1713,7 +1714,6 @@ const assessmentScoreTitle = computed(() => {
     return vector ? `CVSS vector: ${vector}` : 'No CVSS vector available'
 })
 const hasUnsavedDraft = computed(() => formTouched.value || ssvcTouched.value || responseTouched.value || resetRescoring.value)
-const teamTicketListId = useId()
 const teamTickets = computed(() => !selectedTeam.value && isReviewer.value
     ? globalTeamTickets(activeAssessmentBlocks.value, teamDrafts.value)
     : { references: [], coversAll: false })
@@ -3305,6 +3305,19 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
 
                                     </div>
 
+                                    <div class="min-w-0">
+                                        <div class="mb-1 flex items-center justify-between gap-x-2">
+                                            <label for="assessment-ticket" class="text-xs font-semibold text-gray-400">Ticket reference</label>
+                                            <span data-testid="ticket-requirement-badge" class="text-micro font-medium"
+                                                :class="isTicketReferenceRequired ? 'text-amber-300' : 'text-gray-400'">
+                                                {{ isTicketReferenceRequired ? 'Required' : 'Optional' }}
+                                            </span>
+                                        </div>
+                                        <TicketTags :key="selectedTeam || 'General'" editable data-testid="ticket-field"
+                                            :model-value="ticketReference" :inherited="teamTickets.references"
+                                            :required="isTicketReferenceRequired"
+                                            @update:model-value="ticketReference = $event; formTouched = true" />
+                                    </div>
                                     <div v-if="state === 'NOT_AFFECTED'">
                                         <label id="justification-label" for="justification-select" class="block text-xs font-semibold text-gray-400 mb-1">Justification</label>
                                         <CustomSelect
@@ -3315,32 +3328,6 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                                             :options="JUSTIFICATION_OPTIONS"
                                             size="sm"
                                         />
-                                    </div>
-                                    <div class="min-w-0">
-                                        <div class="mb-1 flex items-center justify-between gap-x-2">
-                                            <label for="assessment-ticket" class="text-xs font-semibold text-gray-400">
-                                                {{ teamTickets.references.length ? 'Additional ticket reference' : 'Ticket reference' }}
-                                            </label>
-                                            <span data-testid="ticket-requirement-badge" class="text-micro font-medium"
-                                                :class="isTicketReferenceRequired ? 'text-amber-300' : 'text-gray-400'">
-                                                {{ isTicketReferenceRequired ? 'Required' : 'Optional' }}
-                                            </span>
-                                        </div>
-                                        <input id="assessment-ticket" v-model="ticketReference" type="text"
-                                            placeholder="e.g. SEC-1234"
-                                            :required="isTicketReferenceRequired"
-                                            :aria-required="isTicketReferenceRequired"
-                                            :aria-invalid="ticketReferenceMissing"
-                                            :aria-describedby="teamTickets.references.length ? teamTicketListId : undefined"
-                                            class="w-full min-h-8 rounded-lg border border-gray-600/50 bg-gray-950/30 px-2.5 text-xs font-medium text-gray-200 hover:border-gray-600/60 hover:bg-gray-950/40 focus:border-[var(--mosa-action)] outline-none transition-all"
-                                            @input="formTouched = true" />
-                                        <ul v-if="teamTickets.references.length" :id="teamTicketListId" data-testid="global-team-tickets"
-                                            aria-label="Team tickets" class="mt-1.5 space-y-1 text-xs [overflow-wrap:anywhere]">
-                                            <li v-for="entry in teamTickets.references" :key="entry.ticket" class="flex flex-wrap gap-x-2">
-                                                <span class="font-mono text-gray-200">{{ entry.ticket }}</span>
-                                                <span class="text-gray-400">{{ entry.teams.join(', ') }}</span>
-                                            </li>
-                                        </ul>
                                     </div>
                                 </div>
 
@@ -3700,7 +3687,8 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
 .decision-fields {
     display: grid;
     gap: .75rem;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    /* At most two columns: justification never changes the ticket column. */
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(13rem, 40%)), 1fr));
     max-width: 46rem;
 }
 .decision-fields > div { min-width: 0; }

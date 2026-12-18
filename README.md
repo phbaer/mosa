@@ -12,10 +12,11 @@ a clearer, more approachable way to handle software vulnerability reviews.
 
 By default, mosa connects to Dependency-Track at `/api/v1` on the configured frontend HTTPS origin. Set `MOSA_DT_API_URL` for a separate API host or path prefix.
 
-Analysts and reviewers can enter a ticket reference beside the decision.
+Analysts and reviewers can add ticket tags in a fixed position beside the decision,
+or immediately below it on narrow screens.
 **Exploitable**, **Resolved** and **In Triage** require tickets by default.
 System administrators can choose the required decisions under [Settings → Behaviour → Assessment tickets](docs/configuration.md#assessment-tickets).
-Unchecked decisions accept a blank ticket. Global lists team tickets by owner.
+Unchecked decisions accept a blank ticket. Global shows inherited team tickets as locked tags.
 Reviewers can add a separate reference, and need one only if a required
 Global decision has no current team ticket.
 
@@ -258,7 +259,7 @@ constraints, and CI conventions.
    **Clear Global assessment…** clears Global fields and Awaiting review
    while keeping all team assessments, even without a saved General block;
    a [team overview](docs/screens.md#team-overview)
-   beside the Global decision shows team coverage and rationale. Teams
+   beside the Global decision shows coverage, decisions and review status. Select a team for its rationale. Teams
    without their own assessment are identified as using Global when it covers
    them. A team summary can fill the Global draft when it differs. A save never drops another team's assessment; a
    block it leaves out is kept as historical, and a team's historical block

@@ -207,7 +207,7 @@ For a saved decision, the clear button in the selected editor and the
 
 ![Team overview on the Global assessment](screenshots/team-overview.png)
 
-The Global editor shows team decisions with their rationale, author and approval status. Teams without a separate decision share a coverage line. The overview identifies unsaved team edits. **Open** selects the team and preserves the Global draft. **Copy to Global draft** copies the team state and justification. The reviewer can edit the Global rationale before saving or approving.
+**Team decisions** shows each team’s decision and review status. Select a row to see justification, rationale and components on the team tab. Your Global draft is preserved. **Copy to Global draft** copies the decision and justification while preserving the reviewer’s rationale. Unsaved edits and disagreements are marked. The former team count opens **Stored assessments**.
 
 ### Assessment Workspace
 
@@ -256,7 +256,16 @@ The expanded assessment form supports assigning users with known-user suggestion
 
 ![Global decision with a team ticket and an additional reference](screenshots/vuln-card-review-context.png)
 
-Analysts and reviewers see **Ticket reference** for every decision. **Not Affected** places **Justification** beside the decision when space permits. The fields stack on small screens. The [ticket setting](configuration.md#assessment-tickets) controls which decisions require a reference.
+Analysts and reviewers see **Ticket reference** for every decision. The ticket field stays beside the decision, or immediately below it on small screens. **Not Affected** shows **Justification** on the next row. The [ticket setting](configuration.md#assessment-tickets) controls which decisions require a reference.
+
+Press **Enter**, type a comma or leave the field to turn a ticket into a tag.
+Pasting a comma-separated list adds multiple tags. Select **×** to remove a
+ticket, or press **Backspace** in an empty input to remove the last editable tag.
+
+Global shows each team ticket once as a locked tag. Hover over the tag to
+see its owners. Edit the ticket on the owning team’s tab. Use **+ Add**
+to enter a separate Global reference. Team tickets can satisfy the
+[Global requirement](configuration.md#assessment-tickets).
 
 The submission dialog lists decisions and ticket references by team, with rationale available on demand. With a Team filter, analysts see only that team's subview ("Other teams are hidden by the team filter"); reviewers start focused on it and can explicitly reveal Global and all-team controls with **Show all teams**. The reviewer-only Global subview shows the team overview with the worst effective state across team decisions, and also contains CVSS and rescoring, after the decision fields, so the score and assessment can be evaluated together.
 

@@ -163,12 +163,18 @@ test.describe('Assessment workspace', () => {
             await decision.click();
             await page.locator('.select-option').filter({ hasText: label }).first().click();
         };
+        const field = pane.getByTestId('ticket-field');
+        const ticketPosition = () => field.evaluate(el => {
+            const grid = el.closest('.decision-fields')!.getBoundingClientRect();
+            const rect = el.getBoundingClientRect();
+            return [rect.x - grid.x, rect.y - grid.y, rect.width];
+        });
         await expect(ticket).toBeVisible();
         const fieldStyle = (el: Element) => {
             const style = getComputedStyle(el);
             return [style.height, style.borderRadius, style.fontSize, style.paddingLeft, style.backgroundColor];
         };
-        expect(await ticket.evaluate(fieldStyle)).toEqual(await decision.evaluate(fieldStyle));
+        expect(await pane.getByTestId('ticket-field').evaluate(fieldStyle)).toEqual(await decision.evaluate(fieldStyle));
         await expect(pane.getByText('Review checks')).toHaveCount(0);
         await pane.locator('#analysis-details-textarea').fill('Checked the parser.');
         await choose('Exploitable');
@@ -176,16 +182,27 @@ test.describe('Assessment workspace', () => {
         await expect(submit).toBeDisabled();
         await ticket.fill('SEC-123');
         await expect(submit).toBeEnabled();
+        await ticket.press('Enter');
+        await expect(ticket).toHaveValue('');
+        await expect(pane.getByRole('button', { name: 'Remove ticket SEC-123' })).toBeVisible();
+        await ticket.fill('SEC-123, SEC-124');
+        await expect(pane.getByRole('button', { name: 'Remove ticket SEC-123' })).toHaveCount(1);
+        await pane.getByRole('button', { name: 'Remove ticket SEC-124' }).click();
         await submit.click();
         const review = page.getByRole('dialog', { name: 'Review Assessment Before Submitting' });
-        await expect(review.getByText('Ticket reference · SEC-123')).toBeVisible();
+        await expect(review.getByText('SEC-123', { exact: true })).toBeVisible();
         await review.getByRole('button', { name: 'Close assessment review' }).click();
+        const desktop = await ticketPosition();
         await choose('Not Affected');
-        await expect(ticket).toHaveValue('SEC-123');
+        expect(await ticketPosition()).toEqual(desktop);
+        await expect(pane.getByRole('button', { name: 'Remove ticket SEC-123' })).toBeVisible();
         await expect(ticket).toHaveAttribute('aria-required', 'false');
         await expect(pane.locator('#justification-select')).toBeVisible();
         await page.setViewportSize({ width: 390, height: 900 });
         await expect(ticket).toBeVisible();
+        const phone = await ticketPosition();
+        await choose('Exploitable');
+        expect(await ticketPosition()).toEqual(phone);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     });
 

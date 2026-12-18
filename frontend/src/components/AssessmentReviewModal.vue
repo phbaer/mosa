@@ -30,7 +30,7 @@
                 <strong>{{ block.team === 'General' ? 'Global' : block.team }}</strong>
                 <span v-if="block.state && block.state !== 'NOT_SET'">{{ stateLabel(block.state) }}</span>
                 <span v-if="block.justification && block.justification !== 'NOT_SET'" class="text-xs text-gray-400">{{ stateLabel(block.justification) }}</span>
-                <span v-if="block.ticket" class="min-w-0 break-all text-xs">Ticket reference · {{ block.ticket }}</span>
+                <TicketTags v-if="block.ticket" :model-value="block.ticket" />
                 <span v-if="block.user" class="ml-auto text-xs text-gray-400">{{ block.user }}</span>
               </div>
               <details v-if="block.details?.trim()" class="mt-1 text-xs text-gray-400">
@@ -72,6 +72,7 @@
 </template>
 
 <script setup lang="ts">
+import TicketTags from './TicketTags.vue'
 import { computed } from 'vue'
 import { stateLabel } from '../lib/teamOverview'
 import { ArrowDownRight } from '@lucide/vue'

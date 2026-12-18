@@ -115,14 +115,14 @@ const rowTitle = (row: TeamOverviewRow) => [
                     <span :id="`${overviewId}-decision-${index}`" class="block">
                         <span v-if="row.state !== 'NOT_SET'" data-testid="team-overview-state" class="mt-0.5 block text-xs">
                             <span :class="['font-semibold', stateClass(row.state)]">{{ stateLabel(row.state) }}</span>
-                            <span v-if="row.justification !== 'NOT_SET'" class="text-gray-400"> · {{ stateLabel(row.justification) }}</span>
+                            <span v-if="!inline && row.justification !== 'NOT_SET'" class="text-gray-400"> · {{ stateLabel(row.justification) }}</span>
                         </span>
                         <span
-                            v-if="row.rationale && (inline || expanded.has(row.team))"
+                            v-if="!inline && row.rationale && expanded.has(row.team)"
                             data-testid="team-overview-rationale-full"
                             class="mt-1.5 block whitespace-pre-wrap leading-relaxed text-gray-300"
                         >{{ row.rationale }}</span>
-                        <span v-else-if="row.rationaleFirstLine" class="block truncate text-gray-400" data-testid="team-overview-rationale">{{ row.rationaleFirstLine }}</span>
+                        <span v-else-if="!inline && row.rationaleFirstLine" class="block truncate text-gray-400" data-testid="team-overview-rationale">{{ row.rationaleFirstLine }}</span>
                     </span>
                 </component>
                 <div class="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
@@ -138,25 +138,23 @@ const rowTitle = (row: TeamOverviewRow) => [
                         :aria-expanded="expanded.has(row.team)"
                         @click="toggleRationale(row.team)"
                     >{{ expanded.has(row.team) ? 'Less' : 'More' }}</button>
-                </div>
-                <div class="mt-1.5 flow-root text-xs">
                     <button
                         type="button"
                         data-testid="team-overview-use"
-                        class="float-right ml-2 cursor-pointer font-medium text-cyan-300 hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                        class="ml-auto cursor-pointer font-medium text-cyan-300 hover:underline disabled:cursor-not-allowed disabled:opacity-40"
                         :disabled="row.state === 'NOT_SET'"
                         title="Copy the decision and justification while keeping the Global rationale."
                         @click="emit('use-as-global', row)"
                     >Copy to Global draft</button>
-                    <details class="text-gray-400">
-                        <summary class="w-fit cursor-pointer hover:underline">Details</summary>
-                        <p v-if="row.user || row.timestamp" class="mt-1">{{ [displayIdentity(row.user), day(row.timestamp)].filter(Boolean).join(', ') }}</p>
-                        <p v-if="row.reviewer" data-testid="team-overview-reviewer">
-                            Reviewed by {{ displayIdentity(row.reviewer) }}{{ row.reviewedAt ? `, ${new Date(row.reviewedAt).toLocaleString()}` : ' (approval time not recorded)' }}
-                        </p>
-                        <p data-testid="team-overview-components">{{ row.components.join(', ') || 'No mapped component' }}</p>
-                    </details>
                 </div>
+                <details v-if="!inline" class="mt-1.5 text-xs text-gray-400">
+                    <summary class="w-fit cursor-pointer hover:underline">Details</summary>
+                    <p v-if="row.user || row.timestamp" class="mt-1">{{ [displayIdentity(row.user), day(row.timestamp)].filter(Boolean).join(', ') }}</p>
+                    <p v-if="row.reviewer" data-testid="team-overview-reviewer">
+                        Reviewed by {{ displayIdentity(row.reviewer) }}{{ row.reviewedAt ? `, ${new Date(row.reviewedAt).toLocaleString()}` : ' (approval time not recorded)' }}
+                    </p>
+                    <p data-testid="team-overview-components">{{ row.components.join(', ') || 'No mapped component' }}</p>
+                </details>
             </li>
         </ul>
 

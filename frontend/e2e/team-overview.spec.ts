@@ -152,23 +152,21 @@ test.describe('Team overview on the Global assessment', () => {
             await expect(overview.locator(`[data-team="${team}"]`)).toHaveAttribute('data-disagrees', 'true');
         }
         await expect(overview.getByTestId('team-overview-missing')).toContainText('K-Core');
-        await expect(overview.locator('[data-team="B-Core"] [data-testid="team-overview-state"]')).toHaveText('Not affected · Code not present');
+        await expect(overview.locator('[data-team="B-Core"] [data-testid="team-overview-state"]')).toHaveText('Not affected');
         await expect(overview.locator('[data-team="H-Core"] [data-testid="team-overview-status"]')).toHaveText('pending review');
         await expect(overview.getByTestId('team-overview-global')).toHaveCount(0);
         await expect(overview.getByText('Open', { exact: true })).toHaveCount(0);
-        const first = overview.locator('[data-team="A-Core"]');
-        await first.getByText('Details', { exact: true }).click();
-        await expect(first.getByTestId('team-overview-components')).toHaveText('lib-a');
+        await expect(overview.locator('details')).toHaveCount(0);
+        await expect(overview).not.toContainText('Only the build tool uses it.');
         await expect(overview.getByTestId('team-overview-former')).toHaveText('1 former team assessment');
         // No reviewer set the Global decision: it is derived, the worst team assessment.
         await expect(inspector.getByTestId('review-saved-decision')).toHaveCount(0);
         // The old one-line summary is gone.
         await expect(inspector.getByTestId('effective-team-assessment-summary')).toHaveCount(0);
 
-        await expect(overview.locator('[data-team="A-Core"] [data-testid="team-overview-rationale-full"]')).toContainText('Only the build tool uses it.');
 
         // A Global draft survives Open → team tab → back to Global.
-        const extra = inspector.getByLabel('Additional ticket reference');
+        const extra = inspector.getByLabel('Ticket reference', { exact: true });
         await extra.fill('GLOBAL-3');
         const text = inspector.locator('#analysis-details-textarea');
         await text.fill('Global draft: reachable only through uploads.');
@@ -178,13 +176,15 @@ test.describe('Team overview on the Global assessment', () => {
         await expect(text).toHaveValue('The upload endpoint parses documents from users.');
         await expect(inspector.getByTestId('global-team-tickets')).toHaveCount(0);
         const ticket = inspector.getByLabel('Ticket reference', { exact: true });
-        await expect(ticket).toHaveValue('SEC-11, WEB-9');
+        await inspector.getByRole('button', { name: 'Remove ticket WEB-9' }).click();
+        await expect(inspector.getByRole('button', { name: 'Remove ticket SEC-11' })).toBeVisible();
         await ticket.fill('WEB-10');
         await expect(inspector.getByTestId('team-assessment-overview')).toHaveCount(0);
         await inspector.getByRole('button', { name: 'Global', exact: true }).click();
         await expect(text).toHaveValue('Global draft: reachable only through uploads.');
 
-        await expect(extra).toHaveValue('GLOBAL-3');
+        await expect(inspector.getByRole('button', { name: 'Remove ticket GLOBAL-3' })).toBeVisible();
+        await expect(inspector.getByRole('button', { name: 'Remove ticket SEC-11' })).toHaveCount(0);
         await expect(inspector.getByTestId('global-team-tickets')).toContainText('WEB-10');
         await expect(inspector.getByTestId('global-team-tickets')).not.toContainText('WEB-9');
 
@@ -228,15 +228,16 @@ test.describe('Team overview on the Global assessment', () => {
         await inspector.getByRole('tab', { name: /Assessment/ }).click();
         await expect(inspector.locator('#analysis-state-select')).toContainText('Not Set');
         const tickets = inspector.getByTestId('global-team-tickets');
-        await expect(tickets.locator('li')).toHaveCount(2);
+        await expect(tickets.getByRole('listitem')).toHaveCount(2);
         await expect(tickets.getByText('SEC-11', { exact: true })).toHaveCount(1);
-        await expect(tickets).toContainText('A-Core, H-Core');
+        await expect(tickets.getByRole('listitem').first()).toHaveAttribute('title', /A-Core, H-Core/);
+        await expect(tickets.getByRole('button')).toHaveCount(0);
         await expect(tickets).not.toContainText('OLD-1');
         const approve = inspector.getByTestId('assessment-approve-button');
         await expect(approve).toHaveText('Review & approve');
         await approve.click();
         await expect(inspector.locator('#analysis-state-select')).toContainText('Exploitable');
-        const extra = inspector.getByLabel('Additional ticket reference');
+        const extra = inspector.getByLabel('Ticket reference', { exact: true });
         await expect(extra).toHaveValue('');
         await expect(extra).toHaveAttribute('aria-required', 'false');
         await expect(approve).toHaveText('Confirm approval')
