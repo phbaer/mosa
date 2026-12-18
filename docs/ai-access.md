@@ -1,3 +1,9 @@
+---
+type: Guide
+title: AI and API access
+description: Configure personal access tokens and use mosa's MCP tools and API.
+---
+
 # AI And API Access
 
 [Project overview](../README.md) · [Documentation index](../README.md#documentation)

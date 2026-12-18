@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0003: Local assessments as the record'
+description: Local assessment ownership and how import and export handle discrepancies.
+---
+
 # ADR 0003: DTVP is the record for assessments
 
 [Project overview](../../README.md) · [ADR index](README.md)

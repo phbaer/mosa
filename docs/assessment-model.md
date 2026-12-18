@@ -1,3 +1,12 @@
+---
+type: Reference
+title: Assessment model
+description: Assessment lifecycle, team ownership, severity, and evidence rules.
+sources:
+  - resource: adr/0014-lifecycle-decision-table.md
+    title: ADR 0014 on the lifecycle decision table
+---
+
 # Assessment Model
 
 [Project overview](../README.md) · [Documentation index](../README.md#documentation)
@@ -245,7 +254,7 @@ from deciding team blocks; it remains unassessed, not a safe outcome. This
 same order sorts completed outcomes in work lists; unassessed findings appear
 between In triage and Resolved when sorting by analysis state. This
 order does not change the advisory severity or overwrite a reviewer’s General
-block; see [ADR 0018](adr/0018-completed-assessment-priority.md).
+block; see [ADR 0020](adr/0020-completed-assessment-priority.md).
 
 The assessment pane lists the selected team's reported component names and
 versions, paired with their product versions. It uses each finding's resolved

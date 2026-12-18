@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0001: Agent access through MCP and personal tokens'
+description: Authentication and permissions for AI agent access.
+---
+
 # ADR 0001: AI access through MCP and personal access tokens
 
 [Project overview](../../README.md) · [ADR index](README.md)

@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0012: Team-centric ownership mapping'
+description: Organizing assessment ownership rules around teams.
+---
+
 # ADR 0012: The team mapping is organised by team
 
 [Project overview](../../README.md) · [ADR index](README.md)

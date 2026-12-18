@@ -1,3 +1,9 @@
+---
+type: Report
+title: Historical mosa and Agentyzer threat analysis
+description: Archived OWASP pytm analysis of the former Agentyzer and vscorer integrations.
+---
+
 # MOSA and Agentyzer OWASP pytm Analysis
 
 > Historical generated report. The original model generator and risk register are absent from this checkout. The findings were inputs to review.

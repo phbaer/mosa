@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0021: Independent administration and review permissions'
+description: Separating system administration from assessment review and recording team defaults.
+---
+
 # Independent administration and assessment review permissions
 
 **Status** Accepted. Implemented on the user management branch.

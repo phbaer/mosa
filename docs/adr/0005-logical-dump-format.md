@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0005: Logical instance dump'
+description: The logical dump as the format for instance backup, restore, and migration.
+---
+
 # ADR 0005: Logical dump format for backup, restore and migration
 
 [Project overview](../../README.md) · [ADR index](README.md)

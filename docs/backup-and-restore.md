@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Backup and restore
+description: Create, validate, and restore instance dumps and verify recovery.
+---
+
 # Backup And Restore: The Instance Dump
 
 [Project overview](../README.md) · [Documentation index](../README.md#documentation) ·

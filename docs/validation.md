@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Device cybersecurity review assurance
+description: Proposed site assurance protocol, engineering checks, and evidence for device cybersecurity reviews.
+---
+
 # Device cybersecurity review assurance
 
 **Proposed assessment and protocol, 2026-12-12.** Engineering checks are implemented.

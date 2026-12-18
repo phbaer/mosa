@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0020: Completed assessment priority'
+description: Ordering completed outcomes with false positive as the least concerning.
+---
+
 # ADR 0020: False positive is the least concerning completed assessment
 
 Status: accepted, 2026-11-27. Owner: mosa maintainers.

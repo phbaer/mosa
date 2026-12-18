@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0015: Cutoffs, saved views, and short links'
+description: View controls for sharing and revisiting assessment scope.
+---
+
 # ADR 0015: A cutoff on the published or first-attributed date, and saved views with short links
 
 [Project overview](../../README.md) · [ADR index](README.md)

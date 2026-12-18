@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0016: Changes requested for team assessments'
+description: Returning a submitted assessment to its team with a reason.
+---
+
 # ADR 0016: Changes requested for a team assessment
 
 [Project overview](../../README.md) · [ADR index](README.md)

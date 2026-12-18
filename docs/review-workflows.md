@@ -1,3 +1,12 @@
+---
+type: Guide
+title: Review workflows
+description: Review, filter, and update findings or manage project archives.
+sources:
+  - resource: assessment-model.md
+    title: Assessment model
+---
+
 # Review, Bulk Changes, and Archives
 
 [Project overview](../README.md) · [Documentation index](../README.md#documentation)

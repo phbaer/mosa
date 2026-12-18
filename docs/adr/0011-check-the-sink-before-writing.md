@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0011: Check Dependency-Track before export'
+description: Detecting remote assessment edits before export and queuing them for review.
+---
+
 # ADR 0011: Check the sink before writing; edits made there go to an inbox
 
 [Project overview](../../README.md) · [ADR index](README.md)

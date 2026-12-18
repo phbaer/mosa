@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0006: Human application of agent code evidence'
+description: The original approval boundary and record design for applying agent-supplied evidence.
+---
+
 # ADR 0006: Agent code evidence is applied by a person
 
 [Project overview](../../README.md) · [ADR index](README.md)

@@ -1,3 +1,9 @@
+---
+type: Report
+title: mosa threat model
+description: Production assumptions, trust boundaries, verified controls, and remaining exposure.
+---
+
 # mosa threat model
 
 **Status** Current for the retirement of Agentyzer and vscorer and the introduction of workspace cleanup, supervised restore and post-update instance checks. Reviewed 2026-12-11 against the branch source, packaged Compose configuration and isolated backend tests. The workspace cleanup rule changed to a generic inventory after that review and has not been re-reviewed. Production ingress, host permissions, identities, external services and deployment-specific overrides were outside this review.
@@ -18,6 +24,7 @@ Include an operator attempting to enable the privileged development identity. Pa
 | Operator → backup and restore | Online export snapshots state. Offline restore can replace it. Instance and export locks coordinate operations. Packaged deployments create daily dumps with seven-copy retention by default. Portable dumps rely on filesystem permissions and operator-managed encryption outside the host. |
 | Optional archive publisher → Git remote | The publisher reads expanded project archives, encrypts them to the operator’s age public recipient and pushes ciphertext over host-verified SSH. This Git integration remains after removal of analyzer repository access. |
 | Workspace → build worker → registry | Both Dockerfiles consume local inputs. The release workflow builds from the checkout using Buildah. Trust in a build worker differs from trust in the published runtime image. |
+| OKF upstream and PyPI → CI worker | The [OKF check](../development.md#okf-validation) runs before application test setup. It fetches the validator over HTTPS from a pinned revision, checks its SHA-256, and requires hashes for the Python dependency. The mosa checkout step leaves no repository credentials in Git configuration for the validator. A compromised pinned dependency could execute code as the test worker. Upstream or registry outages can block the build gate. |
 
 The browser and MCP client are outside the service boundary even on an internal network. Agentyzer, vscorer, their queues, analyzer clones and model-provider calls have no active application flow. Historical dumps may still contain their records. The threat-model proposal file and the analysis guidance setting are no longer read or written; workspace cleanup lists leftover copies of them with any other file this version does not use, for removal. The [archived analysis](../archive/threat-model-results/report.md) describes the earlier architecture.
 
@@ -134,7 +141,11 @@ targets inside the write transaction and refresh only committed findings.
 
 ## Analysis evidence
 
-The [executable model](model.py) uses OWASP pytm 1.3.1. The updated [inventory](findings.tsv) contains **381 rule matches across 76 distinct rules**. The model still includes externally re-exposed HTTP and storage, because neither Compose nor application code can enforce host network and sharing policy. Generic rules also match processes without a corresponding SOAP or LDAP input. Treat each match as a prompt to inspect a concrete boundary.
+The [executable model](model.py) uses OWASP pytm 1.3.1. The updated [inventory](findings.tsv) contains **429 rule matches across 76 distinct rules**. The model still includes externally re-exposed HTTP and storage, because neither Compose nor application code can enforce host network and sharing policy. Generic rules also match processes without a corresponding SOAP or LDAP input. Treat each match as a prompt to inspect a concrete boundary.
+
+On 2026-12-18, the OKF workflow step verified the upstream SHA-256, installed
+the hash-pinned PyYAML wheel from an empty cache, and passed conformance
+validation in a local run. The hosted runner was outside that check.
 
 Both application images built with isolated release fixtures and build-only certificate trust. The full backend suite passed (2,357 tests and 175 subtests). Verification on disposable fixtures included an HTTPS OIDC round trip with a Secure session cookie, rejection of the packaged development bypass, unauthenticated 401 responses at both the backend and nginx, an SSH archive push, rejection of an HTTP Git remote, decryption and comparison of the archived file, exclusion of a synthetic application secret from the publisher’s resolved Compose environment, and exclusion of sensitive sentinel files from the build context. Backend tests cover authorization, restore, production settings and a concurrent cleanup replacement. Actual deployment TLS, file shares, remote ACLs and historical copies remain unverified.
 

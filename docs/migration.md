@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Migration guide
+description: Upgrade a packaged installation and migrate archive publishing.
+---
+
 # Migration guide for packaged deployments
 
 Use this guide when upgrading an existing mosa installation to the release that retires Agentyzer and vscorer and hardens production startup. For a first installation, follow [Deployment](deployment.md#compose).

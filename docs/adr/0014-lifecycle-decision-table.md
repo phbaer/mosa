@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0014: Assessment lifecycle decision table'
+description: The decision to define the assessment lifecycle in one table.
+---
+
 # ADR 0014: One lifecycle decision table; a pending Global decision is ready for approval
 
 [Project overview](../../README.md) · [ADR index](README.md)

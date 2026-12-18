@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0018: Standalone assessments and supporting evidence'
+description: Keeping assessment rationale self-contained and storing supporting evidence separately.
+---
+
 # ADR 0018: Standalone assessments with supporting evidence in mosa
 
 [Project overview](../../README.md) · [ADR index](README.md)

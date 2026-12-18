@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0017: mosa identity and identifier rename'
+description: Adopting the mosa brand and renaming product-owned identifiers.
+---
+
 # ADR 0017: mosa identity and identifier rename
 
 [Project overview](../../README.md) · [ADR index](README.md) · [mosa guide](../mosa-guide.md)

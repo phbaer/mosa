@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0019: Inclusive cutoff date ranges'
+description: Using inclusive dates to filter vulnerabilities by publication or first attribution.
+---
+
 # 0019: Inclusive cutoff date ranges
 
 - **Status:** Accepted

@@ -43,6 +43,10 @@ feeds = ExternalEntity("CISA KEV and Vulnrichment feeds", inBoundary=providers, 
 remote = ExternalEntity("Configured archive Git remote", inBoundary=providers, inScope=False)
 registry = ExternalEntity("OCI registry", inBoundary=providers, inScope=False)
 
+okf_check = Process("OKF documentation conformance check", inBoundary=build)
+okf_upstream = ExternalEntity("Official OKF Git repository", inBoundary=providers, inScope=False)
+pypi = ExternalEntity("PyPI", inBoundary=providers, inScope=False)
+
 
 def flow(source, sink, label, protocol):
     edge = Dataflow(source, sink, label, protocol=protocol)
@@ -91,6 +95,10 @@ flow(archives, publisher, "Read expanded archive tree", "Filesystem")
 flow(operator, publisher, "Supply dedicated deploy key, host pins and public encryption recipient", "Container configuration")
 flow(publisher, remote, "Publish encrypted archive commit to configured remote", "SSH")
 flow(workspace, builder, "Supply allowlisted build inputs", "Filesystem")
+flow(workspace, okf_check, "Read documentation bundle and dependency lock", "Filesystem")
+flow(okf_upstream, okf_check, "Supply validator from a pinned Git commit", "HTTPS")
+flow(pypi, okf_check, "Supply hash-locked PyYAML distribution", "HTTPS")
+flow(okf_check, builder, "Gate image build on documentation conformance", "CI job result")
 flow(builder, registry, "Publish built image", "HTTPS")
 
 if __name__ == "__main__":

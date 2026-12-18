@@ -1,3 +1,9 @@
+---
+type: Reference
+title: Runtime and capacity
+description: Background work, caching, diagnostics, request limits, and performance measurements.
+---
+
 # Runtime and Capacity
 
 [Project overview](../README.md) · [Documentation index](../README.md#documentation)

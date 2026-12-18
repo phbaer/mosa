@@ -1,3 +1,9 @@
+---
+type: Reference
+title: Configuration
+description: Settings, environment variables, and defaults for mosa installations.
+---
+
 # Configuration Reference
 
 [Project overview](../README.md) · [Documentation index](../README.md#documentation)

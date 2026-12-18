@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0022: Evidence link recovery'
+description: Recovering incomplete evidence links from the saved assessment revision.
+---
+
 # ADR 0022 – Recover evidence links from the saved revision
 
 | Item | Status |

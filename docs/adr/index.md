@@ -1,0 +1,25 @@
+# Architecture decision records
+
+- [Architecture decision records](README.md) - Decision and implementation status for mosa's architecture records.
+- [ADR 0001: Agent access through MCP and personal tokens](0001-ai-access-through-mcp-and-access-tokens.md) - Authentication and permissions for AI agent access.
+- [ADR 0002: Local-first database](0002-local-first-database-with-import-and-export.md) - The original design for local storage with Dependency-Track import and export.
+- [ADR 0003: Local assessments as the record](0003-dtvp-is-the-record-for-assessments.md) - Local assessment ownership and how import and export handle discrepancies.
+- [ADR 0004: Background sync and event stream](0004-background-sync-and-event-stream.md) - Background Dependency-Track reads, synchronization status, and client notifications.
+- [ADR 0005: Logical instance dump](0005-logical-dump-format.md) - The logical dump as the format for instance backup, restore, and migration.
+- [ADR 0006: Human application of agent code evidence](0006-agent-code-evidence-is-applied-by-a-person.md) - The original approval boundary and record design for applying agent-supplied evidence.
+- [ADR 0007: VDR recommendations from affected ranges](0007-recommendation-from-dependency-track-ranges.md) - Deriving VDR remediation recommendations from Dependency-Track version ranges.
+- [ADR 0008: Expiring and revocable sessions](0008-expiring-revocable-session-tokens.md) - Session expiry, revocation, and logout after OIDC sign-in.
+- [ADR 0009: Native vulnerability matching](0009-native-vulnerability-matcher.md) - Matching from mirrored advisories with Dependency-Track as a source and comparison point.
+- [ADR 0010: Version-specific assessment overrides](0010-version-overrides.md) - Base assessments and explicit exceptions for selected product versions.
+- [ADR 0011: Check Dependency-Track before export](0011-check-the-sink-before-writing.md) - Detecting remote assessment edits before export and queuing them for review.
+- [ADR 0012: Team-centric ownership mapping](0012-team-centric-mapping.md) - Organizing assessment ownership rules around teams.
+- [ADR 0013: Former River identity](0013-the-product-is-called-river.md) - Superseded decision that introduced the River name and product identity.
+- [ADR 0014: Assessment lifecycle decision table](0014-lifecycle-decision-table.md) - The decision to define the assessment lifecycle in one table.
+- [ADR 0015: Cutoffs, saved views, and short links](0015-saved-views-cutoff-and-short-links.md) - View controls for sharing and revisiting assessment scope.
+- [ADR 0016: Changes requested for team assessments](0016-team-assessment-changes-requested.md) - Returning a submitted assessment to its team with a reason.
+- [ADR 0017: mosa identity and identifier rename](0017-mosa-identity-and-identifier-rename.md) - Adopting the mosa brand and renaming product-owned identifiers.
+- [ADR 0018: Standalone assessments and supporting evidence](0018-standalone-assessments-and-supporting-evidence.md) - Keeping assessment rationale self-contained and storing supporting evidence separately.
+- [ADR 0019: Inclusive cutoff date ranges](0019-inclusive-cutoff-date-ranges.md) - Using inclusive dates to filter vulnerabilities by publication or first attribution.
+- [ADR 0020: Completed assessment priority](0020-completed-assessment-priority.md) - Ordering completed outcomes with false positive as the least concerning.
+- [ADR 0021: Independent administration and review permissions](0021-user-management.md) - Separating system administration from assessment review and recording team defaults.
+- [ADR 0022: Evidence link recovery](0022-evidence-recovery.md) - Recovering incomplete evidence links from the saved assessment revision.

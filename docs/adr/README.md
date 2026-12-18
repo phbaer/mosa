@@ -1,3 +1,9 @@
+---
+type: Reference
+title: Architecture decision records
+description: Decision and implementation status for mosa's architecture records.
+---
+
 # Architecture Decision Records
 
 [Project overview](../../README.md) · [Documentation index](../../README.md#documentation)

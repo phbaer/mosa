@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0002: Local-first database'
+description: The original design for local storage with Dependency-Track import and export.
+---
+
 # ADR 0002: Local-first database with import and export
 
 [Project overview](../../README.md) · [ADR index](README.md)

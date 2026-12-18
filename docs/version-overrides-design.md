@@ -1,3 +1,9 @@
+---
+type: Design
+title: Version overrides design
+description: Implementation design for a base assessment with version-specific exceptions.
+---
+
 # Version overrides: design
 
 [Project overview](../README.md) · [ADR 0010](adr/0010-version-overrides.md) · [Assessment model](assessment-model.md)

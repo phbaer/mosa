@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0004: Background sync and event stream'
+description: Background Dependency-Track reads, synchronization status, and client notifications.
+---
+
 # ADR 0004: Backend I/O runs in the background; clients follow an event stream
 
 [Project overview](../../README.md) · [ADR index](README.md)

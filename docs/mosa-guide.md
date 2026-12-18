@@ -1,3 +1,9 @@
+---
+type: Reference
+title: mosa guide
+description: Product name, voice, ecosystem, visual identity, and colours.
+---
+
 # mosa guide: name, language, ecosystem and colours
 
 [Project overview](../README.md) · [ADR index](adr/README.md) · [Concept brief](mosa-concept.md)

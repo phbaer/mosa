@@ -1,3 +1,9 @@
+---
+type: Reference
+title: CycloneDX inventory and VDR
+description: Exported CycloneDX documents, their assessment fields, and remediation recommendations.
+---
+
 # CycloneDX Inventory And VDR
 
 [Project overview](../README.md) · [Documentation index](../README.md#documentation)

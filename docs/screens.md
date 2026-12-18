@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Screen guide
+description: Walkthroughs of the mosa screens, from project navigation to assessment and administration.
+---
+
 # mosa Screen Guide
 
 This guide describes the application screens covered by the documentation screenshot set. Regenerate both theme sets from the repository root with:

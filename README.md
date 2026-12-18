@@ -523,6 +523,9 @@ Sync menu ([Manual requests](docs/runtime.md#manual-requests)).
 
 ## Documentation
 
+The [OKF index](docs/index.md) covers the documentation under `docs/`.
+See [OKF validation](docs/development.md#okf-validation) for the CI check.
+
 | Guide | Contents |
 | :--- | :--- |
 | [Assessment model](docs/assessment-model.md) | Lifecycle rules, team ownership, SSVC, original severity, and official evidence |

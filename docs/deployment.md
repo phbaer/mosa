@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Deployment
+description: Container deployment, networking, OIDC setup, and runtime image options.
+---
+
 # Deployment
 
 [Project overview](../README.md) · [Documentation index](../README.md#documentation)

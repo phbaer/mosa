@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0007: VDR recommendations from affected ranges'
+description: Deriving VDR remediation recommendations from Dependency-Track version ranges.
+---
+
 # ADR 0007: The VDR recommendation comes from the ranges Dependency-Track holds
 
 [Project overview](../../README.md) · [ADR index](README.md)

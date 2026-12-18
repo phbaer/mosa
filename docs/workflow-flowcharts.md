@@ -1,3 +1,9 @@
+---
+type: Reference
+title: Workflow diagrams
+description: A flowchart of the core mosa review workflow.
+---
+
 # mosa Workflow Flowcharts
 
 This document summarizes the overall mosa workflow.

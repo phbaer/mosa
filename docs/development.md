@@ -1,3 +1,9 @@
+---
+type: Guide
+title: Development and testing
+description: Local development, test commands, CI, and release workflow.
+---
+
 # Development and Testing
 
 [Project overview](../README.md) · [Documentation index](../README.md#documentation)
@@ -121,6 +127,17 @@ created by pushing to `refs/for/<branch>`. For those, the image job still
 builds the image as a check but does not publish it, and says so in a
 warning. Open the pull request from a branch of this repository to get a
 `pr-<number>` test image.
+
+### OKF validation
+
+The [backend CI job](../.github/workflows/build-publish.yml) fetches the
+validator from a pinned [upstream OKF revision](https://github.com/open-knowledge-format/open-knowledge-format/tree/dfef2d1572aba0f9a1b7d305f6cf02836b62cce1)
+and checks its SHA-256 before running it. It installs [hash-pinned PyYAML](../scripts/okf-requirements.lock)
+in a temporary Python 3.14 environment. Conformance errors fail CI.
+
+For new Markdown documents under `docs/`, set `type`, `title`, and `description`
+in YAML frontmatter. Add a link to the [OKF index](index.md) or the
+[architecture decision index](adr/index.md).
 
 ## Release Planning
 

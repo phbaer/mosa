@@ -1,3 +1,9 @@
+---
+type: Reference
+title: Import, local state, and export
+description: Local assessment storage and how mosa imports from and exports to Dependency-Track.
+---
+
 # Import, Local State, And Export
 
 [Project overview](../README.md) · [Documentation index](../README.md#documentation)

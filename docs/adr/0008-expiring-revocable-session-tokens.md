@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0008: Expiring and revocable sessions'
+description: Session expiry, revocation, and logout after OIDC sign-in.
+---
+
 # ADR 0008: Expiring, revocable session tokens
 
 [Project overview](../../README.md) · [ADR index](README.md)

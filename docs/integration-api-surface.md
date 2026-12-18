@@ -1,3 +1,9 @@
+---
+type: Reference
+title: External integration API
+description: HTTP API contracts mosa expects from external integrations.
+---
+
 # External Integration API Surface
 
 This document defines the external HTTP APIs expected by mosa for the optional integrations.

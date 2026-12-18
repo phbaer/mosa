@@ -1,3 +1,9 @@
+---
+type: Explanation
+title: mosa concept
+description: The pond ecosystem behind mosa's product identity.
+---
+
 # mosa concept
 
 A pond ecosystem for open-source vulnerability reviews

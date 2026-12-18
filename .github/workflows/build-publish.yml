@@ -19,8 +19,30 @@ jobs:
     runs-on: node
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
+      - name: Validate OKF documentation
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          if ! command -v curl >/dev/null; then
+            for i in {1..3}; do apt-get -qq update && break || sleep 5; done
+            DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y ca-certificates curl
+          fi
+          okf_dir=$(mktemp -d)
+          trap 'rm -rf -- "$okf_dir"' EXIT
+          okf_revision=dfef2d1572aba0f9a1b7d305f6cf02836b62cce1
+          okf_sha256=7f92df7d6a2118a5b7e5c388aa97de48f6ad31b942abc9e2fc7d344830661f49
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 2 --max-time 30 --output "$okf_dir/validate.py" \
+            "https://raw.githubusercontent.com/open-knowledge-format/open-knowledge-format/$okf_revision/skills/okf-generate/scripts/validate.py"
+          printf '%s  %s\n' "$okf_sha256" "$okf_dir/validate.py" | sha256sum --check
+          uv venv --python 3.14 "$okf_dir/venv"
+          uv pip install --python "$okf_dir/venv/bin/python" --require-hashes --only-binary=:all: \
+            -r scripts/okf-requirements.lock
+          "$okf_dir/venv/bin/python" -I "$okf_dir/validate.py" docs
       - name: Install dependencies
         uses: nick-fields/retry@v4
         with:

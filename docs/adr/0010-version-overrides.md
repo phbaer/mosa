@@ -1,3 +1,9 @@
+---
+type: Decision
+title: 'ADR 0010: Version-specific assessment overrides'
+description: Base assessments and explicit exceptions for selected product versions.
+---
+
 # ADR 0010: Version overrides of an assessment
 
 [Project overview](../../README.md) · [ADR index](README.md)

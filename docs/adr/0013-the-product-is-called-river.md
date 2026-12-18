@@ -1,3 +1,11 @@
+---
+type: Decision
+title: 'ADR 0013: Former River identity'
+description: Superseded decision that introduced the River name and product identity.
+status: deprecated
+superseded_by: 0017-mosa-identity-and-identifier-rename.md
+---
+
 # ADR 0013: The product is called River
 
 [Project overview](../../README.md) · [ADR index](README.md)
