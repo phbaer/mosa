@@ -10,7 +10,7 @@ assessments, and review history together so people can make consistent decisions
 and see what needs attention next. mosa is built in the open for anyone who wants
 a clearer, more approachable way to handle software vulnerability reviews.
 
-By default, mosa connects to Dependency-Track at `/api/v1` on the configured frontend HTTPS origin. Set `MOSA_DT_API_URL` for a separate API host or path prefix.
+By default, mosa connects to Dependency-Track at `/api/v1` on the configured frontend HTTPS origin. See [Dependency-Track transport](docs/configuration.md#dependency-track-transport) for separate API URLs, private CAs, and the HTTP opt-in.
 
 Under **Settings → User roles → Assessment emails**, sysadmins can enable email display in mosa and email export to Dependency-Track independently. Both default to off. MCP assessments use the token owner’s email. Exports can replace the agent name with a generic MCP marker. The User roles page also lists users with an open live-update connection.
 

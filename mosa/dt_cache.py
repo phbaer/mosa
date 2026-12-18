@@ -1424,7 +1424,10 @@ class CacheManager:
 
         scheduler = self.scheduler or SourceSync(self)
         settings = DTSettings()
-        async with DTClient(settings.api_url, api_key=settings.api_key) as client:
+        async with DTClient(
+            settings.api_url, api_key=settings.api_key,
+            allow_http=settings.MOSA_DT_ALLOW_HTTP,
+        ) as client:
             await scheduler.run(client, wakeup=self._assessment_sync_wakeup)
 
     async def _refresh_project_list(self, client: VulnerabilitySource) -> None:

@@ -20,6 +20,7 @@ AC01	Medium	Optional archive Git publisher	Privilege Abuse
 AC01	Medium	Published nginx listener	Privilege Abuse
 AC01	Medium	mosa API, MCP and workers	Privilege Abuse
 AC05	Medium	Alter live files through misconfigured writable share	Content Spoofing
+AC05	Medium	Configure Dependency-Track CA trust or permit plaintext on a trusted network	Content Spoofing
 AC05	Medium	Disclose unencrypted dump through public file share	Content Spoofing
 AC05	Medium	Discover identity provider and exchange authorization code	Content Spoofing
 AC05	Medium	Display portfolio, identity and sysadmin-only connected users	Content Spoofing
@@ -43,7 +44,9 @@ AC05	Medium	Reject unauthenticated access to protected routes	Content Spoofing
 AC05	Medium	Restore verified instance records	Content Spoofing
 AC05	Medium	Retrieve KEV catalog or CVE enrichment	Content Spoofing
 AC05	Medium	Return MCP results	Content Spoofing
+AC05	Medium	Return portfolio and export acknowledgements with HTTP opt-in	Content Spoofing
 AC05	Medium	Select dump and invoke restore or export	Content Spoofing
+AC05	Medium	Send Dependency-Track API key and assessment data with HTTP opt-in	Content Spoofing
 AC05	Medium	Serve UI, findings, attachments and event streams	Content Spoofing
 AC05	Medium	Session cookie, reviews, settings and cleanup requests	Content Spoofing
 AC05	Medium	Sign in and authorize browser session	Content Spoofing
@@ -103,6 +106,7 @@ CR05	Low	Dumps and expanded project archives	Encryption Brute Forcing
 CR05	Low	Published nginx listener	Encryption Brute Forcing
 CR05	Low	mosa API, MCP and workers	Encryption Brute Forcing
 CR06	High	Alter live files through misconfigured writable share	Communication Channel Manipulation
+CR06	High	Configure Dependency-Track CA trust or permit plaintext on a trusted network	Communication Channel Manipulation
 CR06	High	Disclose unencrypted dump through public file share	Communication Channel Manipulation
 CR06	High	Discover identity provider and exchange authorization code	Communication Channel Manipulation
 CR06	High	Display portfolio, identity and sysadmin-only connected users	Communication Channel Manipulation
@@ -132,7 +136,9 @@ CR06	High	Return MCP results	Communication Channel Manipulation
 CR06	High	Return advisory metadata	Communication Channel Manipulation
 CR06	High	Return keys and identity claims	Communication Channel Manipulation
 CR06	High	Return portfolio and export acknowledgements	Communication Channel Manipulation
+CR06	High	Return portfolio and export acknowledgements with HTTP opt-in	Communication Channel Manipulation
 CR06	High	Select dump and invoke restore or export	Communication Channel Manipulation
+CR06	High	Send Dependency-Track API key and assessment data with HTTP opt-in	Communication Channel Manipulation
 CR06	High	Serve UI, findings, attachments and event streams	Communication Channel Manipulation
 CR06	High	Session cookie, reviews, settings and cleanup requests	Communication Channel Manipulation
 CR06	High	Sign in and authorize browser session	Communication Channel Manipulation
@@ -143,6 +149,7 @@ CR06	High	Supply dedicated deploy key, host pins and public encryption recipient
 CR06	High	Write portable dump or private pre-update cold backup	Communication Channel Manipulation
 CR06	High	Write scheduled backup or project archive	Communication Channel Manipulation
 CR08	Medium	Alter live files through misconfigured writable share	Client-Server Protocol Manipulation
+CR08	Medium	Configure Dependency-Track CA trust or permit plaintext on a trusted network	Client-Server Protocol Manipulation
 CR08	Medium	Disclose unencrypted dump through public file share	Client-Server Protocol Manipulation
 CR08	Medium	Display portfolio, identity and sysadmin-only connected users	Client-Server Protocol Manipulation
 CR08	Medium	Emit proxy timing and errors	Client-Server Protocol Manipulation
@@ -161,7 +168,9 @@ CR08	Medium	Read expanded archive tree	Client-Server Protocol Manipulation
 CR08	Medium	Reject unauthenticated access to protected routes	Client-Server Protocol Manipulation
 CR08	Medium	Restore verified instance records	Client-Server Protocol Manipulation
 CR08	Medium	Return MCP results	Client-Server Protocol Manipulation
+CR08	Medium	Return portfolio and export acknowledgements with HTTP opt-in	Client-Server Protocol Manipulation
 CR08	Medium	Select dump and invoke restore or export	Client-Server Protocol Manipulation
+CR08	Medium	Send Dependency-Track API key and assessment data with HTTP opt-in	Client-Server Protocol Manipulation
 CR08	Medium	Serve UI, findings, attachments and event streams	Client-Server Protocol Manipulation
 CR08	Medium	Session cookie, reviews, settings and cleanup requests	Client-Server Protocol Manipulation
 CR08	Medium	Snapshot database and configuration	Client-Server Protocol Manipulation
@@ -171,6 +180,7 @@ CR08	Medium	Supply dedicated deploy key, host pins and public encryption recipie
 CR08	Medium	Write portable dump or private pre-update cold backup	Client-Server Protocol Manipulation
 CR08	Medium	Write scheduled backup or project archive	Client-Server Protocol Manipulation
 DE01	Medium	Alter live files through misconfigured writable share	Interception
+DE01	Medium	Configure Dependency-Track CA trust or permit plaintext on a trusted network	Interception
 DE01	Medium	Disclose unencrypted dump through public file share	Interception
 DE01	Medium	Discover identity provider and exchange authorization code	Interception
 DE01	Medium	Display portfolio, identity and sysadmin-only connected users	Interception
@@ -194,7 +204,9 @@ DE01	Medium	Reject unauthenticated access to protected routes	Interception
 DE01	Medium	Restore verified instance records	Interception
 DE01	Medium	Retrieve KEV catalog or CVE enrichment	Interception
 DE01	Medium	Return MCP results	Interception
+DE01	Medium	Return portfolio and export acknowledgements with HTTP opt-in	Interception
 DE01	Medium	Select dump and invoke restore or export	Interception
+DE01	Medium	Send Dependency-Track API key and assessment data with HTTP opt-in	Interception
 DE01	Medium	Serve UI, findings, attachments and event streams	Interception
 DE01	Medium	Session cookie, reviews, settings and cleanup requests	Interception
 DE01	Medium	Sign in and authorize browser session	Interception
@@ -210,6 +222,7 @@ DE02	Medium	Optional archive Git publisher	Double Encoding
 DE02	Medium	Published nginx listener	Double Encoding
 DE02	Medium	mosa API, MCP and workers	Double Encoding
 DE03	Medium	Alter live files through misconfigured writable share	Sniffing Attacks
+DE03	Medium	Configure Dependency-Track CA trust or permit plaintext on a trusted network	Sniffing Attacks
 DE03	Medium	Disclose unencrypted dump through public file share	Sniffing Attacks
 DE03	Medium	Discover identity provider and exchange authorization code	Sniffing Attacks
 DE03	Medium	Display portfolio, identity and sysadmin-only connected users	Sniffing Attacks
@@ -239,7 +252,9 @@ DE03	Medium	Return MCP results	Sniffing Attacks
 DE03	Medium	Return advisory metadata	Sniffing Attacks
 DE03	Medium	Return keys and identity claims	Sniffing Attacks
 DE03	Medium	Return portfolio and export acknowledgements	Sniffing Attacks
+DE03	Medium	Return portfolio and export acknowledgements with HTTP opt-in	Sniffing Attacks
 DE03	Medium	Select dump and invoke restore or export	Sniffing Attacks
+DE03	Medium	Send Dependency-Track API key and assessment data with HTTP opt-in	Sniffing Attacks
 DE03	Medium	Serve UI, findings, attachments and event streams	Sniffing Attacks
 DE03	Medium	Session cookie, reviews, settings and cleanup requests	Sniffing Attacks
 DE03	Medium	Sign in and authorize browser session	Sniffing Attacks

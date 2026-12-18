@@ -128,7 +128,10 @@ if production_security.PACKAGED:
 
     from .dt_client import DTSettings
 
-    production_security.validate_production(auth_settings, DTSettings().api_url, Path("data"))
+    dt_settings = DTSettings()
+    production_security.validate_production(
+        auth_settings, dt_settings.api_url, Path("data"), dt_allow_http=dt_settings.MOSA_DT_ALLOW_HTTP
+    )
 # Refuses a missing, placeholder, or short signing key. mosa.boot checks it
 # before loading the app too; this covers serving mosa.main:app directly.
 session_config = load_session_config()

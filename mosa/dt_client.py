@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import ssl
 import threading
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
@@ -24,6 +25,21 @@ logger = logging.getLogger(__name__)
 async def _guard_source_request(request: httpx.Request) -> None:
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         require_source_writes()
+
+
+def _dt_tls_context() -> ssl.SSLContext:
+    context = httpx.create_ssl_context()
+    if not (os.getenv("SSL_CERT_FILE") or os.getenv("SSL_CERT_DIR")):
+        context.load_default_certs()
+        if bundle := os.getenv("REQUESTS_CA_BUNDLE"):
+            try:
+                if os.path.isdir(bundle):
+                    context.load_verify_locations(capath=bundle)
+                else:
+                    context.load_verify_locations(cafile=bundle)
+            except OSError as exc:
+                raise ValueError(f"Cannot load REQUESTS_CA_BUNDLE for Dependency-Track: {exc}") from exc
+    return context
 
 
 def _without_export_emails(analysis):
@@ -137,9 +153,12 @@ class DTClient:
         api_key: str = None,
         token: str = None,
         cookies: dict = None,
+        *,
+        allow_http: bool = False,
     ):
-        if production_security.PACKAGED:
-            production_security.require_https("Dependency-Track URL", base_url)
+        production_security.validate_dt_url(
+            base_url, allow_http=allow_http or not production_security.PACKAGED
+        )
         self.base_url = base_url.rstrip("/")
         self.headers = {"Accept": "application/json"}
         if api_key:
@@ -149,6 +168,7 @@ class DTClient:
 
         # Create a persistent client with increased timeout and connection limits
         self.client = httpx.AsyncClient(
+            verify=_dt_tls_context() if self.base_url.lower().startswith("https://") else True,
             event_hooks={"request": [_guard_source_request]},
             headers=self.headers,
             cookies=cookies,
@@ -808,6 +828,7 @@ class DTSettings(BaseSettings):
     MOSA_DT_API_KEY_FILE: str | None = Field(
         alias="MOSA_DT_API_KEY_FILE", default=None
     )
+    MOSA_DT_ALLOW_HTTP: bool = False
 
     # Support aliases from the deployment compose file
     DEPENDENCY_TRACK_URL: str | None = Field(default=None)
@@ -849,16 +870,18 @@ class SharedDTClientProvider:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._client: DTClient | None = None
-        self._settings_key: tuple[str, str] | None = None
+        self._settings_key: tuple[str, str, bool] | None = None
 
-    async def get(self, base_url: str, api_key: str) -> DTClient:
-        settings_key = (base_url.rstrip("/"), api_key)
+    async def get(self, settings: DTSettings) -> DTClient:
+        base_url, api_key = settings.api_url.rstrip("/"), settings.api_key
+        allow_http = settings.MOSA_DT_ALLOW_HTTP
+        settings_key = (base_url, api_key, allow_http)
         previous: DTClient | None = None
         with self._lock:
             if self._client is not None and self._settings_key == settings_key:
                 return self._client
             previous = self._client
-            self._client = DTClient(base_url, api_key=api_key)
+            self._client = DTClient(base_url, api_key=api_key, allow_http=allow_http)
             self._settings_key = settings_key
             client = self._client
         if previous is not None:
@@ -879,11 +902,7 @@ _shared_dt_client_provider = SharedDTClientProvider()
 
 async def get_shared_client() -> DTClient:
     """The application-lifetime API-key client, for callers without a request."""
-    settings = DTSettings()
-    return await _shared_dt_client_provider.get(
-        settings.api_url,
-        settings.api_key,
-    )
+    return await _shared_dt_client_provider.get(DTSettings())
 
 
 async def get_client(request: Request) -> AsyncGenerator[DTClient]:
