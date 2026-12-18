@@ -1,10 +1,11 @@
 # mCVAF worked example
 
 **Proposed, synthetic and unverified against real data.** This example applies
-the [implementation specification](../mCVAF-specification-en.md) (revision 0.4)
+the [implementation specification](../mCVAF-specification-en.md) (revision 0.5)
 to one fictional medical product, to show where each level helps to classify
 and order incoming vulnerabilities. Products, components, vulnerabilities and
-EPSS values are invented but modelled on common cases. Scores are CVSS v3.1;
+EPSS values are invented but modelled on common cases and read with the
+thresholds for EPSS model v2025.03.14. Scores are CVSS v3.1;
 the [acceptance cases](mcvaf-context-cases.md) define the rules in isolation.
 
 ## The product
@@ -83,9 +84,9 @@ Level 2 includes the profile, so its effects appear from level 2 on.
 | V04 | High, Exploited, **P1** | P1 | P1 | KEV decides at once; no setting can lower it |
 | V01 | Critical, Unlikely, **P3** | Possible, **P2** | High (8.8), **P2** (DATA-1) | The minimum threat class raises it; after level 3 the health data floor holds it |
 | V12 | High, Unlikely, **P4** | Possible, P3 → **P2** (DATA-1) | P2 | Disclosure of health data |
-| V07 | Critical, Possible, **P2** | P2 | **removed** for 5.2 | Reviewed as not affected |
+| V07 | Critical, Unlikely, **P3** | Possible, **P2** | **removed** for 5.2 | The minimum threat class raises it; then reviewed as not affected |
 | V03 | High, Likely, **P2** | P2 | Medium (5.9), **P3** | Level 3: non-default configuration |
-| V02 | High, Possible, **P3** | P3 | P3 | The result confirms the base vector |
+| V02 | High, Unlikely, **P4** | **P3** (SAFE-1) | P3 | Safety-relevant component; local vector, so no minimum threat. The result confirms the base vector |
 | V09 | High, Possible, **P3**, *unlinked* | P3 | P3 | Waits for the CVE link |
 | V06 | High, Unlikely, **P4** | **P3** (SAFE-1) | P3 | Safety-relevant component; local vector, so no minimum threat |
 | V05 | Medium, Unlikely, **P5** | Possible, **P4** | P4 | The minimum threat class raises it |
@@ -97,19 +98,20 @@ Priorities across the twelve findings:
 
 | | P1 | P2 | P3 | P4 | P5 | Removed |
 |---|---|---|---|---|---|---|
-| Level 1 | 1 | 2 | 3 | 5 | 1 | |
+| Level 1 | 1 | 1 | 3 | 6 | 1 | |
 | Level 2 | 1 | 4 | 3 | 1 | 3 | |
 | Level 3 | 1 | 2 | 4 | 1 | 3 | 1 |
 
 By CVSS rating alone the twelve are 2 Critical, 8 High and 2 Medium, with no
 order within a rating.
 
-Backlog order after level 3 (DEC-04: EPSS, then Automatable, breadth and
-CVSS score; V09 sorts as EPSS 0.01), with the release action:
+Backlog order after level 3 (DEC-04: EPSS, then proof of concept, Automatable,
+breadth and CVSS score; V09 sorts as EPSS 0.05, the lower threshold of
+Possible), with the release action:
 
 1. P1, immediate: V04
 2. P2, out of cycle: V01, V12
-3. P3, next planned release: V03, V02, V09, V06
+3. P3, next planned release: V03, V09, V02, V06
 4. P4, a later release: V05
 5. P5, with the next component update: V10, V08, V11
 
@@ -132,10 +134,11 @@ fix priority alone it would not appear.
 
 - **Without manual work**, level 1 places the one exploited vulnerability
   (V04) first. By CVSS alone it would be third, behind two 9.8 findings.
-- **Eighteen level 2 values** move seven of twelve findings without anyone
+- **Eighteen level 2 values** move nine of twelve findings without anyone
   looking at a vulnerability. Build and test tools and telemetry drop to P5.
-  The DICOM code execution, the patient data disclosure, the update agent and
-  the portal's cross-site scripting rise under the medical profile.
+  The DICOM code execution, the patient data disclosure, the compression
+  flaw, the image decoder, the update agent and the portal's cross-site
+  scripting rise under the medical profile.
 - **Level 3 effort goes where it counts.** Two of the four results change the
   outcome (V03, V07). The missing-context list (DEC-08) shows teams which
   values would move a finding before they start.
@@ -160,8 +163,8 @@ These points are open questions for the policy, not settled results:
 ## The same product under the general profile
 
 Without the medical profile there is no minimum threat class and no floor:
-V01 stays P3, V12 and V06 stay P4 and V05 stays P5; every other result is the
-same, and V04 still needs the CRA report. The hospital's network statement
+V01 and V07 stay P3 (V07 is removed at level 3 either way), V02, V12 and V06
+stay P4 and V05 stays P5; every other result is the same, and V04 still needs the CRA report. The hospital's network statement
 could then be credited for that deployment. The difference between the two
 runs is exactly what the medical profile adds, which is the part its owner
 has to justify.

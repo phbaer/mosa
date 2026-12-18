@@ -10,7 +10,7 @@ products and rules are fictional.
 
 Product *Viewer*, release 5.2, contains the component `parser` owned by team
 Import. Vulnerability CVE-X has the CVSS v3.1 vector
-`AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H` (9.8, Critical), EPSS 0.02 and no KEV
+`AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H` (9.8, Critical), EPSS 0.06 under EPSS model v2025.03.14 and no KEV
 entry, so its threat class is *Possible*. Start each case from these facts
 unless it says otherwise. Scores are CVSS v3.1 environmental scores.
 Product and component exposure values describe what the product enforces.
@@ -62,7 +62,7 @@ Product and component exposure values describe what the product enforces.
 | AT-38 | Upgrading `parser` to 2.4 fixes CVE-X and two other findings in release 6.0. Releases 5.2 and 4.8 are still supported and contain the same findings. | One remediation unit for 6.0 at the most urgent priority of the three. 5.2 and 4.8 each show *fix not planned* and stay affected. |
 | AT-39 | After AT-38, a patch release 5.2.1 with the upgrade is planned; 4.8 reaches end of support but is still in the field. | The unit shows the fix planned for 5.2 and an announcement for 4.8 recommending an upgrade. The 5.2 findings stay open until 5.2.1 is released; the 4.8 findings stay affected. |
 | AT-40 | Releases 4.8 and 5.2 are in the field and 6.0 is in development; all contain CVE-X and have approved level 3 assessments. CVE-X is added to KEV. | All three releases become P1 at once. Every assessment stays in force and is not reopened. The owners of 4.8 and 5.2 are notified first. The summary shows the installed base and forward production separately. |
-| AT-41 | After AT-40, CVE-X's KEV entry is withdrawn and EPSS stays at 0.004 for 14 days. | All three releases return to their earlier priorities together. The assessments are unchanged throughout. |
+| AT-41 | After AT-40, CVE-X's KEV entry is withdrawn and EPSS stays at 0.06 for 14 days. | All three releases return to their earlier priorities together. The assessments are unchanged throughout. |
 | AT-42 | The product owner of a hosted service confirms release_model no_installed_base, with a reason. Upgrading `parser` fixes CVE-X. | The remediation unit covers the current release only, with no patch, backport or announcement entries. The summary shows forward production only. |
 | AT-43 | After AT-42, a customer turns out to run an older version on premises. | The declaration is withdrawn; the older version becomes part of the installed base and needs a fix or an announcement. |
 
@@ -74,6 +74,8 @@ Product and component exposure values describe what the product enforces.
 | AT-45 | CVE-Z is Critical and in KEV. It occurs in `zlib-like` in released Viewer 5.2, which the workflow has reviewed as not affected. | No fix priority for 5.2. Communication class *Statement*: a not-affected VEX statement for 5.2. No *Report*, because the product is not affected while the result stands. |
 | AT-46 | CVE-X is added to KEV while released Viewer 5.2, sold in the EU, is affected. | Fix priority P1 with release action *immediate*. Communication class *Report* with the CRA deadlines (early warning 24 hours, notification 72 hours, final report 14 days after a corrective measure is available) and a duty to inform users. |
 | AT-47 | A Critical KEV-listed vulnerability is matched to `parser` only by product name against a CPE. | P1 and flagged *match unverified*; the finding is in the verification queue ahead of fixing. |
-| AT-48 | CVE-X has EPSS 0.004 and SSVC Automatable *yes* from Vulnrichment. | Threat Possible instead of Unlikely: 9.8, Critical, P2. |
-| AT-49 | Two P3 findings have the same EPSS and Automatable value. The first occurs in three releases in the field, the second in one. | The first is ordered before the second. |
+| AT-48 | CVE-X has EPSS 0.004, and Vulnrichment records SSVC Automatable *yes* and Exploitation *public PoC*. A second Critical finding has the same EPSS and neither value. | Both are Unlikely and P3; PoC and Automatable do not change the threat class. Within P3 CVE-X is ordered first. |
+| AT-49 | Two P3 findings have the same EPSS, proof-of-concept and Automatable values. The first occurs in three releases in the field, the second in one. | The first is ordered before the second. |
 | AT-50 | Viewer uses the medical profile. A safety-relevant finding is P2. The workflow then assesses its risk of patient harm as uncontrolled. | The P2 finding opens an uncontrolled-risk assessment in the workflow. After the result: communication class *Report* with the profile's deadlines (customer communication within 30 days, fix within 60 days); the fix priority stays P2 unless the table or a floor raises it. |
+| AT-51 | FIRST publishes a new EPSS model, for which no thresholds are approved. CVE-X's score under the new model is 0.04. | The thresholds of v2025.03.14 apply: after 14 days at 0.04 (L1-04) Unlikely, P3, flagged *thresholds uncalibrated* with the model version. The score is not compared with scores of the previous model. |
+| AT-52 | CVE-X is added to KEV in the morning; the feed import runs daily at night. Releases 4.8, 5.2 and 6.0 contain it. | After the next import all three releases show P1 and their owners are notified. The reaction time from the KEV date to the last notification is recorded and lies within one feed cycle. |

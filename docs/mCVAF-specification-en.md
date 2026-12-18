@@ -1,4 +1,4 @@
-Implementation specification \| VM-SPEC-001 \| Version 0.4 \| 17 December 2026
+Implementation specification \| VM-SPEC-001 \| Version 0.5 \| 18 December 2026
 
 Status: Proposed baseline for engineering and security governance approval.
 
@@ -23,7 +23,7 @@ Level 1 runs without manual input for every finding.
 | Field | Values | Source |
 |---|---|---|
 | cvss_vectors | Version, vector, score, issuer; several per vulnerability | CNA or vendor, NVD, CISA Vulnrichment [[8]](#ref-8), OSV, GHSA |
-| epss, epss_percentile | Decimal [0, 1], score date, may be missing | FIRST EPSS |
+| epss, epss_percentile | Decimal [0, 1], score date, model version, may be missing | FIRST EPSS |
 | kev_listed | true / false, catalog date, known ransomware use | CISA KEV |
 | ssvc_points | Exploitation, Automatable, Technical Impact | CISA Vulnrichment |
 | exploit_evidence | active / poc / none_reported, with source | KEV, national CERT advisories (for example CERT-Bund), vendor reports |
@@ -38,7 +38,7 @@ Level 1 runs without manual input for every finding.
 
 **L1-02b CVE link.** Use EPSS, KEV and Vulnrichment only when the finding's identifiers resolve to exactly one CVE. Otherwise treat them as unknown, use at least threat class Possible and flag the finding *unlinked*, naming the candidate identifiers.
 
-**L1-03 Threat class.** Exploited: KEV-listed, SSVC Exploitation *active*, or active exploitation reported by a national CERT or the vendor. Likely: EPSS ≥ 0.10. Possible: EPSS 0.01–0.10, a public PoC, SSVC Automatable *yes*, or no EPSS value. Unlikely: otherwise.
+**L1-03 Threat class.** Exploited: KEV-listed, SSVC Exploitation *active*, or active exploitation reported by a national CERT or the vendor. Likely: EPSS ≥ 0.10. Possible: EPSS 0.05–0.10, or no EPSS value. Unlikely: otherwise. The thresholds are those of L1-09 for the EPSS model in use. A public PoC and SSVC Automatable *yes* do not change the threat class; they order findings within a priority (DEC-04). In the [level 1 backtest](validation/mcvaf-level1-backtest.md) both enlarged the Possible class without catching more later-exploited vulnerabilities.
 
 **L1-04 Stability.** A higher threat class applies at once. A lower class applies only after the lower EPSS value has held for 14 days.
 
@@ -49,6 +49,10 @@ Level 1 runs without manual input for every finding.
 **L1-07 Threat changes.** When the threat class of a vulnerability changes, re-evaluate every release that contains it, in the installed base and in forward production. Keep all level 2 and level 3 values in force; do not reopen, expire or re-request assessments. Notify the owners of the releases whose priority rose, starting with releases in the field.
 
 **L1-08 Minimum threat class.** Apply the highest minimum threat class of the product's domain profiles to findings whose effective attack vector is network, before the exposure shift (DEC-02).
+
+**L1-09 EPSS model version.** Store the EPSS thresholds per EPSS model version, as stated in the header of the EPSS data, and record the model version with every threat class. For model v2025.03.14 the proposed thresholds are 0.10 for Likely and 0.05 for Possible; for the earlier model v2023.03.01 the backtest supported 0.01 for Possible. When a new model appears, keep the previous thresholds, flag affected threat classes *thresholds uncalibrated*, and rerun the backtest before approving new ones. Never compare EPSS scores across model versions, also not for L1-04.
+
+**L1-10 Reaction time.** Measure, for every vulnerability that becomes Exploited, the time from the source's listing date to the moment when every affected release in the installed base and in forward production shows the new priority and its owners are notified. Report the distribution per month. The target is one feed cycle (L1-05) plus recomputation; a longer time is an operational defect. Most exploited vulnerabilities are new when they are listed, so this time matters more than the order of the existing backlog.
 
 # 3. Level 2: product and component context
 
@@ -156,7 +160,7 @@ Level 3 reads the results of the [assessment workflow](assessment-model.md). mCV
 
 **DEC-03** Confirmed exploitation in a deployment opens a P0 incident, also when the finding is closed.
 
-**DEC-04 Ordering.** Within a priority, order by EPSS (a finding without EPSS sorts as 0.01), then Automatable yes before no, then by the number of releases in the field containing the finding, then by CVSS score. Flag a finding *overdue* when it is past the deadline of its release action; the flag does not change the priority.
+**DEC-04 Ordering.** Within a priority, order by EPSS (a finding without EPSS sorts as the lower threshold of Possible), then a public PoC before none, then Automatable yes before no, then by the number of releases in the field containing the finding, then by CVSS score. Flag a finding *overdue* when it is past the deadline of its release action; the flag does not change the priority.
 
 **DEC-05 Release action.** Show the release action of the priority (formal framework, section 4.4). Where a domain profile sets a deadline (section 6.2), show it with its source.
 
@@ -233,7 +237,7 @@ Domain notes:
 
 | Entity | Key contents |
 |---|---|
-| PublicFacts | Vulnerability, raw records, preferred vector, EPSS history, KEV with ransomware flag, SSVC points, exploit evidence, public attention, freshness |
+| PublicFacts | Vulnerability, raw records, preferred vector, EPSS history with model version, KEV with ransomware flag, SSVC points, exploit evidence, public attention, freshness |
 | ContextValue | Scope, property, value, status (proposed, confirmed, rejected, expired), source and source revision, owner, confirmer, reason, review date, revision |
 | AssessmentResult | Reference to the assessment workflow record: scope, applicability, metric changes, mitigations, expiry, review state |
 | DomainProfile | ID, revision, indicators, floors, minimum threat class, obligations with deadlines, deployment credit |
@@ -269,7 +273,7 @@ Domain notes:
 
 # 10. Delivery sequence
 
-1. Level 1 classification, fix priority and release action for all findings, shown beside the existing data, with the verification queue.
+1. Level 1 classification, fix priority and release action for all findings, shown beside the existing data, with the verification queue and the reaction time (L1-10).
 2. Level 2 values per product, release and team, with impact preview; domain profiles with floors and minimum threat class.
 3. Communication priority.
 4. Remediation units across supported release lines.
@@ -280,7 +284,7 @@ Measure the spread of priorities after steps 1 and 2 before continuing (formal f
 
 ## Open decisions
 
-Approve the EPSS thresholds, the priority table, the exposure column shift, the floors, the minimum threat classes, the release actions and their deadlines per profile, and the review periods.
+Approve the EPSS thresholds per model version (the [backtest](validation/mcvaf-level1-backtest.md) supports those of L1-09 for level 1 only), the priority table, the exposure column shift, the floors, the minimum threat classes, the release actions and their deadlines per profile, and the review periods.
 
 # References
 

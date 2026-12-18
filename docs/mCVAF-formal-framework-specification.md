@@ -1,10 +1,10 @@
 ---
 title: mosa Contextual Vulnerability Assessment Framework (mCVAF)
 subtitle: Formal framework specification
-version: 0.4-draft
+version: 0.5-draft
 status: Proposed — not validated
-companion: mCVAF-specification-en.md (revision 0.4)
-date: 2026-12-17
+companion: mCVAF-specification-en.md (revision 0.5)
+date: 2026-12-18
 ---
 
 # mosa Contextual Vulnerability Assessment Framework (mCVAF)
@@ -15,7 +15,7 @@ Public scores answer different questions. CVSS [[1]](#ref-1) [[2]](#ref-2) descr
 
 Beside the fix priority, mCVAF produces a **communication priority** for what customers and authorities must be told, which is often more urgent than the fix.
 
-mCVAF is a proposal. Its thresholds and priority table are policy choices that have not been validated against real findings.
+mCVAF is a proposal. Its thresholds and priority table are policy choices. Level 1 has been [backtested on public data](validation/mcvaf-level1-backtest.md); levels 2 and 3 have not been validated against real findings.
 
 ## 1. Goals and principles
 
@@ -36,7 +36,7 @@ MUST, SHOULD and MAY express requirements, recommendations and permissions withi
 | Source | Used for | Boundary |
 |---|---|---|
 | CVSS v3.1 / v4.0 | Base severity; environmental metrics carry levels 2 and 3 | The base score is not the risk in a product |
-| EPSS | Threat class | Probability of exploitation activity in the wild within 30 days, learned from observed exploitation attempts; not the probability of compromise of a particular product, and weak where little activity is observed |
+| EPSS | Threat class | Probability of exploitation activity in the wild within 30 days, learned from observed exploitation attempts; not the probability of compromise of a particular product, and weak where little activity is observed. Scores of different model versions are not comparable |
 | CISA KEV | Threat class *Exploited* | Not being listed does not prove absence of exploitation |
 | CISA Vulnrichment [[9]](#ref-9) | SSVC Exploitation, Automatable and Technical Impact, and CVSS vectors where NVD has none | Covers a subset of CVEs |
 | National CERT advisories | Exploitation evidence, public attention | Scope and wording differ by issuer |
@@ -52,8 +52,8 @@ SSVC [[4]](#ref-4) [[10]](#ref-10) has separate decision trees for suppliers and
 
 | SSVC supplier decision point (CERT/CC, DT_SP 1.0.0) | Values | mCVAF counterpart |
 |---|---|---|
-| Exploitation | none, public PoC, active | Threat class: none gives Likely, Possible or Unlikely by EPSS; public PoC gives at least Possible; active gives Exploited |
-| Utility (Automatable combined with Value Density) | laborious, efficient, super effective | Automatable yes raises Unlikely to Possible (L1-03). Value density is not used |
+| Exploitation | none, public PoC, active | Threat class: active gives Exploited; otherwise EPSS decides. A public PoC orders findings within a priority (section 4.4) |
+| Utility (Automatable combined with Value Density) | laborious, efficient, super effective | Automatable orders findings within a priority. Value density is not used |
 | Technical Impact | partial, total | CVSS impact metrics; total roughly corresponds to High impact on confidentiality, integrity and availability |
 | Public Safety Impact | minimal, significant | safety_relevant and the safety floors |
 | Outcome | defer, scheduled, out-of-cycle, immediate | Release actions (section 4.4): P5–P4 later release, P3 next planned release, P2 out of cycle, P1–P0 immediate |
@@ -91,7 +91,7 @@ Level 2 and level 3 describe three context dimensions, named after the terms of 
 
 The public threat signals are kept apart from exploitability: they describe activity in the wild, not the conditions in the product.
 
-**Level 1** uses the preferred CVSS vector of the vulnerability for severity and KEV, exploitation evidence, Automatable and EPSS for threat.
+**Level 1** uses the preferred CVSS vector of the vulnerability for severity and KEV, reports of active exploitation and EPSS for threat. Public proofs of concept and Automatable order findings within a priority.
 
 **Level 2** describes how a product and its components are built and used. A product owner sets defaults for a product or release. A team sets values for the components it owns, which override the product defaults for those components. The properties are few and coarse, so that they can be set without examining individual findings. Product and component values describe what the product itself enforces, for example an interface that only listens locally. Assumptions about the operator's environment, such as network segmentation in a hospital, are deployment values.
 
@@ -136,8 +136,12 @@ The CVSS version is recorded with the severity. Ratings of v4.0 and v3.1 are use
 |---|---|
 | Exploited | Listed in KEV, SSVC Exploitation *active*, or credible reports of active exploitation, for example in a national CERT advisory |
 | Likely | EPSS ≥ 0.10 |
-| Possible | EPSS 0.01 to 0.10, a public proof of concept, Automatable *yes*, or no EPSS value |
-| Unlikely | EPSS < 0.01, no proof of concept, not automatable and no reported exploitation |
+| Possible | EPSS 0.05 to 0.10, or no EPSS value |
+| Unlikely | EPSS < 0.05 and no reported exploitation |
+
+The EPSS thresholds belong to an EPSS model version; the values above are proposed for model v2025.03.14. Under that model, scores between about 0.003 and 0.05 hardly differ in how often the vulnerabilities are later exploited, while under the earlier model the range from 0.01 already stood out ([level 1 backtest](validation/mcvaf-level1-backtest.md)). A new model therefore needs new thresholds, approved after a backtest; until then the previous thresholds apply and the threat class is flagged *thresholds uncalibrated*.
+
+A public proof of concept and SSVC Automatable *yes* are not threat conditions. In the backtest, raising Unlikely to Possible for either of them more than doubled the Possible class without catching more later-exploited vulnerabilities. They remain as ordering keys within a priority.
 
 EPSS and KEV apply only when the finding is linked to exactly one CVE. Otherwise both are unknown: the threat class is at least Possible and the finding is flagged *unlinked*. An ambiguous alias never establishes a KEV listing or an Unlikely class.
 
@@ -178,7 +182,7 @@ A priority is a **release action**, not a number of days, because manufacturers 
 
 Domain profiles add deadlines where an obligation sets them.
 
-Within a priority, findings are ordered by threat signal (EPSS, then Automatable), then by breadth (the number of releases in the field that contain the finding), then by CVSS score. A finding past the deadline of its release action is flagged *overdue*; the flag does not change the priority.
+Within a priority, findings are ordered by threat signal (EPSS, then a public proof of concept, then Automatable), then by breadth (the number of releases in the field that contain the finding), then by CVSS score. A finding past the deadline of its release action is flagged *overdue*; the flag does not change the priority.
 
 ### 4.5 Communication priority
 
@@ -269,6 +273,9 @@ Most software is deployed in several versions at once, so mCVAF assumes an insta
 | F-21 | A domain minimum threat class applies to network vectors and cannot be lowered by context | AT-44 |
 | F-22 | The communication priority is computed independently of the fix priority and of applicability | AT-45, AT-46 |
 | F-23 | A high-priority finding with an uncertain match is verified before it is fixed | AT-47 |
+| F-24 | EPSS thresholds are applied for the EPSS model version that produced the score; a model without approved thresholds keeps the previous ones and is flagged | AT-51 |
+| F-25 | A vulnerability that becomes Exploited shows its new priority in every affected release within one feed cycle | AT-40, AT-52 |
+| F-26 | A public proof of concept and Automatable order findings within a priority and never change the threat class | AT-48, AT-49 |
 
 ## 6. Validation
 
@@ -279,8 +286,11 @@ The approach is useful only if levels 1 and 2 separate findings well. Before ado
 3. **Agreement:** whether experienced reviewers rank a sample of findings similarly to mCVAF.
 4. **Stability:** how often priorities change through daily EPSS updates.
 5. **Domain effect:** how much each profile's floors and minimum threat class change the result compared with the general profile.
+6. **Reaction time:** how long it takes from a KEV listing or another report of active exploitation until every affected release shows the new priority. Most exploited vulnerabilities are new when they are listed, so this measures the most important case.
 
 The [worked example](validation/mcvaf-worked-example.md) shows the levels on one synthetic product. Compare against CVSS-only, EPSS-only and SSVC supplier-tree ordering. If most findings remain in one or two priorities after level 2, the level 2 properties or the thresholds need revision. Freeze public facts as they were at each decision to avoid using later information.
+
+The [level 1 backtest](validation/mcvaf-level1-backtest.md) applies this to public data, with later KEV listings as the measure. At three snapshot dates the level 1 priority put three to five times as many later-exploited vulnerabilities into the top 2 % as the CVSS ordering, and as many as EPSS alone or more. P1 held about 1 % of the vulnerabilities and 15–30 % of those later exploited. The backtest led to the thresholds of section 4.3 and to removing proofs of concept and Automatable from the threat class. It measures exploitation only: it cannot show whether the order matches importance in a product, and it says nothing about levels 2 and 3.
 
 ## 7. Core and extensions
 
@@ -297,7 +307,8 @@ A first implementation SHOULD contain only the core:
 
 ## 8. Limitations and open decisions
 
-- The thresholds, the table, the floors and the minimum threat classes are policy choices without calibration.
+- The table, the floors and the minimum threat classes are policy choices without calibration. The EPSS thresholds are backtested against later KEV listings for one EPSS model; KEV underrepresents libraries, medical devices and industrial products.
+- About half to three quarters of the backlog vulnerabilities later exploited had no public signal beforehand. Level 1 cannot find them early; they rely on reaction time once they are listed and, in regulated domains, on the minimum threat class.
 - The exposure column shift is a local rule outside CVSS. Its effect must be checked in the validation.
 - v4.0 and v3.1 ratings are compared directly, which may rank equal vulnerabilities differently.
 - EPSS coverage and quality differ by product type; the minimum threat class is a coarse correction.

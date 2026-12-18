@@ -204,6 +204,7 @@ Use `uv` from the repository root for Python/backend work and `npm` from
 | [Benchmark product size](docs/runtime.md#product-size-benchmark) | `uv run python scripts/benchmark_product.py --components 100000 --findings 50000` |
 | Benchmark grouped queries | `uv run python scripts/benchmark_group_queries.py` |
 | Benchmark the assessment record | `uv run python scripts/benchmark_assessment_store.py --assessments 50000` |
+| [Backtest the mCVAF public baseline](docs/validation/mcvaf-level1-backtest.md) (downloads about 55 MB of public data) | `python3 -I scripts/mcvaf_backtest.py --download DATA_DIR 2025-06-01` |
 | [Summarize a synthetic workload bundle](test_setup/README.md#inspect-a-bundle) | `uv run python test_setup/mock_workload.py summarize test_setup/workloads/heavy` |
 | Back up the instance (online) | `uv run python -m mosa.backup export` |
 | Check a dump | `uv run python -m mosa.backup verify FILE` (`--deep` also stages it; `inspect FILE` reads only the manifest) |
@@ -563,4 +564,4 @@ as routing hints; the generic entry point is `skills/project-entrypoint/SKILL.md
 [MIT License](LICENSE). The mosa image includes CycloneDX frontend/backend SBOMs,
 served at `/api/sbom` and `/api/sbom/html`.
 
-The proposed [mCVAF framework](docs/mCVAF-formal-framework-specification.md) describes a future prioritisation in three levels: an automatic baseline from public vulnerability facts, context configured per product and team-owned component, and the results of existing assessments. Beside the fix priority it proposes a separate priority for customer statements and regulatory reports. Its [implementation specification](docs/mCVAF-specification-en.md) and [acceptance cases](docs/validation/mcvaf-context-cases.md) are drafts awaiting validation.
+The proposed [mCVAF framework](docs/mCVAF-formal-framework-specification.md) describes a future prioritisation in three levels: an automatic baseline from public vulnerability facts, context configured per product and team-owned component, and the results of existing assessments. Beside the fix priority it proposes a separate priority for customer statements and regulatory reports. Its [implementation specification](docs/mCVAF-specification-en.md) and [acceptance cases](docs/validation/mcvaf-context-cases.md) are drafts awaiting validation. A [backtest of the public baseline](docs/validation/mcvaf-level1-backtest.md) against later KEV listings found that it ranks later-exploited vulnerabilities well above a CVSS ordering; the context levels are not yet validated.
