@@ -256,7 +256,7 @@ The expanded assessment form supports assigning users with known-user suggestion
 
 ![Global decision with a team ticket and an additional reference](screenshots/vuln-card-review-context.png)
 
-Analysts and reviewers see **Ticket reference** for every decision. The ticket field stays beside the decision, or immediately below it on small screens. **Not Affected** shows **Justification** on the next row. The [ticket setting](configuration.md#assessment-tickets) controls which decisions require a reference.
+Analysts and reviewers see **Ticket reference** for every decision. The ticket field stays beside the decision, or immediately below it on small screens. **Not Affected** shows **Justification** on the next row. In Global, **Response** sits to its right or stacks below it on narrow screens. The [ticket setting](configuration.md#assessment-tickets) controls which decisions require a reference.
 
 Press **Enter**, type a comma or leave the field to turn a ticket into a tag.
 Pasting a comma-separated list adds multiple tags. Select **×** to remove a

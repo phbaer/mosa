@@ -192,12 +192,24 @@ test.describe('Team overview on the Global assessment', () => {
         await overview.locator('[data-team="B-Core"] [data-testid="team-overview-use"]').click();
         await expect(inspector.locator('#analysis-state-select')).toContainText('Not Affected');
         await expect(inspector.locator('#justification-select')).toContainText(/Code not present/i);
+        const layout = () => inspector.getByTestId('review-context').evaluate(grid => {
+            const rect = (selector: string) => grid.querySelector(selector)!.getBoundingClientRect();
+            const justification = rect('#justification-select');
+            const response = rect('#response-select');
+            return {
+                alongside: response.y === justification.y && response.x > justification.right,
+                stacked: response.y > justification.bottom && response.x === justification.x,
+            };
+        });
+        expect((await layout()).alongside).toBe(true);
         await expect(text).toHaveValue('Global draft: reachable only through uploads.');
         // Now only H-Core differs, from the teams and the Global decision.
         await expect(overview.locator('[data-team="A-Core"]')).toHaveAttribute('data-disagrees', 'false');
         await expect(overview.locator('[data-team="H-Core"]')).toHaveAttribute('data-disagrees', 'true');
         await expect(inspector.locator('#analysis-state-select')).toContainText('Not Affected');
 
+        await page.setViewportSize({ width: 390, height: 900 });
+        await expect.poll(async () => (await layout()).stacked).toBe(true);
         expect(saves).toEqual([]);
         expect(errors).toEqual([]);
     });

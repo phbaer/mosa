@@ -3329,19 +3329,19 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                                             size="sm"
                                         />
                                     </div>
-                                </div>
-
-                                <!-- The response is the Global assessment's: one value for the finding. -->
-                                <div v-if="!selectedTeam && isReviewer" data-testid="analysis-response-field">
-                                    <label id="response-label" for="response-select" class="block text-xs font-semibold text-gray-400 mb-1">Response</label>
-                                    <CustomSelect
-                                        id="response-select"
-                                        aria-labelledby="response-label"
-                                        :modelValue="response"
-                                        @update:modelValue="changeResponse($event)"
-                                        :options="RESPONSE_OPTIONS"
-                                        size="sm"
-                                    />
+                                    <!-- The response is the Global assessment's: one value for the finding. -->
+                                    <div v-if="!selectedTeam && isReviewer" data-testid="analysis-response-field"
+                                        :class="{ 'col-span-full': state !== 'NOT_AFFECTED' }">
+                                        <label id="response-label" for="response-select" class="block text-xs font-semibold text-gray-400 mb-1">Response</label>
+                                        <CustomSelect
+                                            id="response-select"
+                                            aria-labelledby="response-label"
+                                            :modelValue="response"
+                                            @update:modelValue="changeResponse($event)"
+                                            :options="RESPONSE_OPTIONS"
+                                            size="sm"
+                                        />
+                                    </div>
                                 </div>
 
                                 <div>

@@ -1577,7 +1577,7 @@ test.describe('Capture README screenshots', () => {
         const card = await openProjectCard(page, 'CVE-2024-9999')
         await selectDetailTab(card, 'Assessment')
         await card.locator('#analysis-state-select').click()
-        await page.locator('.select-option').filter({ hasText: 'Exploitable' }).first().click()
+        await page.locator('.select-option').filter({ hasText: 'Not Affected' }).first().click()
         await card.locator('#assessment-ticket').fill('SEC-1234')
         await card.locator('#assessment-ticket').blur()
         await expect(card.getByTestId('global-team-tickets')).toContainText('PLAT-42')

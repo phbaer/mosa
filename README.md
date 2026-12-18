@@ -14,6 +14,7 @@ By default, mosa connects to Dependency-Track at `/api/v1` on the configured fro
 
 Analysts and reviewers can add ticket tags in a fixed position beside the decision,
 or immediately below it on narrow screens.
+For **Not Affected**, Global places **Response** beside **Justification** when space permits.
 **Exploitable**, **Resolved** and **In Triage** require tickets by default.
 System administrators can choose the required decisions under [Settings → Behaviour → Assessment tickets](docs/configuration.md#assessment-tickets).
 Unchecked decisions accept a blank ticket. Global shows inherited team tickets as locked tags.
