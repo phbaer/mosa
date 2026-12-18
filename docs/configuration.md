@@ -79,7 +79,10 @@ choose which team and Global decisions require tickets. The defaults are
 tickets optional. Unchecked decisions accept a blank reference,
 regardless of rescoring. The server checks new and edited decisions on save,
 including approvals and [MCP submissions](ai-access.md). Existing assessments
-remain readable. References are free text. mosa does not contact a ticket tracker.
+remain readable. A team must supply its own required ticket. Global can use
+any current team ticket that applies to the finding. Without a current team
+ticket, a required Global decision needs its own reference.
+References are free text. mosa does not contact a ticket tracker.
 
 `GET` and `PUT /api/settings/ticket-required-states` require a sysadmin
 session. Send `{"states": ["EXPLOITABLE", "RESOLVED", "IN_TRIAGE"]}` to restore the default selection

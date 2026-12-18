@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildSavedAssessmentResultState, buildSavedOriginalAnalysis, prepareAssessmentSubmission } from '../assessmentSubmission'
+import { parseAssessmentBlocks } from '../assessment-helpers'
+import { globalTeamTickets, buildSavedAssessmentResultState, buildSavedOriginalAnalysis, prepareAssessmentSubmission } from '../assessmentSubmission'
 import type { Instance } from '../../types'
 
 describe('assessmentSubmission', () => {
@@ -18,6 +19,16 @@ describe('assessmentSubmission', () => {
             is_suppressed: false,
         },
     ]
+
+    it('excludes Global from inherited team tickets', () => {
+        const blocks = parseAssessmentBlocks([
+            '--- [Team: General] [State: EXPLOITABLE] [Ticket: GLOBAL-1] ---',
+            '--- [Team: Core] [State: IN_TRIAGE] [Ticket: CORE-1] ---',
+        ].join('\n'))
+        expect(globalTeamTickets(blocks, new Map())).toEqual({
+            references: [{ ticket: 'CORE-1', teams: ['Core'] }], coversAll: true,
+        })
+    })
 
     it('leaves the assessments of other teams alone when their drafts say nothing new', () => {
         const stored = [

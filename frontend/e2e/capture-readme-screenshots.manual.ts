@@ -446,7 +446,7 @@ async function mockCommonShell(page: Page) {
                                         finding_uuid: 'f2',
                                         vulnerability_uuid: 'v1',
                                         analysis_state: 'IN_TRIAGE',
-                                        analysis_details: '--- [Team: PlatformTeam] [State: IN_TRIAGE] [Assessed By: reviewer] [Date: 1711000000000] [Justification: CODE_NOT_PRESENT] ---\nPrimary assessment block.',
+                                        analysis_details: '--- [Team: PlatformTeam] [State: IN_TRIAGE] [Assessed By: reviewer] [Date: 1711000000000] [Justification: CODE_NOT_PRESENT] [Ticket: PLAT-42] ---\nPrimary assessment block.',
                                         tags: ['PlatformTeam'],
                                         dependency_chains: [
                                             'TestProject -> service-shell -> api-gateway -> parser-wrapper -> shared-parser',
@@ -893,7 +893,7 @@ async function mockCommonShell(page: Page) {
             },
             c2: {
                 state: 'IN_TRIAGE',
-                details: '--- [Team: PlatformTeam] [State: IN_TRIAGE] [Assessed By: reviewer] [Date: 1711000000000] [Justification: CODE_NOT_PRESENT] ---\nPrimary assessment block.',
+                details: '--- [Team: PlatformTeam] [State: IN_TRIAGE] [Assessed By: reviewer] [Date: 1711000000000] [Justification: CODE_NOT_PRESENT] [Ticket: PLAT-42] ---\nPrimary assessment block.',
             },
             c5: {
                 state: 'NOT_AFFECTED',
@@ -1580,7 +1580,8 @@ test.describe('Capture README screenshots', () => {
         await page.locator('.select-option').filter({ hasText: 'Exploitable' }).first().click()
         await card.locator('#assessment-ticket').fill('SEC-1234')
         await card.locator('#assessment-ticket').blur()
-        await expect(card.getByTestId('ticket-requirement-badge')).toHaveText('Required', { timeout: 10000 })
+        await expect(card.getByTestId('global-team-tickets')).toContainText('PLAT-42')
+        await expect(card.getByTestId('ticket-requirement-badge')).toHaveText('Optional')
 
         await captureWithPadding(card.getByTestId('review-context'), docsScreenshot('vuln-card-review-context'))
     })
@@ -1640,7 +1641,7 @@ test.describe('Capture README screenshots', () => {
         // a block under the mapping's old alias of PlatformTeam.
         const texts: Record<string, string> = {
             c1: '--- [Team: LegacyPlatformAlias] [State: IN_TRIAGE] [Assessed By: reviewer] [Date: 1710000000000] [Justification: CODE_NOT_PRESENT] ---\nLegacy alias assessment block retained for compatibility.',
-            c2: '--- [Team: PlatformTeam] [State: IN_TRIAGE] [Assessed By: reviewer] [Date: 1711000000000] [Justification: CODE_NOT_PRESENT] ---\nPrimary assessment block.',
+            c2: '--- [Team: PlatformTeam] [State: IN_TRIAGE] [Assessed By: reviewer] [Date: 1711000000000] [Justification: CODE_NOT_PRESENT] [Ticket: PLAT-42] ---\nPrimary assessment block.',
         }
         await page.route('**/api/assessment/cleanup', async (route) => {
             const body = route.request().postDataJSON()

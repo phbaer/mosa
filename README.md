@@ -15,7 +15,9 @@ By default, mosa connects to Dependency-Track at `/api/v1` on the configured fro
 Analysts and reviewers can enter a ticket reference beside the decision.
 **Exploitable**, **Resolved** and **In Triage** require tickets by default.
 System administrators can choose the required decisions under [Settings → Behaviour → Assessment tickets](docs/configuration.md#assessment-tickets).
-Unchecked decisions accept a blank ticket.
+Unchecked decisions accept a blank ticket. Global lists team tickets by owner.
+Reviewers can add a separate reference, and need one only if a required
+Global decision has no current team ticket.
 
 Under **Settings → User roles → Assessment emails**, sysadmins can enable email display in mosa and email export to Dependency-Track independently. Both default to off. MCP assessments use the token owner’s email. Exports can replace the agent name with a generic MCP marker. The User roles page also lists users with an open live-update connection.
 

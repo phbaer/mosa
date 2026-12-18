@@ -129,7 +129,8 @@ a while on a large project; the tool reports progress and asks the client to
 retry if it exceeds two minutes.
 
 Read `ticket_required_states` in `mosa://assessment-rules`. Each listed
-decision needs a nonblank `ticket` on the target team.
+decision needs a nonblank `ticket` on the target team. A Global decision
+can also use [team ticket coverage](configuration.md#assessment-tickets).
 Both preview and save accept `ticket`. Omit it to preserve the stored reference.
 An empty string clears an optional reference. Read it back in `blocks[].ticket`.
 

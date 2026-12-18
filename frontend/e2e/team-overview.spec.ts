@@ -7,10 +7,10 @@ import { routeMappingTeams } from './helpers/mapping-teams';
 // of them under an alias), H-Core says Exploitable, K-Core has nothing yet;
 // a former team's assessment is kept as historical. Pending review.
 const TEXT = [
-    '--- [Team: A-Core] [State: NOT_AFFECTED] [Assessed By: ana] [Date: 1713000000000] [Justification: CODE_NOT_REACHABLE] ---\nThe parser is never called with user input.\nOnly the build tool uses it.',
+    '--- [Team: A-Core] [State: NOT_AFFECTED] [Assessed By: ana] [Date: 1713000000000] [Ticket: SEC-11] [Justification: CODE_NOT_REACHABLE] ---\nThe parser is never called with user input.\nOnly the build tool uses it.',
     '--- [Team: BCore] [State: NOT_AFFECTED] [Assessed By: ben] [Date: 1713100000000] [Justification: CODE_NOT_PRESENT] ---\nThe module is not shipped.',
-    '--- [Team: H-Core] [State: EXPLOITABLE] [Assessed By: hana] [Date: 1713200000000] ---\nThe upload endpoint parses documents from users.',
-    '--- [Team: Old-Core] [State: NOT_AFFECTED] [Assessed By: olga] [Date: 1700000000000] [Historical: yes] ---\nFormer owner.',
+    '--- [Team: H-Core] [State: EXPLOITABLE] [Assessed By: hana] [Date: 1713200000000] [Ticket: SEC-11, WEB-9] ---\nThe upload endpoint parses documents from users.',
+    '--- [Team: Old-Core] [State: NOT_AFFECTED] [Assessed By: olga] [Date: 1700000000000] [Historical: yes] [Ticket: OLD-1] ---\nFormer owner.',
     '[Status: Pending Review]',
 ].join('\n\n');
 
@@ -51,7 +51,7 @@ async function mockShell(page: Page, saves: unknown[], shown: typeof group = gro
     const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
     await page.route('**/auth/me', route => route.fulfill(json({ username: 'rita', role: 'REVIEWER' })));
-    await page.route('**/api/version', route => route.fulfill(json({ version: '1.0.0', build: 'test' })));
+    await page.route('**/api/version', route => route.fulfill(json({ version: '1.0.0', build: 'test', ticket_required_states: ['EXPLOITABLE'] })));
     await page.route('**/api/cache-status', route => route.fulfill(json({
         fully_cached: true, last_refreshed_at: new Date().toISOString(), projects: 1, active_projects: 1,
         cached_findings: 4, cached_boms: 1, cached_analyses: 0, pending_updates: 0,
@@ -168,15 +168,25 @@ test.describe('Team overview on the Global assessment', () => {
         await expect(overview.locator('[data-team="A-Core"] [data-testid="team-overview-rationale-full"]')).toContainText('Only the build tool uses it.');
 
         // A Global draft survives Open → team tab → back to Global.
+        const extra = inspector.getByLabel('Additional ticket reference');
+        await extra.fill('GLOBAL-3');
         const text = inspector.locator('#analysis-details-textarea');
         await text.fill('Global draft: reachable only through uploads.');
         await overview.getByRole('button', { name: 'Open H-Core assessment' }).press('Enter');
         await expect(inspector.getByTestId('review-team-tab').filter({ hasText: 'H-Core' })).toHaveAttribute('aria-pressed', 'true');
         await expect(inspector.getByTestId('review-team-tab').filter({ hasText: 'H-Core' })).toBeFocused();
         await expect(text).toHaveValue('The upload endpoint parses documents from users.');
+        await expect(inspector.getByTestId('global-team-tickets')).toHaveCount(0);
+        const ticket = inspector.getByLabel('Ticket reference', { exact: true });
+        await expect(ticket).toHaveValue('SEC-11, WEB-9');
+        await ticket.fill('WEB-10');
         await expect(inspector.getByTestId('team-assessment-overview')).toHaveCount(0);
         await inspector.getByRole('button', { name: 'Global', exact: true }).click();
         await expect(text).toHaveValue('Global draft: reachable only through uploads.');
+
+        await expect(extra).toHaveValue('GLOBAL-3');
+        await expect(inspector.getByTestId('global-team-tickets')).toContainText('WEB-10');
+        await expect(inspector.getByTestId('global-team-tickets')).not.toContainText('WEB-9');
 
         // Use as Global: state and justification, the text stays, nothing saved.
         await overview.locator('[data-team="B-Core"] [data-testid="team-overview-use"]').click();
@@ -217,10 +227,18 @@ test.describe('Team overview on the Global assessment', () => {
         // The Global form stays unset until the reviewer requests an approval draft.
         await inspector.getByRole('tab', { name: /Assessment/ }).click();
         await expect(inspector.locator('#analysis-state-select')).toContainText('Not Set');
+        const tickets = inspector.getByTestId('global-team-tickets');
+        await expect(tickets.locator('li')).toHaveCount(2);
+        await expect(tickets.getByText('SEC-11', { exact: true })).toHaveCount(1);
+        await expect(tickets).toContainText('A-Core, H-Core');
+        await expect(tickets).not.toContainText('OLD-1');
         const approve = inspector.getByTestId('assessment-approve-button');
         await expect(approve).toHaveText('Review & approve');
         await approve.click();
         await expect(inspector.locator('#analysis-state-select')).toContainText('Exploitable');
+        const extra = inspector.getByLabel('Additional ticket reference');
+        await expect(extra).toHaveValue('');
+        await expect(extra).toHaveAttribute('aria-required', 'false');
         await expect(approve).toHaveText('Confirm approval')
         await expect(inspector.getByTestId('approval-confirmation')).toContainText('Global: Exploitable')
         await expect(approve).toBeEnabled();
@@ -233,6 +251,8 @@ test.describe('Team overview on the Global assessment', () => {
         expect(saves[0].approve).toBe(true);
         const general = saves[0].fields.teams.find((team: any) => team.team === 'General');
         expect(general.state).toBe('EXPLOITABLE');
+        expect(general.ticket).toBeFalsy();
+        expect(saves[0].fields.teams.find((team: any) => team.team === 'H-Core').ticket).toBe('SEC-11, WEB-9');
         expect(errors).toEqual([]);
     });
 

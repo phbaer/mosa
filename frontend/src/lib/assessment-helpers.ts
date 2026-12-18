@@ -238,6 +238,9 @@ const cloneAssessmentBlocks = (blocks: readonly AssessmentBlock[]): AssessmentBl
     return blocks.map(cloneAssessmentBlock);
 };
 
+export const ticketKeys = (ticket?: string | null): string[] =>
+    [...new Set((ticket || '').split(',').map(key => key.trim()).filter(Boolean))];
+
 export const assessmentTeamKey = (team: string | undefined | null): string =>
     String(team || '').trim().toLocaleLowerCase();
 
@@ -407,7 +410,7 @@ export const assessmentBlockKey = (block: AssessmentBlock): string => {
     if (!block.historical) return `active\u0000${team}`;
     const collapse = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
     const user = collapse(block.user);
-    const tickets = [...new Set(String(block.ticket || '').split(',').map(key => key.trim()).filter(Boolean))];
+    const tickets = ticketKeys(block.ticket);
     return [
         'historical',
         team,

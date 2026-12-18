@@ -69,8 +69,10 @@ aggregate state follows these rules:
   `[State: ...]`, `[Assessed By: ...]`, `[Reviewed By: ...]`,
   `[Rescored Vector: ...]`, and `[Assigned: ...]`.
 - A ticket belongs to its team. Send `ticket` on a plain
-  merge or on each decision in `fields.teams`. A derived Global approval
-  carries the distinct tickets of the teams supplying its decision.
+  merge or on each decision in `fields.teams`. The Global editor lists distinct
+  team tickets and stores only reviewer-entered references on General.
+  A server-side approval without a supplied Global decision still records
+  the tickets of the teams supplying the derived decision.
   The [ticket rule](configuration.md#assessment-tickets) applies before saving.
   The editor preserves historical evidence and coverage tags but no longer
   asks for review confirmations.
@@ -290,8 +292,8 @@ component versions are labelled explicitly.
   in every case, to compare a manual one with). MCP `get_vulnerability`
   returns the same as `global_decision`.
 - **UI.** The Global editor shows the reviewer’s decision. The
-  [team overview](screens.md#team-overview) marks disagreements and keeps the
-  team rationale visible. The card marks a derived decision, and the approval
+  [team overview](screens.md#team-overview) marks disagreements and links to
+  each team’s rationale. The card marks a derived decision, and the approval
   preview explains which teams supplied it.
 - **Approval** records the effective decision. Without a General block,
   **Review & approve** prepares a draft of the derived worst. Approval stores it

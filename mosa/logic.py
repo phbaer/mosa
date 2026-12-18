@@ -286,7 +286,21 @@ def global_decision(blocks: list[dict[str, Any]]) -> dict[str, Any]:
     return {"source": "none", "state": "NOT_SET", "justification": "NOT_SET", "teams": [], "derived": None}
 
 
-def with_derived_global_block(details: str, user: str, now_ms: int) -> str:
+def _team_tickets(
+    blocks: list[dict[str, Any]], state: str | None = None,
+) -> list[str]:
+    """Distinct references from current team records."""
+    return list(dict.fromkeys(
+        ticket for block in blocks
+        if not block.get("historical") and _assessment_team_key(block["team"]) != "general"
+        and (state is None or block["state"] == state)
+        for ticket in _tickets(block.get("ticket"))
+    ))
+
+
+def with_derived_global_block(
+    details: str, user: str, now_ms: int,
+) -> str:
     """``details`` with the derived Global decision recorded as its General
     block, when no General block decides; else unchanged. An approval
     records what it approves (ADR 0014)."""
@@ -295,11 +309,7 @@ def with_derived_global_block(details: str, user: str, now_ms: int) -> str:
     if decision["source"] != "derived":
         return details
     teams = ", ".join(decision["teams"])
-    tickets = dict.fromkeys(
-        ticket for block in parsed
-        if not block.get("historical") and block["state"] == decision["state"]
-        for ticket in _tickets(block.get("ticket"))
-    )
+    tickets = _team_tickets(parsed, decision["state"])
     header = render_team_block({
         "team": "General", "state": decision["state"], "user": user, "timestamp": now_ms,
         "justification": decision["justification"], "ticket": ", ".join(tickets),
@@ -2047,10 +2057,13 @@ def missing_required_ticket(
     """Check the saved scope and any other changed decisions in the same submission."""
     target = _assessment_team_key(team or "General")
     previous = None
-    for block in _parse_assessment_blocks(details)[1]:
+    blocks = _parse_assessment_blocks(details)[1]
+    for block in blocks:
         if block.get("historical") or block["state"] not in required or _tickets(block.get("ticket")):
             continue
         key = _assessment_team_key(block["team"])
+        if key == "general" and _team_tickets(blocks):
+            continue
         if key != target:
             # An unrelated save need not repair legacy decisions on other teams.
             if previous is None:

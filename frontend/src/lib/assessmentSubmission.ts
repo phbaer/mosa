@@ -1,4 +1,4 @@
-import { assessmentBlockKey, assessmentTeamKey, assessmentTextToFields, constructAssessmentDetails, markAssessmentBlocksHistorical, mergeTeamAssessment, parseAssessmentBlocks, parseAssessmentResponse, sanitizeAssessmentDetails, setAssessmentResponse, withoutHistoricalBlocks, type AssessmentBlock } from './assessment-helpers'
+import { ticketKeys, assessmentBlockKey, assessmentTeamKey, assessmentTextToFields, constructAssessmentDetails, markAssessmentBlocksHistorical, mergeTeamAssessment, parseAssessmentBlocks, parseAssessmentResponse, sanitizeAssessmentDetails, setAssessmentResponse, withoutHistoricalBlocks, type AssessmentBlock } from './assessment-helpers'
 import { stripSsvcDetails } from './ssvc'
 import { cleanStructuredAssessmentDetails } from './assessmentFormState'
 import type { AssessmentPayload, Instance } from '../types'
@@ -268,6 +268,30 @@ const changesOtherTeam = (
         && [...(existing.assigned || [])].sort().join(',') === [...(draft.assigned || [])].sort().join(',')
     )
 }
+
+/** Current drafts replace the saved tickets for their team. */
+export function globalTeamTickets(blocks: AssessmentBlock[], drafts: Map<string, AssessmentDraft>) {
+    const current = new Map<string, { team: string; ticket?: string }>()
+    for (const block of blocks) {
+        if (!block.historical) current.set(assessmentTeamKey(block.team), block)
+    }
+    for (const [team, draft] of drafts) {
+        current.set(assessmentTeamKey(team), { team, ticket: draft.ticket })
+    }
+    const owners = new Map<string, Set<string>>()
+    for (const [key, block] of current) {
+        if (!key || key === 'general') continue
+        for (const ticket of ticketKeys(block.ticket)) {
+            if (!owners.has(ticket)) owners.set(ticket, new Set())
+            owners.get(ticket)!.add(block.team)
+        }
+    }
+    return {
+        references: [...owners].map(([ticket, teams]) => ({ ticket, teams: [...teams] })),
+        coversAll: owners.size > 0,
+    }
+}
+
 
 export const prepareAssessmentSubmission = (
     input: PrepareAssessmentSubmissionInput,

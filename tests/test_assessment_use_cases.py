@@ -1476,3 +1476,17 @@ async def test_custom_ticket_policy_replaces_the_default(deps, monkeypatch):
     with pytest.raises(AssessmentValidationError, match="Ticket reference"):
         await save_assessment(deps, _request(state="FALSE_POSITIVE"), user="alice", client=None)
     await save_assessment(deps, _request(state="IN_TRIAGE"), user="alice", client=None)
+
+
+async def test_global_accepts_team_tickets_and_preserves_a_separate_extra_reference(deps):
+    general = {**_GENERAL, "ticket": None}
+    await _store(deps, general, _TEAM_B_STORED)
+    assert not _teams()["General"]["ticket"]
+    await _store(deps, {**general, "ticket": "GLOBAL-4"}, _TEAM_B_STORED)
+    assert _teams()["General"]["ticket"] == "GLOBAL-4"
+    assert _teams()["TeamB"]["ticket"] == "EXP-1"
+
+
+async def test_global_cannot_borrow_a_historical_ticket(deps):
+    with pytest.raises(AssessmentValidationError, match="Ticket reference.*Global"):
+        await _store(deps, {**_GENERAL, "ticket": None}, {**_TEAM_B_STORED, "historical": True})
