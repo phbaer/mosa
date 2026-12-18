@@ -140,7 +140,7 @@ test.describe('Team overview on the Global assessment', () => {
         const overview = inspector.getByTestId('team-assessment-overview');
         await expect(overview).not.toHaveAttribute('open', '');
         await expect(overview.getByTestId('team-overview-summary')).toHaveText(
-            '3 of 4 teams have recorded an assessment.',
+            '3 of 4 assessed',
         );
         const rows = overview.getByTestId('team-overview-row');
         // The Global form holds the findings' state, Exploitable: A-Core and
@@ -154,7 +154,11 @@ test.describe('Team overview on the Global assessment', () => {
         await expect(overview.getByTestId('team-overview-missing')).toContainText('K-Core');
         await expect(overview.locator('[data-team="B-Core"] [data-testid="team-overview-state"]')).toHaveText('Not affected · Code not present');
         await expect(overview.locator('[data-team="H-Core"] [data-testid="team-overview-status"]')).toHaveText('pending review');
-        await expect(overview.locator('[data-team="A-Core"] [data-testid="team-overview-components"]')).toHaveAttribute('title', 'lib-a');
+        await expect(overview.getByTestId('team-overview-global')).toHaveCount(0);
+        await expect(overview.getByText('Open', { exact: true })).toHaveCount(0);
+        const first = overview.locator('[data-team="A-Core"]');
+        await first.getByText('Details', { exact: true }).click();
+        await expect(first.getByTestId('team-overview-components')).toHaveText('lib-a');
         await expect(overview.getByTestId('team-overview-former')).toHaveText('1 former team assessment');
         // No reviewer set the Global decision: it is derived, the worst team assessment.
         await expect(inspector.getByTestId('review-saved-decision')).toHaveCount(0);
@@ -166,8 +170,9 @@ test.describe('Team overview on the Global assessment', () => {
         // A Global draft survives Open → team tab → back to Global.
         const text = inspector.locator('#analysis-details-textarea');
         await text.fill('Global draft: reachable only through uploads.');
-        await overview.locator('[data-team="H-Core"] [data-testid="team-overview-open"]').click();
+        await overview.getByRole('button', { name: 'Open H-Core assessment' }).press('Enter');
         await expect(inspector.getByTestId('review-team-tab').filter({ hasText: 'H-Core' })).toHaveAttribute('aria-pressed', 'true');
+        await expect(inspector.getByTestId('review-team-tab').filter({ hasText: 'H-Core' })).toBeFocused();
         await expect(text).toHaveValue('The upload endpoint parses documents from users.');
         await expect(inspector.getByTestId('team-assessment-overview')).toHaveCount(0);
         await inspector.getByRole('button', { name: 'Global', exact: true }).click();

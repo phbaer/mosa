@@ -3,7 +3,7 @@ import { useAssessmentIdentity } from '../lib/assessmentIdentity'
 
 // Expandable team evidence inside the single review summary. Row actions
 // fill the Global draft or open a team; nothing is saved here.
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import {
     stateLabel,
     statusLabel,
@@ -11,9 +11,11 @@ import {
     type TeamOverview,
     type TeamOverviewRow,
 } from '../lib/teamOverview'
-import { STATE_PRIORITY, type GlobalDecision } from '../lib/assessment-helpers'
+import { ChevronRight } from '@lucide/vue'
+import type { GlobalDecision } from '../lib/assessment-helpers'
 
 const displayIdentity = useAssessmentIdentity()
+const overviewId = useId()
 
 const props = defineProps<{
     inline?: boolean
@@ -59,16 +61,7 @@ const statusClass = (row: TeamOverviewRow) => ({
     missing: 'border-gray-700 text-gray-500',
 })[row.status]
 
-const decision = computed(() => (props.globalDecision && props.globalDecision.source !== 'none' ? props.globalDecision : null))
-/** A reviewer's Global decision other than the worst team decision. */
-const differsFromDerived = computed(() => !!decision.value
-    && decision.value.source === 'manual'
-    && !!decision.value.derived
-    && decision.value.derived.state !== decision.value.state)
-const DERIVED_HELP = 'No reviewer has set the Global decision, so it is the worst team assessment '
-    + `(${Object.keys(STATE_PRIORITY).filter(state => state !== 'NOT_SET').sort((a, b) => STATE_PRIORITY[a]! - STATE_PRIORITY[b]!).map(stateLabel).join(', ')}). `
-    + 'It is what the findings export; approving records it as the Global assessment.'
-
+const hasManualDecision = computed(() => props.globalDecision?.source === 'manual')
 const day = (timestamp?: number) => (timestamp ? new Date(timestamp).toLocaleDateString() : '')
 const rowTitle = (row: TeamOverviewRow) => [
     row.disagreesWithGlobal ? 'Differs from the Global decision.' : row.disagrees ? 'Differs from the other teams.' : '',
@@ -79,116 +72,91 @@ const rowTitle = (row: TeamOverviewRow) => [
 
 <template>
     <component :is="inline ? 'section' : 'details'" data-testid="team-assessment-overview" :class="inline ? 'text-sm' : 'mt-3 border-t border-gray-700/60 pt-2 text-xs'">
-        <h4 v-if="inline" class="mb-2 text-lg font-bold">Team decisions and rationale</h4>
-        <p v-if="inline" data-testid="team-overview-summary" class="text-sm text-gray-400">{{ overview.summary }}</p>
+        <div v-if="inline" class="mt-4 flex flex-wrap items-baseline justify-between gap-x-2">
+            <h4 class="text-base font-semibold">Team decisions</h4>
+            <span data-testid="team-overview-summary" class="text-xs text-gray-400" :title="overview.summary">
+                {{ overview.rows.length - overview.missingTeams.length }} of {{ overview.rows.length }} assessed
+            </span>
+        </div>
         <summary v-if="!inline" class="cursor-pointer text-gray-300" data-testid="team-overview-toggle">
             Team assessments <span class="ml-1 text-gray-400" data-testid="team-overview-summary">{{ overview.summary }}</span>
         </summary>
-        <p v-if="overview.missingTeams.length" data-testid="team-overview-missing" class="my-2 break-words text-gray-400">
-            <template v-if="decision?.source === 'manual'">Using the Global decision: {{ overview.missingTeams.join(', ') }}.</template>
-            <template v-else>No team assessment from: {{ overview.missingTeams.join(', ') }}.</template>
+        <p v-if="overview.missingTeams.length" data-testid="team-overview-missing" class="my-2 text-xs text-gray-400 [overflow-wrap:anywhere]">
+            <template v-if="hasManualDecision">Using Global: {{ overview.missingTeams.join(', ') }}.</template>
+            <template v-else>Not assessed: {{ overview.missingTeams.join(', ') }}.</template>
         </p>
-        <div
-            v-if="inline && decision"
-            data-testid="team-overview-global"
-            :data-source="decision.source"
-            class="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-gray-700/60 px-2 py-1.5"
-            :title="decision.source === 'derived' ? DERIVED_HELP : 'A reviewer set the Global decision; it takes precedence over the team assessments.'"
-        >
-            <span v-if="decision.source === 'derived'" class="text-gray-400">
-                <span class="font-semibold text-gray-300">Global:</span> derived, worst of team assessments:
-                <span :class="['font-semibold', stateClass(decision.state)]">{{ stateLabel(decision.state) }}</span>
-                ({{ decision.teams.join(', ') }})
-                <span class="text-gray-500">· no reviewer set it; approving records it</span>
-            </span>
-            <template v-else>
-                <span class="text-gray-400">
-                    <span class="font-semibold text-gray-300">Global:</span> set by reviewer:
-                    <span :class="['font-semibold', stateClass(decision.state)]">{{ stateLabel(decision.state) }}</span>
-                </span>
-                <template v-if="differsFromDerived && decision.derived">
-                    <span data-testid="team-overview-global-differs" class="text-amber-200">· differs from the worst team assessment ({{ stateLabel(decision.derived.state) }}, {{ decision.derived.teams.join(', ') }})</span>
-                </template>
-            </template>
-        </div>
         <ul class="divide-y divide-gray-800">
             <li
-                v-for="row in shownRows"
+                v-for="(row, index) in shownRows"
                 :key="row.team"
                 data-testid="team-overview-row"
                 :data-team="row.team"
                 :data-status="row.status"
                 :data-disagrees="row.disagrees ? 'true' : 'false'"
                 :title="rowTitle(row) || undefined"
-                :class="[
-                    'border-l-2 px-2 py-1',
-                    row.disagrees ? 'border-l-amber-500 bg-amber-950/25' : row.status === 'missing' ? 'border-l-gray-600' : 'border-l-transparent',
-                ]"
+                class="min-w-0 py-3 [overflow-wrap:anywhere]"
             >
-                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span class="break-words font-semibold text-gray-200" :title="row.team">{{ row.team }}</span>
-                    <span class="shrink-0" data-testid="team-overview-state">
-                        <template v-if="row.state !== 'NOT_SET'">
+                <component
+                    :is="row.required ? 'button' : 'div'"
+                    :type="row.required ? 'button' : undefined"
+                    :data-testid="row.required ? 'team-overview-open' : undefined"
+                    :aria-label="row.required ? `Open ${row.team} assessment` : undefined"
+                    :aria-describedby="row.required ? `${overviewId}-decision-${index}` : undefined"
+                    class="block w-full min-w-0 rounded-sm text-left"
+                    :class="row.required && 'group cursor-pointer hover:bg-gray-700/25 focus-visible:outline-2 focus-visible:outline-cyan-400'"
+                    @click="row.required && emit('open', row.team)"
+                >
+                    <span class="flex items-center gap-2 font-semibold text-gray-200">
+                        <span class="min-w-0 group-hover:underline">{{ row.team }}</span>
+                        <span v-if="row.source === 'draft'" class="text-xs text-amber-300">Unsaved</span>
+                        <span v-if="!row.required" class="text-xs font-normal text-gray-400">Not required</span>
+                        <ChevronRight v-else :size="15" class="ml-auto shrink-0 text-gray-400" aria-hidden="true" />
+                    </span>
+                    <span :id="`${overviewId}-decision-${index}`" class="block">
+                        <span v-if="row.state !== 'NOT_SET'" data-testid="team-overview-state" class="mt-0.5 block text-xs">
                             <span :class="['font-semibold', stateClass(row.state)]">{{ stateLabel(row.state) }}</span>
-                            <span v-if="row.justification !== 'NOT_SET'" class="text-gray-500"> · {{ stateLabel(row.justification) }}</span>
-                            <span v-else-if="row.source === 'draft'" class="text-amber-300"> (unsaved)</span>
-                        </template>
-                        <span v-else class="italic text-gray-600">—</span>
+                            <span v-if="row.justification !== 'NOT_SET'" class="text-gray-400"> · {{ stateLabel(row.justification) }}</span>
+                        </span>
+                        <span
+                            v-if="row.rationale && (inline || expanded.has(row.team))"
+                            data-testid="team-overview-rationale-full"
+                            class="mt-1.5 block whitespace-pre-wrap leading-relaxed text-gray-300"
+                        >{{ row.rationale }}</span>
+                        <span v-else-if="row.rationaleFirstLine" class="block truncate text-gray-400" data-testid="team-overview-rationale">{{ row.rationaleFirstLine }}</span>
                     </span>
-                    <span
-                        data-testid="team-overview-status"
-                        :class="['shrink-0 rounded border px-1 text-micro', statusClass(row)]"
-                    >{{ row.status === 'missing' && decision?.source === 'manual' ? 'uses Global' : statusLabel(row.status) }}</span>
-                    <span v-if="row.user || row.timestamp" class="shrink-0 text-gray-500">
-                        {{ [displayIdentity(row.user), day(row.timestamp)].filter(Boolean).join(', ') }}
+                </component>
+                <div class="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
+                    <span data-testid="team-overview-status" :class="['rounded border px-1 text-micro', statusClass(row)]">
+                        {{ row.status === 'missing' && hasManualDecision ? 'uses Global' : statusLabel(row.status) }}
                     </span>
-                    <span v-if="row.reviewer" data-testid="team-overview-reviewer" class="text-gray-500">
-                        Reviewed by {{ displayIdentity(row.reviewer) }}{{ row.reviewedAt ? `, ${new Date(row.reviewedAt).toLocaleString()}` : ' (approval time not recorded)' }}
-                    </span>
-                    <span
-                        data-testid="team-overview-components"
-                        class="shrink-0 cursor-help text-gray-500 underline decoration-dotted"
-                        :title="row.components.length ? row.components.join(', ') : 'No mapped component'"
-                    >{{ row.components.length }} {{ row.components.length === 1 ? 'component' : 'components' }}</span>
-                    <span v-if="!row.required" class="shrink-0 italic text-gray-500">not required</span>
-                    <span
-                        v-if="!inline && row.rationaleFirstLine && !expanded.has(row.team)"
-                        class="min-w-[8rem] flex-1 truncate text-gray-400"
-                        data-testid="team-overview-rationale"
-                    >{{ row.rationaleFirstLine }}</span>
-                    <span v-else class="flex-1"></span>
+                    <span v-if="row.disagrees" class="text-amber-300">{{ row.disagreesWithGlobal ? 'Differs from Global' : 'Teams differ' }}</span>
                     <button
                         v-if="!inline && canExpand(row)"
                         type="button"
                         data-testid="team-overview-expand"
-                        class="shrink-0 text-cyan-300 hover:text-cyan-200"
-                        :aria-expanded="expanded.has(row.team) ? 'true' : 'false'"
+                        class="text-cyan-300 hover:underline"
+                        :aria-expanded="expanded.has(row.team)"
                         @click="toggleRationale(row.team)"
                     >{{ expanded.has(row.team) ? 'Less' : 'More' }}</button>
-                    <span class="flex shrink-0 items-center gap-1">
-                        <button
-                            type="button"
-                            data-testid="team-overview-open"
-                            class="rounded border border-gray-600 px-1.5 py-0.5 font-semibold text-gray-300 hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-40"
-                            :disabled="!row.required"
-                            :title="row.required ? `Open the ${row.team} tab; the Global draft is kept.` : 'This team has no tab: the vulnerability does not require it.'"
-                            @click="emit('open', row.team)"
-                        >Open</button>
-                        <button
-                            type="button"
-                            data-testid="team-overview-use"
-                            class="rounded border border-purple-600/60 px-1.5 py-0.5 font-semibold text-purple-200 hover:bg-purple-900/40 disabled:cursor-not-allowed disabled:opacity-40"
-                            :disabled="row.state === 'NOT_SET'"
-                            title="Put this team's state and justification into the Global form; the text stays. Nothing is saved."
-                            @click="emit('use-as-global', row)"
-                        >Copy to Global draft</button>
-                    </span>
                 </div>
-                <p
-                    v-if="row.rationale && (inline || expanded.has(row.team))"
-                    data-testid="team-overview-rationale-full"
-                    class="mt-1 whitespace-pre-wrap break-words border-l-2 border-gray-700 pl-2 text-gray-400"
-                >{{ row.rationale }}</p>
+                <div class="mt-1.5 flow-root text-xs">
+                    <button
+                        type="button"
+                        data-testid="team-overview-use"
+                        class="float-right ml-2 cursor-pointer font-medium text-cyan-300 hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                        :disabled="row.state === 'NOT_SET'"
+                        title="Copy the decision and justification while keeping the Global rationale."
+                        @click="emit('use-as-global', row)"
+                    >Copy to Global draft</button>
+                    <details class="text-gray-400">
+                        <summary class="w-fit cursor-pointer hover:underline">Details</summary>
+                        <p v-if="row.user || row.timestamp" class="mt-1">{{ [displayIdentity(row.user), day(row.timestamp)].filter(Boolean).join(', ') }}</p>
+                        <p v-if="row.reviewer" data-testid="team-overview-reviewer">
+                            Reviewed by {{ displayIdentity(row.reviewer) }}{{ row.reviewedAt ? `, ${new Date(row.reviewedAt).toLocaleString()}` : ' (approval time not recorded)' }}
+                        </p>
+                        <p data-testid="team-overview-components">{{ row.components.join(', ') || 'No mapped component' }}</p>
+                    </details>
+                </div>
             </li>
         </ul>
 

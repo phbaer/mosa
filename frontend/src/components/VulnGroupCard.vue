@@ -2010,7 +2010,7 @@ const effectiveTeamAssessments = computed<EffectiveTeamAssessment[]>(() => allAs
 
     return { team, state: 'NOT_SET', justification: 'NOT_SET', details: '', source: 'missing' }
 }))
-// What every team decided, above the Global form (TeamAssessmentOverview).
+// What every team decided, beside the Global form (TeamAssessmentOverview).
 const teamOverview = computed(() => buildTeamOverview({
     teams: effectiveTeamAssessments.value,
     blocks: mergedAssessmentData.value.blocks,
@@ -2024,6 +2024,9 @@ const teamOverview = computed(() => buildTeamOverview({
 const openTeamFromOverview = (team: string) => {
     if (!teamTabs.value.includes(team)) showAllAssessmentTeams.value = true
     chooseTeamTab(team)
+    nextTick(() => detailsEl.value?.querySelector<HTMLButtonElement>(
+        '[data-testid="review-team-tab"][aria-pressed="true"]',
+    )?.focus())
 }
 /** Former teams' assessments are listed with the stored evidence on the Context tab. */
 const showFormerTeamAssessments = async () => {

@@ -289,12 +289,10 @@ component versions are labelled explicitly.
   `derived_global_state` and `derived_global_teams` (the worst team decision
   in every case, to compare a manual one with). MCP `get_vulnerability`
   returns the same as `global_decision`.
-- **UI.** The team overview on the Global assessment says "Global: derived,
-  worst of team assessments: Exploitable (H-Core)", or "Global: set by
-  reviewer: Not affected" with "differs from the worst team assessment
-  (Exploitable, H-Core)" and **Use worst** when they differ. The card's state
-  chip carries "· derived" and says so in its tooltip. The editable Global
-  state stays **Not Set** when the decision comes from the teams.
+- **UI.** The Global editor shows the reviewer’s decision. The
+  [team overview](screens.md#team-overview) marks disagreements and keeps the
+  team rationale visible. The card marks a derived decision, and the approval
+  preview explains which teams supplied it.
 - **Approval** records the effective decision. Without a General block,
   **Review & approve** prepares a draft of the derived worst. Approval stores it
   as the General block unless the reviewer changed it. The server does the
