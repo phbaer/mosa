@@ -16,6 +16,7 @@ import {
 } from './assessment-helpers'
 import { addTeamCounts, classifyGroup, coversAllTeamsOf } from './group-classifier'
 import type { FilterCounts, TeamCounts } from './group-classifier'
+import { groupMatchesFoundBy, normalizeFoundBy, type FoundBySource } from './foundBy'
 
 export type DependencyRelationship = 'DIRECT' | 'TRANSITIVE' | 'UNKNOWN'
 export const DEFAULT_ATTRIBUTION_AGE_DAYS = 28
@@ -56,6 +57,7 @@ export interface VulnListItem {
     assessmentRestoreRecoverableCount: number
     assessmentRestoreStatus: string
     inconsistencyReasons: InconsistencyReason[]
+    foundBy: FoundBySource[]
     lifecycle: string
     isPending: boolean
     isApprovalReady: boolean
@@ -95,6 +97,7 @@ export interface VulnListFilterInput {
     assigneeFilter?: string
     dependencyFilter?: FilterSelection<DependencyRelationship>
     inconsistencyReasonFilter?: FilterSelection<InconsistencyReason>
+    foundByFilter?: readonly FoundBySource[]
     versionFilterList?: readonly string[]
     versionFilterActive?: boolean
     cvssVersionMismatchOnly?: boolean
@@ -123,6 +126,7 @@ export interface CompiledVulnListFilters {
     dependencyFilter: DependencyRelationship[]
     dependencyFilterSet: Set<DependencyRelationship>
     inconsistencyReasonFilterSet: Set<InconsistencyReason>
+    foundByFilterSet: Set<FoundBySource>
     teamFiltersLower: string[]
     tagFilterLower: string
     productComponentFilterLower: string
@@ -662,6 +666,7 @@ export function buildVulnListItem(
         ?? ''
     )
     const inconsistencyReasons = getGroupInconsistencyReasons(group)
+    const foundBy = normalizeFoundBy(group.mosaFoundBy || [])
     const titleLower = lower(group.title)
     const fallbackClassification = metadata ? null : classifyGroup(group, teamMapping)
     const classification = {
@@ -757,6 +762,7 @@ export function buildVulnListItem(
         assessmentRestoreRecoverableCount,
         assessmentRestoreStatus,
         inconsistencyReasons,
+        foundBy,
         lifecycle: classification.lifecycle,
         isPending: classification.isPending,
         isApprovalReady: classification.isApprovalReady,
@@ -815,6 +821,7 @@ export function compileVulnListFilters(
     const inconsistencyReasonFilterSet = new Set(
         normalizeFilterSelection(filters.inconsistencyReasonFilter),
     )
+    const foundByFilterSet = new Set(normalizeFoundBy(filters.foundByFilter || []))
     const parsedSearch = typeof filters.smartSearch === 'string' ? parseVulnSearchQuery(filters.smartSearch) : filters.smartSearch
 
     const search = parsedSearch || emptyParsedSearch('')
@@ -833,6 +840,7 @@ export function compileVulnListFilters(
         dependencyFilter,
         dependencyFilterSet: new Set(dependencyFilter),
         inconsistencyReasonFilterSet,
+        foundByFilterSet,
         teamFiltersLower: (filters.teamFilters || (filters.tagFilter ? [filters.tagFilter] : [])).map(lower),
         tagFilterLower: lower(filters.tagFilter),
         productComponentFilterLower: lower(filters.productComponentFilter),
@@ -960,6 +968,9 @@ export function matchesCompiledListFilters(
     if (filters.flagFilterSet.size && !cardFlags(item).some(value => filters.flagFilterSet.has(value))) return false
 
 
+    if (!groupMatchesFoundBy(item.foundBy, [...filters.foundByFilterSet])) {
+        return false
+    }
     if (
         filters.inconsistencyReasonFilterSet.size > 0
         && !item.inconsistencyReasons.some(reason => filters.inconsistencyReasonFilterSet.has(reason))

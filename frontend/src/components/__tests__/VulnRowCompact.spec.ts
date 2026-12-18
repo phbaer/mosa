@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { ref } from 'vue'
 import VulnRowCompact from '../VulnRowCompact.vue'
 import { buildVulnListItem } from '../../lib/vulnListIndex'
 import type { GroupedVuln } from '../../types'
@@ -55,6 +56,19 @@ describe('VulnRowCompact', () => {
         expect(wrapper.emitted('select')).toBeUndefined()
         expect(wrapper.get('[data-testid="reload-vulnerability"]').attributes('aria-label')).toBe(`Reload ${group.id}`)
         expect(wrapper.get('[data-testid="workflow-state-badge"]').text()).toBe('Needs mapping')
+    })
+
+    it('says where the reload reads from: the external system of the project, when it has one', () => {
+        const titleIn = (provide: Record<string, unknown>) => mount(VulnRowCompact, {
+            props: { item: buildVulnListItem(group, {}) },
+            global: { provide },
+        }).get('[data-testid="reload-vulnerability"]').attributes('title')
+
+        // Without a project view around it no project is known.
+        expect(titleIn({})).toBe('Reload vulnerability assessments from Dependency-Track')
+        expect(titleIn({ externalSystem: ref('Another tracker') })).toBe('Reload vulnerability assessments from Another tracker')
+        // A project mosa holds itself.
+        expect(titleIn({ externalSystem: ref(null) })).toBe('Reload vulnerability assessments')
     })
 
     it('shows publication and discovery ages on the compact list card', () => {

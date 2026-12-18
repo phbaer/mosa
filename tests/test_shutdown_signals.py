@@ -125,7 +125,7 @@ def test_sigterm_ends_open_streams_before_uvicorn_waits_for_them(tmp_path):
                 break
             except httpx.HTTPError:
                 if time.monotonic() > deadline or server.poll() is not None:
-                    raise AssertionError("uvicorn did not start")
+                    raise AssertionError("uvicorn did not start") from None
                 time.sleep(0.1)
 
         with httpx.stream(

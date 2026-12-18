@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { Instance } from '../types'
 import { requestAssessmentChanges, type AssessmentChangesTarget } from './api'
+import { apiErrorDetail } from './apiError'
 import { parseAssessmentBlocks } from './assessment-helpers'
 import { teamChangesRequestsForFindings } from './assessmentChanges'
 import { hasPendingReviewMarker } from './assessmentScopes'
@@ -92,12 +93,13 @@ export function useReviewRequests(
             onSaved(results)
         } catch (error: any) {
             if (reviewRequest.value !== request) return
-            requestChangesStale.value = error?.response?.status === 409
+            const reason = apiErrorDetail(error, '')
+            // A 409 without a reason is a conflict: the assessment changed since the dialog
+            // opened. With a reason the server refused the request, and the reason says why.
+            requestChangesStale.value = error?.response?.status === 409 && !reason
             requestChangesError.value = requestChangesStale.value
                 ? 'The assessment changed. Close this dialog, reload the details, and try again.'
-                : typeof error?.response?.data?.detail === 'string'
-                    ? error.response.data.detail
-                    : 'The change request could not be saved. Try again.'
+                : reason || 'The change request could not be saved. Try again.'
         } finally {
             if (!reviewRequest.value || reviewRequest.value === request) requestingChanges.value = false
         }

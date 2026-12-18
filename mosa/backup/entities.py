@@ -30,6 +30,12 @@ from ..saved_view_services import (
     SAVED_VIEWS_MIGRATION_NAMESPACE,
     get_saved_view_migrations_path,
 )
+from ..sbom_upload_services import (
+    MIGRATION_NAMESPACE as SBOM_UPLOADS_MIGRATION_NAMESPACE,
+)
+from ..sbom_upload_services import (
+    get_migrations_path as get_sbom_upload_migrations_path,
+)
 from .schemas import ENTITY_ORDER
 
 # Where the code's migrations of each namespace live.
@@ -40,6 +46,7 @@ MIGRATION_PATHS: dict[str, Callable[[], Path]] = {
     CODE_EVIDENCE_MIGRATION_NAMESPACE: get_code_evidence_migrations_path,
     FINDING_LIFECYCLE_MIGRATION_NAMESPACE: get_finding_lifecycle_migrations_path,
     SAVED_VIEWS_MIGRATION_NAMESPACE: get_saved_view_migrations_path,
+    SBOM_UPLOADS_MIGRATION_NAMESPACE: get_sbom_upload_migrations_path,
 }
 
 GROUP_RECORD = "record"
@@ -86,6 +93,9 @@ ENTITIES: dict[str, EntitySpec] = {
         EntitySpec("session_version", ACCESS_TOKEN_MIGRATION_NAMESPACE, "session_versions", GROUP_RECORD, lambda r: r["username"]),
         EntitySpec("saved_view", SAVED_VIEWS_MIGRATION_NAMESPACE, "saved_views", GROUP_RECORD, lambda r: r["code"]),
         EntitySpec("saved_view_default", SAVED_VIEWS_MIGRATION_NAMESPACE, "saved_view_defaults", GROUP_RECORD, lambda r: (r["subject_kind"], r["subject"], r["project"])),
+        EntitySpec("direct_project", SBOM_UPLOADS_MIGRATION_NAMESPACE, "direct_projects", GROUP_RECORD, lambda r: r["name"]),
+        EntitySpec("sbom_upload", SBOM_UPLOADS_MIGRATION_NAMESPACE, "sbom_uploads", GROUP_RECORD, lambda r: r["seq"]),
+        EntitySpec("sbom_root_override", SBOM_UPLOADS_MIGRATION_NAMESPACE, "sbom_root_overrides", GROUP_RECORD, lambda r: (r["project"], r["version"], r["root_key"])),
         EntitySpec("instance_metadata", LOCAL_STORE_MIGRATION_NAMESPACE, "store_metadata", GROUP_RECORD, lambda r: r["key"]),
     )
 }
@@ -114,6 +124,12 @@ MARKER = "marker: migration bookkeeping; a restore writes 'done' markers"
 
 # Whole tables.
 TABLE_MAP: dict[str, str] = {
+    "inventory_revisions": CACHE,
+    "match_generations": CACHE,
+    "matched_findings": CACHE,
+    "match_inputs": CACHE,
+    "project_matches": CACHE,
+    "matched_identities": CACHE,
     "assessment_fields": DERIVED,
     "assessment_team_fields": DERIVED,
     "assessment_outbox_metadata": MARKER,
@@ -121,6 +137,8 @@ TABLE_MAP: dict[str, str] = {
     # Read from Dependency-Track in the background for the VDR
     # recommendation; an empty table is read again after a restore.
     "source_vulnerability_ranges": "excluded: version ranges re-read from Dependency-Track in the background",
+    # The sequence of sbom_uploads is not kept: its seq values are restored
+    # as dumped, and the next upload is numbered above the largest of them.
     "sqlite_sequence": "marker: kept as manifest.cut_point.sequences",
     # ADR 0004: the state of the reads from Dependency-Track. Derived from
     # those reads; after a restore every version is read again, which
@@ -380,6 +398,27 @@ COLUMN_MAP: dict[str, dict[str, str]] = {
         column: field("saved_view_default", column)
         for column in (
             "subject_kind", "subject", "project", "code", "updated_at", "updated_by",
+        )
+    },
+    "direct_projects": {
+        column: field("direct_project", column) for column in ("name", "created_at", "created_by")
+    },
+    "sbom_uploads": {
+        **{
+            column: field("sbom_upload", column)
+            for column in (
+                "seq", "upload_id", "project", "version", "source", "root_key", "digest",
+                "size_bytes", "components", "uploaded_at", "uploader", "token_id",
+            )
+        },
+        "version_uuid": DERIVED,
+        "document": field("sbom_upload", "document_base64"),
+    },
+    "sbom_root_overrides": {
+        column: field("sbom_root_override", column)
+        for column in (
+            "project", "version", "root_key", "root_name", "root_version", "children",
+            "updated_at", "updated_by",
         )
     },
 }

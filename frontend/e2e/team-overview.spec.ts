@@ -256,9 +256,7 @@ test.describe('Team overview on the Global assessment', () => {
         await page.locator(`.vuln-card[data-group-id="${group.id}"]`).click();
         const inspector = page.getByTestId('vuln-detail-inspector');
         await inspector.getByRole('tab', { name: /Context/ }).click();
-        const tabs = inspector.getByRole('tab');
-        await expect(tabs.nth(1)).toContainText('Assessment');
-        await expect(tabs.nth(2)).toContainText('Code Evidence');
+        await expect(inspector.getByRole('tab')).toContainText(['Advisory', 'Context', 'Assessment', 'Code Evidence', 'History']);
         const notice = inspector.getByTestId('assessment-reopening');
         await expect(notice.getByTestId('review-reopening-cause')).toContainText('A team assessment was added for H-Core.');
         const context = inspector.getByTestId('finding-context');

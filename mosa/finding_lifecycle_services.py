@@ -35,6 +35,7 @@ from typing import Any
 
 from .assessment_model import PENDING_REVIEW_MARKER, parse_assessment
 from .assessment_outbox_services import AssessmentKey, source_matches_base
+from .ports import bom_component_uuid
 from .same_issue import REASON_UNKNOWN_COMPONENT
 from .sqlite_migration_services import run_sqlite_migrations
 
@@ -118,8 +119,10 @@ def component_identity(component: Mapping[str, Any]) -> str | None:
 class BomIndex:
     """What a BOM says about its components, for classification.
 
-    ``components`` maps each ``bom-ref`` to the component's name, version,
-    package URL and identity.
+    ``refs`` and the keys of ``components`` are the UUIDs the source's
+    findings name the components by (``ports.bom_component_uuid``).
+    ``components`` maps each to the component's name, version, package URL
+    and identity.
     """
 
     refs: set[str] = field(default_factory=set)
@@ -130,8 +133,10 @@ class BomIndex:
 def index_bom(bom: Any) -> BomIndex | None:
     """The components of a CycloneDX BOM, nested ones included.
 
-    Dependency-Track's ``bom-ref`` of a component is its UUID. ``None`` when
-    there is no usable BOM.
+    A component is indexed by the UUID its findings name it by: for
+    Dependency-Track its ``bom-ref``, for a source that states the UUID in a
+    property that one (``ports.bom_component_uuid``). ``None`` when there is
+    no usable BOM.
     """
     if not isinstance(bom, dict):
         return None
@@ -144,7 +149,7 @@ def index_bom(bom: Any) -> BomIndex | None:
         component = pending.pop()
         if not isinstance(component, dict):
             continue
-        ref = str(component.get("bom-ref") or "").strip()
+        ref = bom_component_uuid(component)
         identity = component_identity(component)
         if ref:
             index.refs.add(ref)

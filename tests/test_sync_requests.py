@@ -185,6 +185,10 @@ async def test_the_request_routes(tmp_path):
         "/api/sync/requests", json={"project_uuid": "a1", "product": "Alpha"}
     ).status_code == 422
     assert client.post("/api/sync/requests", json={"product": "Nothing"}).status_code == 404
+    # "dt:" names the same Dependency-Track project (ADR 0026).
+    assert client.post("/api/sync/requests", json={"product": "dt:beta"}).json()["already_requested"] == ["b1"]
+    # The sync state holds Dependency-Track versions only: a direct project has none.
+    assert client.post("/api/sync/requests", json={"product": "direct:beta"}).status_code == 404
 
     analysis = client.post("/api/sync/analysis-requests", json={"product": "Alpha"})
     assert analysis.status_code == 200 and analysis.json()["requested"] == ["a1"]
@@ -210,6 +214,40 @@ async def test_requests_are_for_reviewers_and_need_a_capable_source(tmp_path):
     assert reviewer.get("/api/sync/status").json()["scheduler_state"]["source"] == {
         "name": "the source", "can_request_analysis": False,
     }
+    await manager.close()
+
+
+async def test_an_analysis_request_for_a_local_backends_version_is_a_read(tmp_path, monkeypatch):
+    """A direct version is matched by reading it. The request needs neither
+    source writes nor a source that takes analysis requests (ADR 0024)."""
+    scheduler, manager, hub, clock = _scheduler(tmp_path)
+    source = Source()  # takes no analysis requests
+    await _settled(scheduler, manager, source)
+
+
+    class Direct:
+        key = "direct"
+        local = True
+
+        async def get_projects(self, name=None):
+            return [{"uuid": "d1", "name": "shop", "version": "1"}]
+
+    manager.local_backends = (Direct(),)
+    await manager.record_local_versions()
+    monkeypatch.setenv("MOSA_EXPORT_MODE", "disabled")
+    reviewer = _client(scheduler, manager)
+
+    local = reviewer.post("/api/sync/analysis-requests", json={"project_uuid": "d1"})
+    assert local.status_code == 200 and local.json()["requested"] == ["d1"]
+    assert manager.sync_state.row("d1")["requested_by"] == "rita"
+    by_product = reviewer.post("/api/sync/analysis-requests", json={"product": "shop"})
+    assert by_product.status_code == 200
+
+    # A version of the source is refused as before.
+    assert reviewer.post("/api/sync/analysis-requests", json={"project_uuid": "a1"}).status_code == 409
+    monkeypatch.setenv("MOSA_EXPORT_MODE", "auto")
+    assert reviewer.post("/api/sync/analysis-requests", json={"project_uuid": "a1"}).status_code == 501
+    assert source.calls == []
     await manager.close()
 
 

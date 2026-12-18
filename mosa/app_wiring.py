@@ -240,6 +240,7 @@ def build_settings_route_deps(
     get_user_roles_path: Callable[[], str],
     get_rescore_rules_path: Callable[[], str],
     write_settings_file: Callable[..., str],
+    managed_matches_changed: Callable[[], None] = lambda: None,
     connected_users: Callable[[], list[str]] = list,
     mapping_report: Callable[..., Any] | None = None,
     load_team_mapping_document: Callable[[], dict[str, Any]] | None = None,
@@ -257,6 +258,7 @@ def build_settings_route_deps(
         get_user_roles_path=get_user_roles_path,
         get_rescore_rules_path=get_rescore_rules_path,
         write_settings_file=write_settings_file,
+        managed_matches_changed=managed_matches_changed,
         connected_users=connected_users,
         mapping_report=mapping_report,
         load_team_mapping_document=load_team_mapping_document,
@@ -321,6 +323,7 @@ def build_startup_service_deps(
     version: str,
     build_commit: str,
     initialize_cache_manager: Callable[[], Any],
+    migrate_code_evidence: Callable[[], None],
     run_background_sync_loop: Callable[[], Any],
     runtime_details_provider: Callable[[], dict[str, dict[str, Any]]] = (
         build_startup_runtime_details
@@ -332,6 +335,7 @@ def build_startup_service_deps(
         build_commit=build_commit,
         runtime_details_provider=runtime_details_provider,
         initialize_cache_manager=initialize_cache_manager,
+        migrate_code_evidence=migrate_code_evidence,
         run_background_sync_loop=run_background_sync_loop,
         create_task=asyncio.create_task,
     )

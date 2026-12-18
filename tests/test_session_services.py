@@ -1,7 +1,7 @@
 import time
 
+import jwt
 import pytest
-from jose import jwt
 
 from mosa.session_services import (
     SessionClaims,
@@ -187,7 +187,7 @@ def test_token_roundtrip_carries_type_user_version_and_lifetime():
     token = issue_session_token(CONFIG, "alice", 3, now=now)
 
     claims = jwt.decode(
-        token, VALID_KEY, algorithms=["HS256"], options={"verify_exp": False}
+        token, VALID_KEY, algorithms=["HS256"], options={"verify_exp": False, "verify_iat": False}
     )
     assert claims == {
         "typ": "mosa-session",
@@ -296,24 +296,23 @@ def _now():
             id="exp-not-after-iat",
         ),
         pytest.param(
-            lambda: issue_session_token(
-                SessionConfig(secret_key="o" * 32, ttl_seconds=3600), "alice", 0
-            ),
-            id="other-key",
-        ),
-        pytest.param(
-            lambda: jwt.encode(
+            lambda: signed(
                 {
                     "typ": "mosa-session",
                     "sub": "alice",
                     "ver": 0,
-                    "iat": _now(),
-                    "exp": _now() + 60,
-                },
-                VALID_KEY,
-                algorithm="HS512",
+                    "iat": _now() + 3600,
+                    "exp": _now() + 7200,
+                    "auth_time": _now() + 3600,
+                }
             ),
-            id="other-algorithm",
+            id="future-iat",
+        ),
+        pytest.param(
+            lambda: issue_session_token(
+                SessionConfig(secret_key="o" * 32, ttl_seconds=3600), "alice", 0
+            ),
+            id="other-key",
         ),
         pytest.param(
             lambda: "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0."
@@ -326,6 +325,14 @@ def _now():
 )
 def test_decode_rejects(token):
     assert decode_session_token(CONFIG, token()) is None
+
+
+def test_decode_rejects_other_algorithm_with_the_same_key():
+    config = SessionConfig(secret_key="k" * 64, ttl_seconds=3600)
+    token = issue_session_token(config, "alice", 0)
+    claims = jwt.decode(token, config.secret_key, algorithms=["HS256"])
+    assert decode_session_token(config, token) is not None
+    assert decode_session_token(config, jwt.encode(claims, config.secret_key, algorithm="HS512")) is None
 
 
 def test_decode_rejects_an_ssvc_evidence_token(monkeypatch):
@@ -405,3 +412,39 @@ def test_a_committed_development_key_needs_the_development_flag():
     assert load_session_config(
         settings(MOSA_SESSION_SECRET_KEY=key, MOSA_SESSION_ALLOW_DEV_KEY=True)
     ).secret_key == key
+
+
+def test_tokens_signed_before_jwt_library_migration_remain_valid(monkeypatch):
+    """These tokens were signed with python-jose 3.5.0 using VALID_KEY."""
+    from datetime import UTC, datetime
+
+    from mosa import auth
+    from mosa.ssvc_enrichment_services import verify_evidence
+
+    session = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+        "eyJ0eXAiOiJtb3NhLXNlc3Npb24iLCJzdWIiOiJhbGljZSIsInZlciI6MywiaWF0IjoxNzY3MjI1NjAwLCJleHAiOjE3NjcyNjg4MDAsImF1dGhfdGltZSI6MTc2NzIyNTYwMH0."
+        "isUjq-llAVSaYwjQ5tOtf5raD8YlPtRu9E6rEfRiQVE"
+    )
+    evidence = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+        "eyJwdXJwb3NlIjoic3N2Yy1leHBsb2l0YXRpb24iLCJldmlkZW5jZSI6eyJ2YWx1ZSI6Ik4ifX0."
+        "GMxrAY7QyE8qrlQk0kSsZaChUCRBrQJv92dTRdAK7zY"
+    )
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(1767229200, tz=tz or UTC)
+
+    monkeypatch.setattr(jwt.api_jwt, "datetime", FrozenDatetime)
+    monkeypatch.setattr("mosa.session_services.time.time", lambda: 1767229200)
+    monkeypatch.setattr(auth, "session_config", CONFIG)
+    assert decode_session_token(CONFIG, session) == SessionClaims(
+        username="alice", version=3, issued_at=1767225600,
+        expires_at=1767268800, authenticated_at=1767225600,
+    )
+    assert verify_evidence(evidence, {"ssvc:E:1.1.0": "N"}) == {"value": "N"}
+    with pytest.raises(ValueError):
+        verify_evidence(evidence, {"ssvc:E:1.1.0": "A"})
+    assert decode_session_token(CONFIG, session[:-3] + "abc") is None

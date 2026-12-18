@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import ProjectSbom from '../ProjectSbom.vue'
+import { getSbomHierarchy } from '../../lib/api'
 
 const routeState = vi.hoisted(() => ({
     query: {} as Record<string, unknown>,
@@ -39,6 +40,26 @@ describe('ProjectSbom opened from a finding link', () => {
         expect(input?.value).toBe('lodash')
         expect(wrapper.find('[data-testid="sbom-row-lodash"]').exists()).toBe(true)
         expect(wrapper.find('[data-testid="sbom-row-other"]').exists()).toBe(false)
+    })
+})
+
+describe('ProjectSbom opened on a version', () => {
+    const openedOn = async (version?: string) => {
+        vi.mocked(getSbomHierarchy).mockClear()
+        routeState.query = version === undefined ? {} : { version }
+        mount(ProjectSbom)
+        await flushPromises()
+        return vi.mocked(getSbomHierarchy).mock.calls.map((call) => call[0])
+    }
+
+    it('takes the version by its UUID or by its name', async () => {
+        expect(await openedOn('v2')).toEqual(['v2'])
+        expect(await openedOn('2.0')).toEqual(['v2'])
+    })
+
+    it('shows the first version when the link names none, or one the project does not have', async () => {
+        expect(await openedOn()).toEqual(['v1'])
+        expect(await openedOn('9.9')).toEqual(['v1'])
     })
 })
 

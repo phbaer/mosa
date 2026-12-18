@@ -2,6 +2,7 @@
 // description of an entry, the changes of a draft against the saved
 // mapping, and the checks grouped by kind with the fixes they offer
 // (ADR 0012). Pure functions over ``Team`` lists; the editor owns the draft.
+import { projectTextOfId } from './projectNames'
 import { type Team } from './team-config'
 import { parseTeamMappingKey } from './team-mapping'
 import { insightKey, type EntryInsight, type EntryRef, type MappingReport } from './team-mapping-insights'
@@ -30,7 +31,7 @@ export const describeEntry = (key: string): EntryDescription => {
     if (selector.projectFallback) {
         return {
             kind: 'project',
-            text: `The project ${selector.project}: its findings no component entry owns`,
+            text: `The project ${projectTextOfId(selector.project ?? '')}: its findings no component entry owns`,
         }
     }
     let what: string
@@ -44,7 +45,7 @@ export const describeEntry = (key: string): EntryDescription => {
         what = `Components named ${selector.name}, or whose package URL names it`
     }
     if (selector.caseSensitive) what += ' (exact case)'
-    what += selector.project ? `, only in ${selector.project}` : ', in every project'
+    what += selector.project ? `, only in ${projectTextOfId(selector.project)}` : ', in every project'
     return { kind: 'component', text: `${what}, and what they contain` }
 }
 
@@ -315,7 +316,7 @@ export const buildChecks = ({ teams, errors, insights, report, conversionWarning
     for (const [id, entry] of owners) {
         if (entry.teams.length < 2) continue
         const project = id.startsWith('p')
-        const what = entry.value === '*' ? 'The catch-all *' : project ? `Project ${entry.value}` : `Entry ${entry.value}`
+        const what = entry.value === '*' ? 'The catch-all *' : project ? `Project ${projectTextOfId(entry.value)}` : `Entry ${entry.value}`
         add('conflict', {
             id: `conflict:${id}`,
             message: `${what} is listed under ${entry.teams.join(' and ')}`,
@@ -443,7 +444,7 @@ export const buildChecks = ({ teams, errors, insights, report, conversionWarning
         if (project.unmapped <= 0) continue
         add('coverage', {
             id: `coverage:${project.name}`,
-            message: `${project.name}: ${plural(project.unmapped, 'finding')} of ${project.findings} unowned`,
+            message: `${projectTextOfId(project.name)}: ${plural(project.unmapped, 'finding')} of ${project.findings} unowned`,
             impact: project.unmapped,
             target: { project: project.name },
             fixes: [],

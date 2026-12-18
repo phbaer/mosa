@@ -82,6 +82,8 @@ def _add(store, *, token_id="tok_1", key=None, components=None, project="TestApp
 def test_migration_applies_to_an_existing_results_database(tmp_path):
     path = tmp_path / "results.sqlite"
     store = CodeEvidenceStore(path_provider=lambda: str(path))
+    store.migrate_existing()
+    assert not path.exists()
     assert store.list_for_vulnerability("TestApp", ["CVE-2026-0001"]) == []  # opens the database and runs its migrations
     with closing(sqlite3.connect(path)) as connection:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}

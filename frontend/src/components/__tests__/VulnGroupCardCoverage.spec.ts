@@ -178,7 +178,6 @@ describe('VulnGroupCard Coverage Edge Cases', () => {
             }]
         }
         const wrapper = mount(VulnGroupCard, { props: { group: group as any } })
-        await wrapper.find('.cursor-pointer').trigger('click')
 
         const instanceBlocks = wrapper.findAll('[data-testid="grouped-assessment"]')
         expect(instanceBlocks.length).toBe(1)
@@ -201,7 +200,6 @@ describe('VulnGroupCard Coverage Edge Cases', () => {
             props: { group: group as any },
             global: { provide: { user: { value: { role: 'REVIEWER' } } } }
         })
-        await wrapper.find('.cursor-pointer').trigger('click')
 
         // Default state (no team selected)
         expect((wrapper.find('textarea').element as HTMLTextAreaElement).value).toBe('Global info')

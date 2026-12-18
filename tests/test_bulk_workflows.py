@@ -228,7 +228,7 @@ def test_bulk_workflow_registry_and_preview_token_are_deterministic():
         groups=[_group("CVE-2", "OPEN"), _group("CVE-1", "OPEN")],
         user="reviewer",
     )
-    preview = plugin.preview(context)
+    plugin.preview(context)
     first = build_preview_token(
         plugin,
         task_id=context.task_id,
@@ -496,7 +496,7 @@ def test_incomplete_sync_builds_backend_preview_and_payloads():
         [group], ["CVE-INCOMPLETE"]
     )
     assert len(payloads) == 2
-    assert skipped == {"not_incomplete": 0, "missing_identity": 0, "new_finding": 0}
+    assert skipped == {"not_incomplete": 0, "missing_identity": 0, "new_finding": 0, "dedicated_records": 0}
     assert {payload["state"] for _instance, payload in payloads} == {"NOT_AFFECTED"}
 
 

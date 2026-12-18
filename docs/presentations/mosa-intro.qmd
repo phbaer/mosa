@@ -1,0 +1,364 @@
+---
+title: "**m**osa organises security assessments"
+subtitle: "Getting vulnerability assessments done across teams"
+author: "Philipp A. Baer"
+date: 2026-12-16
+date-format: "D. MMMM YYYY"
+lang: en
+format:
+  revealjs:
+    theme: [default, mosa.scss]
+    css: mosa-fonts.css
+    footer: ""
+    highlight-style: nord
+    slide-number: true
+    progress: true
+    controls: true
+    navigation-mode: linear
+    hash: true
+    transition: fade
+    background-transition: none
+    code-copy: false
+    width: 1280
+    height: 720
+    margin: 0.08
+    center: false
+    auto-stretch: false
+    include-in-header:
+      text: |
+        <style>
+          .reveal::before { background-image: url("../../frontend/src/assets/mosa-ecosystem-skyline.webp"); }
+        </style>
+resources:
+  - fonts/fa-solid-900.woff2
+  - fonts/fa-brands-400.woff2
+---
+
+## About {.about}
+
+**Philipp A. Baer** · Systems Architecture, DevSecOps, Robotics, Product Security
+
+- **Now:** Product Security Engineer at [GE HealthCare](https://www.gehealthcare.com/) since October 1, 2026.
+- **Before**
+  - GE HealthCare since 2012: systems architect, DevSecOps engineer, and C++ dev.
+  - Robotics in Ulm, Kassel, Bremen (DFKI), Munich (REC).
+- **Topics:** SaMD, SBOM, Infra Security, Vuln Management, Software Architecture, ...
+- **Open source:** [WallDisplay](https://git.baer.one/phbaer/walldisplay) · [mosa](https://git.baer.one/phbaer/mosa) · [Rivus](https://git.baer.one/phbaer/rivus) · [WaterRower Local BLE](https://git.baer.one/phbaer/waterrower-local-ble)
+
+<div class="about-links">
+  <a href="https://baer.one"><span class="profile-icon profile-icon--web" aria-hidden="true"></span> baer.one</a>
+  <a href="https://git.baer.one/phbaer"><span class="profile-icon profile-icon--forgejo" aria-hidden="true"></span> git.baer.one</a>
+  <a href="https://baer.im/@phbaer" rel="me"><span class="profile-icon profile-icon--mastodon" aria-hidden="true"></span> \@phbaer\@baer.im</a>
+</div>
+
+::: {.notes}
+- Keep it short: current role, background, open-source projects.
+:::
+
+## One product, many supported versions. {.case}
+
+:::: {.columns}
+::: {.column width="70%"}
+Medical products can leave several versions in active use while new versions ship. Installed base support: **about eight years**.
+
+One vulnerability can affect
+
+- **Different components** across the product version history
+- **Component teams** (should) know their code
+- **Architecture** knows how they interact.
+
+**How do their assessments reach a reviewable product decision?**
+:::
+::: {.column width="30%"}
+![](assets/led-holiday-lights.jpg){.bulb-photo alt="Illuminated LED holiday lights in several colors"}
+
+<p class="image-credit"><a href="https://commons.wikimedia.org/wiki/File:LED_holiday_lights.jpg">LED holiday lights</a> by youngthousands<br/>Wikimedia Commons, <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a> <a href="#references">[4]</a></p>
+:::
+::::
+
+::: notes
+**0:00–3:00, including the cover.** Ask where this review would stall over an eight-year installed base. Component teams know their local implementations. Architecture understands interactions and shared paths. Product teams know which features are available in each supported version.
+
+The photo adds a visual pause after the cover; it is a slide image, not a background. The source and CC BY 2.0 credit sit under it. Emphasize that the versions provide scope and evidence context. In deployed 2.0.3, a vulnerability group shares an assessment across its findings. Teams contribute assessments for their ownership. The reviewer considers those alongside the product and architecture context, then records the Global decision.
+:::
+
+## The mosa overview {.full-slide-image background-image="../images/mosa-ecosystem.svg" background-size="contain" background-color="#26282c"}
+
+::: notes
+**3:00–4:30.** Use the ecosystem illustration to orient the audience to mosa's model. Findings and context arrive from source systems. Teams share evidence and assessment in mosa; changes remain visible as ripples, then decisions inform downstream action. Melo can help people navigate, but does not make assessment decisions.
+:::
+
+## Where mosa fits in production
+
+As of today, **Dependency-Track** [[2]](#references) is the sole project backend. It holds CycloneDX SBOMs [[3]](#references) and supplies findings.
+
+- **mosa** groups related findings across releases.
+
+- **Component teams** add their decisions and evidence.
+
+- **Reviewers** consider interactions and product exposure in the final verdict and rescoring if required (human in the loop) [[1]](#references).
+
+::: notes
+**4:30–6:00.** Start with one CVE reported across multiple product versions. The project view brings findings together, while the reviewer checks which components and versions are in scope.
+:::
+
+## Start with the backlog and narrow the scope {.workspace}
+
+![](assets/project-backlog.png){.slide-screenshot .backlog-screenshot alt="Vulnerable Project backlog with search, filters, and several collapsed findings. The Open and Incomplete filters show 88 of 92 findings."}
+
+::: notes
+**6:00–8:00.** Point out the search bar, quick views and filters on the left, and the result count. The Open and Incomplete filters show 88 of 92 findings in this demo. Use search for a CVE, component or assignee, then narrow by team, product version and review state. The first card groups two findings across two product versions.
+
+The demo screenshot includes vulnerability feed comparison from the feature branch. The walkthrough focuses on the backlog and filters available in production.
+
+In the live walkthrough, use the same filtered scope for the team handoff and reviewer steps. If ownership is missing, resolve the mapping first. A shared link lets the next owner start in the same scope.
+:::
+
+## Open a finding to inspect its scope {.workspace}
+
+:::: {.columns}
+::: {.column width="66%"}
+![](../screenshots/project-view.png){.slide-screenshot alt="The mosa project backlog with seven findings and one selected finding expanded for review"}
+:::
+::: {.column width="34%"}
+Opening a finding adds its **component, affected versions, team context and evidence** to the backlog view.
+
+Check which product versions include the component and which teams have already assessed it.
+
+This gives the next owner a concrete scope for their assessment.
+:::
+::::
+
+::: notes
+**8:00–9:00.** Now open one row from the backlog. The selected finding stays in the list while its scope and existing assessment context appear beside it. Point out that the finding can represent component versions across product versions.
+:::
+
+## Component teams add the evidence they own {.workspace}
+
+:::: {.columns}
+::: {.column width="59%"}
+![](../screenshots/vuln-card-team-assessment.png){.slide-screenshot alt="PlatformTeam assessment form with team decision, rationale and saved Global decision"}
+:::
+::: {.column width="41%"}
+**Team assessment**
+
+“This parser is affected in the reported component versions. The reachable attack path depends on how product services call it.”
+
+The component team records its decision and rationale, attaches test results, and identifies the product versions that include the component.
+:::
+::::
+
+::: notes
+**9:00–11:00.** Follow the selected finding into a team assessment. The example text is illustrative. A component team records what it knows about its scope and cites evidence. Keep product-version context explicit in the rationale. In 2.0.3, the assessment is shared across the vulnerability's findings.
+
+Architecture adds how this component interacts with other areas. Product adds which features are available to customers. The receiving reviewer can see the source and limits of each input.
+:::
+
+## The reviewer checks coverage and evidence {.workspace}
+
+:::: {.columns}
+::: {.column width="40%"}
+![](assets/reviewer-assessment.png){.slide-screenshot alt="Assessment tab with the Global decision editor, reported components, team rationale, and Review and approve"}
+:::
+::: {.column width="60%"}
+In **Assessment → Global**, compare the team rationale with the reported components and product versions.
+
+Record the product decision and why it applies. Ask the team for specific evidence if there is a gap.
+:::
+::::
+
+::: notes
+**11:00–13:00.** The screenshot shows a finding reopened after EdgeTeam revised its rationale. In the Assessment tab, check the team decision, the affected version and the evidence before recording the Global rationale. A finding can await review while another team's assessment is still missing.
+
+In the example, request a specific change. “Please show which supported product versions include this component, and explain whether the shared service path reaches it.” The team's technical decision stays visible while it revises the assessment.
+:::
+
+## Rescore CVSS for the deployed product {.workspace}
+
+:::: {.columns}
+::: {.column width="40%"}
+![](assets/cvss-calculator.png){.slide-screenshot .cvss-screenshot alt="CVSS v3.1 calculator with original base metrics and modified environmental metrics. The calculated score is 6.4."}
+:::
+::: {.column width="60%"}
+**7.2 High → 6.4 Medium** in this demo.
+
+1. In **Assessment → Global → CVSS**, open **Visual Calculator**.
+2. Use deployment evidence to justify each modified metric. CVSS keeps the base metrics visible alongside the environmental adjustments. [[5]](#references)
+3. Record what changed, why, and which versions the evidence covers. Save the Global assessment with the rescore.
+:::
+::::
+
+::: notes
+**13:00–16:00.** Use the separate CVE-2024-6004 demo to compare the original 7.2 with the environmental 6.4. Point out Modified Attack Vector (Network → Local) and Modified Attack Complexity (Low → High). Ask what architecture or test evidence would justify each change across the supported versions. If an older release still exposes the path over the network, call out that difference in the rationale and revisit whether the shared rescore is justified. Return to Global to compare both vectors and explain the change before approval.
+:::
+
+## MCP gives teams a head start on assessments
+
+The **Model Context Protocol (MCP)** connects AI assistants to tools and data in systems such as mosa. [[6]](#references)
+
+1. **Read the finding.** The assistant retrieves affected components, product versions, and existing assessments.
+2. **Prepare the team assessment.** With write access, it can record code evidence and draft the team's decision and rationale.
+3. **Review in mosa.** A reviewer checks the evidence and version coverage, then approves the Global decision in the browser.
+
+MCP is off by default. When enabled, each client uses a personal token with read or write access. [[1]](#references)
+
+::: notes
+**16:00–18:00.** In the mock Vulnerable Project, open MOSA-DEMO-MCP-PARTIAL. InventoryTeam submitted through MCP, and PaymentTeam still owes an assessment. Ask what evidence is missing before a reviewer could make a decision across the supported versions. MCP writes are limited by the token owner's permissions and cannot approve an assessment, even if the owner is a reviewer.
+:::
+
+## Use statistics to track the remaining work {.workspace}
+
+:::: {.columns}
+::: {.column width="66%"}
+![](../screenshots/statistics.png){.slide-screenshot alt="mosa project statistics showing severity and analysis progress"}
+:::
+::: {.column width="34%"}
+Statistics summarize severity and analysis states across product versions.
+
+In the backlog, filtered counts by team show what remains open or assessed.
+
+Close the review when every in-scope finding has a Global decision and reviewer approval.
+:::
+::::
+
+::: notes
+**18:00–19:00.** Show the project statistics and use the filtered backlog to find work still awaiting approval. Compare MOSA-DEMO-MCP-READY with MOSA-DEMO-MCP-APPROVED. These are separate demo findings. The goal is to finish with every finding in scope assessed and approved.
+:::
+
+## How do specialist assessments come together? {.case}
+
+The component teams describe affected code and versions. Architecture explains the paths between components. Product confirms which capabilities are present across the supported range.
+
+The reviewer weighs the team assessments together, resolves gaps, and records the product-level conclusion in Global.
+
+**The decision carries its scope, rationale, evidence and follow-up.**
+
+::: notes
+**19:00–20:00.** Return to the opening question. The reviewer combines specialist assessments into a Global decision for the product. If teams disagree or evidence leaves a gap, request a specific follow-up from the relevant owner. Keep the affected component and product-version scope visible in the rationale and supporting evidence. The Global decision records the product-level conclusion across the grouped findings.
+
+Ask what evidence another reviewer would need to revisit this decision during the supported life of the product. Assessment records the security decision. Remediation and verification remain follow-up work.
+:::
+
+## Did we check every supported release?
+
+[Current workflow • checking version coverage]{.eyebrow}
+
+An advisory says a library vulnerability was fixed in version **2.4**. Three releases of the same product list that library in their SBOMs:
+
+| Product release | Library version | What the check can tell us |
+|:--|:--|:--|
+| 5.2.0 | **?** | Applicability is unknown |
+| 5.3.0 | 2.3 | Affected according to the advisory |
+| 5.4.0 | 2.4 | The fix is present |
+
+**Product release 5.2.0 contains the library, but the SBOM omits its version.** Ask the component team to confirm the version, even if the findings list is empty.
+
+::: notes
+**20:00–22:00.** In the current Dependency-Track workflow, use the SBOM and affected scope to check what the findings cover. Product release 5.3.0 has the affected library version. Release 5.4.0 has the fixed version. Release 5.2.0 lists the library without a version, so ask the component team to confirm it and document the gap in the Global rationale until it is resolved.
+:::
+
+## Direct projects bring SBOM intake into mosa {.outlook}
+
+[Outlook • on feature branch still]{.eyebrow}
+
+| Deployed 2.0.3 | Direct projects on this branch |
+|:--|:--|
+| Dependency-Track manages project BOMs. | CI or a reviewer uploads CycloneDX SBOMs for each release. |
+| Dependency-Track supplies findings. | mosa assembles the inventory and matches it against a local advisory mirror. |
+| mosa can export assessments back. | Direct assessments stay in mosa. |
+
+**Both paths use the same team review workflow.**
+
+::: notes
+**22:00–24:00.** The branch feat/project-sbom-modes adds a second project type. For example, two teams can deliver separate SBOMs for components of the same product release. Direct projects can combine them into one release inventory. The same assessment and review workflow applies. Direct projects also offer inventory and VDR downloads.
+
+The design is an outlook and is not deployed in main.
+:::
+
+## A global GxP validation framework for mosa {#a-gxp-validation-framework-for-mosa .outlook}
+
+[Outlook • medical device quality management]{.eyebrow}
+
+**GxP** means *Good Practice*, with “x” standing for the regulated activity, such as manufacturing. mosa would provide a reusable validation framework for medical device quality systems across markets.
+
+1. **Set a shared baseline.** Map intended use and risks to validation criteria, then add requirements for each applicable market and site.
+2. **Automate repeatable checks.** Capture versioned evidence and flag gaps or failures. Reuse evidence where it meets the applicable criteria.
+3. **Focus manual work.** Quality reviews exceptions, handles checks that require judgment, and signs off.
+
+**Regulatory examples.** US FDA [[7]](#references), EU national device authorities and EMA for certain device categories [[8]](#references), UK MHRA, Health Canada, Japan PMDA/MHLW, and Australia TGA. [[9]](#references)
+
+::: notes
+**24:00–27:00.** Start with a common set of controls and automated checks that teams can reuse globally. Quality maps that evidence to the applicable requirements for each site and market, then adds checks for any gaps. FDA Computer Software Assurance is one example of a risk-based approach. EMA is the EU counterpart for medicines and has a role in assessing certain device categories. For devices, work with the relevant national authority and include the notified body where the conformity assessment calls for one.
+
+Show what complete coverage would mean for a site: every agreed requirement has evidence linked to the mosa release and configuration, and any failed or missing check has a disposition. Automate permission and approval checks, audit history, and retrieval of the approved assessment and evidence after backup and restore. Quality supplies site-specific acceptance criteria, reviews exceptions and signs off through the controlled quality system. This keeps manual effort low and gives Quality a complete record to review.
+:::
+
+## Benchmark mosa against the backend {.outlook}
+
+[Outlook • repeatable vulnerability comparison]{.eyebrow}
+
+Run mosa’s matcher and the backend against the **same SBOMs for the same product versions**. Start with Dependency-Track and add **CyBeats** as a supported backend and benchmark target.
+
+- Show which findings both report, which appear only on one side, and which components could not be checked.
+- Use cases with known outcomes to check whether a difference is a missed finding or an extra alert.
+
+::: notes
+**27:00–28:00.** Explain that agreement alone cannot establish coverage. Compare repeatable runs using the same SBOM snapshots, and record the scan dates and advisory data available on each side so the team can explain differences. The feature branch already previews comparison with Dependency-Track. A repeatable benchmark and CyBeats support are outlook items.
+:::
+
+## Detect SBOM drift across releases {.outlook}
+
+[Outlook • in the backlog, not implemented]{.eyebrow}
+
+Compare a new SBOM with the **approved baseline** for the relevant product or release line. Show components and dependencies that were added, removed, or changed.
+
+**Example:** A maintenance build still carries the same product version, but its SBOM shows a different library version. Send that change to the owning team to decide whether the existing assessment needs review.
+
+::: notes
+**28:00–28:30.** Connect drift to the long support period. The goal is to catch inventory changes that may invalidate evidence from an earlier assessment, including changes in a rebuild of a supported release.
+:::
+
+## Prioritise with mCVAF {.outlook}
+
+[Outlook • proposed prioritisation layer]{.eyebrow}
+
+The **mosa Contextual Vulnerability Assessment Framework (mCVAF)** combines product and deployment context with exposure, exploitability, protection needs, EPSS and known exploitation to help teams decide **what to address first**. [\[10\]](https://git.baer.one/phbaer/mosa/src/branch/docs/mcvaf-prioritization)
+
+- Reuse product evidence across releases and deployments
+- Keep affected and unresolved findings visible and owned
+- Support medical and other domains through context-specific profiles
+
+::: notes
+**28:30–29:00.** The mosa Contextual Vulnerability Assessment Framework is a proposed layer. EPSS estimates exploitation activity in the wild over the next 30 days, and the CISA KEV catalog records known exploitation. The framework uses these inputs with product and deployment context to prioritise work. A lower priority does not resolve or dismiss an affected finding. The specification and its acceptance cases remain unvalidated. Reviewed product-to-package mapping is a separate proposed capability.
+:::
+
+## Where does your team get stuck? {.closing}
+
+This is our/mine, very opinionated approach.
+
+**Any comment on how to improve it is welcome.**
+
+::: notes
+**29:00–30:00.** Ask for one real handoff. Was the delay in finding a component owner, understanding how areas interact, assessing product applicability or securing review? Ask how the next person would discover their action years into the support period.
+:::
+
+## References {.references}
+
+- **[1]** [mosa project on Forgejo](https://git.baer.one/phbaer/mosa) — current project overview and deployed workflow.
+- **[2]** [OWASP Dependency-Track documentation](https://docs.dependencytrack.org/).
+- **[3]** [CycloneDX SBOM specification](https://cyclonedx.org/specification/overview/).
+- **[4]** [LED holiday lights](https://commons.wikimedia.org/wiki/File:LED_holiday_lights.jpg) by youngthousands, [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/).
+- **[5]** [FIRST CVSS v3.1 specification, Environmental Metrics](https://www.first.org/cvss/v3.1/specification-document#4-Environmental-Metrics).
+- **[6]** [Model Context Protocol overview](https://modelcontextprotocol.io/docs/getting-started/intro).
+- **[7]** [FDA Computer Software Assurance guidance](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/computer-software-assurance-production-and-quality-management-system-software).
+- **[8]** [European Medicines Agency remit and role in medical devices](https://www.ema.europa.eu/en/about-us-overview/what-we-do).
+- **[9]** [International Medical Device Regulators Forum member authorities](https://www.imdrf.org/about/management-committee).
+- **[10]** [mCVAF specification branch](https://git.baer.one/phbaer/mosa/src/branch/docs/mcvaf-prioritization).
+
+::: notes
+References cover the deployed workflow, cover image, and regulatory context for the GxP proposal.
+:::
+
+## Slide deck changelog {.references .changelog}
+
+- **2026-12-16** First version.

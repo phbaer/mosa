@@ -1,7 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { getAssessmentDetails, getGroupedVulns, getStatistics, getTaskStatistics, getTaskVulnGroups } from '../../lib/api'
+import { getAssessmentDetails, getGroupedVulns, getProjects, getStatistics, getTaskStatistics, getTaskVulnGroup, getTaskVulnGroups, getVulnerabilityCheckReport } from '../../lib/api'
 import { projectHeaderState } from '../../lib/projectHeaderStore'
+import SourceSyncMenu from '../../components/SourceSyncMenu.vue'
+import { reactive } from 'vue'
 import { useRoute } from 'vue-router'
 import { defaultAnalysisFilters, defaultLifecycleFilters, defaultStatusFilters, mountProjectView, setProjectViewViewport, updateProjectViewState } from './projectViewTestUtils'
 
@@ -9,6 +11,8 @@ vi.mock('../../lib/api', () => ({
     drainTaskVulnGroupDetails: vi.fn(),
     drainTaskVulnGroups: vi.fn(() => Promise.resolve([])),
     getGroupedVulns: vi.fn(),
+    getProjects: vi.fn(() => Promise.resolve([])),
+    getVulnerabilityCheckReport: vi.fn(() => Promise.resolve(null)),
     getAssessmentDetails: vi.fn(),
     getTaskVulnGroup: vi.fn(),
     getTaskVulnGroups: vi.fn(() => Promise.resolve({
@@ -66,12 +70,11 @@ vi.mock('../../components/VulnRowCompact.vue', () => ({
         template: `
             <div class="vuln-group-card vuln-card" data-testid="group-card" @click="$emit('select', item.group)">
                 <button data-testid="open-finding">Open {{ item.group.id }}</button>
-                <button data-testid="emit-update" @click="$emit('update', item.group)">emit update</button>
                 <button data-testid="emit-reload" @click.stop="$emit('reload', item.group)">reload</button>
             </div>
         `,
         props: ['item', 'reloading', 'reloadError'],
-        emits: ['select', 'update', 'update:assessment', 'reload']
+        emits: ['select', 'reload']
     }
 }))
 
@@ -86,7 +89,7 @@ vi.mock('../../components/VulnDetailInspector.vue', () => ({
             </aside>
         `,
         props: ['group', 'hasNextVulnerability', 'listVisible'],
-        emits: ['close', 'update', 'update:assessment', 'request-next']
+        emits: ['close', 'update:assessment', 'request-next']
     }
 }))
 
@@ -274,7 +277,10 @@ describe('ProjectView.vue', () => {
             is_suppressed: false
         }
 
-        await wrapper.findComponent({ name: 'VulnRowCompact' }).vm.$emit('update:assessment', updateData)
+        // The open finding reports the save; the list row follows.
+        await wrapper.get('[data-testid="group-card"]').trigger('click')
+        await flushPromises()
+        await wrapper.findComponent({ name: 'VulnDetailInspector' }).vm.$emit('update:assessment', updateData)
         await flushPromises()
 
         const updatedGroup = (wrapper.findComponent({ name: 'VulnRowCompact' }).props('item') as any).group
@@ -466,7 +472,9 @@ describe('ProjectView.vue', () => {
             is_suppressed: false
         }
 
-        await wrapper.findComponent({ name: 'VulnRowCompact' }).vm.$emit('update:assessment', updateData)
+        await wrapper.get('[data-testid="group-card"]').trigger('click')
+        await flushPromises()
+        await wrapper.findComponent({ name: 'VulnDetailInspector' }).vm.$emit('update:assessment', updateData)
 
         // Not in statistics mode yet, so update should only mark dirty, not fetch.
         expect(getStatistics).not.toHaveBeenCalled()
@@ -498,33 +506,6 @@ describe('ProjectView.vue', () => {
 
         expect(getTaskStatistics).toHaveBeenCalledWith('task-statistics')
         expect(getStatistics).not.toHaveBeenCalled()
-    })
-
-    it('reloads backend ownership after a team mapping update', async () => {
-        const mockGroup = {
-            id: '1',
-            title: 'Vuln 1',
-            tags: ['OldTeam'],
-            affected_versions: [
-                {
-                    components: [
-                        { component_name: 'lib-a', dependency_chains: ['lib-a -> app'] }
-                    ]
-                }
-            ]
-        }
-        vi.mocked(getGroupedVulns)
-            .mockResolvedValueOnce([mockGroup] as any)
-            .mockResolvedValueOnce([{ ...mockGroup, tags: ['NewTeam'] }] as any)
-
-        const wrapper = await mountProjectView({ routeName: 'TestProject' })
-        expect(getGroupedVulns).toHaveBeenCalledTimes(1)
-
-        await (wrapper.vm as any).handleTeamMappingUpdated()
-        await flushPromises()
-
-        expect((wrapper.vm as any).groups[0].tags).toEqual(['NewTeam'])
-        expect(getGroupedVulns).toHaveBeenCalledTimes(2)
     })
 
     it('loads the first backend task window instead of draining all groups', async () => {
@@ -1003,6 +984,199 @@ describe('ProjectView.vue', () => {
             onTaskId: expect.any(Function),
             onPartialResultAvailable: expect.any(Function),
             onTaskCompleted: expect.any(Function),
+        })
+    })
+
+    describe('a direct project', () => {
+        // As the project list states it: full name, namespace, local name and flags.
+        const DIRECT_SHOP = {
+            uuid: 'd1', name: 'direct:Shop API', version: '1.0', classifier: 'APPLICATION', active: true,
+            mosaNamespace: 'direct', mosaLocalName: 'Shop API',
+            mosaCapabilities: { sync: true, assessments: true, sbomUpload: true, archive: false },
+        }
+        const mountDirect = async (project: object) => {
+            vi.mocked(useRoute).mockReturnValue({ params: { name: 'direct:Shop API' }, query: {} } as any)
+            vi.mocked(getProjects).mockResolvedValue([project] as any)
+            return mountProjectView({ routeName: 'direct:Shop API' })
+        }
+
+        it('has the sync menu, and its SBOM management under its local name', async () => {
+            const wrapper = await mountDirect(DIRECT_SHOP)
+
+            expect(getProjects).toHaveBeenCalledWith('direct:Shop API')
+            expect(wrapper.findComponent(SourceSyncMenu).props('projectName')).toBe('direct:Shop API')
+            expect(wrapper.get('[data-testid="manage-sboms"]').attributes('to')).toBe('/direct-projects/Shop%20API')
+        })
+
+        it('offers the archive export when its flag says so', async () => {
+            const withoutArchive = await mountDirect(DIRECT_SHOP)
+            expect(withoutArchive.find('[title="Export project archive"]').exists()).toBe(false)
+
+            const withArchive = await mountDirect({ ...DIRECT_SHOP, mosaCapabilities: { ...DIRECT_SHOP.mosaCapabilities, archive: true } })
+            expect(withArchive.find('[title="Export project archive"]').exists()).toBe(true)
+        })
+
+        it('has no sync menu when its flag says it is not synced', async () => {
+            const wrapper = await mountDirect({ ...DIRECT_SHOP, mosaCapabilities: { ...DIRECT_SHOP.mosaCapabilities, sync: false } })
+            expect(wrapper.findComponent(SourceSyncMenu).exists()).toBe(false)
+        })
+    })
+
+    it('keeps the archive and sync controls for a Dependency-Track project', async () => {
+        vi.mocked(useRoute).mockReturnValue({ params: { name: 'legacy' }, query: {} } as any)
+        vi.mocked(getProjects).mockResolvedValue([
+            { uuid: 'r1', name: 'legacy', version: '1.0', classifier: 'APPLICATION', active: true },
+        ] as any)
+
+        const wrapper = await mountProjectView({ routeName: 'legacy' })
+
+        expect(wrapper.find('[title="Export project archive"]').exists()).toBe(true)
+        expect(wrapper.findComponent(SourceSyncMenu).exists()).toBe(true)
+        expect(wrapper.find('[data-testid="manage-sboms"]').exists()).toBe(false)
+    })
+
+    describe('the external system the texts below the page name', () => {
+        // Stands in for a component below the page and shows what the page provides.
+        const probe = {
+            GoneFindingsPanel: { inject: ['externalSystem'], template: '<i data-testid="system-probe">{{ JSON.stringify(externalSystem) }}</i>' },
+        }
+        const providedFor = async (routeName: string, projects: object[]) => {
+            vi.mocked(useRoute).mockReturnValue({ params: { name: routeName }, query: {} } as any)
+            vi.mocked(getProjects).mockResolvedValue(projects as any)
+            vi.mocked(getGroupedVulns).mockResolvedValue([] as any)
+            const wrapper = await mountProjectView({ routeName, mountOptions: { global: { stubs: probe } } })
+            return JSON.parse(wrapper.get('[data-testid="system-probe"]').text())
+        }
+        const project = (extra: object) => ({ uuid: 'p1', name: 'shop', version: '1.0', classifier: 'APPLICATION', active: true, ...extra })
+
+        it('is the one the project list names for the project', async () => {
+            expect(await providedFor('shop', [project({ mosaExternalSystem: 'Another tracker' })])).toBe('Another tracker')
+        })
+
+        it('is none for a project mosa holds itself', async () => {
+            expect(await providedFor('shop', [project({ mosaExternalSystem: null })])).toBeNull()
+        })
+
+        it('falls back to Dependency-Track for a project that is not known or does not say', async () => {
+            expect(await providedFor('shop', [project({})])).toBe('Dependency-Track')
+            expect(await providedFor('shop', [])).toBe('Dependency-Track')
+        })
+
+        it('is, in the list of all projects, the system they share or a neutral name', async () => {
+            const tracked = project({ mosaExternalSystem: 'Dependency-Track' })
+            const direct = project({ uuid: 'p2', name: 'direct:shop', mosaExternalSystem: null })
+            expect(await providedFor('_all_', [tracked])).toBe('Dependency-Track')
+            expect(await providedFor('_all_', [tracked, direct])).toBe('the source')
+        })
+    })
+
+    describe('what the vulnerability check left open', () => {
+        const version = (uuid: string, name: string, checkReport: boolean) => ({
+            uuid, name: 'shop', version: name, classifier: 'APPLICATION', active: true,
+            mosaCapabilities: { sync: true, assessments: true, archive: true, sbomUpload: false, checkReport },
+        })
+        const GO_UNCHECKED = {
+            coverage: { checked: ['npm'], unchecked: ['Go'] },
+            uncomparable: { no_purl: 0, unsupported_ecosystem: 0, no_version: 0 },
+            unknown: [],
+        }
+        const openProject = async (versions: unknown[]) => {
+            const route = reactive({ params: { name: 'shop' }, query: {} as Record<string, unknown>, path: '/project/shop' })
+            vi.mocked(useRoute).mockReturnValue(route as any)
+            vi.mocked(getProjects).mockResolvedValue(versions as any)
+            vi.mocked(getVulnerabilityCheckReport).mockClear()
+            return mountProjectView({ routeName: 'shop' })
+        }
+        afterEach(() => vi.mocked(getVulnerabilityCheckReport).mockResolvedValue(null))
+
+        it('says above the findings which versions were not checked completely', async () => {
+            vi.mocked(getVulnerabilityCheckReport).mockResolvedValue(GO_UNCHECKED)
+            // A project of another name in the answer is not a version of this one.
+            const wrapper = await openProject([version('a', '1.0', true), version('b', '2.0', false), { ...version('c', '3.0', true), name: 'Shop' }])
+            await flushPromises()
+
+            // The flag of each version decides; the page does not ask which backend holds the project.
+            expect(vi.mocked(getVulnerabilityCheckReport).mock.calls.map((call) => call[0])).toEqual(['a'])
+            const notice = wrapper.get('[data-testid="project-toolbar"] [data-testid="vulnerability-check-notice"]')
+            expect(notice.get('summary').text()).toContain('Not everything was checked in these versions: 1.0.')
+            expect(notice.get('[data-testid="coverage-unchecked"]').text()).toContain('Not checked: Go.')
+        })
+
+        it('shows nothing and asks for nothing when no version has a report on its check', async () => {
+            const wrapper = await openProject([version('a', '1.0', false), { ...version('b', '2.0', false), mosaCapabilities: undefined }])
+            await flushPromises()
+
+            expect(getVulnerabilityCheckReport).not.toHaveBeenCalled()
+            expect(wrapper.find('[data-testid="vulnerability-check-notice"]').exists()).toBe(false)
+        })
+
+        it('keeps recheck available to a reviewer when the last check was complete', async () => {
+            vi.mocked(getVulnerabilityCheckReport).mockResolvedValue({ ...GO_UNCHECKED, coverage: { checked: ['npm'], unchecked: [] } })
+            const wrapper = await openProject([version('a', '1.0', true)])
+            await flushPromises()
+
+            expect(getVulnerabilityCheckReport).toHaveBeenCalledTimes(1)
+            expect(wrapper.find('[data-testid="vulnerability-check-again"]').exists()).toBe(true)
+            expect(wrapper.find('[data-testid="vulnerability-check-gaps"]').exists()).toBe(false)
+        })
+    })
+
+    describe('capabilities while vulnerabilities are selected', () => {
+        const DIRECT = {
+            uuid: 'd1', name: 'shop', version: '1.0', classifier: 'APPLICATION', active: true,
+            mosaCapabilities: { sync: true, assessments: true, archive: false, sbomUpload: true },
+        }
+        // A selection also asks for the selected group; that request is not the subject here.
+        beforeEach(() => vi.mocked(getTaskVulnGroup).mockReturnValue(new Promise(() => {})))
+        afterEach(() => vi.mocked(getTaskVulnGroup).mockReset())
+
+        const selectVulnerability = async (route: { query: Record<string, unknown> }, vuln: string) => {
+            route.query = { vuln }
+            await flushPromises()
+        }
+
+        it('asks for the capabilities of a project once, not on every selection', async () => {
+            const route = reactive({ params: { name: 'shop' }, query: {} as Record<string, unknown>, path: '/project/shop' })
+            vi.mocked(useRoute).mockReturnValue(route as any)
+            vi.mocked(getProjects).mockResolvedValue([DIRECT] as any)
+            const wrapper = await mountProjectView({ routeName: 'shop' })
+            expect(getProjects).toHaveBeenCalledTimes(1)
+
+            // A selection must not blank the flags: the controls would flash while the request runs.
+            vi.mocked(getProjects).mockReturnValue(new Promise(() => {}))
+            await selectVulnerability(route, 'CVE-2026-0001')
+            await selectVulnerability(route, 'CVE-2026-0002')
+
+            expect(getProjects).toHaveBeenCalledTimes(1)
+            expect(wrapper.find('[data-testid="manage-sboms"]').exists()).toBe(true)
+            expect(wrapper.find('[title="Export project archive"]').exists()).toBe(false)
+        })
+
+        it('warns in the toolbar when two projects have this ID', async () => {
+            const route = reactive({ params: { name: 'shop' }, query: {} as Record<string, unknown>, path: '/project/shop' })
+            vi.mocked(useRoute).mockReturnValue(route as any)
+            vi.mocked(getProjects).mockResolvedValue([{ ...DIRECT, mosaNameConflict: true }] as any)
+            const conflicting = await mountProjectView({ routeName: 'shop' })
+            expect(conflicting.get('[data-testid="project-toolbar"] [data-testid="project-name-conflict"]').text())
+                .toContain('Links cannot tell the two apart.')
+
+            vi.mocked(getProjects).mockResolvedValue([DIRECT] as any)
+            const unique = await mountProjectView({ routeName: 'shop' })
+            expect(unique.find('[data-testid="project-name-conflict"]').exists()).toBe(false)
+        })
+
+        it('asks again on the next selection after the request failed', async () => {
+            const route = reactive({ params: { name: 'shop' }, query: {} as Record<string, unknown>, path: '/project/shop' })
+            vi.mocked(useRoute).mockReturnValue(route as any)
+            vi.mocked(getProjects).mockRejectedValueOnce(new Error('down'))
+            const wrapper = await mountProjectView({ routeName: 'shop' })
+            expect(wrapper.find('[data-testid="manage-sboms"]').exists()).toBe(false)
+
+            vi.mocked(getProjects).mockResolvedValue([DIRECT] as any)
+            await selectVulnerability(route, 'CVE-2026-0001')
+
+            expect(getProjects).toHaveBeenCalledTimes(2)
+            expect(wrapper.find('[data-testid="manage-sboms"]').exists()).toBe(true)
         })
     })
 })

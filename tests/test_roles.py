@@ -68,3 +68,38 @@ def test_stale_user_edits_are_rejected(client, monkeypatch, tmp_path):
     assert client.put(endpoint, json={"alice": "REVIEWER"}, headers={"If-Match": revision}).json()["status"] == "success"
     assert client.put(endpoint, json={}, headers={"If-Match": revision}).status_code == 412
     assert client.get(endpoint).json() == {"alice": "REVIEWER"}
+
+
+# --- automation users (ADR 0025) ---------------------------------------------
+
+
+def test_an_automation_user_is_marked_in_the_directory_and_never_a_sysadmin(monkeypatch, tmp_path):
+    from mosa.logic import automation_users, get_user_profile, is_automation_user
+
+    directory = {
+        "ci-shop": {"automation": True},
+        "ci-off": {"automation": False},
+        "truthy": {"automation": "yes"},
+        "operator": {"automation": True},
+        "both": {"automation": True, "sysadmin": True},
+        "rita": "REVIEWER",
+    }
+    monkeypatch.setenv("MOSA_BOOTSTRAP_SYSADMIN", "operator")
+    assert automation_users(directory) == ["ci-shop"]
+    assert is_automation_user("unlisted", directory) is False
+    # Marking the bootstrap administrator does not close the operator's way in.
+    assert get_user_profile("operator", directory)["sysadmin"] is True
+    # The profile of an automation user grants nothing.
+    assert get_user_profile("ci-shop", directory) == {"role": "ANALYST", "sysadmin": False, "teams": []}
+    # Without a directory given, the one on disk is read: here there is none.
+    monkeypatch.setenv("USER_ROLES_PATH", str(tmp_path / "user_roles.json"))
+    assert automation_users(None) == [] and automation_users({}) == []
+
+
+def test_known_users_are_people(client, monkeypatch, tmp_path):
+    import json
+
+    path = tmp_path / "roles.json"
+    path.write_text(json.dumps({"rita": "REVIEWER", "ci-shop": {"automation": True}}))
+    monkeypatch.setenv("USER_ROLES_PATH", str(path))
+    assert client.get("/api/known-users").json() == ["rita"]

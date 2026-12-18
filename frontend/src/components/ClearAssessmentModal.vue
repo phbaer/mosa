@@ -2,6 +2,7 @@
 import { computed, inject, ref, watch, type Ref } from 'vue'
 import { Eraser, GitMerge } from '@lucide/vue'
 import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
+import { usePageExternalSystem } from '../lib/projectExternalSystem'
 import MosaDialogHeader from './MosaDialogHeader.vue'
 import {
     applyAssessmentCleanup,
@@ -65,6 +66,8 @@ const emit = defineEmits<{
     (e: 'repair'): void
 }>()
 
+// Where the cleared assessment is cleared as well; null for a project mosa holds itself.
+const externalSystem = usePageExternalSystem()
 const scopeName = computed(() => props.team || 'General')
 const scopeLabel = computed(() => scopeName.value.toLocaleLowerCase() === 'general' ? 'Global' : scopeName.value)
 const has = (team: string) => props.assessedTeams.some(
@@ -311,7 +314,8 @@ const applyCleanup = async () => {
                         <p class="border-t border-gray-700/60 pt-3 text-xs text-gray-300" data-testid="clear-applies-to">
                             This applies to {{ appliesTo }}. It is saved as a new revision without a decision or text
                             for what is cleared.
-                            <template v-if="!sourceWritesDisabled">When this revision is exported, the corresponding assessment in Dependency-Track is cleared as well.</template>
+                            <template v-if="!externalSystem">The assessment is cleared in mosa; no other system holds it.</template>
+                            <template v-else-if="!sourceWritesDisabled">When this revision is exported, the corresponding assessment in {{ externalSystem }} is cleared as well.</template>
                             The previous assessment stays in the history.
                             <template v-if="!isReviewer && assessedTeams.length > 1"> What remains of the assessment goes to review.</template>
                         </p>

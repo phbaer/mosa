@@ -2,9 +2,9 @@ import base64
 import hashlib
 from urllib.parse import parse_qs, urlparse
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
 
 from test_setup import mock_dt
 
@@ -144,7 +144,7 @@ def test_mock_oidc_requires_matching_pkce_verifier():
     assert token_response.status_code == 200
     claims = jwt.decode(
         token_response.json()["id_token"],
-        mock_dt._OIDC_PUBLIC_JWK,
+        jwt.PyJWK.from_dict(mock_dt._OIDC_PUBLIC_JWK),
         algorithms=["RS256"],
         audience="mock_id",
         issuer="http://testserver",

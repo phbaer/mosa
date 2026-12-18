@@ -67,7 +67,7 @@ RESERVED_DETAIL_PATTERN = re.compile(
     # a closing bracket, so unclosed tags are as dangerous as closed ones.
     r"---|\[\s*/?\s*(?:Team|State|Assessed By|Reviewed By|Reviewed At|Rescored|"
     r"Rescored Vector|Status|SSVC|Assigned|Historical|Copied From|"
-    r"Justification|Date|Version Override|Override Reason)\b",
+    r"Justification|Date|Decides Versions)\b",
     re.IGNORECASE,
 )
 # Only a tag with a value of the list is the field. Anything else in
@@ -77,150 +77,6 @@ RESPONSE_TAG_PATTERN = (
 )
 _RESPONSE = re.compile(RESPONSE_TAG_PATTERN, re.IGNORECASE)
 
-# A version override (ADR 0010): the finding's version has its own
-# assessment, shared by all versions with the same label. Only a tag with a
-# valid value is the field; anything else stays the text it is.
-VERSION_OVERRIDE_TAG_PATTERN = r"\[Version Override:\s*([A-Za-z0-9._+\- ]{1,40}?)\s*\]"
-OVERRIDE_REASON_TAG_PATTERN = r"\[Override Reason:\s*((?:(?!---)[^\[\]\r\n]){1,200}?)\s*\]"
-_VERSION_OVERRIDE = re.compile(VERSION_OVERRIDE_TAG_PATTERN, re.IGNORECASE)
-_OVERRIDE_REASON = re.compile(OVERRIDE_REASON_TAG_PATTERN, re.IGNORECASE)
-RESERVED_OVERRIDE_LABELS = ("base", "ambiguous")
-FORMER_OVERRIDE_NOTE = "Former version override"
-
-
-def normalize_override_label(label: Any) -> str:
-    """A label as compared: casefolded, white space collapsed."""
-    return " ".join(str(label or "").split()).casefold()
-
-
-def _valid_label(label: Any) -> str | None:
-    text = str(label or "").strip()
-    if (
-        not text
-        or len(text) > 40
-        or not re.fullmatch(r"[A-Za-z0-9._+\- ]+", text)
-        or normalize_override_label(text) in RESERVED_OVERRIDE_LABELS
-    ):
-        return None
-    return text
-
-
-def _valid_reason(reason: Any) -> str | None:
-    text = str(reason or "").strip()
-    if not text or len(text) > 200 or re.search(r"[\[\]\r\n]|---", text):
-        return None
-    return text
-
-
-def normalize_version_override(value: Any) -> dict[str, str | None] | None:
-    """``{label, reason}`` with valid values; ``None`` without a valid label."""
-    if not isinstance(value, dict):
-        return None
-    label = _valid_label(value.get("label"))
-    if label is None:
-        return None
-    return {"label": label, "reason": _valid_reason(value.get("reason"))}
-
-
-def _shared_version_override(shared: str) -> dict[str, str | None] | None:
-    label = next(
-        (
-            valid
-            for match in _VERSION_OVERRIDE.finditer(shared)
-            if (valid := _valid_label(match.group(1)))
-        ),
-        None,
-    )
-    if label is None:
-        return None
-    reason = next(
-        (
-            valid
-            for match in _OVERRIDE_REASON.finditer(shared)
-            if (valid := _valid_reason(match.group(1)))
-        ),
-        None,
-    )
-    return {"label": label, "reason": reason}
-
-
-def _strip_override_tags(text: str) -> str:
-    """``text`` without the valid override tags (invalid ones are text)."""
-    text = _VERSION_OVERRIDE.sub(
-        lambda m: "" if _valid_label(m.group(1)) else m.group(0), text
-    )
-    return _OVERRIDE_REASON.sub(
-        lambda m: "" if _valid_reason(m.group(1)) else m.group(0), text
-    )
-
-
-def _head_and_blocks(details: Any) -> tuple[str, str]:
-    from .ssvc_services import mask_details as mask_ssvc_details
-
-    text = str(details or "")
-    first = _BLOCK_START.search(mask_ssvc_details(text))
-    return (text[: first.start()], text[first.start():]) if first else (text, "")
-
-
-def version_override(details: Any) -> dict[str, str | None] | None:
-    """The version override an assessment text carries beside its blocks."""
-    from .logic import _assessment_blocks_for_read
-
-    text = str(details or "")
-    # Marker removal can join lines. Keep the parser as the authority for
-    # texts carrying that markup or the requested tag.
-    if MARKER_NAME not in text and not _VERSION_OVERRIDE.search(text):
-        return None
-    shared, _blocks = _assessment_blocks_for_read(text)
-    return _shared_version_override(shared)
-
-
-def _override_tags(value: dict[str, str | None] | None) -> str:
-    if not value:
-        return ""
-    tags = f"[Version Override: {value['label']}]"
-    if value.get("reason"):
-        tags += f" [Override Reason: {value['reason']}]"
-    return tags
-
-
-def set_shared_version_override(shared: str, value: Any) -> str:
-    """The text ahead of the team blocks with ``value`` as its override tags,
-    after the rescoring and response tags (none for ``None``)."""
-    rest = "\n".join(
-        re.sub(r"[ \t]{2,}", " ", line).rstrip()
-        for line in _strip_override_tags(shared).splitlines()
-    ).strip()
-    tags = _override_tags(normalize_version_override(value))
-    if not tags:
-        return rest
-    lead = re.match(
-        r"(?:\s*\[(?:Rescored(?: Vector)?|Response):[^\]]*\])+", rest
-    )
-    if lead:
-        return f"{rest[:lead.end()].strip()} {tags}{rest[lead.end():]}"
-    return f"{tags}\n\n{rest}" if rest else tags
-
-
-def with_version_override(details: Any, value: Any) -> str:
-    """``details`` with ``value`` (``{label, reason}``) as its version
-    override; ``None`` removes it. Nothing else of the text changes."""
-    text = str(details or "")
-    if version_override(text) == normalize_version_override(value):
-        return text
-    head, blocks = _head_and_blocks(text)
-    return "\n\n".join(
-        part
-        for part in (set_shared_version_override(head, value), blocks.strip())
-        if part
-    )
-
-
-def preserve_version_override(details: Any, existing: Any) -> str:
-    """``details`` with the version override of ``existing``: a writer that
-    builds a new text keeps the finding's marker as it is (the marker
-    changes only through the override operations)."""
-    return with_version_override(details, version_override(existing))
 _LEADING_RESCORING = re.compile(r"(?:\s*\[Rescored(?: Vector)?:[^\]]*\])+")
 
 
@@ -364,6 +220,7 @@ def team_from_block(block: dict[str, Any]) -> dict[str, Any]:
         "ticket": block.get("ticket") or None,
         "evidence_reviewed": block.get("evidence_reviewed") or None,
         "version_coverage": block.get("version_coverage") or None,
+        "decides_versions": block.get("decides_versions") or None,
         "historical": bool(block.get("historical")),
         "copied_from": block.get("copied_from") or None,
         "details": str(block.get("details") or ""),
@@ -389,10 +246,7 @@ def parse_assessment(state: Any, details: Any, suppressed: Any) -> dict[str, Any
         None,
     )
     free_text = _PENDING.sub(
-        "",
-        _strip_override_tags(
-            _RESPONSE.sub("", _VECTOR.sub("", _SCORE.sub("", shared)))
-        ),
+        "", _RESPONSE.sub("", _VECTOR.sub("", _SCORE.sub("", shared)))
     ).strip()
     teams = [team_from_block(block) for block in blocks]
     return {
@@ -407,7 +261,6 @@ def parse_assessment(state: Any, details: Any, suppressed: Any) -> dict[str, Any
             vector.group(1).strip() if vector else (general or {}).get("vector") or None
         ),
         "response": _shared_response(shared),
-        "version_override": _shared_version_override(shared),
         "free_text": free_text,
         "form": FORM_STRUCTURED if teams else FORM_TEXT if raw.strip() else FORM_EMPTY,
         "teams": teams,
@@ -454,17 +307,20 @@ def _clean_fields(fields: dict[str, Any]) -> dict[str, Any]:
     """Caller-supplied fields with values that survive rendering: header
     values lose line breaks and brackets, and text cannot open a team block."""
     teams = []
-    seen: set[str] = set()
+    seen: set[tuple[str, tuple[str, ...]]] = set()
     for team in fields.get("teams") or []:
         name = _header_value(team.get("team") or "")
         if not name:
             raise ValueError("Every team assessment needs a team name")
         name = "General" if name.casefold() == "general" else name
         # Historical blocks are records beside the team's current one.
+        # A dedicated block is another block than the team's default one.
         if not team.get("historical"):
-            if name.casefold() in seen:
+            listed = _header_value(team.get("decides_versions") or "").casefold()
+            key = (name.casefold(), tuple(sorted(item.strip() for item in listed.split(",") if item.strip())))
+            if key in seen:
                 raise ValueError(f"More than one assessment for team {name}")
-            seen.add(name.casefold())
+            seen.add(key)
         justification = _header_value(team.get("justification") or "")
         assessed_at = _number(team.get("assessed_at_ms"))
         teams.append(
@@ -493,6 +349,7 @@ def _clean_fields(fields: dict[str, Any]) -> dict[str, Any]:
                 "ticket": _header_value(team.get("ticket") or "") or None,
                 "evidence_reviewed": _header_value(team.get("evidence_reviewed") or "") or None,
                 "version_coverage": _header_value(team.get("version_coverage") or "") or None,
+                "decides_versions": _header_value(team.get("decides_versions") or "") or None,
                 "historical": bool(team.get("historical")),
                 "copied_from": _header_value(team.get("copied_from") or "") or None,
                 "details": _body(team.get("details")),
@@ -501,11 +358,9 @@ def _clean_fields(fields: dict[str, Any]) -> dict[str, Any]:
     free_text = _body(
         _PENDING.sub(
             "",
-            _strip_override_tags(
-                _RESPONSE.sub(
-                    "",
-                    _VECTOR.sub("", _SCORE.sub("", str(fields.get("free_text") or ""))),
-                )
+            _RESPONSE.sub(
+                "",
+                _VECTOR.sub("", _SCORE.sub("", str(fields.get("free_text") or ""))),
             ),
         )
     )
@@ -516,7 +371,6 @@ def _clean_fields(fields: dict[str, Any]) -> dict[str, Any]:
     score = _number(fields.get("rescored_score"))
     vector = _header_value(fields.get("rescored_vector") or "") or None
     response = normalize_response(fields.get("response"))
-    override = normalize_version_override(fields.get("version_override"))
     requests = normalize_changes_requests(fields.get("changes_requested"))
     return {
         "state": str(fields.get("state") or "NOT_SET"),
@@ -527,10 +381,9 @@ def _clean_fields(fields: dict[str, Any]) -> dict[str, Any]:
         "rescored_score": score if score is not None else (general or {}).get("rescored_score"),
         "rescored_vector": vector or (general or {}).get("rescored_vector"),
         "response": response,
-        "version_override": override,
         "free_text": free_text,
         "form": FORM_STRUCTURED if teams else FORM_TEXT if (
-            free_text or score is not None or vector or response or override
+            free_text or score is not None or vector or response
             or fields.get("pending_review")
         ) else FORM_EMPTY,
         "teams": teams,
@@ -567,8 +420,6 @@ def _render_clean(fields: dict[str, Any]) -> str:
         shared.append(f"[Rescored Vector: {fields['rescored_vector']}]")
     if fields.get("response"):
         shared.append(f"[Response: {fields['response']}]")
-    if fields.get("version_override"):
-        shared.append(_override_tags(fields["version_override"]))
     if shared:
         parts.append(" ".join(shared))
     if fields["free_text"]:
@@ -607,6 +458,8 @@ def _render_team(team: dict[str, Any]) -> str:
         tags.append(f"[Evidence Reviewed: {team['evidence_reviewed']}]")
     if team["version_coverage"]:
         tags.append(f"[Version Coverage: {team['version_coverage']}]")
+    if team["decides_versions"]:
+        tags.append(f"[Decides Versions: {team['decides_versions']}]")
     if team["ticket"]:
         tags.append(f"[Ticket: {team['ticket']}]")
     if team["rescored_score"] is not None:

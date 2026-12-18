@@ -58,6 +58,8 @@ from .general_api_routes import (
     task_for_user,
 )
 from .logic import STATE_PRIORITY, global_decision, parse_assessment_blocks
+from .project_backends import with_direct_versions
+from .project_names import canonical_project_name, project_label, project_type_of
 from .query_execution_services import QueryCapacityError
 
 AGENT_ROLE = "ANALYST"
@@ -150,13 +152,19 @@ class McpToolService:
             raise McpToolError(f"This access token lacks the '{scope}' scope")
 
     async def _resolve_project(self, project: str) -> str:
-        name = str(project or "").strip()
+        """The full name of the project an agent named, in the spelling of
+        the project list. Every tool that takes a project comes through here."""
+        name = canonical_project_name(str(project or "").strip())
         if not name:
             raise McpToolError("A project name is required; see list_projects")
         client = await self.deps.get_dt_client()
         try:
-            projects = await self.deps.route_deps.cache_manager.get_projects(
-                client, name
+            # Every direct version, not only the exact name: the comparison
+            # below is of full names without case, for every backend.
+            projects = await with_direct_versions(
+                self.deps.route_deps.wrap_dt_client(client),
+                None,
+                await self.deps.route_deps.cache_manager.get_projects(client, name),
             )
         except Exception as exc:
             self.deps.logger.error("MCP project lookup failed: %s", exc)
@@ -320,8 +328,12 @@ class McpToolService:
         self._require_scope(token, SCOPE_READ)
         client = await self.deps.get_dt_client()
         try:
-            projects = await self.deps.route_deps.cache_manager.get_projects(
-                client, str(name or "").strip()
+            projects = await with_direct_versions(
+                self.deps.route_deps.wrap_dt_client(client),
+                str(name or "").strip(),
+                await self.deps.route_deps.cache_manager.get_projects(
+                    client, str(name or "").strip()
+                ),
             )
         except Exception as exc:
             self.deps.logger.error("MCP project listing failed: %s", exc)
@@ -337,9 +349,17 @@ class McpToolService:
             version = str(project.get("version") or "").strip()
             if version and version not in versions:
                 versions.append(version)
+        # ``name`` is the project's ID, which the other tools take. The label
+        # is what people call the project; two projects may share it, and the
+        # type tells them apart (ADR 0027).
         return {
             "projects": [
-                {"name": project_name, "versions": versions}
+                {
+                    "name": project_name,
+                    "label": project_label(project_name),
+                    "type": project_type_of(project_name),
+                    "versions": versions,
+                }
                 for project_name, versions in sorted(versions_by_name.items())
             ]
         }
@@ -1167,7 +1187,14 @@ def build_mcp_server(service: McpToolService) -> Any:
 
     @server.tool(annotations=read_only)
     async def list_projects(ctx: Context, name: str = "") -> dict[str, Any]:
-        """List projects and their versions. `name` filters by project name."""
+        """List projects and their versions. `name` filters by project name.
+
+        Each project has a `name`, a `label` and a `type`. `name` identifies
+        the project: pass it unchanged as `project` to the other tools.
+        `label` is what people call the project; use it when you write about
+        the project. Two projects may share a label; `type` tells them apart:
+        `managed` (held in another system such as Dependency-Track) or
+        `direct` (held by mosa, from uploaded SBOMs)."""
         return await call(ctx, service.list_projects, name=name)
 
     @server.tool(annotations=read_only)

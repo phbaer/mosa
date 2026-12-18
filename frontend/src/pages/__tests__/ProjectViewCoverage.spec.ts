@@ -26,9 +26,18 @@ vi.mock('vue-router', () => ({
 vi.mock('../../components/VulnRowCompact.vue', () => ({
     default: {
         name: 'VulnRowCompact',
-        template: '<div class="vuln-card" :data-id="item.group.id">{{ item.group.id }}</div>',
+        template: '<div class="vuln-card" :data-id="item.group.id" @click="$emit(\'select\', item.group)">{{ item.group.id }}</div>',
         props: ['item'],
-        emits: ['update', 'update:assessment']
+        emits: ['select'],
+    }
+}))
+
+vi.mock('../../components/VulnDetailInspector.vue', () => ({
+    default: {
+        name: 'VulnDetailInspector',
+        template: '<aside>{{ group.id }}</aside>',
+        props: ['group'],
+        emits: ['update:assessment'],
     }
 }))
 
@@ -98,7 +107,10 @@ describe('ProjectView Coverage Extras', () => {
             is_suppressed: true
         }
 
-        await wrapper.findComponent({ name: 'VulnRowCompact' }).vm.$emit('update:assessment', updateData)
+        // The open finding reports the save.
+        await wrapper.get('.vuln-card').trigger('click')
+        await flushPromises()
+        await wrapper.findComponent({ name: 'VulnDetailInspector' }).vm.$emit('update:assessment', updateData)
         await flushPromises()
 
         // Check updates applied

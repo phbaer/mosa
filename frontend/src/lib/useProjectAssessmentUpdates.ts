@@ -18,7 +18,6 @@ interface UseProjectAssessmentUpdatesOptions {
     fetchStats: () => Promise<unknown>
     isTaskWindowActive?: Ref<boolean>
     refreshTaskWindow?: () => Promise<unknown> | unknown
-    refreshOwnership?: () => Promise<unknown> | unknown
     onAssessmentChanged?: (group: GroupedVuln) => void
 }
 
@@ -80,7 +79,6 @@ export function useProjectAssessmentUpdates({
     fetchStats,
     isTaskWindowActive,
     refreshTaskWindow,
-    refreshOwnership,
     onAssessmentChanged,
 }: UseProjectAssessmentUpdatesOptions) {
     const refreshStatsIfVisible = (context: string) => {
@@ -171,25 +169,11 @@ export function useProjectAssessmentUpdates({
         updateListSummaryFromGroup(updatedGroup)
     }
 
-    const handleTeamMappingUpdated = async (updatedGroup?: GroupedVuln) => {
-        if (updatedGroup) {
-            replaceGroup(updatedGroup)
-        }
-
-        if (refreshOwnership) {
-            await refreshOwnership()
-        } else {
-            refreshTaskWindowIfActive('team mapping update')
-        }
-        refreshStatsIfVisible('team mapping update')
-    }
-
     return {
         applyAssessmentDataToGroup,
         updateListSummaryFromGroup,
         handleLocalAssessmentUpdate,
         handleBulkUpdates,
         replaceGroup,
-        handleTeamMappingUpdated,
     }
 }

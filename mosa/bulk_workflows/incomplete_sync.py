@@ -8,8 +8,8 @@ from typing import Any
 from ..assessment_model import (
     agreed_response,
     preserve_response,
-    preserve_version_override,
 )
+from ..assessment_scopes import has_dedicated_records
 from ..logic import (
     STATE_PRIORITY,
     calculate_aggregated_state,
@@ -132,7 +132,7 @@ def _parse_blocks(details: str) -> list[dict[str, Any]]:
 
 def _render_block(block: dict[str, Any]) -> str:
     tags = dict(block.get("tags") or {})
-    ordered = ["Team", "State", "Assessed By", "Reviewed By", "Date", "Justification", "Assigned", "Evidence Reviewed", "Version Coverage", "Ticket", "Rescored", "Rescored Vector"]
+    ordered = ["Team", "State", "Assessed By", "Reviewed By", "Date", "Justification", "Assigned", "Evidence Reviewed", "Version Coverage", "Decides Versions", "Ticket", "Rescored", "Rescored Vector"]
     header_tags = []
     for key in ordered:
         value = tags.pop(key, None)
@@ -180,10 +180,7 @@ def _keep_finding_values(details: str, existing: str, response: str | None) -> s
     record and the response. A finding without a response takes
     ``response``, the one the other findings agree on."""
     details = _with_own_rescoring(with_own_records(details, existing), existing)
-    return preserve_version_override(
-        preserve_response(preserve_ssvc_record(details, existing), existing, response),
-        existing,
-    )
+    return preserve_response(preserve_ssvc_record(details, existing), existing, response)
 
 
 def _sync_group(group: dict[str, Any]) -> dict[str, Any]:
@@ -254,11 +251,14 @@ def _sync_group(group: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_incomplete_sync_preview(groups: list[dict[str, Any]]) -> dict[str, Any]:
+    # Synchronize merges by team and would fold a dedicated record into the
+    # team's default one, so groups with one are left to a person (ADR 0033).
     candidates = [
         group
         for group in groups
         if str((group.get("list_metadata") or {}).get("lifecycle") or "").upper()
         == "INCOMPLETE"
+        and not has_dedicated_records(group)
     ]
     items = []
     for group in candidates:
@@ -292,10 +292,13 @@ def build_incomplete_sync_payloads(
     """``include_new_findings`` are the ids of the groups whose new findings
     the reviewer chose to synchronize as well."""
     payloads: list[tuple[dict[str, Any], dict[str, Any]]] = []
-    skipped = {"not_incomplete": 0, "missing_identity": 0, "new_finding": 0}
+    skipped = {"not_incomplete": 0, "missing_identity": 0, "new_finding": 0, "dedicated_records": 0}
     for group in selected_groups(groups, group_ids):
         if str((group.get("list_metadata") or {}).get("lifecycle") or "").upper() != "INCOMPLETE":
             skipped["not_incomplete"] += 1
+            continue
+        if has_dedicated_records(group):
+            skipped["dedicated_records"] += 1
             continue
         change = _sync_group(group)
         new = (

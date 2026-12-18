@@ -123,7 +123,13 @@ The resource `mosa://assessment-rules` returns the valid states and
 mapping, and the CVSS rescoring rules in force. Team groups are administrator-only
 in the REST API and are not included.
 
-A vulnerability is addressed by project name and its ID or an alias. The first
+A vulnerability is addressed by project and its ID or an alias. The
+project is given by the `name` that `list_projects` returns, which is the
+project's internal ID: the plain name of a Dependency-Track project
+(`dt:<name>` is accepted too) and `direct:<name>` for a direct project.
+`list_projects` also returns each project's `label`, the name people see,
+and its `type`, `managed` or `direct`; two projects may share a label
+([ADR 0027](adr/0027-project-id-label-type.md)). The first
 read of a project builds the same grouped snapshot the web UI uses and may take
 a while on a large project; the tool reports progress and asks the client to
 retry if it exceeds two minutes.
@@ -159,7 +165,7 @@ Justification, argument rejection and evidence selection are covered by
 `tests/test_mcp_server.py`, including the HTTP preview/save/read flow.
 On 2026-11-27 the live server still reported build `39f637de`, which predates
 justification and attachments. A merged PR is not a deployment: verify
-`/api/version` and refresh the MCP schema after deploying the updated image.
+`/api/version` (with the token; it needs a sign-in) and refresh the MCP schema after deploying the updated image.
 
 ## Code Evidence
 

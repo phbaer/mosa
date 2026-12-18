@@ -11,7 +11,6 @@ describe('Global cleanup availability', () => {
     )
     it('keeps team-only decisions distinct from Global fields', () => {
         expect(hasGlobalAssessmentData([{ analysis_details: team }])).toBe(false)
-        expect(hasGlobalAssessmentData([{ analysis_details: '[Version Override: 7.x exception]\n\n' + team }])).toBe(false)
         expect(hasGlobalAssessmentData([{ analysis_details: team, is_suppressed: true }])).toBe(true)
     })
 })

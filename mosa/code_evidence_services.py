@@ -418,18 +418,34 @@ class CodeEvidenceStore:
     def _path(self) -> str:
         return self.path_provider()
 
-    def _connect(self) -> sqlite3.Connection:
-        path = self._path()
+    def migrate_existing(self) -> None:
+        """Upgrade a persisted evidence store before the backend accepts requests."""
+        with self._lock:
+            path = self._path()
+            try:
+                os.stat(path)
+            except FileNotFoundError:
+                return
+            with closing(self._connect(path)):
+                pass
+
+    def _connect(self, path: str | None = None) -> sqlite3.Connection:
+        if path is None:
+            path = self._path()
         directory = os.path.dirname(path)
         if directory:
             os.makedirs(directory, exist_ok=True)
         connection = sqlite3.connect(path, timeout=5)
-        run_sqlite_migrations(
-            connection,
-            namespace=CODE_EVIDENCE_MIGRATION_NAMESPACE,
-            migrations_path=get_code_evidence_migrations_path(),
-            logger=self.logger,
-        )
+        try:
+            run_sqlite_migrations(
+                connection,
+                namespace=CODE_EVIDENCE_MIGRATION_NAMESPACE,
+                migrations_path=get_code_evidence_migrations_path(),
+                logger=self.logger,
+            )
+        except BaseException:
+            connection.close()
+            raise
         return connection
 
     @staticmethod

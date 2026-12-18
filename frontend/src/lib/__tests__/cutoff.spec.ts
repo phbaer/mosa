@@ -4,9 +4,7 @@ import {
     cutoffEndMs,
     cutoffLabel,
     cutoffMatch,
-    findingCutoffDate,
     normalizeCutoffBasis,
-    isAfterCutoff,
     legacyCutoff,
     normalizeCutoff,
     normalizeCutoffMode,
@@ -34,15 +32,9 @@ describe('cutoff', () => {
         expect(cutoffDate('3d', NOW)).toBe('2026-11-22')
         expect(cutoffEndMs('2026-11-22')).toBe(Date.UTC(2026, 10, 23))
         expect(cutoffEndMs('3d', NOW)).toBe(Date.UTC(2026, 10, 23))
-        expect(isAfterCutoff(day('2026-11-22'), '2026-11-22')).toBe(false)
-        expect(isAfterCutoff(day('2026-11-23'), '2026-11-22')).toBe(true)
-        expect(isAfterCutoff(null, '2026-11-22')).toBe(false)
         expect(cutoffLabel('2026-03-01', 'before')).toBe('Published by 2026-03-01')
         expect(cutoffLabel('2026-03-01', 'after', 'attributed')).toBe('First attributed after 2026-03-01')
         expect(cutoffLabel('7d', 'after')).toBe('Published after 7 days ago')
-        expect(findingCutoffDate({ published_ms: 1, first_seen_ms: 2 }, 'published')).toBe(1)
-        expect(findingCutoffDate({ published_ms: 1, first_seen_ms: 2 }, 'attributed')).toBe(2)
-        expect(findingCutoffDate({}, 'published')).toBeNull()
         expect(normalizeCutoffBasis('ATTRIBUTED')).toBe('attributed')
         expect(normalizeCutoffBasis('attributed_version')).toBe('published')
     })

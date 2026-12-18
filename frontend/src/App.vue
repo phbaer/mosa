@@ -26,6 +26,8 @@ import {
 import ExportIssuesIndicator from './components/ExportIssuesIndicator.vue'
 import type { PythonRuntimeStatus } from './types'
 import MosaWordmark from './components/MosaWordmark.vue'
+import ProjectTypeIcon from './components/ProjectTypeIcon.vue'
+import { projectLabelOfId, projectTypeOfId } from './lib/projectNames'
 import { ChartNoAxesCombined, ChevronDown, CircleUserRound, FolderKanban, Info, LogOut, Monitor, Moon, Settings2, Sun, Waves, Workflow } from '@lucide/vue'
 import { setThemePreference, themePreference, type MosaThemePreference } from './lib/theme'
 import { backgroundImageEnabled, setBackgroundImageEnabled } from './lib/backgroundImage'
@@ -171,7 +173,7 @@ const closeAbout = () => {
 
 const loadProjectMetadata = async () => {
     try {
-        const metaRes = await fetch(metadataUrl)
+        const metaRes = await fetch(metadataUrl, { credentials: 'include' })
         if (metaRes.ok) {
             const meta = await metaRes.json()
             if (Array.isArray(meta.authors) && meta.authors.length > 0) {
@@ -229,10 +231,15 @@ const bootstrapApp = async () => {
     bootError.value = ''
 
     try {
-        await loadVersionInfo()
-        await loadProjectMetadata()
+        // The user first: what mosa says about itself (version, build, its
+        // authors and links, the release notes) is for signed-in users only,
+        // so nothing of it is asked for on the sign-in page.
         await loadCurrentUser()
-        await checkWhatsNew()
+        if (user.value.username) {
+            await loadVersionInfo()
+            await loadProjectMetadata()
+            await checkWhatsNew()
+        }
 
         const returnPath = consumeAuthReturnPath()
         if (route.path === '/' && returnPath) {
@@ -410,6 +417,7 @@ const headerButtonDefault = 'mosa-header-button-default'
 const headerButtonActive = 'mosa-header-button-active'
 const headerButtonContext = 'mosa-header-button-context'
 
+// The ID of the project on screen. The header shows its label and type.
 const currentProjectName = computed(() => projectHeaderState.currentProjectName.value)
 const isAllProjects = computed(() => projectHeaderState.isAllProjects.value)
 const showProjectHeaderButtons = computed(
@@ -509,37 +517,44 @@ const reloadForUpdate = () => {
         </div>
         <template v-else>
         <header data-app-header class="relative z-[100] shrink-0 border-b border-gray-700/70 bg-gray-800/75 backdrop-blur-2xl">
-            <div class="w-full p-3 flex flex-wrap items-center justify-between gap-3">
-                <div class="flex flex-wrap items-center gap-3">
+            <!-- One row at every width: on a phone the navigation buttons show
+                 their icons only and the project name truncates. -->
+            <div class="w-full p-2 sm:p-3 flex items-center justify-between gap-2 sm:gap-3">
+                <div class="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
                     <router-link
                         to="/"
                         class="inline-flex shrink-0 items-center rounded focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-400"
                         data-testid="brand"
                     >
-                        <MosaWordmark class="text-[27px] text-[color:var(--mosa-text)]" />
+                        <MosaWordmark class="text-[22px] sm:text-[27px] text-[color:var(--mosa-text)]" />
                     </router-link>
 
                     <template v-if="showProjectHeaderButtons">
                         <router-link
                             to="/"
                             @click.prevent="goToAllProjects"
-                            :class="[headerButtonBase, headerButtonDefault]"
+                            :class="[headerButtonBase, headerButtonDefault, 'shrink-0']"
+                            :aria-label="t('nav.allProjects')"
+                            :title="t('nav.allProjects')"
                         >
                             <FolderKanban :size="14" aria-hidden="true" />
-                            {{ t('nav.allProjects') }}
+                            <span class="hidden sm:inline">{{ t('nav.allProjects') }}</span>
                         </router-link>
-                        <button type="button" @click="goToProjectHome" :class="[headerButtonBase, headerButtonActive]">
-                            {{ currentProjectName }}
+                        <button type="button" @click="goToProjectHome" :class="[headerButtonBase, headerButtonActive, 'min-w-0']" :title="projectLabelOfId(currentProjectName ?? '')" data-testid="header-project">
+                            <span data-testid="header-project-label" class="min-w-0 truncate">{{ projectLabelOfId(currentProjectName ?? '') }}</span>
+                            <ProjectTypeIcon :type="projectTypeOfId(currentProjectName ?? '')" :size="12" class="order-first !p-0.5" />
                         </button>
                     </template>
                     <template v-else>
                         <router-link
                             to="/"
                             @click.prevent="goToAllProjects"
-                            :class="[headerButtonBase, route.path === '/' ? headerButtonActive : headerButtonDefault]"
+                            :class="[headerButtonBase, route.path === '/' ? headerButtonActive : headerButtonDefault, 'shrink-0']"
+                            :aria-label="t('nav.allProjects')"
+                            :title="t('nav.allProjects')"
                         >
                             <FolderKanban :size="14" aria-hidden="true" />
-                            {{ t('nav.allProjects') }}
+                            <span class="hidden sm:inline">{{ t('nav.allProjects') }}</span>
                         </router-link>
                     </template>
 
@@ -547,10 +562,12 @@ const reloadForUpdate = () => {
                         v-if="showVulnListReturn"
                         type="button"
                         @click="goToVulnList"
-                        :class="[headerButtonBase, headerButtonContext]"
+                        :class="[headerButtonBase, headerButtonContext, 'shrink-0']"
+                        :aria-label="t('nav.findings')"
+                        :title="t('nav.findings')"
                     >
                         <Waves :size="14" aria-hidden="true" />
-                        {{ t('nav.findings') }}
+                        <span class="hidden sm:inline">{{ t('nav.findings') }}</span>
                     </button>
                     <ExportIssuesIndicator v-if="realRole === 'REVIEWER'" @open="router.push({ path: '/settings', query: { tab: 'export' } })" />
 
@@ -569,7 +586,7 @@ const reloadForUpdate = () => {
                     >
                         <AccountAvatar :subject="user.username" :picture="user.picture_png" class="size-6 text-xs" />
                         <span class="hidden max-w-36 truncate sm:inline">{{ user.username || 'Account' }}</span>
-                        <ChevronDown :size="14" class="text-gray-400 transition-transform" :class="appMenuOpen && 'rotate-180'" aria-hidden="true" />
+                        <ChevronDown :size="14" class="hidden text-gray-400 transition-transform sm:block" :class="appMenuOpen && 'rotate-180'" aria-hidden="true" />
                     </button>
                     <Teleport to="body">
                     <div

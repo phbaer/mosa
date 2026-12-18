@@ -1,15 +1,21 @@
-// Labels and grouping for findings Dependency-Track no longer reports
+// Labels and grouping for findings that are no longer reported
 // (GET /api/gone-findings), shared by the gone findings view and statistics.
+// `externalSystem` is the project's external system (lib/projectExternalSystem.ts):
+// the texts name it, and name no system for a project mosa holds itself.
 import type { GoneFinding, GoneFindingsOfVersion } from '../types'
 
-export const REASONS: Record<string, string> = {
+const REASONS: Record<string, string> = {
     replaced: 'Replaced',
-    recreated: 'Recreated by Dependency-Track',
+    recreated: 'Recreated',
     component_removed: 'Component removed',
     no_longer_matched: 'No longer matched',
     undetermined: 'Not yet determined',
     missing_at_export: 'Missing at export',
 }
+
+/** The name of a reason a finding went. */
+export const reasonName = (reason: string, externalSystem: string | null) =>
+    reason === 'recreated' && externalSystem ? `Recreated by ${externalSystem}` : REASONS[reason] || reason
 
 export const CARRY_OVER: Record<string, string> = {
     carried: 'Carried over, pending review',
@@ -20,8 +26,8 @@ export const CARRY_OVER: Record<string, string> = {
     no_assessment: 'No assessment',
 }
 
-/** Same name and version under a new ID: Dependency-Track recreated the
- * component (a BOM uploaded again), nothing was replaced. */
+/** Same name and version under a new ID: the component was recreated (a BOM
+ * uploaded again), nothing was replaced. */
 export const isRecreated = (finding: GoneFinding) => {
     if (typeof finding.recreated === 'boolean') return finding.recreated
     const successor = finding.successor
@@ -36,14 +42,14 @@ export const isRecreated = (finding: GoneFinding) => {
 /** The reason a finding went, with recreated components apart. */
 export const reasonKey = (finding: GoneFinding) => (isRecreated(finding) ? 'recreated' : String(finding.reason))
 
-export const reasonLabel = (finding: GoneFinding) => {
-    if (isRecreated(finding)) return 'Recreated by Dependency-Track (same version, new component ID)'
+export const reasonLabel = (finding: GoneFinding, externalSystem: string | null) => {
+    if (isRecreated(finding)) return `${reasonName('recreated', externalSystem)} (same version, new component ID)`
     if (finding.reason === 'replaced' && finding.successor) {
         const name = finding.successor.component_name || finding.successor.component_uuid
         const version = finding.successor.component_version
         return `Replaced by ${name}${version ? `@${version}` : ''}`
     }
-    return REASONS[finding.reason] || finding.reason
+    return reasonName(finding.reason, externalSystem)
 }
 
 export const carryOverLabel = (finding: GoneFinding) => {
@@ -55,7 +61,7 @@ export const carryOverLabel = (finding: GoneFinding) => {
 export const componentLabel = (finding: GoneFinding) =>
     finding.component_name
         ? `${finding.component_name}${finding.component_version ? `@${finding.component_version}` : ''}`
-        // Known only by its Dependency-Track UUID; no local source names it.
+        // Known only by its UUID; no local source names it.
         : `Unknown component (${finding.component_uuid.slice(0, 8)})`
 
 export const needsAttention = (finding: GoneFinding) => Boolean(finding.needs_attention)
@@ -87,7 +93,7 @@ export interface ReasonGroup {
 }
 
 /** Findings of one version grouped by reason, then by component. */
-export const groupFindings = (findings: GoneFinding[]): ReasonGroup[] => {
+export const groupFindings = (findings: GoneFinding[], externalSystem: string | null): ReasonGroup[] => {
     const reasons = new Map<string, Map<string, ComponentGroup>>()
     for (const finding of findings) {
         const reason = reasonKey(finding)
@@ -109,7 +115,7 @@ export const groupFindings = (findings: GoneFinding[]): ReasonGroup[] => {
             const list = [...components.values()].sort((a, b) => a.label.localeCompare(b.label))
             return {
                 key,
-                label: REASONS[key] || key,
+                label: reasonName(key, externalSystem),
                 components: list,
                 count: list.reduce((sum, group) => sum + group.findings.length, 0),
             }

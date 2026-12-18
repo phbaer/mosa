@@ -1,5 +1,22 @@
 {
-    "reviewer": "REVIEWER",
-    "analyst": "ANALYST",
-    "devuser": "REVIEWER"
+  "analyst": {
+    "role": "ANALYST",
+    "sysadmin": false,
+    "teams": []
+  },
+  "devuser": {
+    "role": "REVIEWER",
+    "sysadmin": false,
+    "teams": []
+  },
+  "reviewer": {
+    "role": "REVIEWER",
+    "sysadmin": false,
+    "teams": []
+  },
+  "sysadmin": {
+    "role": "REVIEWER",
+    "sysadmin": false,
+    "teams": []
+  }
 }

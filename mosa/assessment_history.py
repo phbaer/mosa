@@ -28,6 +28,8 @@ def _approval(team: dict[str, Any]) -> dict[str, Any]:
 
 def _reason(before: dict[str, Any], after: dict[str, Any] | None,
             revision: dict[str, Any], fields: dict[str, Any]) -> str:
+    if revision["origin"] == "assessment-inventory-changed":
+        return "Assessment changed: direct project inventory or dependency paths."
     if after is None:
         return ('Assessment cleared.' if revision['origin'] == 'assessment-deletion'
                 else 'Team assessment removed or made historical.')
@@ -134,7 +136,7 @@ def current_reopening(revisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         changed = [label for key, label in {
             'free_text': 'shared rationale', 'rescored_score': 'CVSS score',
             'rescored_vector': 'CVSS vector', 'response': 'response',
-            'suppressed': 'suppression', 'version_override': 'version override',
+            'suppressed': 'suppression',
         }.items() if fields.get(key) != before.get(key)]
         previous_teams = _teams(before)
         current_teams = _teams(fields)

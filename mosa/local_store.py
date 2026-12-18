@@ -15,11 +15,13 @@ import re
 import sqlite3
 import threading
 from collections.abc import Iterable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .match_store import MatchStore
 from .sqlite_migration_services import run_sqlite_migrations
 from .startup_progress import report_startup_progress
 
@@ -159,6 +161,7 @@ class LocalStore:
         self._initialized = False
         self._local = threading.local()
         self._connections: list[sqlite3.Connection] = []
+        self.matches = MatchStore(self._connection)
 
     # -- connection -------------------------------------------------------
 
@@ -206,7 +209,8 @@ class LocalStore:
 
     def read(self, ref: DocumentRef) -> Any:
         """Return the stored document, or ``MISSING`` when it was never stored."""
-        return self._read(self._connection(), ref)
+        with self.transaction(write=False) as connection:
+            return self._read(connection, ref)
 
     def exists(self, ref: DocumentRef) -> bool:
         return self._exists(self._connection(), ref)
@@ -285,9 +289,19 @@ class LocalStore:
 
     # -- writing ----------------------------------------------------------
 
-    def write(self, ref: DocumentRef, data: Any) -> None:
+    @contextmanager
+    def transaction(self, *, write: bool = True):
+        """One commit for related documents and their revision metadata."""
         connection = self._connection()
-        with connection:
+        if connection.in_transaction:
+            yield connection
+        else:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                yield connection
+
+    def write(self, ref: DocumentRef, data: Any) -> None:
+        with self.transaction() as connection:
             self._write(connection, ref, data)
 
     def write_many(self, documents: Iterable[tuple[DocumentRef, Any]]) -> int:
@@ -425,7 +439,40 @@ class LocalStore:
             (ref.kind, ref.project_uuid, item_count, raw_json, now),
         )
 
+    def delete_project_version(self, project_uuid: str) -> None:
+        """Remove everything stored of one project version, in one
+        transaction: its findings, vulnerability records, BOM and the
+        per-finding analyses. For a version that was deleted in its backend
+        (``CacheManager.forget_project_version``)."""
+        connection = self._connection()
+        with connection:
+            MatchStore.forget(connection, project_uuid)
+            for table in (
+                "source_findings",
+                "source_project_vulnerabilities",
+                "source_boms",
+                "source_analyses",
+            ):
+                connection.execute(
+                    f"DELETE FROM {table} WHERE project_uuid = ?", (project_uuid,)
+                )
+            connection.execute(
+                "DELETE FROM source_snapshots WHERE project_uuid = ? AND kind IN (?, ?)",
+                (project_uuid, KIND_FINDINGS, KIND_PROJECT_VULNERABILITIES),
+            )
+
     # -- inventory --------------------------------------------------------
+
+    def finding_ids(self, project: str) -> dict[str, str]:
+        """Read identifiers for sync events without decoding finding payloads."""
+        rows = self._connection().execute(
+            """SELECT component_uuid, vulnerability_uuid, vuln_id FROM source_findings
+               WHERE project_uuid=? ORDER BY position""", (project,),
+        )
+        return {
+            f"{component}:{vulnerability}": label or vulnerability
+            for component, vulnerability, label in rows if component and vulnerability
+        }
 
     def snapshot_updated_at(self, ref: DocumentRef) -> str | None:
         """When a list read from the source was last stored, as ISO time."""

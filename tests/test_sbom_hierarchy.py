@@ -1,9 +1,20 @@
 from unittest.mock import AsyncMock
 
+import pytest
 from fastapi.testclient import TestClient
 
-from mosa.main import app, get_client
+from mosa.main import app, get_client, get_current_user
 from mosa.sbom_hierarchy import build_hierarchy, finding_counts, hierarchy_to_dict
+
+
+@pytest.fixture(autouse=True)
+def signed_in():
+    """Every test of this file is signed in, unless it signs out itself. The
+    overrides of a test do not reach the next one."""
+    app.dependency_overrides[get_current_user] = lambda: "test_user"
+    yield
+    app.dependency_overrides.pop(get_current_user, None)
+    app.dependency_overrides.pop(get_client, None)
 
 
 def _bom(dependencies, components=(), root="app"):
@@ -137,7 +148,6 @@ def test_route_returns_the_hierarchy_of_the_project_bom():
     )
     client_mock.get_vulnerabilities.return_value = []
     app.dependency_overrides[get_client] = lambda: client_mock
-    app.dependency_overrides["get_current_user"] = lambda: "test_user"
     try:
         response = TestClient(app).get("/api/project/proj1/sbom-hierarchy")
     finally:
@@ -155,7 +165,6 @@ def test_route_without_bom_is_empty():
     client_mock.get_bom.return_value = None
     client_mock.get_vulnerabilities.return_value = []
     app.dependency_overrides[get_client] = lambda: client_mock
-    app.dependency_overrides["get_current_user"] = lambda: "test_user"
     try:
         response = TestClient(app).get("/api/project/proj1/sbom-hierarchy")
     finally:
@@ -197,6 +206,26 @@ def test_finding_counts_group_findings_by_component_and_count_unassessed():
     assert counts == {"lib": {"total": 3, "unassessed": 2}, "util": {"total": 1, "unassessed": 0}}
 
 
+def test_finding_counts_find_a_component_by_the_uuid_its_bom_states():
+    """Not every BOM has a ``uuid`` field. Dependency-Track's bom-ref is the
+    UUID, and a BOM with other bom-refs states it in a property."""
+    bom = {
+        "metadata": {"component": {"bom-ref": "app", "name": "app"}},
+        "components": [
+            {"bom-ref": "u-lib", "name": "lib"},
+            {"bom-ref": "pkg:pypi/util@1", "name": "util",
+             "properties": [{"name": "mosa:component-uuid", "value": "u-util"}]},
+        ],
+    }
+
+    counts = finding_counts(bom, [_finding("u-lib", "NOT_SET"), _finding("u-util", "NOT_AFFECTED")])
+
+    assert counts == {
+        "u-lib": {"total": 1, "unassessed": 1},
+        "pkg:pypi/util@1": {"total": 1, "unassessed": 0},
+    }
+
+
 def test_components_without_findings_are_absent_from_the_counts():
     assert finding_counts(_uuid_bom(), []) == {}
 
@@ -206,7 +235,6 @@ def test_route_adds_finding_counts_to_each_node():
     client_mock.get_bom.return_value = _uuid_bom()
     client_mock.get_vulnerabilities.return_value = [_finding("u-lib", "NOT_SET")]
     app.dependency_overrides[get_client] = lambda: client_mock
-    app.dependency_overrides["get_current_user"] = lambda: "test_user"
     try:
         response = TestClient(app).get("/api/project/proj1/sbom-hierarchy")
     finally:
@@ -223,7 +251,6 @@ def test_route_reports_missing_findings_instead_of_zero_counts():
     client_mock.get_bom.return_value = _uuid_bom()
     client_mock.get_vulnerabilities.side_effect = RuntimeError("Dependency-Track unreachable")
     app.dependency_overrides[get_client] = lambda: client_mock
-    app.dependency_overrides["get_current_user"] = lambda: "test_user"
     try:
         response = TestClient(app).get("/api/project/proj1/sbom-hierarchy")
     finally:
@@ -234,3 +261,30 @@ def test_route_reports_missing_findings_instead_of_zero_counts():
     assert data["findings_available"] is False
     assert all(node["findings"] is None for node in data["nodes"])
     assert [node["ref"] for node in data["nodes"]] == ["app", "lib", "util"]
+
+
+def test_unreachable_components_name_what_the_root_cannot_reach():
+    from mosa.sbom_hierarchy import unreachable_components
+
+    bom = {
+        "metadata": {"component": {"bom-ref": "app", "name": "app"}},
+        "components": [{"bom-ref": "a", "name": "a"}, {"bom-ref": "dev", "name": "dev"}],
+        "dependencies": [{"ref": "app", "dependsOn": ["a"]}, {"ref": "a", "dependsOn": []}],
+    }
+    assert unreachable_components(bom) == ["dev"]
+    assert unreachable_components({"components": [{"bom-ref": "a"}]}) == ["a"]
+    assert unreachable_components(bom | {"components": [{"bom-ref": "a", "name": "a"}]}) == []
+
+
+def test_route_needs_a_signed_in_user():
+    """The tree names the components of a project: it is not for anybody who
+    knows or guesses the UUID of a version."""
+    client_mock = AsyncMock()
+    client_mock.get_bom.return_value = _bom([{"ref": "app", "dependsOn": ["a"]}], components=["a"])
+    app.dependency_overrides[get_client] = lambda: client_mock
+    app.dependency_overrides.pop(get_current_user, None)
+
+    response = TestClient(app).get("/api/project/proj1/sbom-hierarchy")
+
+    assert response.status_code == 401
+    client_mock.get_bom.assert_not_called()

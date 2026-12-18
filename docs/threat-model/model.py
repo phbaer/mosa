@@ -6,8 +6,16 @@
 import csv
 import sys
 
-from pytm import Actor, Boundary, Dataflow, Datastore, ExternalEntity, Process, Server, TM
-
+from pytm import (
+    TM,
+    Actor,
+    Boundary,
+    Dataflow,
+    Datastore,
+    ExternalEntity,
+    Process,
+    Server,
+)
 
 model = TM("mosa")
 model.description = "Worst-case public production deployment, including direct API exposure, shared storage, archive publication and remote builds."
@@ -21,6 +29,7 @@ build = Boundary("Build environment")
 outsider = Actor("Unauthenticated Internet user", inBoundary=internet)
 browser = Actor("Analyst, reviewer or sysadmin browser", inBoundary=clients)
 agent = Actor("External MCP client", inBoundary=clients)
+ci = Actor("CI pipeline holding the sbom:upload token of an automation user", inBoundary=clients)
 operator = Actor("Deployment operator", inBoundary=clients)
 ingress = Server("Published nginx listener", inBoundary=runtime)
 api = Server("mosa API, MCP and workers", inBoundary=runtime, usesSessionTokens=True)
@@ -37,9 +46,15 @@ backup = Process("Offline restore and online backup", inBoundary=runtime)
 publisher = Process("Optional archive Git publisher", inBoundary=runtime)
 builder = Process("Container build", inBoundary=build)
 workspace = Datastore("Build checkout", inBoundary=build, isSQL=False)
+sboms = Datastore("Uploaded SBOMs and assembled direct project SBOMs", inBoundary=volume,
+                  isSQL=False, storesSensitiveData=True)
+assembly = Process("SBOM upload validation and assembly", inBoundary=runtime)
+feed_store = Datastore("SQLite project matches and finding ownership", inBoundary=volume, isSQL=True, storesSensitiveData=True)
+signature_check = Process("Detached OpenPGP check of WID documents: gpg in a private home, bundled pinned keyring", inBoundary=runtime)
 idp = ExternalEntity("OIDC provider", inBoundary=providers, inScope=False)
 dt = ExternalEntity("Dependency-Track", inBoundary=providers, inScope=False)
 feeds = ExternalEntity("CISA KEV and Vulnrichment feeds", inBoundary=providers, inScope=False)
+advisory_feeds = ExternalEntity("OSV, NVD, EUVD and BSI WID advisory feeds (fixed HTTPS hosts)", inBoundary=providers, inScope=False)
 remote = ExternalEntity("Configured archive Git remote", inBoundary=providers, inScope=False)
 registry = ExternalEntity("OCI registry", inBoundary=providers, inScope=False)
 
@@ -73,11 +88,21 @@ flow(browser, idp, "Sign in and authorize browser session", "HTTPS")
 flow(idp, browser, "Redirect with authorization code and state", "HTTPS")
 flow(api, idp, "Discover identity provider and exchange authorization code", "HTTPS")
 flow(idp, api, "Return keys and identity claims", "HTTPS")
-flow(api, dt, "Read findings or export assessments with optional participant email and MCP agent labels using API key", "HTTPS")
+flow(api, dt, "Read projects and export source assessments using an API key with optional participant email and MCP agent labels. Hold unresolved legacy destinations for reconciliation", "HTTPS")
 flow(dt, api, "Return portfolio and export acknowledgements", "HTTPS")
 flow(api, feeds, "Retrieve KEV catalog or CVE enrichment", "HTTPS")
 flow(feeds, api, "Return advisory metadata", "HTTPS")
-flow(api, state, "Persist assessments, tokens, evidence or remove eligible retired file", "Filesystem")
+flow(api, advisory_feeds, "Scheduled and on-request sync of public advisory feeds: fixed HTTPS URLs, no component data, redirects refused, each body read in chunks up to a size limit; NVD and WID downloads are checked against their published hash, OSV and EUVD publish none", "HTTPS")
+flow(advisory_feeds, api, "Return advisory records or changes since the last sync, with descriptions, CWE ids, CPE criteria, product names and links that the UI shows as text (feed links kept only when http or https)", "HTTPS")
+flow(api, sboms, "Store the local advisory mirror and per-input revision history in its own database file", "Filesystem")
+flow(api, sboms, "Match direct project components against the local advisory mirror; no outbound request", "Filesystem")
+flow(sboms, api, "Sync scheduler reads the assembled SBOM and the matched findings of a direct version, as it reads a Dependency-Track version; no outbound request", "Filesystem")
+flow(api, state, "Store findings, vulnerability records, SBOM and analyses of a direct version; remove them when the version is deleted; record its assessments, which are exported to no other system", "Filesystem")
+flow(state, api, "Read a managed BOM for synchronization and original findings for comparison with the persisted match", "Filesystem")
+flow(operator, api, "Test stacks only: OSV records from the directory MOSA_ADVISORY_TEST_DATA names are read into the advisory mirror without an origin check; a packaged image refuses to start with the variable", "Filesystem")
+flow(api, signature_check, "Pass a downloaded WID document and its signature to gpg; the document is untrusted input to the parser", "subprocess")
+flow(signature_check, api, "Return the pinned signer fingerprint or a verification failure", "subprocess")
+flow(api, state, "Commit assessments and history atomically, queue remote changes only, persist tokens and evidence or remove eligible retired files", "Filesystem")
 flow(state, api, "Read assessment, identity and configuration data", "Filesystem")
 flow(api, logs, "Emit request diagnostics and application errors", "stderr")
 flow(ingress, logs, "Emit proxy timing and errors", "stdout and stderr")
@@ -100,6 +125,22 @@ flow(okf_upstream, okf_check, "Supply validator from a pinned Git commit", "HTTP
 flow(pypi, okf_check, "Supply hash-locked PyYAML distribution", "HTTPS")
 flow(okf_check, builder, "Gate image build on documentation conformance", "CI job result")
 flow(builder, registry, "Publish built image", "HTTPS")
+flow(ci, ingress, "Upload CycloneDX SBOM with a token bound to the project and exact SBOM root", "HTTPS")
+flow(browser, ingress, "Upload an SBOM, remove an upload, a version or a whole direct project (sysadmin only), or edit or reset a root mosa created, of a direct project in a reviewer or sysadmin session", "HTTPS")
+flow(ingress, ci, "Return upload result or refusal", "HTTPS")
+flow(api, assembly, "Validate root grant, upload limits and retained-byte quotas", "HTTP")
+flow(assembly, api, "Return accepted source or validation error", "HTTP")
+flow(assembly, sboms, "Persist raw upload with its root key, digest, source hint and uploader; delete uploads or a project; store root edits; rewrite assembled SBOM", "Filesystem")
+flow(sboms, assembly, "Read stored uploads to assemble a direct project", "Filesystem")
+flow(sboms, backup, "Snapshot direct projects, every uploaded SBOM and the root edits for the instance dump", "Filesystem")
+flow(backup, sboms, "Restore direct projects and uploaded SBOMs from a verified dump", "Filesystem")
+flow(sboms, archives, "Write the uploads as received, their uploaders and the root edits of a direct version into its project archive: reviewer export or scheduled snapshot", "Filesystem")
+flow(archives, assembly, "Apply the project archive of a direct project in a reviewer session: each archived upload is checked against its digest and validated like a new upload; creating the project needs a sysadmin", "Filesystem")
+flow(browser, ingress, "Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an exact SBOM root, in a sysadmin session", "HTTPS")
+flow(browser, ingress, "Read or change the managed-feed setting in a sysadmin session", "HTTPS")
+flow(api, feed_store, "Publish report, findings, lookup dependencies and ownership keys after checking inventory and deletion generation. Advance the generation atomically on deletion", "SQLite")
+flow(feed_store, api, "Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing", "SQLite")
+flow(state, api, "Read the managed-feed setting file", "Filesystem")
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

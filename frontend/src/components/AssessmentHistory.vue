@@ -7,6 +7,7 @@ import { getAssessmentHistory } from '../lib/api'
 import type { AssessmentRevision } from '../lib/api'
 import type { Instance } from '../types'
 import { readTeamChangesRequests, stripTeamChangesRequests } from '../lib/assessmentChanges'
+import { usePageExternalSystem } from '../lib/projectExternalSystem'
 
 const displayIdentity = useAssessmentIdentity()
 
@@ -30,10 +31,18 @@ const ORIGIN_LABELS: Record<string, string> = {
     'assessment-changes-resubmitted': 'Resubmitted for review',
     'assessment-changes-withdrawn': 'Request withdrawn',
     'export-discarded': 'Export discarded, previous value restored',
-    'import': 'Changed in Dependency-Track',
     'conflict-resolution': 'Conflict resolved',
     'before-history': 'Before history was kept',
     'user': 'Saved',
+}
+
+// A change that came in from the project's external system. A project mosa
+// holds itself has none, so no such revision is expected; one is not put down
+// to a system.
+const externalSystem = usePageExternalSystem()
+const originLabel = (origin: string): string => {
+    if (origin === 'import') return externalSystem.value ? `Changed in ${externalSystem.value}` : 'Changed outside mosa'
+    return ORIGIN_LABELS[origin] || origin
 }
 
 interface HistoryEntry {
@@ -208,7 +217,7 @@ watch([() => props.refreshKey, () => eligible.value.map(i => [i.project_uuid, i.
                 >
                     <div class="flex flex-wrap items-baseline justify-between gap-2 text-xs">
                         <span class="font-semibold text-gray-100">
-                            {{ ORIGIN_LABELS[entry.origin] || entry.origin }}
+                            {{ originLabel(entry.origin) }}
                             <span class="font-normal text-gray-400">
                                 {{ entry.author ? `by ${displayIdentity(entry.author)}` : '' }}
                             </span>

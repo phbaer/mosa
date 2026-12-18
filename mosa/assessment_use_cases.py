@@ -21,16 +21,12 @@ from .assessment_model import (
     agreed_response,
     analysis_response,
     finding_key,
-    normalize_override_label,
     normalize_response,
-    normalize_version_override,
     parse_assessment,
     preserve_or_share_response,
     render_assessment,
     render_team_block,
-    version_override,
     with_response,
-    with_version_override,
 )
 from .assessment_outbox_services import (
     AssessmentRevisionConflictError,
@@ -46,10 +42,17 @@ from .assessment_review import (
     strip_changes_requests,
     with_changes_requests,
 )
+from .assessment_scopes import (
+    Version,
+    duplicate_listing,
+    listed_records,
+    unlisted_records,
+)
 from .assessment_snapshot_services import (
     assessment_group_instances,
     related_assessment_groups,
 )
+from .dt_cache import AssessmentInventoryChangedError
 from .evidence_recovery import deliver_saved_evidence
 from .logic import (
     active_assessment_block,
@@ -89,6 +92,8 @@ class TeamAssessmentFields(BaseModel):
     ticket: str | None = None
     evidence_reviewed: str | None = None
     version_coverage: str | None = None
+    # The versions the team's dedicated block decides (ADR 0033).
+    decides_versions: str | None = None
     historical: bool = False
     copied_from: str | None = None
     details: str = ""
@@ -127,10 +132,6 @@ class AssessmentFields(BaseModel):
     # ``NOT_SET`` removes it. A save that leaves it out, and every save by
     # someone who is not a reviewer, keeps what each finding has.
     response: str | None = None
-    # The finding's version override (ADR 0010), ``{label, reason}``. Read
-    # only for saves: each finding keeps its stored one; a save may repeat
-    # it, never change it.
-    version_override: dict[str, str | None] | None = None
     teams: list[TeamAssessmentFields] = Field(default_factory=list)
 
     @field_validator("response", mode="before")
@@ -161,6 +162,10 @@ class AssessmentRequest(BaseModel):
     response: str | None = None
     suppressed: bool = False
     team: str | None = None
+    # The versions the saved team's block decides (ADR 0033): every instance
+    # of the save must belong to one of them. None: the team's own decision.
+    # Not the legacy "Version Coverage" flag, which is free text.
+    decides_versions: str | None = None
     assigned: list[str] | None = None
     original_analysis: dict[str, dict[str, Any]] | None = None
     force: bool = False
@@ -448,14 +453,18 @@ def accepted_assessment_results(
     results: list[dict[str, Any]] = []
     for instance, payload in payloads:
         record = records_by_key.get(assessment_key(payload)) or {}
+        # Set for a finding of a local backend (a direct project): its
+        # assessment was exported with the save and waits for nothing
+        # (``CacheManager.persist_assessment_updates``).
+        exported = bool(record.get("exported"))
         results.append(
             {
                 "status": "success",
                 "uuid": instance.get("finding_uuid"),
                 "new_state": payload.get("state"),
                 "new_details": payload.get("details"),
-                "queued": True,
-                "sync_status": "pending",
+                "queued": not exported,
+                "sync_status": "synced" if exported else "pending",
                 "update_id": record.get("id"),
                 "revision": int(record.get("revision") or 0),
             }
@@ -619,31 +628,30 @@ def _validate_response_change(req: AssessmentRequest, role: str) -> None:
         )
 
 
-def _same_override(left: Any, right: Any) -> bool:
-    left, right = normalize_version_override(left), normalize_version_override(right)
-    if left is None or right is None:
-        return left is right
-    return normalize_override_label(left["label"]) == normalize_override_label(
-        right["label"]
-    ) and (left["reason"] or None) == (right["reason"] or None)
-
-
-def _validate_version_override_change(
-    req: AssessmentRequest, stored_details: list[str]
-) -> None:
-    """A save keeps each finding's version override. It may name the one a
-    finding has, or none; any other marker needs an override operation."""
-    sent = (
-        req.fields.version_override
-        if req.fields is not None
-        else version_override(req.details)
-    )
-    if normalize_version_override(sent) is None:
+def _validate_decides_versions(req: AssessmentRequest) -> None:
+    """A dedicated assessment names the versions it decides (ADR 0033). Each
+    named version must be one of the save's findings, and every finding of
+    the save must belong to a named version: the save writes the decision to
+    exactly the versions it names, with no version left out or added."""
+    if not req.decides_versions:
         return
-    for existing in stored_details:
-        if not _same_override(sent, version_override(existing)):
+    listed = [item.strip() for item in req.decides_versions.split(",") if item.strip()]
+    if not listed or len(listed) != len(set(listed)):
+        raise AssessmentValidationError("A dedicated assessment names each version once")
+    covered = {str(instance.get("project_uuid") or "") for instance in req.instances}
+    if covered != set(listed):
+        raise AssessmentValidationError(
+            "The findings of a dedicated assessment must be the findings of the versions it names"
+        )
+
+
+def _refuse_duplicate_listings(payloads: AssessmentPayloads) -> None:
+    """Two current blocks of one team must not list the same version: which of
+    them decides it would be arbitrary (ADR 0033)."""
+    for _instance, payload in payloads:
+        if team := duplicate_listing(payload["details"]):
             raise AssessmentValidationError(
-                "A save cannot change a finding's version override"
+                f"{team} already has a dedicated assessment for one of these versions"
             )
 
 
@@ -712,6 +720,7 @@ async def save_assessment(
         resubmitted_team = _review_team_key(req.team, mapping)
         if resubmitted_team not in _review_owning_teams(approval_instances, mapping):
             raise AssessmentValidationError("Only an owning team can resubmit its assessment")
+    _validate_decides_versions(req)
     if req.fields is not None:
         # The assessment arrives as fields. Its text, which the checks and
         # the store work with, is rendered here and nowhere in the client.
@@ -734,6 +743,17 @@ async def save_assessment(
     review_revisions: dict[tuple[str, str, str], int] = {}
     if req.approve:
         review_instances = approval_instances if approval_instances is not None else req.instances
+        observed_inventory = {
+            assessment_key(instance): instance.get("inventory_fingerprint")
+            for instance in req.instances
+        }
+        if any(
+            (key := assessment_key(instance)) in observed_inventory
+            and (fingerprint := instance.get("inventory_fingerprint"))
+            and observed_inventory[key] != fingerprint
+            for instance in review_instances
+        ):
+            raise AssessmentValidationError("The direct project inventory changed. Reload the finding before approving.")
         review_stored = stored
         if review_instances is not req.instances:
             review_stored = await asyncio.to_thread(
@@ -777,10 +797,10 @@ async def save_assessment(
 
     _validate_ssvc_change(req, role)
     _validate_response_change(req, role)
-    _validate_version_override_change(req, stored_details)
     evidence_ids = validate_code_evidence(deps, req, role)
 
     payloads = deps.build_assessment_payloads(req, user, role)
+    _refuse_duplicate_listings(payloads)
     open_requests = [
         changes_requests(current.get("details"))
         for current in stored
@@ -815,11 +835,13 @@ async def save_assessment(
             before = _review_team_block(base, resubmitted_team, mapping)
             rendered = render_team_block({**block, "reviewer": None, "reviewed_at_ms": None})
             if before:
-                base = replace_assessment_block(base, before["team"], rendered)
+                base = replace_assessment_block(
+                    base, before["team"], rendered, coverage=before.get("decides_versions")
+                )
             else:
                 base = insert_assessment_blocks(base, [rendered])
             payload["details"] = base
-            payload["state"] = calculate_aggregated_state(base)
+            payload["state"] = calculate_aggregated_state(base, payload["project_uuid"])
             payload["suppressed"] = bool(current["suppressed"])
         workflow_id = RESUBMIT_CHANGES_ORIGIN
     keep_ssvc = "ssvc" not in req.model_fields_set
@@ -840,12 +862,6 @@ async def save_assessment(
                 payload["details"] = preserve_or_share_response(
                     payload["details"], existing, shared_response
                 )
-    # Until override scopes exist (ADR 0010 step 7), every save keeps each
-    # finding's stored version override exactly.
-    for (_instance, payload), existing in zip(payloads, stored_details):
-        payload["details"] = with_version_override(
-            payload["details"], version_override(existing)
-        )
     if not keep_response and req.fields is None:
         # A reviewer's save as text names the response beside the text.
         for _instance, payload in payloads:
@@ -882,6 +898,8 @@ async def save_assessment(
             seen=seen_assessments(req),
             evidence=intents,
         )
+    except AssessmentInventoryChangedError as exc:
+        raise AssessmentValidationError(str(exc)) from exc
     except AssessmentRevisionConflictError as exc:
         raise AssessmentConflictError(
             [local_assessment_conflict(deps, req, exc, approval_instances)]
@@ -917,12 +935,20 @@ def _review_owning_teams(instances: list[dict[str, Any]], mapping: dict[str, Any
     }
 
 
-def _review_team_block(details: str, key: str, mapping: dict[str, Any]) -> dict[str, Any] | None:
+def _review_team_blocks(details: str, key: str, mapping: dict[str, Any]) -> list[dict[str, Any]]:
+    """The team's current blocks: its own first, then its dedicated records."""
     _, blocks = parse_assessment_blocks(details)
-    return next((
-        block for block in blocks
-        if not block.get("historical") and _review_team_key(block.get("team") or "", mapping) == key
-    ), None)
+    return sorted(
+        (
+            block for block in blocks
+            if not block.get("historical") and _review_team_key(block.get("team") or "", mapping) == key
+        ),
+        key=lambda block: bool(block.get("decides_versions")),
+    )
+
+
+def _review_team_block(details: str, key: str, mapping: dict[str, Any]) -> dict[str, Any] | None:
+    return next(iter(_review_team_blocks(details, key, mapping)), None)
 
 
 async def request_assessment_changes(
@@ -988,10 +1014,10 @@ async def request_assessment_changes(
         expected[key] = revision
         if withdraw and not has_matching_request:
             continue
-        block = _review_team_block(details, team_key, mapping) if not withdraw else None
-        if (
-            block and block.get("state") not in (None, "", "NOT_SET")
-            and not block.get("reviewer") and has_pending_review_marker(details)
+        # Any of the team's blocks can be what waits for review.
+        if not withdraw and has_pending_review_marker(details) and any(
+            block.get("state") not in (None, "", "NOT_SET") and not block.get("reviewer")
+            for block in _review_team_blocks(details, team_key, mapping)
         ):
             has_submission = True
         payloads.append((instance, _payload(
@@ -1020,6 +1046,7 @@ async def delete_assessment(
     user: str,
     role: str | None = None,
     after_persist: Callable[[AssessmentPayloads], Awaitable[None]] | None = None,
+    decides_versions: str | None = None,
 ) -> list[dict[str, Any]]:
     """Delete one team's assessment of the given findings, or all of it.
 
@@ -1032,7 +1059,8 @@ async def delete_assessment(
     for everything. General clears shared review fields and suppression too,
     even without a General block; it keeps team records. Removing General or
     everything needs the reviewer role. Findings where there is nothing to
-    remove are left untouched and not returned.
+    remove are left untouched and not returned. ``decides_versions`` names the
+    dedicated block of ``team`` to delete instead of its default one.
     """
     if role is None:
         role = deps.get_user_role(user)
@@ -1056,7 +1084,7 @@ async def delete_assessment(
     payloads: AssessmentPayloads = []
     expected: dict[tuple[str, str, str], int] = {}
     for instance, current in zip(keyed, stored):
-        payload = _cleared_payload(instance, current, team, reviewer)
+        payload = _cleared_payload(instance, current, team, reviewer, decides_versions)
         if payload is None:
             continue
         payload["details"] = with_changes_requests(
@@ -1095,26 +1123,30 @@ def _cleared_payload(
     current: dict[str, Any],
     team: str | None,
     reviewer: bool,
+    decides_versions: str | None = None,
 ) -> dict[str, Any] | None:
     """The finding with ``team``'s assessment (``None``: all of it) removed;
     ``None`` when there is nothing to remove."""
     global_clear = _is_general(team)
     details = (
         clear_global_assessment(current["details"]) if global_clear
-        else remove_assessment_blocks(current["details"], team)
+        else remove_assessment_blocks(current["details"], team, decides_versions)
     )
     suppressed = False if team is None or global_clear else bool(current["suppressed"])
     was_pending = bool(_PENDING_REVIEW.search(current["details"]))
     if (
         details
         and not global_clear
-        and calculate_aggregated_state(details) != "NOT_SET"
+        and calculate_aggregated_state(details, instance.get("project_uuid")) != "NOT_SET"
         # What remains was not reviewed in this form; a reviewer's
         # deletion is not an approval of what was pending.
         and (not reviewer or was_pending)
     ):
         details += "\n\n[Status: Pending Review]"
-    state = calculate_aggregated_state(details) if details else "NOT_SET"
+    state = (
+        calculate_aggregated_state(details, instance.get("project_uuid"))
+        if details else "NOT_SET"
+    )
     # Compare without the review marker, which is re-derived above.
     before = _PENDING_REVIEW.sub("", current["details"])
     unchanged = (
@@ -1184,21 +1216,37 @@ def _is_general(team: str | None) -> bool:
     return team is not None and team.strip().casefold() == "general"
 
 
+def _whole_text_for(target: str, source: str, version: Version) -> str:
+    """``source``'s current assessment as a finding of ``version`` holds it
+    (ADR 0033): without the dedicated records that do not list the version,
+    and with the target's own records where the source has none of that team
+    for it."""
+    text = without_historical_blocks(source)
+    pending = bool(_PENDING_REVIEW.search(text))
+    for name, coverage in unlisted_records(text, version):
+        text = remove_assessment_blocks(text, name, coverage)
+    covered = {name.casefold() for name, _coverage in listed_records(text, version)}
+    own = [
+        block
+        for name, coverage in listed_records(target, version)
+        if name.casefold() not in covered
+        and (block := active_assessment_block(target, name, coverage))
+    ]
+    pending = pending or bool(own and _PENDING_REVIEW.search(target))
+    text = insert_assessment_blocks(
+        _PENDING_REVIEW.sub("", text).strip(), own + historical_blocks_of(target)
+    )
+    return f"{text}\n\n[Status: Pending Review]" if pending else text
+
+
 def _applied_text(
-    target: str, source: str, team: str | None, reviewer: bool
+    target: str, source: str, team: str | None, reviewer: bool, version: Version
 ) -> str:
     """``target`` with ``source``'s assessment for ``team`` (``None``: the
-    whole assessment). The target keeps its own historical blocks and its
-    version override; those belong to the finding, not to the decision."""
+    whole assessment). The target keeps its own historical blocks; those
+    belong to the finding, not to the decision."""
     if team is None:
-        text = without_historical_blocks(source)
-        pending = bool(_PENDING_REVIEW.search(text))
-        text = insert_assessment_blocks(
-            _PENDING_REVIEW.sub("", text).strip(), historical_blocks_of(target)
-        )
-        if pending:
-            text = f"{text}\n\n[Status: Pending Review]"
-        return with_version_override(text, version_override(target))
+        return _whole_text_for(target, source, version)
     block = active_assessment_block(source, team)
     if block is None:
         raise AssessmentValidationError(
@@ -1302,11 +1350,19 @@ async def clean_up_assessment(
         if action == "clear":
             payload = _cleared_payload(instance, current, team, reviewer)
         else:
-            details = _applied_text(current["details"], source_text, team, reviewer)
+            details = _applied_text(
+                current["details"], source_text, team, reviewer,
+                Version(str(instance.get("project_uuid"))),
+            )
             if team is None:
                 state, suppressed = source_state, source_suppressed
+                if "[Decides Versions:" in details + source_text:
+                    state = calculate_aggregated_state(details, instance.get("project_uuid"))
             else:
-                state = calculate_aggregated_state(details) if details else "NOT_SET"
+                state = (
+                    calculate_aggregated_state(details, instance.get("project_uuid"))
+                    if details else "NOT_SET"
+                )
                 suppressed = bool(current["suppressed"])
             unchanged = (
                 " ".join(details.split()) == " ".join(current["details"].split())

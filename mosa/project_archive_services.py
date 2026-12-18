@@ -1,3 +1,16 @@
+"""The project archive: export, import preview, import apply and snapshots.
+
+An archive holds one project of one backend: every selected version with
+its project entry, BOM, findings, vulnerability records and assessments, the
+supporting evidence, and what the backend adds to rebuild a version exactly.
+
+The service is the same for every backend. It finds the backend of a
+project from the namespace of its full name (export) or from the archive's
+manifest (import), reads and stores versions through the cache manager, and
+asks the backend only for what the backend alone can do
+(``ports.ProjectArchiveBackend``).
+"""
+
 import asyncio
 import copy
 import hashlib
@@ -11,6 +24,7 @@ from collections.abc import Callable
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
@@ -24,19 +38,27 @@ from .bundle_io import (
     atomic_output,
     stable_json_bytes,
 )
-from .dt_client import DTClient
 from .finding_keys import finding_key
+from .ports import ArchivedVersion, ArchiveFile, ProjectArchiveBackend
 from .project_archive_reader import (
     ARCHIVE_FILE_SUFFIX,
     ARCHIVE_MAX_TOTAL_UNCOMPRESSED,
     ARCHIVE_SCHEMA_VERSION,
+    BACKEND_ARCHIVE_SCHEMA_VERSION,
+    BACKEND_FILES,
+    EVIDENCE,
     MAX_RECORD,
+    VERSION_FIELDS,
     ProjectArchiveChecksumError,
+    ProjectArchiveForbidden,
     ProjectArchiveReader,
     ProjectArchiveValidationError,
+    backend_members,
     read_manifest,
     validate_layout,
 )
+from .project_backends import ManagedBackends, with_direct_versions
+from .project_names import canonical_project_name, project_text
 from .source_write_policy import require_source_writes
 
 
@@ -49,6 +71,10 @@ class ProjectArchiveServiceDeps:
     build_commit: str
     archive_path_provider: Callable[[], str]
     code_evidence_store: Any = None
+    # Tells the sync scheduler that a version of a local backend was restored
+    # (``SourceSync.local_version_changed``): project version UUID and user.
+    # The scheduler announces the version to the browsers, as after an upload.
+    local_version_changed: Callable[[str, str], Any] | None = None
     now_provider: Callable[[], datetime] = lambda: datetime.now(UTC)
     sleep: Callable[[float], Any] = asyncio.sleep
 
@@ -96,8 +122,11 @@ def get_project_archive_retention_count() -> int:
 
 
 def get_project_archive_include_names() -> list[str]:
+    """The full names of the projects a snapshot archives; empty for all.
+    ``dt:<name>`` is read as ``<name>``, as everywhere a project name comes
+    in (ADR 0026)."""
     raw = os.getenv("MOSA_PROJECT_ARCHIVE_INCLUDE", "")
-    return [item.strip() for item in raw.split(",") if item.strip()]
+    return [canonical_project_name(item.strip()) for item in raw.split(",") if item.strip()]
 
 
 def _utc_now_iso(now_provider: Callable[[], datetime]) -> str:
@@ -333,9 +362,107 @@ def _merge_component_with_bom(
     return component
 
 
+@dataclass(frozen=True)
+class ArchiveActor:
+    """Who applies an archive. ``may_create_projects`` says whether the user
+    may create a project in mosa: the right that ``POST /api/direct/projects``
+    asks for. The route fills it in (``project_archive_routes.py``)."""
+
+    name: str
+    may_create_projects: bool = False
+
+
+# Whoever applies an archive without saying who they are creates no project.
+_UNNAMED_ACTOR = ArchiveActor("archive")
+
+
+@dataclass(frozen=True)
+class _ArchiveProject:
+    """The project of one export or import.
+
+    ``name`` is its ID (the full name), which the manifest, the evidence
+    store and the results carry. ``local_name`` is what its backend calls
+    it. ``text`` names it in a message for a person.
+    ``backend`` is a ``ProjectBackend`` that is also a
+    ``ProjectArchiveBackend``; every read and write of the archive goes to it.
+    """
+
+    backend: Any
+    name: str
+    local_name: str
+
+    @property
+    def text(self) -> str:
+        return project_text(self.name)
+
+
+# -- choosing the backend ------------------------------------------------------
+
+
+def _project_of_name(backends: ManagedBackends, project_name: str) -> _ArchiveProject:
+    """The project a full name means, with the backend its namespace names."""
+    backend, local_name = backends.named(project_name)
+    if not isinstance(backend, ProjectArchiveBackend):
+        raise ProjectArchiveValidationError(
+            f"Projects of the backend {backend.key!r} have no project archive"
+        )
+    return _ArchiveProject(backend, project_name, local_name)
+
+
+def _project_of_manifest(backends: ManagedBackends, manifest: dict[str, Any]) -> _ArchiveProject:
+    """The project an archive holds, with the backend the archive came from.
+
+    An archive is applied to that backend only. One backend cannot rebuild a
+    version from what another one archived: Dependency-Track needs a BOM to
+    analyse, a direct project needs its uploads.
+    """
+    source = manifest.get("source") or {}
+    name = (manifest.get("project") or {}).get("name") or source.get("project_name")
+    if not isinstance(name, str) or not name:
+        raise ProjectArchiveValidationError("The archive names no project")
+    # An archive that names no backend was written by a mosa that knew
+    # Dependency-Track only.
+    key = source.get("backend") or backends.primary.key
+    if backends.by_key(key) is None:
+        raise ProjectArchiveValidationError(
+            f"This archive came from the backend {key!r}, which this mosa does not have. "
+            "An archive can only be applied to the backend it came from."
+        )
+    project = _project_of_name(backends, name)
+    if project.backend.key != key:
+        raise ProjectArchiveValidationError(
+            f"This archive came from the backend {key!r}, but its project name {name!r} belongs "
+            f"to the backend {project.backend.key!r}. An archive can only be applied to the "
+            "backend it came from."
+        )
+    return project
+
+
+def _schema_version(backends: ManagedBackends, backend: Any) -> str:
+    """The schema an archive of ``backend`` is written in.
+
+    A mosa that reads only v2 applies every archive to Dependency-Track. So
+    only a Dependency-Track archive is v2, which every mosa reads. An archive
+    of any other backend is v3, which such a mosa refuses.
+    """
+    if backend is backends.primary:
+        return ARCHIVE_SCHEMA_VERSION
+    return BACKEND_ARCHIVE_SCHEMA_VERSION
+
+
+def _require_writes_allowed(backend: Any) -> None:
+    """Export mode ``disabled`` forbids writing to another system. A version
+    of a local backend is written inside mosa, so the mode does not apply."""
+    if not backend.local:
+        require_source_writes()
+
+
+# -- export ----------------------------------------------------------------------
+
+
 async def _collect_assessments(
     deps: ProjectArchiveServiceDeps,
-    client: DTClient,
+    backend: Any,
     project: dict[str, Any],
     findings: list[dict[str, Any]],
     bom: dict[str, Any] | None,
@@ -354,7 +481,7 @@ async def _collect_assessments(
         batch = task_findings[index:index + batch_size]
         analyses = await asyncio.gather(*(
             deps.cache_manager.get_analysis(
-                client,
+                backend,
                 project_uuid=project["uuid"],
                 component_uuid=item["component"]["uuid"],
                 vulnerability_uuid=item["vulnerability"]["uuid"],
@@ -392,7 +519,7 @@ async def _collect_assessments(
 
 async def export_project_archive(
     deps: ProjectArchiveServiceDeps,
-    client: DTClient,
+    backends: ManagedBackends,
     *,
     project_name: str,
     versions: list[str] | None = None,
@@ -400,30 +527,36 @@ async def export_project_archive(
     created_by: str | None = None,
     reason: Literal["manual", "snapshot"] = "manual",
 ) -> dict[str, Any]:
+    """Write the archive of one project. ``project_name`` is its full name
+    (ADR 0026); its namespace says which backend holds it."""
     normalized_name = project_name.strip()
     if not normalized_name:
         raise ProjectArchiveValidationError("project_name is required")
 
-    projects = await deps.cache_manager.get_projects(client, normalized_name)
-    selected = [project for project in projects if project.get("name") == normalized_name]
-    if versions:
-        requested = set(versions)
-        selected = [project for project in selected if project.get("version") in requested]
-    if not selected:
-        raise ProjectArchiveValidationError(
-            f"No Dependency-Track project versions found for {normalized_name!r}"
-        )
-
-    selected = deps.sort_projects_by_version(selected)
+    project = _project_of_name(backends, normalized_name)
+    selected = await _versions_to_export(deps, backends, project, versions)
     created_at = _utc_now_iso(deps.now_provider)
     timestamp = created_at.replace("+00:00", "Z").replace(":", "").replace(".", "")
     filename = f"{_safe_filename(normalized_name)}-{timestamp}{ARCHIVE_FILE_SUFFIX}"
     archive_path = os.path.join(deps.archive_path_provider(), filename)
     async with contextmanager_in_threadpool(_archive_output(archive_path)) as writer:
-        manifest = await _export_versions(
-            writer, deps, client, selected, normalized_name, created_at, created_by, reason, refresh,
-        )
-    version_entries = manifest["project"]["versions"]
+        entries = [
+            await _export_version(writer, deps, project.backend, index, version, refresh)
+            for index, version in enumerate(selected, start=1)
+        ]
+        await _export_evidence(writer, deps, project, selected)
+        manifest = {
+            "schema_version": _schema_version(backends, project.backend),
+            "created_at": created_at,
+            "created_by": created_by,
+            "reason": reason,
+            "mosa": {"version": deps.version, "build_commit": deps.build_commit},
+            "source": _manifest_source(project),
+            "project": {"name": project.name, "versions": entries},
+            "files": _checksums(writer),
+        }
+        await run_in_threadpool(_write_documents, writer, {"manifest.json": manifest})
+        validate_layout(manifest, {member.name: member.bytes for member in writer.members})
     expanded_path = None
     if project_archive_expanded_exports_enabled():
         expanded_path = await run_in_threadpool(
@@ -440,197 +573,239 @@ async def export_project_archive(
         "expanded_path": expanded_path,
         "created_at": created_at,
         "project_name": normalized_name,
-        "version_count": len(version_entries),
-        "versions": [
-            entry["project"].get("version") for entry in version_entries
-        ],
+        "version_count": len(entries),
+        "versions": [entry["project"].get("version") for entry in entries],
         "size": os.path.getsize(archive_path),
         "manifest": manifest,
     }
 
 
-async def _export_versions(
-    writer: ZipBundleWriter,
+async def _versions_to_export(
     deps: ProjectArchiveServiceDeps,
-    client: DTClient,
-    selected: list[dict[str, Any]],
-    normalized_name: str,
-    created_at: str,
-    created_by: str | None,
-    reason: str,
-    refresh: bool,
-) -> dict[str, Any]:
-    version_entries: list[dict[str, Any]] = []
+    backends: ManagedBackends,
+    project: _ArchiveProject,
+    wanted: list[str] | None,
+) -> list[dict[str, Any]]:
+    """The versions of the project, or those of them that ``wanted`` names,
+    sorted by version."""
+    listed = await _listed_versions(deps, backends, project)
+    selected = [version for version in listed if version.get("name") == project.name]
+    if wanted:
+        selected = [version for version in selected if version.get("version") in set(wanted)]
+    if not selected:
+        raise ProjectArchiveValidationError(f"No project versions found for {project.text!r}")
+    return deps.sort_projects_by_version(selected)
 
-    for index, project in enumerate(selected, start=1):
-        project_uuid = project.get("uuid")
-        version_label = str(project.get("version") or "")
-        version_dir = (
-            f"versions/{index:04d}-"
-            f"{_safe_filename(version_label or project_uuid or str(index))}"
-        )
 
-        findings = await deps.cache_manager.get_vulnerabilities(
-            client,
-            project_uuid,
-            refresh=refresh,
-        )
-        vulnerabilities = await deps.cache_manager.get_project_vulnerabilities(
-            client,
-            project_uuid,
-            refresh=refresh,
-        )
-        bom = await deps.cache_manager.get_bom(
-            client,
-            project_uuid,
-            refresh=refresh,
-        )
-        assessments = await _collect_assessments(
-            deps,
-            client,
-            project,
-            findings,
-            bom,
-            refresh=refresh,
-        )
+async def _listed_versions(
+    deps: ProjectArchiveServiceDeps, backends: ManagedBackends, project: _ArchiveProject,
+) -> list[dict[str, Any]]:
+    """The project list of the project's own backend, filtered by its name.
 
-        project_path = f"{version_dir}/project.json"
-        bom_path = f"{version_dir}/bom.json"
-        findings_path = f"{version_dir}/findings.json"
-        vulnerabilities_path = f"{version_dir}/vulnerabilities.json"
-        assessments_path = f"{version_dir}/assessments.json"
+    There are two kinds of list (ADR 0024, decision 3): the cache manager
+    stores Dependency-Track's, and every other backend lists its versions
+    itself. So a direct project is exported without a request to
+    Dependency-Track, also while Dependency-Track is down.
+    """
+    if project.backend is backends.primary:
+        return await deps.cache_manager.get_projects(backends, project.name)
+    return await project.backend.get_projects(project.name)
 
-        await run_in_threadpool(_write_documents, writer, {
-            project_path: project,
-            bom_path: bom or {},
-            findings_path: findings,
-            vulnerabilities_path: vulnerabilities,
-            assessments_path: assessments,
-        })
 
-        version_entries.append(
-            {
-                "project": {
-                    "name": project.get("name"),
-                    "version": project.get("version"),
-                    "uuid": project_uuid,
-                    "classifier": project.get("classifier"),
-                    "active": project.get("active"),
-                },
-                "paths": {
-                    "project": project_path,
-                    "bom": bom_path,
-                    "findings": findings_path,
-                    "vulnerabilities": vulnerabilities_path,
-                    "assessments": assessments_path,
-                },
-                "counts": {
-                    "findings": len(findings),
-                    "vulnerabilities": len(vulnerabilities),
-                    "assessments": len(assessments),
-                    "bom_components": len((bom or {}).get("components") or []),
-                },
-            }
-        )
-
-    if deps.code_evidence_store is not None:
-        evidence = await run_in_threadpool(
-            deps.code_evidence_store.export_project_records, normalized_name,
-            [str(p.get("version") or "") for p in selected],
-        )
-        await run_in_threadpool(_write_documents, writer, {"evidence/supporting-material.json": evidence})
-
-    checksums = {
+def _checksums(writer: ZipBundleWriter) -> dict[str, dict[str, Any]]:
+    """Every member written so far, with its checksum and size. The reader
+    verifies each of them before it uses the archive."""
+    return {
         member.name: {"sha256": member.sha256, "size": member.bytes}
         for member in writer.members
     }
-    manifest = {
-        "schema_version": ARCHIVE_SCHEMA_VERSION,
-        "created_at": created_at,
-        "created_by": created_by,
-        "reason": reason,
-        "mosa": {
-            "version": deps.version,
-            "build_commit": deps.build_commit,
-        },
-        "source": {
-            "dependency_track_url": client.base_url,
-            "project_name": normalized_name,
-        },
-        "project": {
-            "name": normalized_name,
-            "versions": version_entries,
-        },
-        "files": checksums,
+
+
+def _manifest_source(project: _ArchiveProject) -> dict[str, Any]:
+    """Where the archive came from: the backend, the project's full name, and
+    what the backend says of itself (the URL of Dependency-Track)."""
+    return {
+        "backend": project.backend.key,
+        "project_name": project.name,
+        **project.backend.archive_origin(),
     }
-    await run_in_threadpool(_write_documents, writer, {"manifest.json": manifest})
-    validate_layout(manifest, {member.name: member.bytes for member in writer.members})
-    return manifest
+
+
+async def _export_version(
+    writer: ZipBundleWriter,
+    deps: ProjectArchiveServiceDeps,
+    backend: Any,
+    index: int,
+    version: dict[str, Any],
+    refresh: bool,
+) -> dict[str, Any]:
+    """Write one version and return its entry of the manifest."""
+    project_uuid = version.get("uuid")
+    version_label = str(version.get("version") or "")
+    version_dir = (
+        f"versions/{index:04d}-"
+        f"{_safe_filename(version_label or project_uuid or str(index))}"
+    )
+
+    bom = await deps.cache_manager.get_bom(backend, project_uuid, refresh=refresh)
+    findings = await deps.cache_manager.get_vulnerabilities(backend, project_uuid, refresh=refresh)
+    vulnerabilities = await deps.cache_manager.get_project_vulnerabilities(
+        backend, project_uuid, refresh=refresh
+    )
+    assessments = await _collect_assessments(deps, backend, version, findings, bom, refresh=refresh)
+
+    paths = {field: f"{version_dir}/{field}.json" for field in VERSION_FIELDS}
+    await run_in_threadpool(_write_documents, writer, {
+        paths["project"]: version,
+        paths["bom"]: bom or {},
+        paths["findings"]: findings,
+        paths["vulnerabilities"]: vulnerabilities,
+        paths["assessments"]: assessments,
+    })
+    entry: dict[str, Any] = {
+        "project": {
+            "name": version.get("name"),
+            "version": version.get("version"),
+            "uuid": project_uuid,
+            "classifier": version.get("classifier"),
+            "active": version.get("active"),
+        },
+        "paths": paths,
+        "counts": {
+            "findings": len(findings),
+            "vulnerabilities": len(vulnerabilities),
+            "assessments": len(assessments),
+            "bom_components": len((bom or {}).get("components") or []),
+        },
+    }
+    backend_files = await _export_backend_files(writer, backend, version_dir, project_uuid)
+    if backend_files:
+        entry[BACKEND_FILES] = backend_files
+    return entry
+
+
+async def _export_backend_files(
+    writer: ZipBundleWriter, backend: Any, version_dir: str, project_uuid: str,
+) -> dict[str, str]:
+    """Write what the backend needs to rebuild the version exactly, in a
+    directory of the version that is named after the backend. Returns the
+    archive member of each file, by the name the backend gave it."""
+    files = await backend.archive_files(project_uuid)
+    members = {file.name: f"{version_dir}/{backend.key}/{file.name}" for file in files}
+    await run_in_threadpool(_write_files, writer, [(members[file.name], file) for file in files])
+    return members
+
+
+def _write_files(writer: ZipBundleWriter, files: list[tuple[str, ArchiveFile]]) -> None:
+    """Read and compress one backend file at a time in the worker thread."""
+    total = sum(member.bytes for member in writer.members)
+    for member, file in files:
+        data = file.read()
+        total += len(data)
+        if len(data) > MAX_RECORD or total > ARCHIVE_MAX_TOTAL_UNCOMPRESSED:
+            raise ProjectArchiveValidationError("Project archive exceeds the export size limit")
+        writer.write_member(member, data)
+        del data
+
+
+async def _export_evidence(
+    writer: ZipBundleWriter,
+    deps: ProjectArchiveServiceDeps,
+    project: _ArchiveProject,
+    selected: list[dict[str, Any]],
+) -> None:
+    """Write the supporting evidence of the selected versions. The evidence
+    store keys a project by its full name."""
+    if deps.code_evidence_store is None:
+        return
+    evidence = await run_in_threadpool(
+        deps.code_evidence_store.export_project_records, project.name,
+        [str(version.get("version") or "") for version in selected],
+    )
+    await run_in_threadpool(_write_documents, writer, {EVIDENCE: evidence})
+
+
+# -- import preview --------------------------------------------------------------
 
 
 async def preview_project_archive(
     deps: ProjectArchiveServiceDeps,
-    client: DTClient,
+    backends: ManagedBackends,
     *,
     archive_path: str,
 ) -> dict[str, Any]:
+    """What applying the archive would do. Nothing is written."""
     with closing(await run_in_threadpool(ProjectArchiveReader, archive_path)) as archive:
-        return await _preview_versions(archive, client)
+        return await _preview(archive, backends)
 
 
-async def _preview_versions(
-    archive: ProjectArchiveReader, client: DTClient,
-) -> dict[str, Any]:
+async def _preview(archive: ProjectArchiveReader, backends: ManagedBackends) -> dict[str, Any]:
     manifest = archive.manifest
-    project_name = (manifest.get("project") or {}).get("name") or (
-        manifest.get("source") or {}
-    ).get("project_name")
-
-    version_previews: list[dict[str, Any]] = []
-    warnings: list[str] = []
-    for entry in archive.entries:
-        version = await run_in_threadpool(archive.version, entry)
-        source_project = version["project"]
-        version_label = source_project.get("version") or ""
-        existing = await client.find_project_by_name_version(project_name, version_label)
-        assessment_count = len(version.get("assessments") or [])
-        empty_assessment_count = sum(
-            1
-            for assessment in version.get("assessments") or []
-            if _is_empty_analysis(assessment.get("analysis") or {})
-        )
-        version_previews.append(
-            {
-                "project_name": project_name,
-                "version": version_label,
-                "source_uuid": source_project.get("uuid"),
-                "target_uuid": existing.get("uuid") if existing else None,
-                "target_exists": bool(existing),
-                "finding_count": len(version.get("findings") or []),
-                "vulnerability_count": len(version.get("vulnerabilities") or []),
-                "assessment_count": assessment_count,
-                "restorable_assessment_count": assessment_count - empty_assessment_count,
-                "bom_component_count": len((version.get("bom") or {}).get("components") or []),
-            }
-        )
-
-    if any(item["target_exists"] for item in version_previews):
-        warnings.append("Existing project versions require update mode to be touched.")
-
+    project = _project_of_manifest(backends, manifest)
+    versions = [await _preview_version(archive, project, entry) for entry in archive.entries]
+    creates_project = await project.backend.project_missing(project.local_name)
+    evidence_records = (archive.evidence or {}).get("records", [])
     return {
         "schema_version": manifest.get("schema_version"),
         "created_at": manifest.get("created_at"),
-        "project_name": project_name,
-        "versions": version_previews,
-        "total_versions": len(version_previews),
-        "evidence_records": len((archive.evidence or {}).get('records', [])),
-        "attachment_versions": sum(len(json.loads(item['row']['attachments_json'])) for item in (archive.evidence or {}).get('records', [])),
-        "total_assessments": sum(item["assessment_count"] for item in version_previews),
-        "total_restorable_assessments": sum(
-            item["restorable_assessment_count"] for item in version_previews
+        "project_name": project.name,
+        "backend": project.backend.key,
+        # Applying creates the project first, which needs a sysadmin.
+        "creates_project": creates_project,
+        # Applying writes to another system, which export mode ``disabled`` forbids.
+        "writes_to_source": not project.backend.local,
+        "versions": versions,
+        "total_versions": len(versions),
+        "evidence_records": len(evidence_records),
+        "attachment_versions": sum(
+            len(json.loads(item["row"]["attachments_json"])) for item in evidence_records
         ),
-        "warnings": warnings,
+        "total_assessments": sum(item["assessment_count"] for item in versions),
+        "total_restorable_assessments": sum(
+            item["restorable_assessment_count"] for item in versions
+        ),
+        "warnings": _preview_warnings(project, versions, creates_project),
     }
+
+
+async def _preview_version(
+    archive: ProjectArchiveReader, project: _ArchiveProject, entry: dict[str, Any],
+) -> dict[str, Any]:
+    version = await run_in_threadpool(archive.version, entry)
+    source_project = version["project"]
+    version_label = source_project.get("version") or ""
+    existing = await project.backend.find_version(project.local_name, version_label)
+    assessments = version.get("assessments") or []
+    empty = sum(1 for item in assessments if _is_empty_analysis(item.get("analysis") or {}))
+    return {
+        "project_name": project.name,
+        "version": version_label,
+        "source_uuid": source_project.get("uuid"),
+        "target_uuid": existing.get("uuid") if existing else None,
+        "target_exists": bool(existing),
+        "finding_count": len(version.get("findings") or []),
+        "vulnerability_count": len(version.get("vulnerabilities") or []),
+        "assessment_count": len(assessments),
+        "restorable_assessment_count": len(assessments) - empty,
+        "bom_component_count": len((version.get("bom") or {}).get("components") or []),
+    }
+
+
+def _preview_warnings(
+    project: _ArchiveProject, versions: list[dict[str, Any]], creates_project: bool,
+) -> list[str]:
+    warnings = []
+    if any(item["target_exists"] for item in versions):
+        warnings.append("Existing project versions require update mode to be touched.")
+    if creates_project:
+        warnings.append(
+            f"The project {project.text} does not exist. Applying this archive creates it, "
+            "which only a sysadmin can do."
+        )
+    return warnings
+
+
+# -- import apply ----------------------------------------------------------------
 
 
 def _target_finding_entries(
@@ -676,253 +851,391 @@ def _find_target_finding(
     return "unmatched", None
 
 
+def _restorable_payload(
+    project_uuid: str,
+    target_entries: list[dict[str, Any]],
+    assessment: dict[str, Any],
+) -> tuple[str, dict[str, Any] | None]:
+    """The archived assessment as a write for the finding it belongs to now.
+
+    Returns the payload, or the reason there is none: ``skipped_empty`` for
+    an assessment that says nothing, ``ambiguous`` when several findings of
+    the restored version match, ``unmatched`` when none does.
+    """
+    analysis = assessment.get("analysis") or {}
+    if _is_empty_analysis(analysis):
+        return "skipped_empty", None
+    match_status, target = _find_target_finding(target_entries, assessment)
+    if match_status == "ambiguous":
+        return "ambiguous", None
+    component_uuid = ((target or {}).get("component") or {}).get("uuid")
+    vulnerability_uuid = ((target or {}).get("vulnerability") or {}).get("uuid")
+    if not component_uuid or not vulnerability_uuid:
+        return "unmatched", None
+    return "matched", {
+        "project_uuid": project_uuid,
+        "component_uuid": component_uuid,
+        "vulnerability_uuid": vulnerability_uuid,
+        "state": _analysis_state(analysis),
+        "details": _analysis_details(analysis),
+        "justification": _analysis_justification(analysis),
+        "suppressed": _analysis_suppressed(analysis),
+    }
+
+
+async def _save_restored_assessment(
+    deps: ProjectArchiveServiceDeps, backend: Any, payload: dict[str, Any], restored_by: str,
+) -> str:
+    """Put one archived assessment where the backend's assessments live.
+    Returns ``restored``, or ``queued`` when the backend did not take it now."""
+    if backend.local:
+        # mosa's assessment record is the only copy of a local backend's
+        # assessments (ADR 0024, decision 5). Recording the value there also
+        # exports it to the backend, at once and in every export mode.
+        await deps.cache_manager.persist_assessment_updates(
+            [payload], replace=True, author=restored_by
+        )
+        return "restored"
+    try:
+        # The response is restored from the text, mosa's record; the
+        # archived Dependency-Track field of its own is not read.
+        await backend.update_analysis(**with_analysis_response(payload))
+        deps.cache_manager._save_local_analysis(payload)
+    except Exception as refused:
+        try:
+            # It waits in the export queue instead.
+            await deps.cache_manager.queue_analysis_update(payload, replace=True)
+        except Exception:
+            # What the backend said is the error worth reporting.
+            raise refused from None
+        return "queued"
+    return "restored"
+
+
 async def _restore_version_assessments(
     deps: ProjectArchiveServiceDeps,
-    client: DTClient,
+    backend: Any,
     *,
     project_uuid: str,
-    target_findings: list[dict[str, Any]],
-    target_bom: dict[str, Any] | None,
+    target_entries: list[dict[str, Any]],
     assessments: list[dict[str, Any]],
+    restored_by: str,
 ) -> dict[str, Any]:
-    target_entries = _target_finding_entries(target_findings, target_bom)
-    restored = 0
-    skipped_empty = 0
-    unmatched = 0
-    ambiguous = 0
-    queued = 0
+    """Restore the archived assessments onto the findings of the restored
+    version, and count what happened to each."""
+    counts = {"restored": 0, "queued": 0, "skipped_empty": 0, "unmatched": 0, "ambiguous": 0}
     failed: list[dict[str, Any]] = []
 
     for assessment in assessments:
-        analysis = assessment.get("analysis") or {}
-        if _is_empty_analysis(analysis):
-            skipped_empty += 1
-            continue
-
-        match_status, target = _find_target_finding(target_entries, assessment)
-        if match_status == "ambiguous":
-            ambiguous += 1
-            continue
-        if not target:
-            unmatched += 1
-            continue
-
-        component_uuid = (target.get("component") or {}).get("uuid")
-        vulnerability_uuid = (target.get("vulnerability") or {}).get("uuid")
-        if not component_uuid or not vulnerability_uuid:
-            unmatched += 1
-            continue
-
-        payload = {
-            "project_uuid": project_uuid,
-            "component_uuid": component_uuid,
-            "vulnerability_uuid": vulnerability_uuid,
-            "state": _analysis_state(analysis),
-            "details": _analysis_details(analysis),
-            "justification": _analysis_justification(analysis),
-            "suppressed": _analysis_suppressed(analysis),
-        }
-
-        try:
-            # The response is restored from the text, mosa's record; the
-            # archived Dependency-Track field of its own is not read.
-            await client.update_analysis(**with_analysis_response(payload))
-            deps.cache_manager._save_local_analysis(payload)
-            restored += 1
-        except Exception as exc:
+        outcome, payload = _restorable_payload(project_uuid, target_entries, assessment)
+        if payload is not None:
             try:
-                await deps.cache_manager.queue_analysis_update(payload, replace=True)
-                queued += 1
-            except Exception:
+                outcome = await _save_restored_assessment(deps, backend, payload, restored_by)
+            except Exception as exc:
                 failed.append(
                     {
                         "component": (assessment.get("component") or {}).get("name"),
-                        "vulnerability": (
-                            assessment.get("vulnerability") or {}
-                        ).get("vulnId"),
+                        "vulnerability": (assessment.get("vulnerability") or {}).get("vulnId"),
                         "error": str(exc),
                     }
                 )
+                continue
+        counts[outcome] += 1
 
     flush_writes = getattr(deps.cache_manager, "flush_cache_writes", None)
     if callable(flush_writes):
         await flush_writes()
 
-    return {
-        "restored": restored,
-        "queued": queued,
-        "skipped_empty": skipped_empty,
-        "unmatched": unmatched,
-        "ambiguous": ambiguous,
-        "failed": failed,
-    }
+    return {**counts, "failed": failed}
 
 
 async def apply_project_archive(
     deps: ProjectArchiveServiceDeps,
-    client: DTClient,
+    backends: ManagedBackends,
     *,
     archive_path: str,
     mode: Literal["create_missing", "update"],
+    actor: ArchiveActor = _UNNAMED_ACTOR,
 ) -> dict[str, Any]:
-    require_source_writes()
+    """Apply the archive to the backend it came from. ``create_missing``
+    leaves an existing version alone; ``update`` replaces it."""
     if mode not in {"create_missing", "update"}:
         raise ProjectArchiveValidationError("mode must be create_missing or update")
 
     with closing(await run_in_threadpool(ProjectArchiveReader, archive_path, preflight=True)) as archive:
-        return await _apply_versions(archive, deps, client, mode)
+        project = _project_of_manifest(backends, archive.manifest)
+        _require_writes_allowed(project.backend)
+        return await _apply(archive, deps, backends, project, mode, actor)
 
 
-async def _apply_versions(
-    archive: ProjectArchiveReader, deps: ProjectArchiveServiceDeps, client: DTClient, mode: str,
+async def _apply(
+    archive: ProjectArchiveReader,
+    deps: ProjectArchiveServiceDeps,
+    backends: ManagedBackends,
+    project: _ArchiveProject,
+    mode: str,
+    actor: ArchiveActor,
 ) -> dict[str, Any]:
-    manifest = archive.manifest
-    project_name = (manifest.get("project") or {}).get("name") or (
-        manifest.get("source") or {}
-    ).get("project_name")
+    evidence = await _checked_evidence(deps, archive.evidence)
+    await _create_missing_project(backends, project, actor)
 
-    evidence = archive.evidence
-    if evidence:
-        if deps.code_evidence_store is None:
-            raise ProjectArchiveValidationError('This archive contains evidence but evidence storage is unavailable')
-        try:
-            await asyncio.to_thread(deps.code_evidence_store.import_project_records, evidence, dry_run=True)
-        except (ValueError, KeyError, TypeError) as exc:
-            raise ProjectArchiveValidationError(str(exc)) from exc
-    evidence_target_map: dict[str, dict[str, Any]] = {}
+    # Where each archived finding is in the restored versions, for the evidence.
+    evidence_targets: dict[str, dict[str, Any]] = {}
     version_results: list[dict[str, Any]] = []
     for entry in archive.entries:
         version = await run_in_threadpool(archive.version, entry)
-        source_project = version["project"]
-        version_label = source_project.get("version") or ""
-        existing = await client.find_project_by_name_version(project_name, version_label)
-
-        if existing and mode != "update":
-            version_results.append(
-                {
-                    "version": version_label,
-                    "status": "skipped_existing",
-                    "target_uuid": existing.get("uuid"),
-                    "assessment_result": None,
-                }
-            )
-            continue
-
-        target_uuid = existing.get("uuid") if existing else None
-        await client.upload_bom(
-            version.get("bom") or {},
-            project_uuid=target_uuid,
-            project_name=project_name,
-            project_version=version_label,
-            auto_create=True,
-        )
-        target_project = await client.wait_for_project_version(
-            project_name,
-            version_label,
-        )
-        if not target_project:
-            raise ProjectArchiveValidationError(
-                f"Dependency-Track did not expose restored version {project_name} {version_label}"
-            )
-
-        target_uuid = target_project["uuid"]
-        expected_findings = len(version.get("findings") or [])
-        target_findings = await client.wait_for_project_findings(
-            target_uuid,
-            expected_min_findings=1 if expected_findings else 0,
-        )
-        try:
-            target_bom = await client.get_bom(target_uuid)
-        except Exception:
-            target_bom = {}
-
-        # Map evidence by the same unambiguous component/advisory identity used
-        # for assessments; preserve source target identities and revision history.
-        target_entries = _target_finding_entries(target_findings, target_bom)
-        for source in version.get('findings') or []:
-            match, target_entry = _find_target_finding(target_entries, source)
-            if match != 'matched' or target_entry is None:
-                continue
-            target_finding = target_entry['finding']
-            component = target_finding.get('component') or {}
-            vulnerability = target_finding.get('vulnerability') or {}
-            old_key = finding_key(source_project.get('uuid'), source)
-            evidence_target_map[old_key] = {
-                'finding_uuid': finding_key(target_uuid, target_finding),
-                'project_uuid': target_uuid, 'component_uuid': component.get('uuid'),
-                'vulnerability_uuid': vulnerability.get('uuid'),
-            }
-
-        assessment_result = await _restore_version_assessments(
-            deps,
-            client,
-            project_uuid=target_uuid,
-            target_findings=target_findings,
-            target_bom=target_bom,
-            assessments=version.get("assessments") or [],
-        )
-        try:
-            await deps.cache_manager.refresh_project(target_uuid, client)
-        except Exception as exc:
-            deps.logger.debug("Failed to refresh restored archive project: %s", type(exc).__name__)
-
         version_results.append(
-            {
-                "version": version_label,
-                "status": "updated" if existing else "created",
-                "target_uuid": target_uuid,
-                "assessment_result": assessment_result,
-            }
+            await _apply_version(deps, archive, project, version, mode, actor, evidence_targets)
         )
 
-    unmatched_evidence_targets = []
-    if evidence:
-        evidence = copy.deepcopy(evidence)
-        for item in evidence['records']:
-            if deps.code_evidence_store.get(item['row']['evidence_id']) is not None:
-                continue
-            targets = json.loads(item['row']['targets_json'])
-            for target in targets:
-                source_key = target.get('finding_uuid')
-                mapped = evidence_target_map.get(source_key)
-                if mapped and mapped['finding_uuid'] != source_key:
-                    target['archive_source'] = {key: target.get(key) for key in mapped}
-                    target.update(mapped)
-                elif not mapped:
-                    unmatched_evidence_targets.append(str(source_key or 'Unknown source finding'))
-            item['row']['targets_json'] = json.dumps(targets, sort_keys=True)
-    evidence_result = await asyncio.to_thread(deps.code_evidence_store.import_project_records, evidence) if evidence else None
-    if evidence_result is not None:
-        evidence_result['unmatched_target_findings'] = unmatched_evidence_targets
     return {
-        "project_name": project_name,
+        "project_name": project.name,
         "mode": mode,
-        "evidence_result": evidence_result,
+        "evidence_result": await _import_evidence(deps, evidence, evidence_targets),
         "versions": version_results,
-        "summary": {
-            "created": sum(1 for item in version_results if item["status"] == "created"),
-            "updated": sum(1 for item in version_results if item["status"] == "updated"),
-            "skipped_existing": sum(
-                1 for item in version_results if item["status"] == "skipped_existing"
-            ),
-            "restored_assessments": sum(
-                (item.get("assessment_result") or {}).get("restored", 0)
-                for item in version_results
-            ),
-            "queued_assessments": sum(
-                (item.get("assessment_result") or {}).get("queued", 0)
-                for item in version_results
-            ),
-            "unmatched_assessments": sum(
-                (item.get("assessment_result") or {}).get("unmatched", 0)
-                for item in version_results
-            ),
-            "ambiguous_assessments": sum(
-                (item.get("assessment_result") or {}).get("ambiguous", 0)
-                for item in version_results
-            ),
-        },
+        "summary": _apply_summary(version_results),
     }
+
+
+async def _create_missing_project(
+    backends: ManagedBackends, project: _ArchiveProject, actor: ArchiveActor,
+) -> None:
+    """Create the project when its backend holds projects apart from their
+    versions and does not have this one (a direct project).
+
+    The rules are those for creating one by hand: only a sysadmin may, and
+    no other backend may hold the full name (ADR 0026, decision 9). Both are
+    checked before anything is written.
+    """
+    if not await project.backend.project_missing(project.local_name):
+        return
+    if not actor.may_create_projects:
+        raise ProjectArchiveForbidden(
+            f"The project {project.text} does not exist. Applying this archive would create "
+            "it, and only a sysadmin can create a project."
+        )
+    try:
+        clash = await backends.clash_of_new_project(project.backend, project.local_name)
+    except Exception as exc:
+        # Fail closed: without the other backends' lists the name cannot be checked.
+        raise ProjectArchiveValidationError(
+            f"The project {project.text} cannot be created: the project list of another "
+            "backend is unavailable, so its name cannot be checked."
+        ) from exc
+    if clash is not None:
+        raise ProjectArchiveValidationError(
+            f"The project {project.text} cannot be created, because its name would then mean "
+            f"more than one project: {clash.describe()}."
+        )
+    await project.backend.create_project(project.local_name, created_by=actor.name)
+
+
+async def _apply_version(
+    deps: ProjectArchiveServiceDeps,
+    archive: ProjectArchiveReader,
+    project: _ArchiveProject,
+    version: dict[str, Any],
+    mode: str,
+    actor: ArchiveActor,
+    evidence_targets: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Restore one version: its SBOM through the backend, then its
+    assessments onto the findings the restored version has."""
+    backend = project.backend
+    source_project = version["project"]
+    version_label = source_project.get("version") or ""
+    existing = await backend.find_version(project.local_name, version_label)
+    if existing and mode != "update":
+        return {
+            "version": version_label,
+            "status": "skipped_existing",
+            "target_uuid": existing.get("uuid"),
+            "assessment_result": None,
+        }
+
+    target_uuid = await backend.restore_version(
+        _archived_version(archive, project, version), existing=existing, restored_by=actor.name,
+    )
+    target_findings, target_bom = await _read_restored_version(deps, backend, target_uuid)
+    target_entries = _target_finding_entries(target_findings, target_bom)
+    evidence_targets.update(
+        _evidence_targets(source_project.get("uuid"), version, target_uuid, target_entries)
+    )
+    assessment_result = await _restore_version_assessments(
+        deps,
+        backend,
+        project_uuid=target_uuid,
+        target_entries=target_entries,
+        assessments=version.get("assessments") or [],
+        restored_by=actor.name,
+    )
+    try:
+        # Read from the version's own backend, as the scheduler reads it:
+        # the assessments just written are then part of the stored findings.
+        await deps.cache_manager.refresh_project(target_uuid, backend)
+    except Exception as exc:
+        deps.logger.debug("Failed to refresh restored archive project: %s", type(exc).__name__)
+    await _announce_restored_version(deps, backend, target_uuid, actor)
+    return {
+        "version": version_label,
+        "status": "updated" if existing else "created",
+        "target_uuid": target_uuid,
+        "assessment_result": assessment_result,
+    }
+
+
+def _archived_version(
+    archive: ProjectArchiveReader, project: _ArchiveProject, version: dict[str, Any],
+) -> ArchivedVersion:
+    """The version as its backend restores it. A backend file is read from
+    the archive only when the backend asks for it."""
+    files = tuple(
+        ArchiveFile(name, partial(archive.member, member))
+        for name, member in backend_members(version["entry"]).items()
+    )
+    return ArchivedVersion(
+        project=project.local_name,
+        version=version["project"].get("version") or "",
+        bom=version.get("bom") or {},
+        finding_count=len(version.get("findings") or []),
+        files=files,
+    )
+
+
+async def _read_restored_version(
+    deps: ProjectArchiveServiceDeps, backend: Any, project_uuid: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The findings and the BOM of a version that was just restored.
+
+    They are read through the cache manager, like those of any version: the
+    read is stored and the findings are followed before an assessment is
+    restored onto them.
+    """
+    if backend.local:
+        # mosa lists the versions of a local backend itself. Recorded now, the
+        # restored version has a sync row that names its backend, so the
+        # scheduler follows it from here on.
+        await deps.cache_manager.record_local_versions()
+    try:
+        bom = await deps.cache_manager.get_bom(backend, project_uuid, refresh=True)
+    except Exception as exc:
+        # Without the BOM a finding is matched by what it says of its
+        # component, which is less than the BOM knows.
+        deps.logger.debug("Failed to read the BOM of a restored version: %s", type(exc).__name__)
+        bom = None
+    findings = await deps.cache_manager.get_vulnerabilities(backend, project_uuid, refresh=True)
+    return findings, bom or {}
+
+
+async def _announce_restored_version(
+    deps: ProjectArchiveServiceDeps, backend: Any, project_uuid: str, actor: ArchiveActor,
+) -> None:
+    """Tell the sync scheduler about a restored version of a local backend.
+
+    Nothing else announces such a version: Dependency-Track's versions are
+    announced when its project list is read again. A failure does not fail
+    the import. The version is restored, and the scheduler finds it when it
+    next records the lists of the local backends.
+    """
+    if not backend.local or deps.local_version_changed is None:
+        return
+    try:
+        await deps.local_version_changed(project_uuid, actor.name)
+    except Exception as exc:
+        deps.logger.warning("Could not announce a restored version: %s", type(exc).__name__)
+
+
+def _apply_summary(version_results: list[dict[str, Any]]) -> dict[str, int]:
+    def versions_with(status: str) -> int:
+        return sum(1 for item in version_results if item["status"] == status)
+
+    def assessments(outcome: str) -> int:
+        return sum(
+            (item.get("assessment_result") or {}).get(outcome, 0) for item in version_results
+        )
+
+    return {
+        "created": versions_with("created"),
+        "updated": versions_with("updated"),
+        "skipped_existing": versions_with("skipped_existing"),
+        "restored_assessments": assessments("restored"),
+        "queued_assessments": assessments("queued"),
+        "unmatched_assessments": assessments("unmatched"),
+        "ambiguous_assessments": assessments("ambiguous"),
+    }
+
+
+# -- supporting evidence of an import ----------------------------------------------
+
+
+async def _checked_evidence(
+    deps: ProjectArchiveServiceDeps, evidence: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """The archive's evidence, validated before the first write."""
+    if not evidence:
+        return None
+    if deps.code_evidence_store is None:
+        raise ProjectArchiveValidationError('This archive contains evidence but evidence storage is unavailable')
+    try:
+        await asyncio.to_thread(deps.code_evidence_store.import_project_records, evidence, dry_run=True)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ProjectArchiveValidationError(str(exc)) from exc
+    return evidence
+
+
+def _evidence_targets(
+    source_project_uuid: str | None,
+    version: dict[str, Any],
+    target_uuid: str,
+    target_entries: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Where each archived finding of the version is now, by its key in the
+    archive. Evidence is mapped by the same unambiguous component and
+    advisory identity as assessments."""
+    targets: dict[str, dict[str, Any]] = {}
+    for source in version.get('findings') or []:
+        match, target_entry = _find_target_finding(target_entries, source)
+        if match != 'matched' or target_entry is None:
+            continue
+        target_finding = target_entry['finding']
+        component = target_finding.get('component') or {}
+        vulnerability = target_finding.get('vulnerability') or {}
+        targets[finding_key(source_project_uuid, source)] = {
+            'finding_uuid': finding_key(target_uuid, target_finding),
+            'project_uuid': target_uuid, 'component_uuid': component.get('uuid'),
+            'vulnerability_uuid': vulnerability.get('uuid'),
+        }
+    return targets
+
+
+async def _import_evidence(
+    deps: ProjectArchiveServiceDeps,
+    evidence: dict[str, Any] | None,
+    evidence_targets: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Store the archive's evidence, each target pointing at the finding it
+    is now. A target that moved keeps its source identity and revision
+    history under ``archive_source``."""
+    if not evidence:
+        return None
+    evidence = copy.deepcopy(evidence)
+    unmatched_targets = []
+    for item in evidence['records']:
+        if deps.code_evidence_store.get(item['row']['evidence_id']) is not None:
+            continue
+        targets = json.loads(item['row']['targets_json'])
+        for target in targets:
+            source_key = target.get('finding_uuid')
+            mapped = evidence_targets.get(source_key)
+            if mapped and mapped['finding_uuid'] != source_key:
+                target['archive_source'] = {key: target.get(key) for key in mapped}
+                target.update(mapped)
+            elif not mapped:
+                unmatched_targets.append(str(source_key or 'Unknown source finding'))
+        item['row']['targets_json'] = json.dumps(targets, sort_keys=True)
+    result = await asyncio.to_thread(deps.code_evidence_store.import_project_records, evidence)
+    result['unmatched_target_findings'] = unmatched_targets
+    return result
 
 
 @dataclass(frozen=True)
@@ -1041,26 +1354,34 @@ def enforce_project_archive_retention(archive_dir: str, retention_count: int) ->
                 pass
 
 
+async def _snapshot_project_names(
+    deps: ProjectArchiveServiceDeps, backends: ManagedBackends,
+) -> list[str]:
+    """The projects a snapshot archives, by full name: those of
+    ``MOSA_PROJECT_ARCHIVE_INCLUDE``, or every project of every backend.
+
+    Dependency-Track's projects come from its stored list, and the versions
+    of the other backends are listed now, as for the project list.
+    """
+    included = get_project_archive_include_names()
+    if included:
+        return included
+    versions = await with_direct_versions(
+        backends, None, deps.cache_manager.get_cached_project_versions()
+    )
+    return sorted({version["name"] for version in versions if version.get("name")})
+
+
 async def run_project_archive_snapshot_once(
     deps: ProjectArchiveServiceDeps,
-    client: DTClient,
+    backends: ManagedBackends,
 ) -> list[dict[str, Any]]:
-    include_names = get_project_archive_include_names()
-    if not include_names:
-        include_names = sorted(
-            {
-                project.get("name")
-                for project in deps.cache_manager.get_cached_project_versions()
-                if project.get("name")
-            }
-        )
-
     results: list[dict[str, Any]] = []
-    for project_name in include_names:
+    for project_name in await _snapshot_project_names(deps, backends):
         try:
             result = await export_project_archive(
                 deps,
-                client,
+                backends,
                 project_name=project_name,
                 refresh=True,
                 created_by="snapshot",

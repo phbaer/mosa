@@ -25,6 +25,16 @@ function openDialog() {
 
 afterEach(() => vi.resetAllMocks())
 
+it('shows the reason of the server when it refuses the request, also with 409, and does not call it a conflict', async () => {
+    const { dialog, scope } = openDialog()
+    const refusal = { response: { status: 409, data: { detail: 'The direct backend stores no assessments' } } }
+    vi.mocked(requestAssessmentChanges).mockRejectedValueOnce(refusal)
+    await dialog.submitRequestChanges('Explain')
+    expect(dialog.requestChangesError.value).toBe('The direct backend stores no assessments')
+    expect(dialog.requestChangesStale.value).toBe(false)
+    scope.stop()
+})
+
 it('submits the revisions seen on opening and prevents retry after a conflict', async () => {
     const { context, dialog, scope } = openDialog()
     context.originals.finding.mosaRevision++

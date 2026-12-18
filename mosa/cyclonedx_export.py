@@ -36,17 +36,14 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from cvss import CVSS2, CVSS3, CVSS4
-from cvss.exceptions import CVSSError
-
 from .assessment_model import (
     ANALYSIS_RESPONSES,
     FORMER_TEAM_NOTE,
     SEE_GLOBAL_ASSESSMENT,
-    render_assessment,
 )
-from .assessment_scopes import AMBIGUOUS, BASE, assessment_scopes
+from .assessment_scopes import coverage_of
 from .fixed_versions import grouped_recommendation
+from .matcher.cvss import band, base_score, version_of
 
 VARIANT_INVENTORY = "inventory"
 VARIANT_VDR = "vdr"
@@ -91,6 +88,21 @@ _ADVISORY_KEYS = (
 )
 
 
+# CycloneDX's rating method for each CVSS version.
+_METHODS = {"4.0": "CVSSv4", "3.1": "CVSSv31", "3.0": "CVSSv3", "2.0": "CVSSv2"}
+
+
+def cyclonedx_download_header(label: str, variant: str) -> str:
+    """The Content-Disposition of a CycloneDX download.
+
+    The label names the project version and comes from the URL. Only letters,
+    digits, '.', '_' and '-' reach the header, so a name can neither end the
+    quoted file name nor add a header line, and the value is always ASCII.
+    """
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", label).strip("_") or "sbom"
+    return f'attachment; filename="{safe}.{variant}.cdx.json"'
+
+
 def valid_property_prefix(value: str) -> bool:
     return bool(_PREFIX.match(value))
 
@@ -100,47 +112,19 @@ def valid_ticket_prefix(value: str) -> bool:
 
 
 def _method(vector: Any) -> str | None:
-    text = str(vector or "").strip()
-    if text.startswith("CVSS:4."):
-        return "CVSSv4"
-    if text.startswith("CVSS:3.1"):
-        return "CVSSv31"
-    if text.startswith("CVSS:3."):
-        return "CVSSv3"
-    if text.startswith("CVSS:2.") or re.match(r"^\(?AV:[NAL]", text):
-        return "CVSSv2"
-    return None
+    """CycloneDX's name for the CVSS version of a vector."""
+    return _METHODS.get(version_of(str(vector or "")) or "")
 
 
 def _severity(score: float | None) -> str | None:
-    if score is None:
-        return None
-    if score == 0:
-        return "none"
-    if score < 4:
-        return "low"
-    if score < 7:
-        return "medium"
-    if score < 9:
-        return "high"
-    return "critical"
+    """CycloneDX writes the CVSS band in lower case."""
+    rating = band(score)
+    return rating.lower() if rating else None
 
 
 def _computed_score(vector: Any) -> float | None:
     """The base score a CVSS vector states, or None when it cannot be read."""
-    text = str(vector or "").strip()
-    method = _method(text)
-    try:
-        if method == "CVSSv4":
-            return float(CVSS4(text).base_score)
-        if method in ("CVSSv31", "CVSSv3"):
-            return float(CVSS3(text).base_score)
-        if method == "CVSSv2":
-            bare = re.sub(r"^CVSS:2\.\d/", "", text.strip("()"))
-            return float(CVSS2(bare).base_score)
-    except (CVSSError, ValueError, TypeError, ArithmeticError, KeyError):
-        return None
-    return None
+    return base_score(str(vector or ""))
 
 
 def _number(value: Any) -> float | None:
@@ -629,45 +613,32 @@ def _properties(
     return [{"name": f"{prefix}:{name}", "value": value} for name, value in properties]
 
 
-def _scope_properties(
-    fields_of_vulnerability: list[dict[str, Any]], prefix: str
-) -> list[dict[str, str]]:
-    """The version override of a vulnerability in this project version, from
-    the scope its findings put the version in (ADR 0010 section 11): none
-    for base; label, reason and status for an override, on every finding of
-    the version, inherited ones included."""
-    if not any(fields.get("version_override") for fields in fields_of_vulnerability):
-        return []
-    # The same scope rule as everywhere else: the findings of this version,
-    # as texts, through ``assessment_scopes``.
-    view = assessment_scopes(
-        {
-            "affected_versions": [
-                {
-                    "project_uuid": "version",
-                    "components": [
-                        {
-                            "analysis_state": fields["state"],
-                            "analysis_details": render_assessment(fields),
-                        }
-                        for fields in fields_of_vulnerability
-                    ],
-                }
-            ]
+def _dedicated_properties(fields: dict[str, Any], prefix: str) -> list[dict[str, str]]:
+    """The dedicated records among an entry's assessments (ADR 0033): the
+    team decisions that hold for named versions only, each with its state,
+    versions, reason and review status. ``fields`` are those of this project
+    version's decisive blocks, so every record listed applies to it."""
+    records = []
+    for team in fields["teams"]:
+        if team["historical"] or not team.get("decides_versions"):
+            continue
+        text, _assessors, _reviewers = _without_people(team["details"])
+        record = {
+            "team": team["team"],
+            "state": team["state"],
+            "versions": list(coverage_of(team["decides_versions"])),
+            "reason": next((line.strip() for line in text.splitlines() if line.strip()), ""),
+            "status": "pending" if fields["pending_review"] else "approved",
         }
-    )
-    name = view.version_scopes.get("version", BASE)
-    if name == BASE:
+        records.append(
+            json.dumps({name: value for name, value in record.items() if value}, ensure_ascii=False)
+        )
+    if not records:
         return []
-    if name == AMBIGUOUS:
-        properties = [("assessment_scope", AMBIGUOUS)]
-    else:
-        scope = next(scope for scope in view.scopes if scope.name == name)
-        properties = [("assessment_scope", "version_override"), ("version_override", str(scope.label))]
-        if scope.reason:
-            properties.append(("version_override_reason", scope.reason))
-        properties.append(("version_override_status", "pending" if scope.pending else "approved"))
-    return [{"name": f"{prefix}:{name}", "value": value} for name, value in properties]
+    return [
+        {"name": f"{prefix}:assessment_scope", "value": "dedicated"},
+        *({"name": f"{prefix}:dedicated_assessment", "value": record} for record in records),
+    ]
 
 
 def _historical(team: dict[str, Any]) -> str:
@@ -984,7 +955,8 @@ def build_vdr(
 ) -> dict[str, Any]:
     """The BOM with its findings and their assessments.
 
-    ``assessments[i]`` holds the atomic fields of ``findings[i]``. Findings of
+    ``assessments[i]`` holds the atomic fields of ``findings[i]``, read from
+    the blocks that decide this project version (``decisive_details``). Findings of
     one vulnerability that share the same assessment become one entry with
     several ``affects``; differing assessments become separate entries.
 
@@ -1068,14 +1040,19 @@ def build_vdr(
     refs = _component_refs(document)
     aliases = _alias_groups(findings)
     groups: dict[tuple[Any, ...], dict[str, Any]] = {}
-    fields_by_vulnerability: dict[str, list[dict[str, Any]]] = {}
     for finding, fields in zip(findings, assessments):
         vulnerability = finding.get("vulnerability") or {}
         component = finding.get("component") or {}
+        if vulnerability.get("mosaSource") == "direct" and fields["pending_review"]:
+            # Keep the rationale and review status for audit. The machine
+            # verdict and rating must not imply a pending decision is final.
+            fields = {
+                **fields, "state": "IN_TRIAGE", "response": None,
+                "rescored_score": None, "rescored_vector": None,
+            }
         vuln_id = str(vulnerability.get("vulnId") or vulnerability.get("uuid") or "")
         if not vuln_id:
             continue
-        fields_by_vulnerability.setdefault(vuln_id, []).append(fields)
         signature = (
             vuln_id,
             fields["state"], fields["suppressed"], fields["pending_review"],
@@ -1083,7 +1060,7 @@ def build_vdr(
             fields.get("response"),
             tuple(
                 (team["team"], team["state"], team["justification"], team["details"],
-                 team["historical"])
+                 team["historical"], team.get("decides_versions"))
                 for team in fields["teams"]
             ),
         )
@@ -1098,7 +1075,6 @@ def build_vdr(
 
     recommendations = _Recommendations(fixed_versions, property_prefix)
     per_id: dict[str, int] = {}
-    scope_properties: dict[str, list[dict[str, str]]] = {}
     vulnerabilities: list[dict[str, Any]] = []
     annotations: list[dict[str, Any]] = list(document.get("annotations") or [])
     # A stable order, so the same split gives each entry the same bom-ref in
@@ -1160,10 +1136,6 @@ def build_vdr(
             entry["analysis"] = analysis
         entry["affects"] = [{"ref": ref} for ref in group["refs"]]
         own_annotations, borrowed, undated = _annotations(read, bom_ref, moment)
-        if vuln_id not in scope_properties:
-            scope_properties[vuln_id] = _scope_properties(
-                fields_by_vulnerability[vuln_id], property_prefix
-            )
         same_issue = sorted({
             str(other)
             for component in group["components"]
@@ -1176,7 +1148,7 @@ def build_vdr(
             *_properties(
                 fields, read, property_prefix, borrowed=borrowed, undated=undated
             ),
-            *scope_properties[vuln_id],
+            *_dedicated_properties(fields, property_prefix),
             *provenance,
             *(
                 [{"name": f"{property_prefix}:same_issue_as", "value": ", ".join(same_issue)}]

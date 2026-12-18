@@ -118,7 +118,11 @@ browser tests. Frontend jobs select Node.js 26 and reuse npm's download cache.
 The single-platform image builds reuse inline cache metadata from the `dev`
 images and exclude CI virtual environments from their build contexts. SBOM
 generation is reproducible and consumes frozen dependency state without
-rewriting project manifests or lockfiles in CI.
+rewriting project manifests or lockfiles in CI. The backend SBOM describes the
+runtime only: it is scanned from an environment synced with `--no-dev`, so test
+and lint tools such as pytest, ruff and cyclonedx-bom are not listed. Every
+component it lists is reachable from the project root; the build fails when one is not
+(`scripts/check_sbom_reachability.py`, run on both SBOMs).
 The committed frontend lockfile resolves packages only from the default
 `registry.npmjs.org` registry; do not persist private registry or mirror URLs.
 
@@ -238,6 +242,8 @@ without a key of at least 32 bytes (see [Deployment](deployment.md)). Start the 
 `cd frontend && npm run dev`.
 
 ## Testing Notes
+
+The WID advisory signature tests (`tests/test_matcher_signatures.py`) run gpg, so gpg must be on the PATH. The container images install it, and the backend test job of the build workflow installs it when the runner has none.
 
 Use the `make_cache_manager` fixture when a backend test needs a cache manager
 for the duration of the test. Each test starts with its own copy of an empty,

@@ -249,7 +249,7 @@ def test_self_approved_finding_does_not_complete_an_unassessed_version():
     assert group["list_metadata"]["assessment_complete"] is False
 
 
-def test_global_approval_uses_team_authors_across_findings_and_respects_version_overrides():
+def test_global_approval_uses_team_authors_across_findings_and_respects_dedicated_records():
     def flags(team_text):
         return _group({"tags": ["Core"], "instances": [
             {"project_version": "1", "analysis_state": "NOT_AFFECTED", "analysis_details":
@@ -259,4 +259,4 @@ def test_global_approval_uses_team_authors_across_findings_and_respects_version_
 
     team = "--- [Team: Core] [State: NOT_AFFECTED] [Assessed By: rita] ---"
     assert flags(team) == ["Core"]
-    assert flags("[Version Override: maintained]\n" + team) == []
+    assert flags(team.replace(" ---", " [Decides Versions: 2] ---")) == []

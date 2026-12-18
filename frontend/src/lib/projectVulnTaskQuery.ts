@@ -1,3 +1,4 @@
+import type { FoundBySource } from './foundBy'
 import type { TaskVulnGroupListQuery } from './api'
 import { expandLifecycleSelection } from './projectLifecycleFilters'
 import type { InconsistencyReason } from '../types'
@@ -18,6 +19,7 @@ export interface BuildTaskVulnGroupListQueryInput {
     lifecycleFilters: readonly string[]
     teamAssessmentFilter?: string
     inconsistencyReasonFilters?: readonly InconsistencyReason[]
+    foundByFilters?: readonly FoundBySource[]
     defaultLifecycleFilters: readonly string[]
     analysisFilters: readonly string[]
     defaultAnalysisFilters: readonly string[]
@@ -86,6 +88,7 @@ export function buildTaskVulnGroupListQuery({
     lifecycleFilters,
     teamAssessmentFilter = 'ANY',
     inconsistencyReasonFilters = [],
+    foundByFilters = [],
     defaultLifecycleFilters,
     analysisFilters,
     defaultAnalysisFilters,
@@ -135,6 +138,7 @@ export function buildTaskVulnGroupListQuery({
         flags: [...flagFilters],
         lifecycle: parsedSearch.teamTerms.length ? ['__NO_MATCH__'] : lifecycle,
         inconsistency_reason: [...inconsistencyReasonFilters],
+        found_by: [...foundByFilters],
         analysis,
         tag: '',
         team: teamFilters ? '' : tagFilter,

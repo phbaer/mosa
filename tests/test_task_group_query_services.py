@@ -753,7 +753,7 @@ def test_incomplete_is_global_with_any_team_coverage_and_counts_are_stable():
         group["list_metadata"].update(lifecycle="INCOMPLETE", assessed_teams=assessed)
     index = query_services.build_task_group_query_index(groups)
     for scope in [{"team": "Team A"}, {"tag": "Alias"}, {"tag": "Team A"}, {"q": "Team A"}]:
-        def query(coverage):
+        def query(coverage, scope=scope):
             return _query(index, lifecycle=["INCOMPLETE"], team_assessment=coverage,
                           team_aliases={"alias a": "Team A"}, **scope)
         initial = query("ANY")

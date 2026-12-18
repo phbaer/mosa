@@ -199,10 +199,6 @@ async def test_a_version_without_stored_findings_or_digest_is_read(tmp_path):
         connection.execute(
             "DELETE FROM source_snapshots WHERE kind = 'findings' AND project_uuid = 'p2'"
         )
-    # As after a restart: nothing of p2's findings left in memory either.
-    with manager._memory_cache_lock:
-        manager._memory_cache.pop(manager._findings_path("p2"), None)
-
     scheduler.request_reads([f"p{i}" for i in range(6)], by="rita")
     for _ in range(3):
         await scheduler.run_cycle(source)

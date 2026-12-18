@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { projectLabelOfId } from '../lib/projectNames'
 import { computed, onMounted, ref } from 'vue'
 import { Copy, KeyRound, RefreshCw, Trash2 } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
@@ -10,6 +11,7 @@ import {
     revokeAccessToken,
 } from '../lib/api'
 import type { AccessTokenAuditEntry, AccessTokenInfo, AccessTokenListing } from '../lib/api'
+import { tokenStatus } from '../lib/accessTokens'
 
 const props = defineProps<{ isReviewer: boolean }>()
 const { t, locale } = useI18n()
@@ -35,12 +37,6 @@ const errorMessage = (err: any, fallback: string): string =>
 
 const formatDate = (value: string | null): string =>
     value ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : t('tokens.never')
-
-const tokenStatus = (token: AccessTokenInfo): 'Active' | 'Revoked' | 'Expired' => {
-    if (token.revoked_at) return 'Revoked'
-    if (new Date(token.expires_at).getTime() <= Date.now()) return 'Expired'
-    return 'Active'
-}
 
 const canCreate = computed(() =>
     name.value.trim().length > 0
@@ -111,7 +107,9 @@ const revoke = async (token: AccessTokenInfo) => {
 
 const auditTarget = (entry: AccessTokenAuditEntry): string => {
     const target = entry.target || {}
-    return [target.project, target.vulnerability, target.team]
+    // The entry names the project by its ID; the list shows its label.
+    const project = typeof target.project === 'string' ? projectLabelOfId(target.project) : ''
+    return [project, target.vulnerability, target.team]
         .filter((part) => typeof part === 'string' && part)
         .join(' · ')
 }
@@ -268,14 +266,14 @@ onMounted(load)
                                 </td>
                                 <td class="py-2 pr-4">
                                     <span
-                                        :class="tokenStatus(token) === 'Active' ? 'text-green-400' : 'text-gray-500'"
-                                    >{{ t(`tokens.${tokenStatus(token).toLowerCase()}`) }}</span>
+                                        :class="tokenStatus(token) === 'active' ? 'text-green-400' : 'text-gray-500'"
+                                    >{{ t(`tokens.${tokenStatus(token)}`) }}</span>
                                 </td>
                                 <td class="py-2 pr-4">{{ formatDate(token.last_used_at) }}</td>
                                 <td class="py-2 pr-4">{{ formatDate(token.expires_at) }}</td>
                                 <td class="py-2 text-right">
                                     <button
-                                        v-if="tokenStatus(token) === 'Active'"
+                                        v-if="tokenStatus(token) === 'active'"
                                         type="button"
                                         class="inline-flex items-center gap-1 rounded border border-red-800 px-2 py-1 text-xs text-red-300 hover:bg-red-900/40 disabled:opacity-50"
                                         :disabled="revoking === token.id"

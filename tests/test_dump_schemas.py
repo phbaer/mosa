@@ -255,9 +255,11 @@ def test_origin_is_an_open_string():
     assert origin == {"$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"}
 
 
-def test_token_scope_enum_matches_the_code():
-    scopes = schemas.load_schema("access_token")["properties"]["scopes"]["items"]
-    assert set(scopes["enum"]) == set(access_token_services.VALID_SCOPES)
+def test_token_scopes_match_the_code():
+    fixed, upload = schemas.load_schema("access_token")["properties"]["scopes"]["items"]["anyOf"]
+    assert set(fixed["enum"]) == set(access_token_services.VALID_SCOPES)
+    # Since schema version 2: the upload of SBOMs for one named direct project.
+    assert upload["pattern"] == f"^{access_token_services.SCOPE_SBOM_UPLOAD_PREFIX}.+$"
 
 
 def test_state_enum_matches_the_states_the_code_knows():

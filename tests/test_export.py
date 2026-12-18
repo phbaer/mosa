@@ -2,7 +2,7 @@
 
 from contextlib import closing
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -102,6 +102,13 @@ async def test_disabled_export_keeps_local_edits_and_rejects_source_writes(clien
     changed = next(item for item in before["pending"] if item["component_uuid"] == "component-1")
     assert changed["local"]["analysisState"] == "EXPLOITABLE"
 
+    # The preview of a Dependency-Track archive. Applying it writes to the
+    # source; applying the archive of a direct project does not, and is
+    # allowed (tests/test_project_archive_routes.py).
+    monkeypatch.setitem(main.project_archive_tasks, "preview", {
+        "_owner": "rita", "_upload": object(), "kind": "import_preview", "status": "completed",
+        "result": {"writes_to_source": True},
+    })
     for path, body in (
         ("/api/export", {}),
         ("/api/export", {"update_ids": [changed["update_id"]]}),
@@ -336,6 +343,17 @@ async def test_an_export_for_a_deleted_project_still_shows_product_and_version(
 
 
 # -- CycloneDX documents -----------------------------------------------------
+
+
+def test_vdr_waits_for_current_managed_matches(client, queued, monkeypatch):
+    from mosa.feed_findings import MatchPending
+
+    monkeypatch.setattr(main.cache_manager, "feed_findings_on", lambda: True)
+    monkeypatch.setattr(main.cache_manager, "finding_origins", Mock(side_effect=MatchPending()))
+    response = client.get("/api/project/p1/cyclonedx")
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"
+    assert response.json()["detail"] == str(MatchPending())
 
 
 def test_vdr_carries_the_local_assessments_not_yet_exported(client, queued, monkeypatch):
@@ -676,7 +694,7 @@ async def test_a_row_for_an_old_record_is_named_and_gets_its_alias(client, queue
         )
     lifecycle._presence.clear()
     main.cache_manager._save_project_cache(
-        main.cache_manager._project_vulns_path("p1"),
+        main.cache_manager._project_vulns_ref("p1"),
         [{"uuid": "vuln-1", "vulnId": "CVE-2026-0001"}],
         project_uuid="p1",
     )

@@ -12,9 +12,6 @@ from .assessment_model import (
     analysis_response,
     render_team_block,
     set_shared_response,
-    set_shared_version_override,
-    version_override,
-    with_version_override,
 )
 from .assessment_restore_services import refresh_group_restore_metadata
 from .assessment_review import (
@@ -24,9 +21,17 @@ from .assessment_review import (
     strip_changes_requests,
     with_changes_requests,
 )
-from .assessment_scopes import Scope, ScopeView, assessment_scopes
+from .assessment_scopes import (
+    Scope,
+    ScopeView,
+    Version,
+    assessment_scopes,
+    decisive_details,
+    scoped_group,
+)
 from .dependency_graph import DependencyGraph, upward_paths
 from .finding_keys import finding_key
+from .matcher.cvss import severity_of, valid_score
 from .severity_services import SEVERITIES, original_severity
 from .ssvc_services import DETAILS as SSVC_DETAILS
 from .ssvc_services import mask_details as mask_ssvc_details
@@ -50,6 +55,8 @@ RE_ANY_VECTOR = re.compile(r"\b(CVSS:\d\.\d/\S+|AV:[NLA]/\S+)")
 
 DEFAULT_DEPENDENCY_CHAIN_LIMIT = 100
 
+# The alias keys whose ids join findings into one group. ``euvdId`` is not
+# Dependency-Track's: the native matcher writes it (ADR 0009, decision 8).
 _ALLOWED_ALIAS_KEYS = {
     "cveId",
     "ghsaId",
@@ -59,6 +66,7 @@ _ALLOWED_ALIAS_KEYS = {
     "gsdId",
     "vulnDbId",
     "bdsaId",
+    "euvdId",
 }
 
 # Base metric keys by CVSS major version. Everything else (temporal,
@@ -76,6 +84,54 @@ _CVSS_BASE_METRIC_KEYS = {
 def _text_or_none(value: Any) -> str | None:
     text = str(value).strip() if value is not None else ""
     return text or None
+
+
+# What the advisory feeds say about a vulnerability beyond its severity and CWEs.
+# Direct projects carry these from the matcher; Dependency-Track records have none.
+ADVISORY_LIST_KEYS = ("descriptions", "severities", "cpes", "products", "links", "mitigations")
+
+
+# Items that a feed states per source stay per source; the others are the same fact from several feeds.
+CONTENT_DEDUPED_KEYS = ("cpes",)
+
+
+_MARKDOWN_URL = re.compile(r"https?://[^\s<>()\[\]]+")
+
+
+def _merge_advisory(group: dict[str, Any], vulnerability: dict[str, Any]) -> None:
+    """Add one record's advisory fields to its group, each distinct item once, in order."""
+    if "links" not in vulnerability and isinstance(vulnerability.get("references"), str):
+        # Dependency-Track keeps the references as markdown; their links are the record's references.
+        label = str(vulnerability.get("source") or "").strip()
+        urls = dict.fromkeys(_MARKDOWN_URL.findall(vulnerability["references"]))
+        vulnerability = {**vulnerability, "links": [{"url": url, "source": label} for url in urls]}
+    for key in ADVISORY_LIST_KEYS:
+        items = group.setdefault(key, [])
+        for item in vulnerability.get(key) or []:
+            if key in CONTENT_DEDUPED_KEYS:
+                content = {name: value for name, value in item.items() if name != "source"}
+                if any({name: value for name, value in existing.items() if name != "source"} == content
+                       for existing in items):
+                    continue
+            elif item in items:
+                continue
+            items.append(item)
+    if vulnerability.get("mosaSource") == "direct":
+        group["mosaSource"] = "direct"
+    # A direct finding lists the feeds of its records; a Dependency-Track record names one source.
+    named = vulnerability.get("advisory_sources")
+    if not isinstance(named, list):
+        named = [vulnerability.get("source")]
+    labels = group.setdefault("advisory_sources", [])
+    for label in named:
+        label = str(label or "").strip()
+        if label and label not in labels:
+            labels.append(label)
+    # Other CVEs a record of this vulnerability names as well (direct findings; ADR 0009, decision 8).
+    shared = group.setdefault("sharedWith", [])
+    for vuln_id in vulnerability.get("sharedWith") or []:
+        if vuln_id not in shared:
+            shared.append(vuln_id)
 
 
 def vulnerability_cwes(vulnerability: dict[str, Any]) -> list[dict[str, Any]]:
@@ -351,16 +407,9 @@ def get_user_roles_path() -> str:
 
 
 def score_to_severity(score: float) -> str:
-    """Maps CVSS score to DT severity bands."""
-    if score >= 9.0:
-        return "CRITICAL"
-    if score >= 7.0:
-        return "HIGH"
-    if score >= 4.0:
-        return "MEDIUM"
-    if score > 0.0:
-        return "LOW"
-    return "INFO"
+    """The severity band of a CVSS score as Dependency-Track names it. A score
+    above the scale is rated as its top; anything that is no score is INFO."""
+    return severity_of(valid_score(min(score, 10.0))) or "INFO"
 
 
 def load_user_roles(path: str = None) -> dict[str, Any] | None:
@@ -395,20 +444,42 @@ def load_rescore_rules(path: str = None) -> dict[str, Any] | None:
         return None
 
 
-def get_user_profile(username: str, roles_map: dict | None = None) -> dict:
+def _directory_entry(username: str, roles_map: dict | None) -> dict:
+    """The user's entry in the user directory, as a profile object."""
     if roles_map is None:
         roles_map = load_user_roles()
     entry = roles_map.get(username) if isinstance(roles_map, dict) else None
     if isinstance(entry, str):
         entry = {"role": entry}
-    if not isinstance(entry, dict):
-        entry = {}
+    return entry if isinstance(entry, dict) else {}
+
+
+def get_user_profile(username: str, roles_map: dict | None = None) -> dict:
+    entry = _directory_entry(username, roles_map)
     teams = entry.get("teams", [])
     return {
         "role": "REVIEWER" if str(entry.get("role")).upper() == "REVIEWER" else "ANALYST",
         "sysadmin": entry.get("sysadmin") is True or username == os.getenv("MOSA_BOOTSTRAP_SYSADMIN"),
         "teams": [team for team in teams if isinstance(team, str)] if isinstance(teams, list) else [],
     }
+
+
+def is_automation_user(username: str, roles_map: dict | None = None) -> bool:
+    """Whether the user directory marks ``username`` as an account for a
+    machine, such as a CI pipeline (ADR 0025). It holds SBOM upload tokens
+    and cannot sign in. A sysadmin is never one, so marking the bootstrap
+    administrator cannot close the operator's way back in."""
+    entry = _directory_entry(username, roles_map)
+    return entry.get("automation") is True and not get_user_profile(username, {username: entry})["sysadmin"]
+
+
+def automation_users(roles_map: dict | None = None) -> list[str]:
+    """The automation users of the user directory, by name."""
+    if roles_map is None:
+        roles_map = load_user_roles()
+    if not isinstance(roles_map, dict):
+        return []
+    return sorted(name for name in roles_map if isinstance(name, str) and is_automation_user(name, roles_map))
 
 
 def get_user_role(username: str, roles_map: dict | None = None) -> str:
@@ -1286,6 +1357,14 @@ def group_vulnerabilities(
                         groups[canonical_id]["cvss_score"] = new_cvss_score
                         groups[canonical_id]["cvss_vector"] = new_cvss_vector
 
+            _merge_advisory(groups[canonical_id], vuln)
+            # The mark is on the finding, not its vulnerability: which source gives it
+            # (ADR 0023, decision 15). The group keeps the union of the marks.
+            origins = groups[canonical_id].setdefault("mosaFoundBy", [])
+            for origin in finding.get("mosaFoundBy") or []:
+                if origin not in origins:
+                    origins.append(origin)
+
             # Prepare component info
             component = finding.get("component", {})
             comp_uuid = component.get("uuid")
@@ -1393,7 +1472,14 @@ def group_vulnerabilities(
                 "component_group": comp_group,
                 "component_purl": comp_purl,
                 "component_version": comp_ver,
+                # The version the native matcher compared (that of the package URL); absent for Dependency-Track.
+                "matched_version": (finding.get("matching") or {}).get("version"),
+                **({"inventory_fingerprint": inventory,
+                    "inventory_coverage_incomplete": finding.get("mosaCoverageIncomplete")}
+                   if (inventory := finding.get("mosaInventoryFingerprint")) else {}),
                 "component_uuid": comp_uuid,
+                # Which source gives the finding (ADR 0023, decision 15).
+                "found_by": list(finding.get("mosaFoundBy") or []),
                 "vulnerability_uuid": vuln.get("uuid"),
                 "finding_uuid": finding_key(proj_uuid, finding),
                 "attributed_on": attributed_on,
@@ -1561,6 +1647,19 @@ def _display_state(instances: list[dict[str, Any]]) -> str:
     return "INCONSISTENT"
 
 
+def _found_by_key(found_by: Any) -> str:
+    """The key of a component finding's sources: ``dependency-track``, ``feeds``,
+    ``both``, or ``unmarked`` for a finding without a mark."""
+    sources = set(found_by or [])
+    if {"dependency-track", "feeds"} <= sources:
+        return "both"
+    if "feeds" in sources:
+        return "feeds"
+    if "dependency-track" in sources:
+        return "dependency-track"
+    return "unmarked"
+
+
 def calculate_statistics(grouped_vulns: list[dict[str, Any]]) -> dict[str, Any]:
     """
     Calculates statistics from grouped vulnerabilities.
@@ -1577,8 +1676,10 @@ def calculate_statistics(grouped_vulns: list[dict[str, Any]]) -> dict[str, Any]:
         "total_unique": len(grouped_vulns),
         "total_findings": 0,
         "affected_projects_count": 0,
-        # Groups with a version override (ADR 0010).
-        "groups_with_overrides": 0,
+        # Groups with a dedicated record (ADR 0033).
+        "groups_with_dedicated_records": 0,
+        # Component findings by the source that gives them (ADR 0023, decision 15).
+        "found_by_counts": {"dependency-track": 0, "feeds": 0, "both": 0, "unmarked": 0},
     }
 
     project_uuids = set()
@@ -1605,15 +1706,17 @@ def calculate_statistics(grouped_vulns: list[dict[str, Any]]) -> dict[str, Any]:
                     stats["finding_state_counts"].get(fv_state, 0) + 1
                 )
 
+                stats["found_by_counts"][_found_by_key(comp.get("found_by"))] += 1
+
                 all_instances.append(comp)
 
         from .assessment_scopes import assessment_scopes
 
         view = assessment_scopes(group)
-        if view.has_overrides:
-            # Each scope decides on its own; an approved override is never
-            # INCONSISTENT only because it differs from base (ADR 0010).
-            stats["groups_with_overrides"] += 1
+        if view.has_dedicated:
+            # Each scope decides on its own; a dedicated record is never
+            # INCONSISTENT only because it differs from base (ADR 0033).
+            stats["groups_with_dedicated_records"] += 1
             primary = view.primary
             scope_states = {
                 scope.name: _display_state(scope.instances)
@@ -1621,7 +1724,7 @@ def calculate_statistics(grouped_vulns: list[dict[str, Any]]) -> dict[str, Any]:
                 if scope.instances
             }
             values = set(scope_states.values())
-            if view.ambiguous or "INCONSISTENT" in values:
+            if "INCONSISTENT" in values:
                 display_state = "INCONSISTENT"
             elif "INCOMPLETE" in values or (
                 "NOT_SET" in values and len(values) > 1
@@ -1779,6 +1882,7 @@ def _parse_assessment_blocks_uncached(details: str) -> tuple[str, list[dict[str,
                     "ticket": parsed_tags.get("Ticket"),
                     "evidence_reviewed": parsed_tags.get("Evidence Reviewed"),
                     "version_coverage": parsed_tags.get("Version Coverage"),
+                    "decides_versions": parsed_tags.get("Decides Versions"),
                     "timestamp": timestamp,
                     "details": content,
                 }
@@ -1789,6 +1893,39 @@ def _parse_assessment_blocks_uncached(details: str) -> tuple[str, list[dict[str,
 
 def _assessment_team_key(value: Any) -> str:
     return str(value or "").strip().casefold()
+
+
+_IDENTITY_SEPARATOR = "\x1f"
+
+
+def _coverage_key(value: Any) -> str:
+    """The versions a coverage tag lists, casefolded, sorted and joined; ""
+    for a block without coverage (ADR 0033)."""
+    items = {item.strip().casefold() for item in str(value or "").split(",") if item.strip()}
+    return ",".join(sorted(items))
+
+
+def _block_identity(team: Any, coverage: Any = None) -> str:
+    """What makes a team block one block: its team and the versions it
+    decides. A block without coverage is the team's own decision for every
+    version and keeps the team's name as its identity, so blocks that name no
+    version are compared exactly as before (ADR 0033)."""
+    key = _assessment_team_key(team)
+    covered = _coverage_key(coverage)
+    return f"{key}{_IDENTITY_SEPARATOR}{covered}" if covered else key
+
+
+def _identity_team(identity: str) -> str:
+    return identity.split(_IDENTITY_SEPARATOR, 1)[0]
+
+
+def _coverage_text(value: Any) -> str | None:
+    """The coverage of a block as stored: the listed versions in the order
+    given, without repeats; None without coverage."""
+    items = list(dict.fromkeys(
+        item.strip() for item in str(value or "").split(",") if item.strip()
+    ))
+    return ", ".join(items) or None
 
 
 def _tickets(value: Any) -> list[str]:
@@ -1826,7 +1963,7 @@ def _block_key(block: dict[str, Any]) -> tuple[Any, ...]:
     own and are only merged with an identical record."""
     if block.get("historical"):
         return ("historical", *_record_key(block))
-    return ("active", _assessment_team_key(block.get("team")))
+    return ("active", _block_identity(block.get("team"), block.get("decides_versions")))
 
 
 def _deduplicate_assessment_blocks(
@@ -1841,7 +1978,7 @@ def _deduplicate_assessment_blocks(
             continue
         key = _block_key(block)
         candidate = dict(block)
-        if key[1] == "general":
+        if _identity_team(key[1]) == "general":
             candidate["team"] = "General"
         existing = unique.get(key)
         if existing is None:
@@ -1869,15 +2006,23 @@ def clear_global_assessment(details: str) -> str:
         for start, end, key, historical in _team_block_spans(text)
         if key != "general" or historical
     ]
-    return with_changes_requests(
-        with_version_override("\n\n".join(kept), version_override(details)),
-        changes_requests(details),
-    )
+    return with_changes_requests("\n\n".join(kept), changes_requests(details))
 
 
-def reopen_global_assessment(details: str) -> tuple[str, str]:
+def reopen_global_assessment(
+    details: str, project_uuid: str | None = None
+) -> tuple[str, str]:
     """Clear Global and withdraw the approval from the remaining active teams."""
-    kept = clear_global_assessment(details)
+    kept = without_active_approval(clear_global_assessment(details))
+    state = calculate_aggregated_state(kept, project_uuid)
+    if state != "NOT_SET":
+        kept += "\n\n[Status: Pending Review]"
+    return state, kept
+
+
+def without_active_approval(details: str) -> str:
+    """Keep the rationale and historical records, removing active signatures."""
+    kept = details
     for start, end, _, historical in reversed(_team_block_spans(kept)):
         if historical:
             continue
@@ -1885,13 +2030,10 @@ def reopen_global_assessment(details: str) -> tuple[str, str]:
         if header_end >= 0:
             header = re.sub(r"\s*\[Reviewed (?:By|At):[^\]]*\]", "", kept[start:header_end])
             kept = kept[:start] + header + kept[header_end:]
-    state = calculate_aggregated_state(kept)
-    if state != "NOT_SET":
-        kept += "\n\n[Status: Pending Review]"
-    return state, kept
+    return kept
 
 
-def remove_assessment_blocks(details: str, team: str | None = None) -> str:
+def remove_assessment_blocks(details: str, team: str | None = None, coverage: str | None = None) -> str:
     """Remove one team's block from stored assessment text, or everything.
 
     ``team`` names the block to remove ("General" for the global one);
@@ -1899,18 +2041,16 @@ def remove_assessment_blocks(details: str, team: str | None = None) -> str:
     anything stored ahead of them is kept exactly as it was, except the
     response, which is removed with the General assessment. The pending
     review marker is dropped; the caller decides whether the result needs one.
-    A whole delete keeps the version override tags only: the finding stays
-    in its override scope, unassessed.
     """
     if not details:
         return ""
     if team is None:
-        return with_version_override("", version_override(details))
+        return ""
     text = re.sub(r"\[Status: Pending Review\]", "", details, flags=re.IGNORECASE)
     headers = list(re.finditer(r"---(?=\s*\[Team:)", mask_ssvc_details(text)))
     if not headers:
         return text.strip()
-    wanted = _assessment_team_key(team)
+    wanted = _block_identity(team, coverage)
     lead = text[: headers[0].start()]
     if wanted == "general":
         # The response is part of the General assessment and goes with it.
@@ -1934,7 +2074,7 @@ _HISTORICAL_TAG = re.compile(r"\[Historical:\s*yes\s*\]", re.IGNORECASE)
 
 
 def _team_block_spans(text: str) -> list[tuple[int, int, str, bool]]:
-    """Start, end, team key and whether it is historical, of each block."""
+    """Start, end, block identity and whether it is historical, of each block."""
     headers = list(re.finditer(r"---(?=\s*\[Team:)", mask_ssvc_details(text)))
     spans = []
     for index, match in enumerate(headers):
@@ -1943,32 +2083,33 @@ def _team_block_spans(text: str) -> list[tuple[int, int, str, bool]]:
         header_end = block.find("---", 3)
         header = block[3:header_end] if header_end != -1 else block[3:]
         name = re.search(r"\[Team:\s*([^\]]+)\]", header)
+        coverage = re.search(r"\[Decides Versions:\s*([^\]]*)\]", header)
         spans.append(
             (
                 match.start(),
                 end,
-                _assessment_team_key(name.group(1)) if name else "",
+                _block_identity(name.group(1), coverage.group(1) if coverage else None) if name else "",
                 bool(_HISTORICAL_TAG.search(header)),
             )
         )
     return spans
 
 
-def active_assessment_block(details: str, team: str) -> str | None:
+def active_assessment_block(details: str, team: str, coverage: str | None = None) -> str | None:
     """``team``'s current block of ``details`` exactly as stored, without
     the pending-review marker; ``None`` when the team has none."""
-    wanted = _assessment_team_key(team)
+    wanted = _block_identity(team, coverage)
     for start, end, key, historical in _team_block_spans(details or ""):
         if key == wanted and not historical:
             return _PENDING_MARKER.sub("", details[start:end]).strip()
     return None
 
 
-def replace_assessment_block(details: str, team: str, rendered: str) -> str:
+def replace_assessment_block(details: str, team: str, rendered: str, coverage: str | None = None) -> str:
     """``details`` with ``team``'s active block replaced by ``rendered``;
     all other text, the team's historical blocks included, stays exactly as
     it was."""
-    wanted = _assessment_team_key(team)
+    wanted = _block_identity(team, coverage)
     for start, end, key, historical in _team_block_spans(details):
         if key != wanted or historical:
             continue
@@ -2073,6 +2214,7 @@ def _holds_something(block: dict[str, Any]) -> bool:
         or block.get("assigned")
         or block.get("evidence_reviewed")
         or block.get("version_coverage")
+        or block.get("decides_versions")
         or block.get("ssvc")
     )
 
@@ -2085,7 +2227,9 @@ def _worth_keeping(block: dict[str, Any]) -> bool:
     )
 
 
-def keep_team_records(stored: str, new: str, *, saved_team: str | None) -> str:
+def keep_team_records(
+    stored: str, new: str, *, saved_team: str | None, saved_coverage: str | None = None
+) -> str:
     """``new`` with every assessed block of ``stored`` that it drops kept.
 
     A save replaces the saved team's own block (``saved_team``; ``None`` is
@@ -2113,9 +2257,9 @@ def keep_team_records(stored: str, new: str, *, saved_team: str | None) -> str:
         return new
     _shared, new_blocks = _parse_assessment_blocks(new or "")
     new_blocks = _deduplicate_assessment_blocks(new_blocks)
-    saved = _assessment_team_key(saved_team or "General")
+    saved = _block_identity(saved_team or "General", saved_coverage)
     by_team = {
-        _assessment_team_key(block["team"]): block
+        _block_identity(block["team"], block.get("decides_versions")): block
         for block in new_blocks
         if not block.get("historical")
     }
@@ -2125,17 +2269,18 @@ def keep_team_records(stored: str, new: str, *, saved_team: str | None) -> str:
     # Teams the new text has only historical records of. A client that took
     # such a record for the team's current block must not retire it.
     recorded_only = {
-        _assessment_team_key(block["team"])
+        _block_identity(block["team"], block.get("decides_versions"))
         for block in new_blocks
         if block.get("historical")
     } - set(by_team)
     # A team whose assessment another team took over ([Copied From]) is
     # retired by the save, even where it sent only that team's records.
-    recorded_only -= {
+    copied_teams = {
         _assessment_team_key(block.get("copied_from"))
         for block in new_blocks
         if block.get("copied_from") and not block.get("historical")
     }
+    recorded_only = {key for key in recorded_only if _identity_team(key) not in copied_teams}
 
     result = new or ""
     if _PENDING_MARKER.search(result):
@@ -2143,7 +2288,7 @@ def keep_team_records(stored: str, new: str, *, saved_team: str | None) -> str:
         # who made it and when. A change of ticket, evidence, coverage or
         # assignment alone is not a new assessment.
         for block in stored_blocks:
-            key = _assessment_team_key(block["team"])
+            key = _block_identity(block["team"], block.get("decides_versions"))
             current = by_team.get(key)
             if (
                 block.get("historical")
@@ -2156,7 +2301,8 @@ def keep_team_records(stored: str, new: str, *, saved_team: str | None) -> str:
             result = replace_assessment_block(
                 result,
                 current["team"],
-                render_team_block(
+                coverage=current.get("decides_versions"),
+                rendered=render_team_block(
                     {
                         **current,
                         "user": block.get("user"),
@@ -2169,7 +2315,7 @@ def keep_team_records(stored: str, new: str, *, saved_team: str | None) -> str:
     general: list[str] = []
     kept: list[str] = []
     for block in stored_blocks:
-        key = _assessment_team_key(block["team"])
+        key = _block_identity(block["team"], block.get("decides_versions"))
         if not _worth_keeping(block):
             continue
         if not block.get("historical") and (key in by_team or key == saved):
@@ -2177,7 +2323,16 @@ def keep_team_records(stored: str, new: str, *, saved_team: str | None) -> str:
         if _record_key({**block, "historical": True}) in new_records:
             # The save sends this record back as it was.
             continue
-        if key == "general" and not block.get("historical"):
+        if (
+            not block.get("historical")
+            and key != saved
+            and _identity_team(key) == _identity_team(saved)
+        ):
+            # Another decision of the saved team (its own, or for other
+            # versions) stays current: one decision never retires another.
+            kept.append(render_team_block(block))
+            continue
+        if _identity_team(key) == "general" and not block.get("historical"):
             general.append(render_team_block(block))
         elif not block.get("historical") and key in recorded_only:
             # Another team's current assessment stays current: the save
@@ -2187,7 +2342,7 @@ def keep_team_records(stored: str, new: str, *, saved_team: str | None) -> str:
             not block.get("historical")
             and (block.get("state") or "NOT_SET") == "NOT_SET"
             and not (block.get("copied_from") or None)
-            and key not in {
+            and _identity_team(key) not in {
                 _assessment_team_key(b.get("copied_from"))
                 for b in new_blocks if b.get("copied_from")
             }
@@ -2222,7 +2377,13 @@ def non_compliant_approval_scopes(group: dict[str, Any], *, view: ScopeView | No
             continue
         global_reviewers = set()
         decisions = []
-        for text in {details(instance) for instance in scope.instances}:
+        # Each finding is judged by the blocks that decide its version.
+        decided = [
+            component
+            for version in scoped_group(group, scope.instances)["affected_versions"]
+            for component in version["components"]
+        ]
+        for text in {details(instance) for instance in decided}:
             blocks = [block for block in _assessment_blocks_for_read(text)[1]
                       if not block.get("historical") and _decides(block.get("state"))]
             final_reviewer = next((b["reviewer"] for b in blocks if b["team"] == "General" and b["reviewer"]), None)
@@ -2266,15 +2427,17 @@ def with_review_provenance(stored: str, details: str, *, reviewer: str | None = 
     work; reviewer and review date describe the separate approval event.
     Client-supplied approval times are never accepted as new provenance.
     """
+    # A block is its team and the versions it decides: a dedicated record must
+    # never be compared with, or written over, the team's own block (ADR 0033).
     previous = {
-        _assessment_team_key(block['team']): block
+        _block_identity(block['team'], block.get('decides_versions')): block
         for block in parse_assessment_blocks(stored)[1] if not block.get('historical')
     }
     result = details
     for block in parse_assessment_blocks(details)[1]:
         if block.get('historical'):
             continue
-        old = previous.get(_assessment_team_key(block['team']))
+        old = previous.get(_block_identity(block['team'], block.get('decides_versions')))
         same = old is not None and _same_assessment(old, block)
         updated = dict(block)
         if reviewer is not None and block.get('state') not in (None, '', 'NOT_SET'):
@@ -2287,7 +2450,10 @@ def with_review_provenance(stored: str, details: str, *, reviewer: str | None = 
             # A new/changed draft cannot claim a review supplied by its caller.
             updated.update(reviewer=None, reviewed_at_ms=None)
         if updated != block:
-            result = replace_assessment_block(result, block['team'], render_team_block(updated))
+            result = replace_assessment_block(
+                result, block['team'], render_team_block(updated),
+                coverage=block.get('decides_versions'),
+            )
     return result
 
 
@@ -2373,6 +2539,7 @@ def process_assessment_details(
     existing_details: str = "",
     assigned: list[str] | None = None,
     justification: str | None = None,
+    decides_versions: str | None = None,
 ) -> tuple[str, str]:
     """
     Parses and merges assessment details, preserving multi-team blocks.
@@ -2394,10 +2561,6 @@ def process_assessment_details(
     # is neither moved into a General block with legacy text nor lost.
     final_response = analysis_response(existing_details)
     shared_text = set_shared_response(shared_text, None)
-    # So is the version override: it belongs to the finding, and only the
-    # override operations change it.
-    final_override = version_override(existing_details)
-    shared_text = set_shared_version_override(shared_text, None)
 
     # 2. Extract Metadata from New Content (if Reviewer)
     new_rescored_val = None
@@ -2449,13 +2612,15 @@ def process_assessment_details(
         shared_text = ""
 
     # 5. Update Target Team Block. A historical block of the team is a
-    # record; it stays beside the team's new assessment.
-    target_key = _assessment_team_key(target_team)
+    # record; it stays beside the team's new assessment. The block is the
+    # team's own decision, or its decision for the versions ``decides_versions``
+    # lists (ADR 0033).
+    target_key = _block_identity(target_team, decides_versions)
     target_block = next(
         (
             block
             for block in blocks_list
-            if _assessment_team_key(block["team"]) == target_key
+            if _block_identity(block["team"], block.get("decides_versions")) == target_key
             and not block.get("historical")
         ),
         None,
@@ -2511,6 +2676,7 @@ def process_assessment_details(
     }
     if justification is not None:
         changed["justification"] = justification
+    changed["decides_versions"] = _coverage_text(decides_versions)
     if target_block:
         target_block.update(changed)
     else:
@@ -2519,9 +2685,7 @@ def process_assessment_details(
 
     # 6. Reconstruct Final String
     final_parts = []
-    shared_text = set_shared_version_override(
-        set_shared_response(shared_text, final_response), final_override
-    )
+    shared_text = set_shared_response(shared_text, final_response)
     if shared_text:
         final_parts.append(shared_text)
 
@@ -2530,7 +2694,7 @@ def process_assessment_details(
         # block with a ticket, assignees, evidence or coverage is kept: it
         # tracks work even without a decision.
         if (
-            _assessment_team_key(b["team"]) != target_key
+            _block_identity(b["team"], b.get("decides_versions")) != target_key
             and not b.get("historical")
             and b["state"] == "NOT_SET"
             and not _holds_something(b)
@@ -2554,10 +2718,15 @@ def process_assessment_details(
     return final_str, agg_state
 
 
-def calculate_aggregated_state(details: str) -> str:
+def calculate_aggregated_state(details: str, project_uuid: str | None = None) -> str:
     """
     Parses and calculates aggregated state. General block has precedence if set.
+
+    With ``project_uuid``, only the blocks that decide that project version
+    count (ADR 0033).
     """
+    if project_uuid:
+        details = decisive_details(details, Version(str(project_uuid)))
     _, parsed_blocks = _parse_assessment_blocks(details)
     blocks_list = _deduplicate_assessment_blocks(parsed_blocks)
 

@@ -169,6 +169,7 @@ export async function mockGroupedVulnTask(
                 .map((version: any) => version.project_version)))],
             ranges,
         ));
+        const foundBy = url.searchParams.getAll('found_by').flatMap(value => value.split(',')).filter(Boolean);
         const filteredGroups = groups.filter(group => {
             for (const [parameter, values] of [
                 ['product_component', group.list_metadata?.product_components || (group.affected_versions || []).flatMap((v: any) => (v.components || []).flatMap((c: any) => c.product_components || []))],
@@ -199,6 +200,11 @@ export async function mockGroupedVulnTask(
                 || (flag === 'CHANGES_REQUESTED' && group.list_metadata?.changes_requested_teams?.length)
                 || (flag === 'NON_COMPLIANT' && group.non_compliant_assessment_teams?.length))) return false;
             if (mcpAssessments && !group.list_metadata?.mcp_assessment_teams?.length) return false;
+            // The Found by filter (ADR 0023, decision 15): a source matches a group that has its mark; 'both' needs both marks.
+            const marks: string[] = group.mosaFoundBy || [];
+            if (foundBy.length && !foundBy.some(source => source === 'both'
+                ? marks.includes('dependency-track') && marks.includes('feeds')
+                : marks.includes(source))) return false;
             return matchesLifecycle(group, lifecycleFilters);
         });
         const requestedOffset = url.searchParams.get('cursor') || url.searchParams.get('offset') || '0';

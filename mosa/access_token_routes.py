@@ -9,6 +9,7 @@ from .access_token_services import (
     DEFAULT_EXPIRY_DAYS,
     MAX_EXPIRY_DAYS,
     SCOPE_READ,
+    SCOPE_SBOM_UPLOAD_PREFIX,
     VALID_SCOPES,
     AccessTokenError,
     AccessTokenStore,
@@ -28,8 +29,13 @@ def create_access_token_router(
     session_user_dependency: Callable[..., Any],
     get_user_role: Callable[[str], str],
 ) -> APIRouter:
-    """Token management. Requires an interactive session: a token can never
-    list, create, or revoke tokens."""
+    """A user's own tokens. Requires an interactive session: a token can
+    never list, create, or revoke tokens.
+
+    A token with an ``sbom:upload`` scope is not created here. It belongs to
+    an automation user and a sysadmin creates it (ADR 0025, see
+    mosa/automation_token_routes.py).
+    """
     router = APIRouter()
     SessionUser = Annotated[str, Depends(session_user_dependency)]
 
@@ -54,6 +60,14 @@ def create_access_token_router(
     @router.post("/settings/tokens", status_code=201)
     async def create_token(req: AccessTokenCreateRequest, user: SessionUser):
         require_enabled()
+        wants_upload = any(
+            str(scope).strip().lower().startswith(SCOPE_SBOM_UPLOAD_PREFIX) for scope in req.scopes
+        )
+        if wants_upload:
+            raise HTTPException(
+                status_code=403,
+                detail="An SBOM upload token belongs to an automation user; a sysadmin creates it",
+            )
         try:
             record, plain = await asyncio.to_thread(
                 store.create,

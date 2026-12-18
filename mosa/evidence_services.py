@@ -41,3 +41,24 @@ def evidence_counts(rows: list[dict], snapshot: dict) -> dict[str, int]:
         for value in evidence_sources(row["fields"], snapshot):
             counts[value] += 1
     return counts
+
+
+def advisory_ssvc(group: dict, snapshot: dict) -> list[dict]:
+    """The CISA SSVC exploitation values the cache holds for the group's CVEs: KEV listings and
+    CISA Vulnrichment's Exploitation point. Read from the cache only; nothing is fetched here."""
+    if snapshot.get("unavailable"):
+        return []
+    cves = {str(value).strip().upper() for value in [group.get("id", ""), *(group.get("aliases") or [])]}
+    cves = {cve for cve in cves if CVE.fullmatch(cve)}
+    entries = snapshot.get("entries", {})
+    kev = (entries.get("kev") or {}).get("data") or {}
+    found = []
+    for cve in sorted(cves):
+        listing = kev.get(cve)
+        if listing:
+            found.append({"source": "CISA KEV", "value": listing["value"], "assessed_at": listing.get("assessed_at")})
+        vulnrichment = (entries.get(cve) or {}).get("data")
+        if vulnrichment:
+            found.append({"source": "CISA Vulnrichment", "value": vulnrichment["value"],
+                          "assessed_at": vulnrichment.get("assessed_at")})
+    return found

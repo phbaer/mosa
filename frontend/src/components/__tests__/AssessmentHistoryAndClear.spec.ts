@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
 import AssessmentHistory from '../AssessmentHistory.vue'
 import ClearAssessmentModal from '../ClearAssessmentModal.vue'
 import { seenAnalysis } from '../../lib/assessmentSubmission'
@@ -88,6 +89,25 @@ describe('AssessmentHistory', () => {
 
         await entries[1]!.get('[data-testid="assessment-history-entry-toggle"]').trigger('click')
         expect(entries[1]!.text()).toContain('First text')
+    })
+
+    it('names the external system of the project for a change that came from it, and none without one', async () => {
+        vi.mocked(api.getAssessmentHistory).mockResolvedValue([revision({ origin: 'import', author: null })])
+        const labelIn = async (externalSystem: string | null) => {
+            const wrapper = mount(AssessmentHistory, {
+                props: { instances: [instance('1.0')] },
+                global: { provide: { externalSystem: ref(externalSystem) } },
+            })
+            await wrapper.get('[data-testid="assessment-history-toggle"]').trigger('click')
+            await flushPromises()
+            return wrapper.get('[data-testid="assessment-history-entry"]').text()
+        }
+
+        expect(await labelIn('Another tracker')).toContain('Changed in Another tracker')
+        // A project mosa holds itself: nothing is put down to Dependency-Track.
+        const own = await labelIn(null)
+        expect(own).toContain('Changed outside mosa')
+        expect(own).not.toContain('Dependency-Track')
     })
 
     it('identifies approval events and their reviewer in the history', async () => {
@@ -195,9 +215,26 @@ describe('AssessmentHistory', () => {
 })
 
 describe('ClearAssessmentModal', () => {
-    const mountModal = (props: Record<string, unknown>) => mount(ClearAssessmentModal, {
+    // `externalSystem` is what the project view provides; without it no project is known.
+    const mountModal = (props: Record<string, unknown>, externalSystem?: string | null) => mount(ClearAssessmentModal, {
         props: { show: false, team: 'Team A', assessedTeams: ['General', 'Team A'], isReviewer: false, findingCount: 2, versions: ['1.0', '2.0'], components: ['lib-a'], ...props } as any,
-        global: { stubs: { teleport: true } },
+        global: {
+            stubs: { teleport: true },
+            provide: externalSystem === undefined ? {} : { externalSystem: ref(externalSystem) },
+        },
+    })
+
+    it('says where else the assessment is cleared: in the external system of the project, or nowhere', async () => {
+        const named = mountModal({ show: true }, 'Another tracker')
+        expect(named.get('[data-testid="clear-applies-to"]').text())
+            .toContain('When this revision is exported, the corresponding assessment in Another tracker is cleared as well.')
+
+        // A project mosa holds itself.
+        const own = mountModal({ show: true }, null).get('[data-testid="clear-applies-to"]').text()
+        expect(own).toContain('The assessment is cleared in mosa; no other system holds it.')
+        expect(own).not.toContain('Dependency-Track')
+        expect(own).not.toContain('is cleared as well')
+        expect(own).toContain('The previous assessment stays in the history.')
     })
 
     it('lets an analyst clear only the open team assessment, saying for which findings and versions', async () => {

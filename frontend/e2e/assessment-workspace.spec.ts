@@ -217,15 +217,20 @@ test.describe('Assessment workspace', () => {
             await mockGroupedVulnTask(page, { taskId: 'task-ws', groups: [group] });
             await page.route('**/api/tasks/task-ws/groups/*', route => route.fulfill({ json: group }));
             const inspector = await selectVulnerability(page);
-            await inspector.getByRole('button', { name: 'Inspect finding locations' }).click();
-            await inspector.getByTestId('finding-matrix-row-toggle').first().click();
-            await inspector.getByRole('button', { name: 'chains', exact: true }).first().click();
-            await expect(inspector.getByText('Dependency paths are incomplete.', { exact: false })).toHaveCount(branching ? 1 : 0);
-            const viewport = inspector.getByTestId('dependency-viewport').first();
-            await expect(viewport).toBeVisible();
+            await inspector.getByRole('tab', { name: /Context/ }).click();
+            // The chains open in a dropdown on the page, outside the card.
+            const toggle = inspector.getByTestId('finding-matrix-chain-toggle').first();
+            const chains = page.getByTestId('finding-matrix-chains');
+            const viewport = chains.getByTestId('dependency-viewport').first();
             for (const width of [430, 1440]) {
                 await test.step(`Check the graph at ${width}px`, async () => {
                     await page.setViewportSize({ width, height: 900 });
+                    // A scroll or a resize of the page closes the dropdown, so it is opened until it stays.
+                    await expect(async () => {
+                        if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+                        await expect(viewport).toBeVisible({ timeout: 1000 });
+                    }).toPass({ timeout: 10000 });
+                    await expect(chains.getByText('Dependency paths are incomplete.', { exact: false })).toHaveCount(branching ? 1 : 0);
                     const bounds = (await viewport.boundingBox())!;
                     expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
                     const graph = viewport.getByTestId('dependency-graph');
@@ -256,8 +261,9 @@ test.describe('Assessment workspace', () => {
         const saved = context.getByTestId('saved-assessment-decisions');
         const scope = context.getByRole('complementary');
         const backlog = page.getByTestId('review-backlog-heading');
-        await expect(inspector.getByRole('tab', { name: /Context/ })).toHaveAttribute('aria-selected', 'true');
-        await expect(inspector.getByRole('tab')).toHaveCount(4);
+        await expect(inspector.getByRole('tab', { name: /Advisory/ })).toHaveAttribute('aria-selected', 'true');
+        await expect(inspector.getByRole('tablist', { name: 'Vulnerability detail sections' }).getByRole('tab')).toHaveCount(5);
+        await inspector.getByRole('tab', { name: /Context/ }).click();
         await expect(saved).toContainText('The parser is not shipped.');
         await expect(saved).toContainText('Reachable in the worker.');
         await expect(saved).toContainText('2.0 · worker');
@@ -308,8 +314,9 @@ test.describe('Assessment workspace', () => {
                 return [tabs.left - header.left, tabs.right - header.right];
             });
             for (const offset of edges) expect(Math.abs(offset)).toBeLessThanOrEqual(1);
-            const lastParagraph = inspector.getByTestId('vuln-description').getByText(/Paragraph 12 of the advisory/);
-            await lastParagraph.scrollIntoViewIfNeeded();
+            const description = inspector.getByTestId('advisory-description-text');
+            await expect(description).toContainText('Paragraph 12 of the advisory');
+            await description.evaluate(element => element.scrollIntoView({ block: 'end' }));
             // WebKit rounds the full-width edge at fractional CSS pixels.
             await expect(nav).toBeInViewport({ ratio: 0.9999 });
 
@@ -367,6 +374,36 @@ test.describe('Assessment workspace', () => {
         await expect(inspector.getByTestId('review-team-tab')).toHaveText(teams);
         await expect(inspector.getByTestId('review-team-tab')).toHaveText(teams);
         await expect(inspector.locator('.vuln-header-teams').getByTestId('team-tag')).toHaveText(teams);
+    });
+
+    test('aligns the expanded advisory subtitle and keeps the source with the finding counts', async ({ page }) => {
+        const group = {
+            ...workspaceGroup, title: 'Both teams assessed; MCP submission ready for approval',
+            mosaFoundBy: ['dependency-track'],
+        };
+        await mockGroupedVulnTask(page, { taskId: 'task-ws', groups: [group] });
+        await page.route('**/api/tasks/task-ws/groups/*', route => route.fulfill(json(group)));
+        const inspector = await selectVulnerability(page);
+        const header = inspector.getByTestId('expanded-vulnerability-header');
+        const subtitle = header.locator('.mosa-dialog-heading__subtitle');
+        await expect(subtitle).toHaveText(group.title);
+        await expect(header.getByRole('heading')).toHaveCount(1);
+        await expect(header.locator('.vuln-header-finding-totals').getByTestId('found-by-marker')).toContainText('Dependency-Track');
+        for (const width of [2560, 1920, 1440, 430, 390]) {
+            await page.setViewportSize({ width, height: 900 });
+            await expect(subtitle).toBeVisible();
+            expect((await subtitle.boundingBox())!.x).toBeCloseTo((await header.getByTestId('vuln-primary-id').boundingBox())!.x);
+            const actions = (await header.getByTestId('header-action-toolbar').boundingBox())!;
+            const footer = (await header.locator('.vuln-header-finding-totals').boundingBox())!;
+            const metrics = (await header.getByTestId('header-cvss-block').boundingBox())!;
+            expect(footer.x + footer.width).toBeCloseTo(actions.x + actions.width, 0);
+            if (metrics.y >= actions.y + actions.height) {
+                expect(metrics.x + metrics.width).toBeCloseTo(actions.x + actions.width, 0);
+            } else {
+                expect(metrics.x + metrics.width).toBeLessThanOrEqual(actions.x);
+            }
+            expect(await header.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        }
     });
 
     test('keeps the full ID and the severity comparison readable beside the inspector', async ({ page }) => {
@@ -456,7 +493,7 @@ test.describe('Assessment workspace', () => {
             const notice = inspector.getByTestId('assessment-attention');
             await expect(notice).toHaveAttribute('data-inconsistent', 'false');
             await expect(notice).toContainText('Assessments differ between findings');
-            const section = inspector.getByRole('region', { name: 'Advisory', exact: true });
+            const section = inspector.getByTestId('advisory-pane');
             expect(await notice.evaluate(el => getComputedStyle(el).backgroundColor))
                 .not.toEqual(await section.evaluate(el => getComputedStyle(el).backgroundColor));
             await expect(notice).toHaveCSS('border-top-left-radius', '10px');
@@ -512,9 +549,9 @@ test.describe('Assessment workspace', () => {
             const inspector = page.getByTestId('vuln-detail-inspector');
             await expect(inspector.getByRole('tab', { name: /Context/ })).toBeVisible();
             const card = inspector.locator('.vuln-card').first();
-            const nested = inspector.getByRole('region', { name: 'Advisory', exact: true });
+            const nested = inspector.getByTestId('advisory-pane');
             await expect(nested).toBeVisible();
-            await expect(nested.getByTestId('vuln-about-description')).toBeVisible();
+            await expect(nested.getByTestId('advisory-description-text')).toBeVisible();
             await expect(card.getByTestId('assessment-attention')).toBeVisible();
             await expect(nested).toHaveCSS('box-shadow', 'none');
             await inspector.getByTestId('assessment-more-button').click();
@@ -524,16 +561,15 @@ test.describe('Assessment workspace', () => {
         });
     }
 
-    test('keeps the advisory in Context and the selected assessment in its editor', async ({ page }) => {
+    test('keeps the advisory on its own tab and the selected assessment in its editor', async ({ page }) => {
         const errors = collectConsoleErrors(page);
         await page.setViewportSize({ width: 1440, height: 900 });
         const inspector = await selectVulnerability(page);
 
         const about = inspector.getByTestId('vuln-about');
         await expect(about).toBeVisible();
-        await expect(about.getByTestId('vuln-about-title')).toHaveCount(0);
-        await expect(inspector.getByRole('heading', { name: 'Parser vulnerability', exact: true })).toHaveCount(1);
-        const description = about.getByTestId('vuln-about-description');
+        await expect(inspector.getByText('Parser vulnerability', { exact: true })).toHaveCount(1);
+        const description = inspector.getByTestId('advisory-description-text');
         await expect(description).toContainText('Paragraph 1 of the advisory.');
         await expect(description).toContainText('Paragraph 12');
         expect(await description.evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
@@ -541,6 +577,7 @@ test.describe('Assessment workspace', () => {
         await expect(about.getByTestId('vuln-about-cwe')).toHaveAttribute('title', /Out-of-bounds Read/);
         await expect(about.getByTestId('vuln-about-fix')).toContainText('Upgrade the parser to 3.0.');
         await expect(about.getByTestId('vuln-about-attack')).toContainText('network, low complexity, no privileges, no user interaction');
+        await inspector.getByRole('tab', { name: /Context/ }).click();
         await expect(inspector.getByRole('complementary', { name: 'Finding scope and approval' })).toContainText('Project versions');
         await inspector.getByRole('tab', { name: /Assessment/ }).click();
         const editor = inspector.getByTestId('assessment-decision-section');
@@ -628,6 +665,8 @@ test.describe('Assessment workspace', () => {
         await expect(rightSidebar).toBeInViewport({ratio: .98});
         await expect(leftSidebar.getByRole('tablist')).toHaveCount(0);
         await expect(rightSidebar.getByRole('tablist')).toHaveCount(0);
+        await expect(rightSidebar.getByTestId('stats-sidebar-results').locator(':scope > h3')).toHaveText('Filtered statistics');
+        await expect(rightSidebar.getByTestId('stats-sidebar-summary')).not.toContainText('Filtered statistics');
         await expect(rightSidebar.getByTestId('stats-sidebar-summary')).toContainText('1 vulnerability');
         const [filtersBox, resultsBox] = await leftSidebar.or(rightSidebar).evaluateAll(sidebars =>
             sidebars.map(sidebar => {

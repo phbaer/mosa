@@ -46,6 +46,7 @@ counts leave out their own category. The sidebar is described in the
 | [Cutoff](#cutoff) | Sidebar | `cutoff` (`YYYY-MM-DD` or `<N>d`) with `cutoff_mode` (`before`, `after`), or inclusive `cutoff_start` + `cutoff_end` with `cutoff_mode=between`; `cutoff_basis` (`published`; or `attributed`); old links: `attributed_before_days`, `attribution_mode`, `age_days`, `attribution_age_days` |
 | Sort | Sidebar | `sort`, `order` (defaults: `rescored-severity`, `desc`). Use `sort=component` for the alphabetically first affected component name. |
 | Conflict reason | More filters | `inconsistency_reason` (none) |
+| Found by | More filters | `found_by` (none; `dependency-track`, `feeds` or `both`) |
 | Reopened after approval, reopening reason | More filters | `reopened` (off), `reopen_reason` (any) |
 | New findings, not rescored, CVSS version mismatch | More filters | `new_findings`, `not_rescored`, `cvss_mismatch` (off) |
 | Original severity, SSVC priority, KEV/CISA evidence | More filters | `original_severity`, `ssvc`, `evidence` (none) |
@@ -322,7 +323,9 @@ Nothing is copied automatically: the same component may be used differently in
 the new version. Assess the finding by hand. The mark disappears once the
 finding is assessed.
 
-The bulk workflows follow the same rule (ADR 0010, decision 7):
+The bulk workflows follow the same rule (ADR 0010, decision 7). Synchronize
+and Repair Assessments also leave vulnerabilities with a
+[dedicated assessment](assessment-model.md#dedicated-assessments) alone:
 
 - **Repair Assessments** does not write onto a new finding. Its Synchronize
   and Combine stages change the other findings of the vulnerability and leave
@@ -652,6 +655,8 @@ Flag counts exclude the current flag selection. The choice persists in copied UR
 (`flags=MCP_ASSESSMENTS`), saved views and current-list Bulk Changes.
 
 ### Approving
+
+For direct projects, mosa checks the inventory and dependency graph used by the finding before approving. When a later scan finds materially different inventory, the affected product version returns to review with its earlier rationale and approval history. Pending direct assessments export as in triage. See [ADR 0034](adr/0034-direct-project-assessment-integrity.md).
 
 The list shows **Review needed** for incomplete work with a recorded decision,
 including submissions carrying the pending-review marker. Missing team
@@ -1215,8 +1220,14 @@ available for API compatibility.
 
 ## Project Archives
 
+For a direct version, its replacement SBOM uploads and root edits commit together. If any of those writes is refused, the previous version inventory remains in place. After the inventory is accepted, the importer reads its findings and restores matching assessments and evidence.
+
 Reviewer-only archives preserve project versions, SBOMs, findings,
-vulnerability details, and normalized assessments.
+vulnerability details, and normalized assessments. An archive holds one
+project of one backend: a Dependency-Track project or a
+[direct project](adr/0023-project-sbom-modes.md). Name the project by its
+ID, `direct:<name>` for a direct project
+([ADR 0027](adr/0027-project-id-label-type.md)).
 
 - Export: `POST /api/project-archives/exports`
 - Import preview: `POST /api/project-archives/imports` accepts a ZIP up to 16 GiB
@@ -1228,7 +1239,9 @@ vulnerability details, and normalized assessments.
   `create_missing` or `update`
 - Stored snapshots: `GET /api/project-archives/snapshots` reads manifest metadata only.
   Preview and apply verify member checksums. Apply parses all versions before writing.
-- Schema: `mosa.project-archive/v2`
+- Schema: `mosa.project-archive/v2` for a Dependency-Track project,
+  `mosa.project-archive/v3` for a project of any other backend; see
+  [Archive format](#archive-format)
 
 A completed import preview can be applied once. If apply fails, check the
 target for partial changes, upload again and review the new preview.
@@ -1238,17 +1251,92 @@ retention policy. A restart loses task records and can leave orphaned
 uploads on disk. Review those manually before removing them.
 
 In [disabled export mode](import-export.md#export), you can download and
-preview archives. Applying an import returns HTTP 409 because it writes to
-Dependency-Track.
+preview archives. Applying the archive of a Dependency-Track project returns
+HTTP 409 because it writes to Dependency-Track. Applying the archive of a
+direct project is allowed: it is written inside mosa.
+
+An archive is applied to the backend it came from. mosa does not turn a
+Dependency-Track project into a direct project or the reverse, and refuses
+an archive whose backend this installation does not have. The import preview
+names the backend (`backend`), says whether applying writes to
+Dependency-Track (`writes_to_source`) and whether it creates the project
+(`creates_project`).
 
 Restore matches project name/version first, then remaps changed UUIDs by
 component PURL/name/version/BOM ref and vulnerability ID/name/aliases. Audit
-history and comments are not replayed. ZIPs default to `data/project_archives`;
+history and comments are not replayed.
+
+- **Dependency-Track project.** mosa uploads the archived BOM, waits until
+  Dependency-Track lists the version and has analysed it, and writes each
+  matched assessment to Dependency-Track. Dependency-Track creates a missing
+  project with the upload.
+- **Direct project.** mosa stores the archived uploads and root edits through
+  the upload store, with the validation and limits of a new upload. The
+  version gets the UUID it had, because the UUID follows from name and
+  version. Its findings are matched again against the advisory mirror of the
+  importing installation, so they can differ from the archived ones. Each
+  matched assessment is recorded in mosa's assessment record under the
+  importing user's name. Nothing is sent to Dependency-Track. `update`
+  replaces what an existing version is assembled from: uploads the archive
+  does not hold are removed, after all archived uploads were accepted.
+
+Every archive route needs a reviewer. An import that has to create a direct
+project needs a sysadmin as well, like `POST /api/direct/projects`: the apply
+request answers HTTP 403 and nothing is written. The name is checked as for a
+new direct project, and the import is refused while the Dependency-Track
+project list cannot be read.
+
+ZIPs default to `data/project_archives`;
 optional Git-friendly expanded trees default to `data/project_archives_git`.
 Export serializes members one at a time into a private temporary ZIP and
 publishes the ZIP only after validating the layout. Optional expansion
 reads the completed ZIP and verifies each copied member. Allow space for
 the temporary ZIP and the expanded tree while an export is running.
+
+### Archive format
+
+| Member | Content |
+| :--- | :--- |
+| `manifest.json` | Schema, creation time and user, the mosa version, `source`, the versions with their member paths and counts, and the SHA-256 and size of every other member (`files`) |
+| `versions/NNNN-<version>/project.json`, `bom.json`, `findings.json`, `vulnerabilities.json`, `assessments.json` | One project version as mosa read it from its backend |
+| `evidence/supporting-material.json` | [Supporting evidence](import-export.md#supporting-evidence-in-project-archives) of the selected versions |
+| `versions/NNNN-<version>/<backend>/...` | What the backend needs besides the BOM to rebuild the version. The version's manifest entry lists these members under `backend_files` |
+
+`source` names the backend the archive came from (`backend`:
+`dependency-track` or `direct`) and the project's full name (`project_name`).
+A Dependency-Track archive also carries `dependency_track_url`. An archive
+without `source.backend` was written before backends were named and came
+from Dependency-Track.
+
+A direct project version keeps two kinds of backend file:
+
+- `direct/uploads.json` (schema `mosa.direct-version/1`) lists every upload
+  the version is assembled from, with its file, root key, source label,
+  digest, size, uploader and upload time, and every root edit with its key,
+  name, version, children, editor and time.
+- `direct/uploads/0001.cdx.json` and so on hold each upload as it was
+  received, one member each, so the member limit applies to each upload.
+
+An earlier upload of the same root is not part of the version and is not
+archived. The access token of an upload is not archived.
+
+Schema versions:
+
+- `mosa.project-archive/v2`: a Dependency-Track project. `source.backend` is
+  an added field; a mosa from before it reads and applies such an archive.
+- `mosa.project-archive/v3`: a project of any other backend, today a direct
+  project. A mosa that knows only v2 would apply every archive to
+  Dependency-Track, so it must not read this one: it refuses it with
+  "Unsupported project archive schema".
+- `mosa.project-archive/v1` and `dtvp.project-archive/v1` remain readable.
+
+Checked on 2026-12-14: `tests/test_project_archive_direct.py`,
+`tests/test_project_archive_services.py` and
+`tests/test_project_archive_routes.py`, with stand-ins for Dependency-Track.
+The two statements about an older mosa were checked once on that day with the
+archive code of the preceding commit, not with a released version. Not
+checked: an import into a real Dependency-Track, and the archive tab in a
+browser.
 
 
 ## Reopened assessments

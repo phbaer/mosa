@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.6.0",
+  "id": "MOSA-TEST-0001",
+  "modified": "2026-12-15T00:00:00Z",
+  "published": "2026-12-15T00:00:00Z",
+  "summary": "Test advisory: only the vulnerability feeds know it",
+  "details": "A made-up vulnerability of the made-up package org.example:team-test-lib, for the local mock stack. The mock Dependency-Track does not list it, so the comparison shows it as found by the feeds only.",
+  "affected": [
+    {
+      "package": {"ecosystem": "Maven", "name": "org.example:team-test-lib"},
+      "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.0.1"}]}]
+    }
+  ],
+  "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
+  "database_specific": {"severity": "HIGH"}
+}

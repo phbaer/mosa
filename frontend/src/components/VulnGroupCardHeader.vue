@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { parseAttributionTimestamp } from '../lib/vulnListIndex'
+import { normalizeFoundBy } from '../lib/foundBy'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue'
-import { ArrowDown, ArrowRight, ArrowUp, Boxes, Bug, Check, CheckCircle, ChevronDown, ChevronUp, CircleHelp, CircleSlash2, Clock3, Flag, Info, Layers, Package, PencilLine, RotateCcw, ShieldCheck, Siren, Tag } from '@lucide/vue'
+import { ArrowDown, ArrowRight, ArrowUp, Boxes, Bug, Check, CheckCircle, ChevronDown, ChevronUp, CircleHelp, CircleSlash2, Clock3, Database, Flag, Info, Layers, Package, PencilLine, RotateCcw, ShieldCheck, Siren, Tag } from '@lucide/vue'
 import type { GroupedVuln } from '../types'
 import { getGroupGlobalDecision, getGroupMcpAssessmentTeams, getGroupInconsistencyReasons } from '../lib/assessment-helpers'
 import { inconsistencyReasonLabel } from '../lib/inconsistency'
@@ -23,7 +24,6 @@ const props = withDefaults(defineProps<{
   normalizedTags: string[]
   assessedTeams: Set<string>
   expanded: boolean
-  canApprove: boolean
   isPendingReview: boolean
   dependencyRelationship: 'DIRECT' | 'TRANSITIVE' | 'UNKNOWN'
   compact?: boolean
@@ -52,12 +52,10 @@ const {
   technicalState,
   normalizedTags,
   assessedTeams,
-  canApprove,
   dependencyRelationship,
 } = toRefs(props)
 
 const emit = defineEmits<{
-  (e: 'approve-assessment', event: Event): void
   (e: 'copy-id'): void
   (e: 'open'): void
 }>()
@@ -256,10 +254,24 @@ onMounted(() => {
 })
 onBeforeUnmount(() => teamResizeObserver?.disconnect())
 
+// Where the findings come from (ADR 0023, decision 15): Dependency-Track, the
+// vulnerability feeds, or both. No marker when the group carries no mark.
+const foundBy = computed(() => {
+  const sources = normalizeFoundBy(group.value.mosaFoundBy || [])
+  if (!sources.length) return null
+  if (sources.includes('dependency-track') && sources.includes('feeds')) {
+    return { label: 'Both', expandedLabel: 'Dependency-Track + feeds', title: 'Found by Dependency-Track and by the vulnerability feeds', class: 'border-violet-400/60 text-violet-200' }
+  }
+  if (sources.includes('feeds')) {
+    return { label: 'Feeds', title: 'Found by the vulnerability feeds, not by Dependency-Track', class: 'border-amber-400/60 text-amber-200' }
+  }
+  return { label: 'Dependency-Track', title: 'Found by Dependency-Track', class: 'border-sky-400/60 text-sky-200' }
+})
+
 // Findings added after the vulnerability was assessed and still unassessed.
 const suppressedCount = computed(() => props.suppressedCount ?? 0)
 const suppressedTitle = computed(() => (
-  `${suppressedCount.value} finding${suppressedCount.value === 1 ? ' is' : 's are'} suppressed in Dependency-Track`
+  `${suppressedCount.value} finding${suppressedCount.value === 1 ? ' is' : 's are'} suppressed`
 ))
 const newFindings = computed(() =>
   (group.value.affected_versions || []).flatMap(version =>
@@ -345,7 +357,7 @@ const componentSummary = computed(() => {
   <div class="vuln-header @container min-w-0 flex-1" :class="{ 'vuln-header--compact': compact, 'vuln-header--compacted': compacted, 'vuln-header--expanded': expanded && !compact, 'vuln-header--corner': reserveCornerSpace }">
     <div class="vuln-header-layout">
       <div class="vuln-header-identity min-w-0">
-        <MosaDialogHeading v-if="dialogHeading" :title="group.id" step="Vulnerability assessment" :icon="ShieldCheck">
+        <MosaDialogHeading v-if="dialogHeading" :title="group.id" :subtitle="advisoryTitle" step="Vulnerability assessment" :icon="ShieldCheck">
           <button type="button" data-testid="vuln-primary-id" title="Copy vulnerability ID"
             class="max-w-full text-left [overflow-wrap:anywhere] hover:underline" @click.stop="emit('copy-id')">{{ group.id }}</button>
         </MosaDialogHeading>
@@ -362,15 +374,6 @@ const componentSummary = computed(() => {
             class="vuln-header-primary-id min-w-0 max-w-full justify-self-start text-left font-mono text-sm font-bold text-blue-200 [overflow-wrap:anywhere] hover:underline focus-visible:outline-2 focus-visible:outline-current"
             @click.stop="emit('open')"><span data-testid="vuln-primary-id">{{ group.id }}</span></button>
           <div v-if="!compact" class="ml-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-            <span v-if="hasUnsavedDraft && !expanded" data-testid="header-draft-chip" class="whitespace-nowrap font-semibold text-amber-300">Unsaved draft</span>
-            <button
-              v-if="canApprove && !expanded"
-              type="button"
-              data-testid="approve-btn"
-              class="rounded border border-green-600/50 px-2 py-1 font-semibold text-green-300 hover:bg-green-600/20"
-              title="Open the Global assessment to check and approve it"
-              @click.stop="emit('approve-assessment', $event)"
-            >Approve</button>
             <slot name="actions"></slot>
             <component v-if="showExpandToggle !== false" :is="expanded ? ChevronUp : ChevronDown" :size="14" class="text-gray-400" />
           </div>
@@ -384,11 +387,13 @@ const componentSummary = computed(() => {
             <Boxes :size="12" class="mt-px shrink-0 text-gray-400" role="img" aria-label="Product components" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ productComponents.join(', ') }}</span>
           </div>
         </div>
-        <h2 v-if="advisoryTitle && !compact" class="text-sm font-semibold text-gray-100 [overflow-wrap:anywhere]">{{ advisoryTitle }}</h2>
-        <div class="vuln-header-summary mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-gray-300">
-          <div class="vuln-header-subject flex min-w-0 max-w-full items-center gap-x-2" :class="{ 'has-title': compact && advisoryTitle }">
-            <span v-if="compact && advisoryTitle" class="min-w-0 truncate text-gray-400" :title="advisoryTitle">{{ advisoryTitle }}</span>
-          </div>
+        <h2 v-if="advisoryTitle && !compact && !dialogHeading" class="text-sm font-semibold text-gray-100 [overflow-wrap:anywhere]">{{ advisoryTitle }}</h2>
+        <div v-if="compact || (!dialogHeading && foundBy) || suppressedCount || syncFailed"
+          :class="{ 'vuln-header-component--dialog': dialogHeading }"
+          class="vuln-header-summary mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-gray-300">
+          <span v-if="compact && advisoryTitle" class="min-w-0 max-w-full truncate text-gray-400" :title="advisoryTitle">{{ advisoryTitle }}</span>
+          <span v-if="foundBy && !dialogHeading" data-testid="found-by-marker" :title="foundBy.title"
+            class="inline-flex items-center rounded border border-current/25 px-1.5 py-0.5 text-xs font-semibold" :class="foundBy.class">{{ foundBy.label }}</span>
           <span v-if="suppressedCount" data-testid="suppressed-chip" :title="suppressedTitle">{{ suppressedCount }} suppressed</span>
           <span v-if="syncFailed" data-testid="header-sync-failed" class="font-semibold text-red-300">Export failed</span>
         </div>
@@ -445,6 +450,7 @@ const componentSummary = computed(() => {
             </dd>
         </div>
       </dl>
+      <div v-if="dialogHeading" class="vuln-header-controls"><slot name="actions" /></div>
     </div>
 
     <div class="vuln-header-footer flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-card-meta text-gray-300">
@@ -487,6 +493,11 @@ const componentSummary = computed(() => {
       </div>
       <div class="vuln-header-finding-meta ml-auto">
         <div class="vuln-header-finding-totals">
+          <span v-if="dialogHeading && foundBy" data-testid="found-by-marker" :title="foundBy.title"
+            class="inline-flex items-center gap-1 text-gray-300">
+            <Database :size="14" class="shrink-0 text-gray-400" aria-hidden="true" />
+            <span class="sr-only">Found by </span>{{ foundBy.expandedLabel ?? foundBy.label }}
+          </span>
           <span data-testid="instance-count" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums" :title="scopeTitle || undefined">
           <Layers :size="14" class="shrink-0 text-gray-400" aria-hidden="true" />
             <span>{{ instanceCount }} {{ instanceCount === 1 ? 'finding' : 'findings' }}<span v-if="newCount" data-testid="new-findings-chip" class="ml-1 text-emerald-300" :title="newFindingsTitle" :aria-label="`${newCount} finding${newCount === 1 ? '' : 's'} added since assessment`">+{{ newCount }}</span></span>
@@ -512,14 +523,16 @@ const componentSummary = computed(() => {
 
 <style scoped>
 .vuln-header-layout { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
-.vuln-header-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: 'status verdict original' 'flags blank current'; gap: 5px 0; margin: 0; min-width: 0; text-align: left; }
+.vuln-header-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: 'status verdict original' 'flags flags current'; gap: 5px 0; margin: 0; min-width: 0; text-align: left; }
 .vuln-header-status { grid-area: status; }
 .vuln-header-verdict { grid-area: verdict; }
 .vuln-header-flags { grid-area: flags; }
 .vuln-header-original-severity { grid-area: original; }
 .vuln-header-current-severity { grid-area: current; }
 .vuln-header-metrics > div { min-width: 0; padding: 0 8px; border-left: 1px solid var(--color-gray-700); }
-.vuln-header-metrics > div:nth-child(3n + 1), .vuln-header-flags { border-left: 0; padding-left: 0; }
+/* Dividers sit between the columns of the grid, not by DOM position. */
+.vuln-header-metrics > .vuln-header-status, .vuln-header-metrics > .vuln-header-flags { border-left: 0; padding-left: 0; }
+.vuln-header-metrics > .vuln-header-verdict, .vuln-header-metrics > .vuln-header-original-severity, .vuln-header-metrics > .vuln-header-current-severity { border-left: 1px solid var(--color-gray-700); }
 .vuln-header-metrics dt { margin-bottom: 2px; color: var(--color-gray-300); font-size: var(--text-xs); }
 .vuln-header-metrics dd { margin: 0; min-width: 0; }
 .vuln-header-metrics dd, .vuln-header-metrics dd span { font-size: var(--text-sm); line-height: 1.25; }
@@ -539,6 +552,7 @@ const componentSummary = computed(() => {
 .vuln-header--compact.vuln-header--corner .vuln-header-titleline { padding-right: 52px; }
 .vuln-header--compact .vuln-header-primary-id { min-width: 0; }
 .vuln-header-identity > .vuln-header-titleline > button { line-height: 1.05; }
+.vuln-header-identity :deep(.mosa-dialog-heading) { align-items: flex-start; }
 .vuln-header-identity :deep(.mosa-dialog-heading__subtitle) { overflow-wrap: anywhere; }
 .vuln-header-component { margin-top: 2px; font-weight: 500; line-height: 1.25; color: var(--color-gray-200); }
 /* Align with the dialog title after its 2.5rem icon and 0.75rem gap. */
@@ -556,35 +570,54 @@ const componentSummary = computed(() => {
 .vuln-header--compact .vuln-header-metrics > div { border-left: 0; padding-inline: 0; }
 .vuln-header--compacted .vuln-header-footer { grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .vuln-header--compacted .vuln-header-finding-meta { width: 100%; }
-.vuln-header--expanded .vuln-header-layout { width: 100%; grid-template-columns: minmax(0, 1fr); }
+/* Only the title shares its row with the controls on narrow cards. */
+.vuln-header--expanded .vuln-header-layout {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'identity controls' 'metrics metrics';
+  align-items: start;
+}
+.vuln-header--expanded .vuln-header-identity { grid-area: identity; }
+.vuln-header-controls { grid-area: controls; }
 .vuln-header--expanded .vuln-header-footer { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 5px 10px; }
 .vuln-header--expanded .vuln-header-teams { grid-column: 1; }
 .vuln-header--expanded .vuln-header-finding-meta { grid-column: 2; justify-content: flex-end; margin-left: 0; padding-top: 0; border-top: 0; }
 .vuln-header--expanded .vuln-header-finding-context { order: 0; }
 .vuln-header--expanded .vuln-header-finding-totals { order: 1; }
-.vuln-header--expanded .vuln-header-metrics { width: 100%; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-areas: none; column-gap: 12px; }
+.vuln-header--expanded .vuln-header-metrics { grid-area: metrics; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-areas: none; column-gap: 12px; }
 .vuln-header--expanded .vuln-header-metrics > div { grid-area: auto; border-left: 0; padding-inline: 0; }
-@container (min-width: 64rem) {
-  .vuln-header-layout { grid-template-columns: minmax(0, 1fr) minmax(46rem, 48rem); align-items: center; column-gap: 16px; }
-  .vuln-header-metrics { grid-template-columns: 1fr 1.2fr 1fr 1fr 1fr; grid-template-areas: none; gap: 0; }
-  .vuln-header-metrics > div { padding: 0 10px; border-left: 1px solid var(--color-gray-700); }
-  .vuln-header-metrics > div:first-child { border-left: 0; padding-left: 0; }
-  .vuln-header-status, .vuln-header-verdict, .vuln-header-flags, .vuln-header-original-severity, .vuln-header-current-severity { grid-area: auto; }
+/* Side by side from a laptop-sized card on: the title keeps 16rem, the metrics
+   30rem, and the metrics grow to 40rem only once the title has its share. */
+@container (min-width: 47rem) {
+  .vuln-header-layout { grid-template-columns: minmax(16rem, 1fr) minmax(30rem, 40rem); align-items: center; column-gap: 16px; }
+  .vuln-header-metrics > div { padding: 0 10px; }
+  .vuln-header-metrics > .vuln-header-status, .vuln-header-metrics > .vuln-header-flags { padding-left: 0; }
   .vuln-header-footer { margin-top: 7px; }
   .vuln-header--compact .vuln-header-footer { margin-top: 9px; }
-  .vuln-header--compact:not(.vuln-header--compacted) .vuln-header-layout { grid-template-columns: minmax(0, 1fr) minmax(40rem, 48rem); align-items: center; column-gap: 16px; }
+  .vuln-header--compact:not(.vuln-header--compacted) .vuln-header-layout { grid-template-columns: minmax(16rem, 1fr) minmax(30rem, 40rem); align-items: center; column-gap: 16px; }
   .vuln-header--compact:not(.vuln-header--compacted) .vuln-header-metrics { justify-self: end; }
 }
-@container (min-width: 68rem) {
-  .vuln-header--expanded .vuln-header-layout { grid-template-columns: minmax(14rem, .75fr) minmax(0, 2fr); align-items: start; column-gap: 20px; }
-  .vuln-header--expanded .vuln-header-metrics { width: 100%; grid-template-columns: 1fr 1.2fr 1fr 1fr 1fr; }
-  .vuln-header--expanded .vuln-header-metrics { column-gap: 16px; }
+@container (min-width: 74rem) {
+  /* Reserve the same space for reload and the assessed corner on every row. */
+  .vuln-header--compact:not(.vuln-header--compacted) .vuln-header-layout {
+    grid-template-columns: minmax(0, 1fr) 54rem;
+    padding-right: 3.25rem;
+  }
+  .vuln-header--compact:not(.vuln-header--compacted) .vuln-header-metrics {
+    grid-template-columns: 1fr 1.25fr 1fr 1fr 1fr;
+    grid-template-areas: 'status verdict flags original current';
+  }
+  .vuln-header--compact:not(.vuln-header--compacted) .vuln-header-metrics > div + div {
+    border-left: 1px solid var(--color-gray-700);
+    padding-inline: 10px;
+  }
+  .vuln-header--expanded .vuln-header-layout {
+    grid-template-columns: minmax(14rem, .75fr) minmax(0, 2fr) auto;
+    grid-template-areas: 'identity metrics controls';
+    column-gap: 20px;
+  }
+  .vuln-header--expanded .vuln-header-metrics { grid-template-columns: 1fr 1.2fr 1fr 1fr 1fr; column-gap: 16px; }
   .vuln-header--expanded .vuln-header-footer { grid-template-columns: minmax(0, 1fr) max-content; align-items: center; }
   .vuln-header--expanded .vuln-header-finding-meta { grid-column: auto; justify-content: flex-end; margin-left: auto; padding-top: 0; border-top: 0; }
-}
-@container (max-width: 67.999rem) {
-  .vuln-header--expanded .vuln-header-layout { grid-template-columns: minmax(0, 1fr); }
-  .vuln-header--expanded .vuln-header-metrics { width: 100%; }
 }
 @container (max-width: 42rem) {
   .vuln-header--expanded .vuln-header-metrics {
@@ -596,18 +629,16 @@ const componentSummary = computed(() => {
 }
 @container (max-width: 30rem) {
   .vuln-header:not(.vuln-header--compact) .vuln-header-footer { grid-template-columns: minmax(0, 1fr); }
-  .vuln-header:not(.vuln-header--compact) .vuln-header-finding-meta { justify-content: flex-end; margin-left: 0; }
+  .vuln-header:not(.vuln-header--compact) .vuln-header-finding-meta { grid-column: 1; justify-content: flex-end; margin-left: 0; }
 }
 @container (max-width: 22rem) {
-  .vuln-header-metrics { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'status' 'verdict' 'original' 'flags' 'current'; }
-  .vuln-header-metrics > div { border-left: 0; padding-inline: 0; }
+  /* Two columns on a phone; the severities stay together. */
+  .vuln-header-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'status verdict' 'original current' 'flags flags'; }
+  .vuln-header-metrics > .vuln-header-verdict, .vuln-header-metrics > .vuln-header-original-severity, .vuln-header-metrics > .vuln-header-current-severity { border-left: 0; padding-inline: 0; }
   .vuln-header--compact .vuln-header-titleline { grid-template-columns: minmax(0, 1fr); }
   .vuln-header--compact .vuln-header-titleline { padding-right: 24px; }
 }
 @container (max-width: 22rem) {
-  .vuln-header--expanded .vuln-header-footer { grid-template-columns: minmax(0, 1fr); }
-  .vuln-header--compact .vuln-header-teams,
-  .vuln-header--expanded .vuln-header-teams,
-  .vuln-header--expanded .vuln-header-finding-meta { grid-column: 1; }
+  .vuln-header--compact .vuln-header-teams { grid-column: 1; }
 }
 </style>

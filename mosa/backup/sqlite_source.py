@@ -12,9 +12,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from ..access_token_services import decode_scopes
 from ..assessment_outbox_services import AssessmentOutboxStore, assessment_value
 from ..instance_stores import SqliteStore
 from ..sqlite_migration_services import load_sqlite_migrations
+from .blobs import encode_blob
 from .entities import ENTITIES, INSTANCE_METADATA_KEYS, MIGRATION_PATHS
 from .errors import DumpError
 from .ports import MigrationInfo, StoreInfo
@@ -479,7 +481,7 @@ class SqliteDumpSource:
                 "username": row["username"],
                 "name": row["name"],
                 "token_hash": row["token_hash"],
-                "scopes": str(row["scopes"]).split(),
+                "scopes": list(decode_scopes(row["scopes"])),
                 "created_at": row["created_at"],
                 "expires_at": row["expires_at"],
                 "last_used_at": row["last_used_at"],
@@ -636,6 +638,48 @@ class SqliteDumpSource:
                 for column in (
                     "subject_kind", "subject", "project", "code", "updated_at", "updated_by",
                 )
+            }
+
+    def _direct_project(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
+        for row in connection.execute("SELECT * FROM direct_projects ORDER BY name"):
+            yield {column: row[column] for column in ("name", "created_at", "created_by")}
+
+    def _sbom_upload(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
+        """Every upload, also those a later upload of the same root replaced:
+        the store keeps them, and ``seq`` says which one is the latest."""
+        for row in connection.execute("SELECT * FROM sbom_uploads ORDER BY seq"):
+            yield {
+                "seq": int(row["seq"]),
+                **{
+                    column: row[column]
+                    for column in ("upload_id", "project", "version", "source", "root_key", "digest")
+                },
+                "size_bytes": int(row["size_bytes"]),
+                "components": int(row["components"]),
+                **{column: row[column] for column in ("uploaded_at", "uploader", "token_id")},
+                "document_base64": encode_blob(bytes(row["document"])),
+            }
+
+    def _sbom_root_override(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
+        for row in connection.execute(
+            "SELECT * FROM sbom_root_overrides ORDER BY project, version, root_key"
+        ):
+            try:
+                children = json.loads(row["children"], parse_constant=_reject_constant)
+            except ValueError as exc:
+                raise DumpError(
+                    "S1",
+                    f"The edited root of {row['root_key']!r} in {row['project']!r} "
+                    f"{row['version']!r} does not list its components as JSON",
+                ) from exc
+            yield {
+                **{
+                    column: row[column]
+                    for column in ("project", "version", "root_key", "root_name", "root_version")
+                },
+                "children": children,
+                "updated_at": row["updated_at"],
+                "updated_by": row["updated_by"],
             }
 
     def _instance_metadata(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:

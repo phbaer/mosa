@@ -27,8 +27,8 @@ from ..assessment_model import (
     analysis_response,
     preserve_or_share_response,
     preserve_response,
-    preserve_version_override,
 )
+from ..assessment_scopes import has_dedicated_records
 from ..grouped_vuln_services import _normalize_group_tags
 from ..logic import STATE_PRIORITY, calculate_aggregated_state
 from ..rescore_rule_services import (
@@ -656,9 +656,7 @@ def _with_rescoring(merged: str, instances: list[dict[str, Any]]) -> Callable[[s
     """
     response = agreed_response(_details(instance) for instance in instances)
     if _RESCORED_RE.search(merged) or _RESCORED_VECTOR_RE.search(merged):
-        return lambda old: preserve_version_override(
-            preserve_response(merged, old, response), old
-        )
+        return lambda old: preserve_response(merged, old, response)
 
     def rank(preamble: str) -> tuple[bool, float]:
         score = _RESCORED_RE.search(preamble)
@@ -670,7 +668,7 @@ def _with_rescoring(merged: str, instances: list[dict[str, Any]]) -> Callable[[s
     def apply(old: str) -> str:
         preamble = _rescoring_preamble(old) or shared
         rebuilt = f"{preamble}\n\n{merged}" if preamble and merged else merged or preamble
-        return preserve_version_override(preserve_response(rebuilt, old, response), old)
+        return preserve_response(rebuilt, old, response)
 
     return apply
 
@@ -971,8 +969,9 @@ def _team_stage(
         # ``_with_rescoring``).
         shared_ssvc = agreed_ssvc_record([_details(instance) for instance in instances])
 
-        def preserve_ssvc_record(details: str, old: str) -> str:
-            return preserve_or_share_ssvc_record(details, old, shared_ssvc)
+        # ``shared`` is bound per group, so the function cannot pick up another group's record.
+        def preserve_ssvc_record(details: str, old: str, shared: Any = shared_ssvc) -> str:
+            return preserve_or_share_ssvc_record(details, old, shared)
 
         if lifecycle == "INCONSISTENT":
             # A conflict between current teams needs a human decision. One
@@ -1254,7 +1253,12 @@ def _run(
     group_ids: list[str] | None,
     load_rules: Callable[[], dict[str, Any]],
 ) -> dict[str, Any]:
-    groups = selected_groups(context.groups, group_ids)
+    selected = selected_groups(context.groups, group_ids)
+    # The repairs merge blocks by team and would fold a dedicated record into
+    # the team's default one, so groups with one are left to a person
+    # (ADR 0033).
+    groups = [group for group in selected if not has_dedicated_records(group)]
+    held = len(selected) - len(groups)
     # Stages read copies; `origin` maps every copy back to the stored finding
     # and `keep_alive` pins the copies so their ids stay unique.
     origin: dict[int, dict[str, Any]] = {}
@@ -1262,6 +1266,9 @@ def _run(
     final: dict[int, Payload] = {}
     skipped: dict[str, int] = {}
     notes: list[str] = []
+    if held:
+        skipped["dedicated_records"] = held
+        notes.append(f"{held} vulnerabilities with dedicated assessments are not repaired.")
 
     def record(payloads: list[Payload], stage_skipped: dict[str, int]) -> None:
         for instance, payload in payloads:
@@ -1558,7 +1565,7 @@ def build_assessment_repair_preview(
     run = _run(context, None, load_rules)
     changed: dict[int, int] = {}
     owner = {id(instance): index for index, group in enumerate(run["groups"]) for instance in _instances(group)}
-    for instance, _payload_ in run["payloads"]:
+    for instance, _payload in run["payloads"]:
         index = owner.get(id(instance))
         if index is not None:
             changed[index] = changed.get(index, 0) + 1

@@ -45,17 +45,17 @@ def test_grouped_cache_revision_is_scoped_and_skips_identical_writes(
         {"name": "App One", "uuid": "project-1", "version": "1.0"},
         {"name": "App Two", "uuid": "project-2", "version": "2.0"},
     ]
-    manager._save_project_cache(manager._projects_path(), projects)
+    manager._save_project_cache(manager._projects_ref(), projects)
 
     initial = manager.get_grouped_cache_revision(name="App One")
     manager._save_project_cache(
-        manager._findings_path("project-2"),
+        manager._findings_ref("project-2"),
         [{"vulnerability": {"uuid": "vuln-2"}}],
     )
     assert manager.get_grouped_cache_revision(name="App One") == initial
 
     manager._save_project_cache(
-        manager._findings_path("project-1"),
+        manager._findings_ref("project-1"),
         [{"vulnerability": {"uuid": "vuln-1"}}],
     )
     relevant_change = manager.get_grouped_cache_revision(name="App One")
@@ -63,20 +63,20 @@ def test_grouped_cache_revision_is_scoped_and_skips_identical_writes(
 
     global_revision = manager.get_cache_revision()
     manager._save_project_cache(
-        manager._findings_path("project-1"),
+        manager._findings_ref("project-1"),
         [{"vulnerability": {"uuid": "vuln-1"}}],
     )
     assert manager.get_cache_revision() == global_revision
     assert manager.get_grouped_cache_revision(name="App One") == relevant_change
 
     manager._save_project_cache(
-        manager._projects_path(),
+        manager._projects_ref(),
         [*projects, {"name": "App Three", "uuid": "project-3", "version": "3.0"}],
     )
     assert manager.get_grouped_cache_revision(name="App One") == relevant_change
 
     updated_projects = [dict(projects[0], version="1.1"), projects[1]]
-    manager._save_project_cache(manager._projects_path(), updated_projects)
+    manager._save_project_cache(manager._projects_ref(), updated_projects)
     assert manager.get_grouped_cache_revision(name="App One") != relevant_change
 
 
@@ -134,7 +134,7 @@ async def test_get_projects_caches_results(tmp_path, make_cache_manager):
     assert second == first
     assert client.get_projects.call_count == 1
 
-    loaded = manager._load_project_cache(manager._projects_path(), [])
+    loaded = manager._load_project_cache(manager._projects_ref(), [])
     assert len(loaded) == 1
     assert loaded[0]["name"] == "TestApp"
 
@@ -194,7 +194,7 @@ async def test_get_projects_uses_stale_full_cache_when_dt_unavailable(
         {"name": "TestApp", "uuid": "uuid1", "version": "1.0"},
         {"name": "Other", "uuid": "uuid2", "version": "2.0"},
     ]
-    manager._save_project_cache(manager._projects_path(), cached)
+    manager._save_project_cache(manager._projects_ref(), cached)
     client = AsyncMock()
     client.get_projects.side_effect = RuntimeError("dt down")
 
@@ -211,7 +211,7 @@ async def test_get_projects_uses_stale_named_matches_when_dt_search_unavailable(
         {"name": "TestApp", "uuid": "uuid1", "version": "1.0"},
         {"name": "Other", "uuid": "uuid2", "version": "2.0"},
     ]
-    manager._save_project_cache(manager._projects_path(), cached)
+    manager._save_project_cache(manager._projects_ref(), cached)
     client = AsyncMock()
     client.get_projects.side_effect = RuntimeError("dt down")
 
@@ -230,14 +230,16 @@ async def test_get_vulnerabilities_caches_results(tmp_path, make_cache_manager):
     ]
 
     first = await manager.get_vulnerabilities(client, "uuid1")
-    assert first == client.get_vulnerabilities.return_value
+    assert first == [
+        {**finding, "mosaFoundBy": ["dependency-track"]} for finding in client.get_vulnerabilities.return_value
+    ]
     assert client.get_vulnerabilities.call_count == 1
 
     second = await manager.get_vulnerabilities(client, "uuid1")
     assert second == first
     assert client.get_vulnerabilities.call_count == 1
 
-    loaded = manager._load_project_cache(manager._findings_path("uuid1"), None)
+    loaded = manager._load_project_cache(manager._findings_ref("uuid1"), None)
     assert loaded[0]["component"]["name"] == "lib"
 
 
@@ -312,24 +314,13 @@ async def test_reads_do_not_make_a_project_active(tmp_path, make_cache_manager):
     assert not hasattr(manager, "record_project_access")
 
 
-def test_memory_file_cache_evicts_least_recently_used_entries(
-    tmp_path,
-    make_cache_manager,
-):
-    manager = make_cache_manager(
-        base_path=str(tmp_path),
-        memory_cache_max_entries=2,
-    )
-    first = str(tmp_path / "first.json")
-    second = str(tmp_path / "second.json")
-    third = str(tmp_path / "third.json")
-
-    manager._load_cache_file(first, {"id": 1})
-    manager._load_cache_file(second, {"id": 2})
-    manager._load_cache_file(first, {"id": 1})
-    manager._load_cache_file(third, {"id": 3})
-
-    assert list(manager._memory_cache) == [first, third]
+def test_project_keys_keep_distinct_ids_with_the_same_legacy_filename(tmp_path, make_cache_manager):
+    manager = make_cache_manager(base_path=str(tmp_path))
+    first, second = manager._findings_ref("a/b"), manager._findings_ref("a_b")
+    manager._save_project_cache(first, [{"uuid": "first"}])
+    manager._save_project_cache(second, [{"uuid": "second"}])
+    assert manager._load_project_cache(first) == [{"uuid": "first"}]
+    assert manager._load_project_cache(second) == [{"uuid": "second"}]
 
 
 @pytest.mark.asyncio
@@ -366,12 +357,12 @@ def test_cached_project_snapshot_discovers_persisted_findings(
     project_vulnerabilities = [{"vulnId": "CVE-1", "cvssV3BaseScore": 8.1}]
     bom = {"components": [{"bom-ref": "c1", "name": "lib"}]}
 
-    manager._save_project_cache(manager._findings_path("project-1"), findings)
+    manager._save_project_cache(manager._findings_ref("project-1"), findings)
     manager._save_project_cache(
-        manager._project_vulns_path("project-1"),
+        manager._project_vulns_ref("project-1"),
         project_vulnerabilities,
     )
-    manager._save_project_cache(manager._bom_path("project-1"), bom)
+    manager._save_project_cache(manager._bom_ref("project-1"), bom)
 
     versions = manager.get_cached_project_versions()
     snapshot = manager.get_cached_project_snapshot("project-1")
@@ -397,9 +388,9 @@ def test_cached_project_snapshot_overlays_local_assessment(
             "analysis": {"analysisState": "NOT_SET", "isSuppressed": False},
         }
     ]
-    manager._save_project_cache(manager._findings_path("project-1"), findings)
+    manager._save_project_cache(manager._findings_ref("project-1"), findings)
     manager._save_project_cache(
-        manager._analysis_path("project-1", "c1", "v1"),
+        manager._analysis_ref("project-1", "c1", "v1"),
         {
             "analysisState": "NOT_AFFECTED",
             "analysisDetails": (
@@ -445,10 +436,110 @@ async def test_queue_and_flush_pending_updates(tmp_path, make_cache_manager):
     assert remaining == []
 
     analysis = manager._load_project_cache(
-        manager._analysis_path("puuid", "cuuid", "vuuid"), None
+        manager._analysis_ref("puuid", "cuuid", "vuuid"), None
     )
     assert analysis["analysisState"] == "NOT_AFFECTED"
     assert analysis["analysisDetails"] == "Safe"
+
+
+def _direct_payload(project_uuid):
+    return {
+        "project_uuid": project_uuid,
+        "component_uuid": "cuuid",
+        "vulnerability_uuid": "vuuid",
+        "state": "NOT_AFFECTED",
+        "details": "Safe",
+        "suppressed": False,
+    }
+
+
+class _LocalBackend:
+    """A stand-in local backend (``ProjectBackend.local``): it lists its
+    versions and records the assessments it is sent."""
+
+    key = "direct"
+    local = True
+
+    def __init__(self, *project_uuids):
+        self.project_uuids = project_uuids
+        self.received = []
+
+    async def owns(self, project_uuid):
+        return project_uuid in self.project_uuids
+
+    async def get_projects(self, name=None):
+        return [{"uuid": uuid, "name": "shop", "version": "1"} for uuid in self.project_uuids]
+
+    async def update_analysis(self, **payload):
+        self.received.append(payload["project_uuid"])
+
+
+@pytest.mark.asyncio
+async def test_an_assessment_of_a_local_backends_version_is_recorded_and_exported_at_once(
+    tmp_path, make_cache_manager, monkeypatch,
+):
+    """Mosa's record is the only copy of such an assessment, so the export
+    mode, which is about Dependency-Track, does not hold it back."""
+    monkeypatch.setenv("MOSA_EXPORT_MODE", "manual")
+    manager = make_cache_manager(base_path=str(tmp_path))
+    local = _LocalBackend("direct-version")
+    manager.local_backends = (local,)
+
+    entries = await manager.persist_assessment_updates(
+        [_direct_payload("remote-version"), _direct_payload("direct-version")]
+    )
+
+    assert local.received == ["direct-version"]
+    assert {entry["payload"]["project_uuid"]: bool(entry.get("exported")) for entry in entries} \
+        == {"remote-version": False, "direct-version": True}
+    assert manager.assessment_outbox.get_overlay(("direct-version", "cuuid", "vuuid"))["sync_status"] \
+        == "synced"
+    assert [entry["payload"]["project_uuid"] for entry in manager.assessment_outbox.list_pending()] \
+        == ["remote-version"]
+
+
+@pytest.mark.asyncio
+async def test_a_queued_assessment_of_a_local_backends_version_is_never_sent_to_dependency_track(
+    tmp_path, make_cache_manager,
+):
+    """Each queued assessment goes to the backend of its version."""
+    manager = make_cache_manager(base_path=str(tmp_path))
+    # Queued while the manager knew no local backend, as after a failed export.
+    await manager.persist_assessment_updates(
+        [_direct_payload("remote-version"), _direct_payload("direct-version")]
+    )
+    local = _LocalBackend("direct-version")
+    manager.local_backends = (local,)
+    client = AsyncMock()
+
+    attempted = await manager.flush_pending_updates(client)
+
+    sent = [call.kwargs["project_uuid"] for call in client.update_analysis.await_args_list]
+    assert sent == ["remote-version"]
+    assert local.received == ["direct-version"]
+    assert len(attempted) == 2
+    assert manager.assessment_outbox.list_pending() == []
+
+
+@pytest.mark.asyncio
+async def test_without_dependency_track_only_the_local_backends_assessments_are_exported(
+    tmp_path, make_cache_manager,
+):
+    manager = make_cache_manager(base_path=str(tmp_path))
+    await manager.persist_assessment_updates(
+        [_direct_payload("remote-version"), _direct_payload("direct-version")]
+    )
+    local = _LocalBackend("direct-version")
+    manager.local_backends = (local,)
+    # Nothing waits for a local backend until its list is recorded.
+    assert await manager.flush_pending_updates(None) == set()
+    await manager.record_local_versions()
+
+    attempted = await manager.flush_pending_updates(None)
+
+    assert local.received == ["direct-version"] and len(attempted) == 1
+    assert [entry["payload"]["project_uuid"] for entry in manager.assessment_outbox.list_pending()] \
+        == ["remote-version"]
 
 
 @pytest.mark.asyncio
@@ -561,7 +652,7 @@ async def test_pending_update_flush_drops_update_when_finding_disappeared(
     assert kept["mosaSyncStatus"] == "inactive"
     assert kept["analysisDetails"] == "Reviewing"
     assert manager._load_project_cache(
-        manager._analysis_path("project", "component", "vulnerability"),
+        manager._analysis_ref("project", "component", "vulnerability"),
         None,
     ) is None
 
@@ -747,7 +838,7 @@ async def test_queue_analysis_updates_uses_one_outbox_transaction(
 
 
 @pytest.mark.asyncio
-async def test_refresh_project_updates_memory_and_disk_cache(
+async def test_refresh_project_commits_documents_before_returning(
     tmp_path,
     make_cache_manager,
 ):
@@ -783,13 +874,15 @@ async def test_refresh_project_updates_memory_and_disk_cache(
 
     await manager.refresh_project("project-1", client)
 
-    findings_path = manager._findings_path("project-1")
-    assert manager._memory_cache[findings_path] == findings
+    findings_path = manager._findings_ref("project-1")
+    await manager.flush_cache_writes()
+    assert manager.store.read(findings_path) == findings
     assert manager._load_project_cache(findings_path, None) == findings
 
     client.get_vulnerabilities.reset_mock()
     cached_findings = await manager.get_vulnerabilities(client, "project-1")
-    assert cached_findings == findings
+    # Every finding says who gives it (ADR 0023, decision 15).
+    assert cached_findings == [{**finding, "mosaFoundBy": ["dependency-track"]} for finding in findings]
     client.get_vulnerabilities.assert_not_called()
 
 
@@ -841,7 +934,7 @@ async def test_refresh_project_marks_review_when_threadmodel_score_changes(
     await manager.refresh_project(project_uuid, client)
 
     saved_findings = manager._load_project_cache(
-        manager._findings_path(project_uuid), None
+        manager._findings_ref(project_uuid), None
     )
     assert len(saved_findings) == 1
     saved_analysis = saved_findings[0]["analysis"]
@@ -852,7 +945,7 @@ async def test_refresh_project_marks_review_when_threadmodel_score_changes(
     assert "TM rescoring changed from 3.5 to 4.0." in saved_analysis["analysisDetails"]
 
     persisted_analysis = manager._load_project_cache(
-        manager._analysis_path(project_uuid, "component-1", "vuln-1"), None
+        manager._analysis_ref(project_uuid, "component-1", "vuln-1"), None
     )
     assert persisted_analysis == saved_analysis
 
@@ -1753,7 +1846,7 @@ async def test_a_read_names_the_vulnerability_of_a_row_made_for_an_old_record(tm
         "carry_over": None, "returned_at": None, "predates_tracking": 1,
     }])
     manager._save_project_cache(
-        manager._project_vulns_path("p1"), [{"uuid": "v9", "vulnId": "CVE-2026-79651"}],
+        manager._project_vulns_ref("p1"), [{"uuid": "v9", "vulnId": "CVE-2026-79651"}],
         project_uuid="p1",
     )
     await manager.import_findings(client, "p1")
@@ -2134,7 +2227,7 @@ async def test_an_assessment_from_before_findings_were_recorded_is_carried_by_vu
     await manager.flush_pending_updates(client)
     client.update_analysis.reset_mock()
     manager._save_project_cache(
-        manager._bom_path("p1"), _bom("c-gone", version="1.0"), project_uuid="p1"
+        manager._bom_ref("p1"), _bom("c-gone", version="1.0"), project_uuid="p1"
     )
 
     client.get_vulnerabilities.return_value = [_lib("c-new", "1.1")]
@@ -2328,7 +2421,7 @@ async def test_an_inactive_record_from_before_the_upgrade_is_carried_by_vulnerab
     assert manager.finding_lifecycle.presence("p1") == {}
     if stored_name:
         manager._save_project_cache(
-            manager._bom_path("p1"),
+            manager._bom_ref("p1"),
             {"components": [{"bom-ref": "c-gone", "name": stored_name}]},
             project_uuid="p1",
         )
@@ -2452,7 +2545,7 @@ async def test_a_replacement_the_bom_cannot_confirm_is_undetermined(tmp_path):
 async def test_a_save_during_the_read_is_not_overwritten_by_a_carry_over(
     tmp_path, monkeypatch, saved
 ):
-    import mosa.dt_cache as dt_cache_module
+    import mosa.finding_import as import_module
 
     manager = CacheManager(base_path=str(tmp_path))
     client = AsyncMock()
@@ -2462,7 +2555,7 @@ async def test_a_save_during_the_read_is_not_overwritten_by_a_carry_over(
     client.get_bom.return_value = _bom("c-new")
 
     key = ("p1", "c-new", "v1") if saved == "target" else ("p1", "c-old", "v1")
-    planned = dt_cache_module.follow_findings_plan
+    planned = import_module.follow_findings_plan
 
     def plan_then_save(**options):
         plan = planned(**options)
@@ -2478,7 +2571,7 @@ async def test_a_save_during_the_read_is_not_overwritten_by_a_carry_over(
         manager.assessment_outbox.mark_synced(key, manager.assessment_outbox.get_overlay(key)["revision"])
         return plan
 
-    monkeypatch.setattr(dt_cache_module, "follow_findings_plan", plan_then_save)
+    monkeypatch.setattr(import_module, "follow_findings_plan", plan_then_save)
     result = await manager.import_findings(client, "p1")
 
     assert result.carried_over == []
@@ -2542,7 +2635,7 @@ async def test_project_list_refresh_tells_listeners_previous_and_current(
     assert calls["lists"] == [([], [one]), ([one], [one, two])]
     assert calls["states"] == [(True, None), (True, None)]
     # The listener runs after the save: the stored list is the new one.
-    assert manager._load_project_cache(manager._projects_path(), []) == [one, two]
+    assert manager._load_project_cache(manager._projects_ref(), []) == [one, two]
 
 
 @pytest.mark.asyncio
@@ -2578,7 +2671,7 @@ async def test_a_raising_listener_does_not_break_the_refresh(
     await manager._refresh_project_list(_ProjectListSource([project]))
 
     assert seen == [[project]]
-    assert manager._load_project_cache(manager._projects_path(), []) == [project]
+    assert manager._load_project_cache(manager._projects_ref(), []) == [project]
 
 
 @pytest.mark.asyncio
@@ -2633,7 +2726,7 @@ async def test_named_search_merge_tells_listeners(tmp_path, make_cache_manager):
     manager, calls = _recording_manager(make_cache_manager(base_path=str(tmp_path)))
     known = {"name": "Known", "uuid": "u1", "version": "1.0"}
     found = {"name": "Found", "uuid": "u2", "version": "1.0"}
-    manager._save_project_cache(manager._projects_path(), [known])
+    manager._save_project_cache(manager._projects_ref(), [known])
 
     await manager.get_projects(_ProjectListSource([found]), name="Found")
 
@@ -2888,3 +2981,22 @@ def test_the_marker_is_matched_on_its_own_line_in_any_case():
     quoted = "Quoted: [Status: Pending Review] in a sentence."
     assert not _is_marked({"details": quoted})
     assert _without_marker(quoted) == quoted
+
+
+def test_failed_revision_write_rolls_back_document_and_token(tmp_path, make_cache_manager, monkeypatch):
+    manager = make_cache_manager(base_path=str(tmp_path))
+    ref = manager._bom_ref("p")
+    original = {"components": []}
+    manager._save_project_cache(ref, original)
+    token = manager.store.matches.inventory("p")
+    revision = manager.get_cache_revision()
+
+    def fail(_):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(manager, "_save_projects_meta", fail)
+    with pytest.raises(OSError, match="disk full"):
+        manager._save_project_cache(ref, {"components": [{"name": "new"}]})
+    assert manager.store.matches.inventory("p") == token
+    assert manager.stored_bom("p") == original
+    assert manager.get_cache_revision() == revision

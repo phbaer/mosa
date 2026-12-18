@@ -10,7 +10,7 @@ def signed_in(monkeypatch):
     monkeypatch.setitem(main.app.dependency_overrides, main.get_current_user, lambda: "testuser")
 
 
-def _evidence(author="testuser", components=None, title="Parser not linked"):
+def _evidence(author="testuser", components=None, title="Parser not linked", project="ExampleApp"):
     from mosa.code_evidence_services import normalize_evidence_input
 
     targets = [
@@ -24,7 +24,7 @@ def _evidence(author="testuser", components=None, title="Parser not linked"):
         for name in components or ["owned-api"]
     ]
     record, _created = main.code_evidence_store.add(
-        project_name="ExampleApp",
+        project_name=project,
         vuln_id="CVE-2026-EVIDENCE",
         vuln_ids=["CVE-2026-EVIDENCE", "GHSA-evid-ence0-0000"],
         scope="components" if components else "vulnerability",
@@ -176,3 +176,19 @@ def test_evidence_attachment_rest_writes_refuse_access_tokens(client, monkeypatc
     main.app.dependency_overrides.pop(main.get_current_user, None)
     response = client.post(f"/api/code-evidence/{record['evidence_id']}/attachments", params={'filename':'report.txt'}, content=b'report', headers={'Authorization':f'Bearer {plain}'})
     assert response.status_code == 403
+
+
+def test_code_evidence_is_listed_by_the_full_project_name(client):
+    """A direct project and a Dependency-Track project of one local name
+    keep their evidence apart, and ``dt:`` names the latter (ADR 0026)."""
+    remote = _evidence()
+    direct = _evidence(project="direct:ExampleApp", title="Direct project")
+
+    def listed(project):
+        response = client.get(f"/api/projects/{project}/vulnerabilities/CVE-2026-EVIDENCE/code-evidence")
+        assert response.status_code == 200
+        return [item["evidence_id"] for item in response.json()["items"]]
+
+    assert listed("ExampleApp") == [remote["evidence_id"]]
+    assert listed("dt:ExampleApp") == [remote["evidence_id"]]
+    assert listed("direct:ExampleApp") == [direct["evidence_id"]]

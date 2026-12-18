@@ -148,9 +148,16 @@ test.describe('Stable vulnerability list', () => {
             const headerBounds = (await card.locator('.vuln-header').boundingBox())!;
             expect(severityRail.width).toBe(24);
             expect(headerBounds.x - severityRail.x - severityRail.width).toBeCloseTo(8);
-            const positions = await card.evaluate(el => ['.vuln-header-status', '.vuln-header-verdict', '.vuln-header-original-severity', '.vuln-header-current-severity', '[data-testid="reload-vulnerability"]'].map(selector => el.querySelector(selector)!.getBoundingClientRect().x));
-            if (columns) positions.slice(0, 4).forEach((value, index) => expect(value).toBeCloseTo(columns![index]!));
-            else columns = positions;
+            const cells = await card.getByTestId('header-cvss-block').locator(':scope > div').evaluateAll(items =>
+                items.map(item => item.getBoundingClientRect()));
+            expect(cells).toHaveLength(5);
+            const positions = cells.map(cell => cell.x);
+            for (const [index, cell] of cells.entries()) {
+                expect(cell.y).toBeCloseTo(cells[0]!.y);
+                if (index) expect(cell.x).toBeCloseTo(cells[index - 1]!.right);
+                if (columns) expect(cell.x).toBeCloseTo(columns[index]!);
+            }
+            columns = positions;
             await expect(card.locator('.vuln-severity-arrow')).toBeHidden();
             await expect(card.getByTestId('header-cvss-block')).toHaveCSS('text-align', 'left');
             const height = (await card.boundingBox())!.height;
@@ -244,6 +251,42 @@ test.describe('Stable vulnerability list', () => {
         await expect(page.getByTestId('vuln-detail-inspector')).toBeVisible();
         await expect(page).toHaveURL(new RegExp(`vuln=${targetId}`));
         expect(requests.slice(before)).toEqual([]);
+    });
+
+    test('the open finding starts level with the backlog list', async ({ page }) => {
+        test.setTimeout(Math.max(test.info().timeout, 60_000));
+        const groups = Array.from({ length: 12 }, (_, index) => makeGroup(index));
+        await mockProject(page, groups);
+        await mockDetails(page, groups);
+        const top = async (locator: ReturnType<Page['locator']>) => (await locator.boundingBox())!.y;
+        // With the statistics rail beside the finding, and without it.
+        for (const width of [2304, 1500]) {
+            await page.setViewportSize({ width, height: 1000 });
+            await page.goto('/project/TestProject?vuln=CVE-2026-0000');
+            const inspector = page.getByTestId('vuln-detail-inspector');
+            await expect(inspector).toBeVisible({ timeout: 30000 });
+            await expect(page.getByTestId('review-backlog-heading')).toBeVisible();
+            const firstCard = page.getByTestId('vuln-list-scroll').locator('.vuln-card[data-group-id]').first();
+            await expect(firstCard).toBeVisible();
+            // The two boxes start on one line, and so do the rows above them.
+            expect(Math.abs(await top(inspector) - await top(firstCard)), `boxes at ${width}px`).toBeLessThanOrEqual(1);
+            const heading = await page.getByTestId('review-backlog-heading').boundingBox();
+            const navigation = await page.getByRole('navigation', { name: 'Finding navigation' }).boundingBox();
+            expect(Math.abs(heading!.y - navigation!.y), `rows at ${width}px`).toBeLessThanOrEqual(1);
+            expect(Math.abs(heading!.height - navigation!.height), `row heights at ${width}px`).toBeLessThanOrEqual(1);
+            // They also end on one line, with the statistics beside them where it is shown.
+            const bottom = async (locator: ReturnType<Page['locator']>) => {
+                const box = (await locator.boundingBox())!;
+                return box.y + box.height;
+            };
+            const findingBottom = await bottom(inspector);
+            expect(Math.abs(await bottom(page.getByTestId('vuln-list-scroll')) - findingBottom), `list end at ${width}px`).toBeLessThanOrEqual(1);
+            const statistics = page.locator('.statistics-rail');
+            if (width === 2304) await expect(statistics).toBeVisible();
+            if (await statistics.count()) {
+                expect(Math.abs(await bottom(statistics) - findingBottom), `statistics end at ${width}px`).toBeLessThanOrEqual(1);
+            }
+        }
     });
 
     test('approving in Awaiting review selects the next vulnerability in place', async ({ page }) => {

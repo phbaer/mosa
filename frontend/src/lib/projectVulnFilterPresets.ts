@@ -1,3 +1,4 @@
+import type { FoundBySource } from './foundBy'
 import type { InconsistencyReason } from '../types'
 import { ANALYST_WORK_FILTERS, VISIBLE_LIFECYCLE_FILTERS } from './projectLifecycleFilters'
 
@@ -21,6 +22,7 @@ export interface FilterState {
     versionRanges?: string[]
     lifecycleFilters: string[]
     inconsistencyReasonFilters?: InconsistencyReason[]
+    foundByFilters?: FoundBySource[]
     analysisFilters: string[]
     cvssVersionMismatchOnly: boolean
     notRescoredOnly?: boolean

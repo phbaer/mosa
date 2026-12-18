@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import GoneFindingsPanel from '../GoneFindingsPanel.vue'
 import { acknowledgeGoneFindings, applyGoneFindingToAlias, confirmGoneFindingSameIssue, getGoneFindings } from '../../lib/api'
 
@@ -79,8 +80,13 @@ const click = async (element: Element | null | undefined) => {
     await flushPromises()
 }
 
-const mountPanel = async (canAcknowledge = true) => {
-    const wrapper = mount(GoneFindingsPanel, { props: { projectName: 'App', canAcknowledge }, attachTo: document.body })
+// `externalSystem` is what the project view provides; without it no project is known.
+const mountPanel = async (canAcknowledge = true, externalSystem?: string | null) => {
+    const wrapper = mount(GoneFindingsPanel, {
+        props: { projectName: 'App', canAcknowledge },
+        global: { provide: externalSystem === undefined ? {} : { externalSystem: ref(externalSystem) } },
+        attachTo: document.body,
+    })
     await flushPromises()
     return wrapper
 }
@@ -468,6 +474,27 @@ describe('GoneFindingsPanel', () => {
         expect(applyGoneFindingToAlias).toHaveBeenNthCalledWith(1, 'p1', '36977e35', 'v-tar', 'v-tar', 'c-a')
         expect(applyGoneFindingToAlias).toHaveBeenNthCalledWith(2, 'p1', '36977e35', 'v-tar', 'v-tar', 'c-b')
         wrapper.unmount()
+    })
+
+    it('names the external system of the project, and none for a project mosa holds itself', async () => {
+        const textsIn = async (externalSystem: string | null) => {
+            const wrapper = await mountPanel(true, externalSystem)
+            await wrapper.get('[data-testid="gone-findings-button"]').trigger('click')
+            await click(document.body.querySelector('[data-testid="gone-findings-view-all"]'))
+            const shown = { dialog: dialog()!.textContent || '', reasons: texts('[data-testid="gone-finding-reason"]') }
+            wrapper.unmount()
+            document.body.innerHTML = ''
+            return shown
+        }
+
+        const named = await textsIn('Another tracker')
+        expect(named.dialog).toContain('Findings Another tracker no longer reports.')
+        expect(named.reasons).toContain('Recreated by Another tracker (same version, new component ID)')
+
+        const own = await textsIn(null)
+        expect(own.dialog).toContain('Findings that are no longer reported.')
+        expect(own.reasons).toContain('Recreated (same version, new component ID)')
+        expect(own.dialog).not.toContain('Dependency-Track')
     })
 
     it('says when nothing needs attention, and is disabled with nothing gone', async () => {

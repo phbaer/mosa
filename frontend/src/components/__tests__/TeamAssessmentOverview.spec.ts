@@ -174,9 +174,9 @@ describe('the team overview on the Global assessment of VulnGroupCard', () => {
         }],
     }
 
-    const mountCard = async (role = 'REVIEWER', inModal = false) => {
+    const mountCard = async (role = 'REVIEWER') => {
         const wrapper = mount(VulnGroupCard, {
-            props: { group: structuredClone(group) as any, inModal },
+            props: { group: structuredClone(group) as any },
             global: {
                 provide: {
                     user: ref({ role, username: 'rita' }),
@@ -185,7 +185,6 @@ describe('the team overview on the Global assessment of VulnGroupCard', () => {
                 stubs: { teleport: true },
             },
         })
-        if (!inModal) await wrapper.find('.cursor-pointer').trigger('click')
         await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Assessment'))?.trigger('click')
         await flushPromises()
         ;(wrapper.vm as any).chooseTeamTab('')
@@ -238,7 +237,7 @@ describe('the team overview on the Global assessment of VulnGroupCard', () => {
             reopening: [{ team: 'Runtime', reviewer: 'rita', reviewed_at_ms: null, reason,
                 reason_code: 'assessment_changed', author: 'carol', created_at: '2026-12-03T08:00:00Z' }],
         })))
-        const wrapper = await mountCard('REVIEWER', true)
+        const wrapper = await mountCard()
         const banner = wrapper.get('[data-testid="assessment-reopening"]')
         expect(banner.text()).toContain('Reopened after approval')
         expect(banner.text()).toContain('The rationale for Runtime changed.')

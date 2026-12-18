@@ -40,7 +40,7 @@ def settings_paths(tmp_path, monkeypatch):
     }
     for variable, path in paths.values():
         monkeypatch.setenv(variable, str(path))
-    return {"assessment_emails": directory / "assessment_emails.json", **{name: path for name, (_variable, path) in paths.items()}}
+    return {"assessment_emails": directory / "assessment_emails.json", "managed_feed_findings": directory / "managed_feed_findings.json", **{name: path for name, (_variable, path) in paths.items()}}
 
 
 def test_registry_lists_every_settings_file_in_order(settings_paths):
@@ -50,6 +50,7 @@ def test_registry_lists_every_settings_file_in_order(settings_paths):
         "user_roles",
         "rescore_rules",
         "assessment_emails",
+        "managed_feed_findings",
     )
     for item in SETTINGS_FILES:
         assert item.path() == str(settings_paths[item.name])
@@ -66,6 +67,12 @@ def test_registry_lists_every_settings_file_in_order(settings_paths):
             "unknown configured team Unknown",
         ),
         ("user_roles", {"alice": "REVIEWER"}, {"alice": ["REVIEWER"]}, "must be a string"),
+        ("user_roles", {"ci": {"automation": True}}, {"ci": {"automation": "yes"}}, "automation for 'ci' must be a boolean"),
+        ("user_roles", {"ci": {"automation": False, "sysadmin": True}}, {"ci": {"automation": True, "sysadmin": True}},
+         "cannot be a reviewer or sysadmin"),
+        ("user_roles", {"ci": {"automation": True, "role": "ANALYST", "teams": []}},
+         {"ci": {"automation": True, "role": "reviewer"}}, "cannot be a reviewer or sysadmin"),
+        ("user_roles", {"ci": {"automation": True}}, {"ci": {"automation": True, "teams": ["Core"]}}, "has no teams"),
         ("rescore_rules", VALID_RESCORE_RULES, {"transitions": []}, "metric_rules"),
     ],
 )

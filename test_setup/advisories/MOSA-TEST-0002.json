@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.6.0",
+  "id": "MOSA-TEST-0002",
+  "modified": "2026-12-15T00:00:00Z",
+  "published": "2026-12-15T00:00:00Z",
+  "aliases": ["CVE-2024-TEAM"],
+  "summary": "Test advisory: the feeds and the mock Dependency-Track agree",
+  "details": "The made-up vulnerability CVE-2024-TEAM of the made-up package org.example:team-test-lib, for the local mock stack. The mock Dependency-Track lists it for version 1.0.0, so the comparison shows an agreement.",
+  "affected": [
+    {
+      "package": {"ecosystem": "Maven", "name": "org.example:team-test-lib"},
+      "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.0.0"}]}]
+    }
+  ],
+  "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:U/C:L/I:L/A:N"}],
+  "database_specific": {"severity": "LOW"}
+}

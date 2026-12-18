@@ -6,11 +6,13 @@ import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import (
+    Annotated,
     Any,
 )
 
 from fastapi import (
     APIRouter,
+    Depends,
     FastAPI,
     Request,
 )
@@ -22,6 +24,7 @@ from starlette.routing import Route
 from . import production_security
 from .access_token_routes import create_access_token_router
 from .access_token_services import access_token_store
+from .advisory_feed_routes import create_advisory_feed_router
 from .app_bootstrap import build_cors_origins, normalize_context_path
 from .app_constants import (
     BACKEND_SBOM_FILENAME,
@@ -51,17 +54,19 @@ from .auth import (
     add_request_listener,
     apply_session_refresh,
     auth_settings,
+    authenticate_access_token,
     get_current_user,
     get_session_user,
     session_config,
 )
 from .auth import router as auth_router
+from .automation_token_routes import create_automation_token_router
 from .backup.instance_check import run_check
 from .backup.maintenance import report_startup
 from .backup.schedule import get_backup_status, run_backup_loop
 from .code_evidence_routes import create_code_evidence_router
 from .code_evidence_services import CodeEvidenceStore
-from .dt_cache import cache_manager
+from .direct_project_routes import create_direct_project_router
 from .dt_client import (
     DTClient,
     DTSettings,
@@ -79,6 +84,8 @@ from .event_producers import (
 )
 from .event_routes import EventRouteDeps, create_event_router
 from .evidence_recovery import recover_evidence_loop
+from .feed_comparison import FeedComparison, comparison_enabled_from_env
+from .feed_findings import MatchPending
 from .file_io_services import read_text as read_text_impl
 from .frontend_routes import register_frontend_routes
 from .general_api_routes import (
@@ -97,6 +104,7 @@ from .grouped_vuln_task_services import (
 from .logic import (
     DEFAULT_DEPENDENCY_CHAIN_LIMIT,
     BOMAnalysisCache,
+    automation_users,
     calculate_aggregated_state,
     get_rescore_rules_path,
     get_team_groups_path,
@@ -105,6 +113,7 @@ from .logic import (
     get_user_role,
     get_user_roles_path,
     group_vulnerabilities,
+    is_automation_user,
     load_rescore_rules,
     load_team_groups,
     load_team_mapping,
@@ -112,8 +121,17 @@ from .logic import (
     load_user_roles,
     process_assessment_details,
 )
+from .managed_feed_findings import enabled as managed_feed_findings_enabled
+from .matcher.mirror import (
+    AdvisoryMirror,
+    AdvisoryScheduler,
+    default_units,
+    sync_interval_from_env,
+)
+from .matcher.source_local import local_advisories_from_env
 from .mcp_openapi import describe_mcp_endpoint
 from .mcp_server import McpEndpoint, McpServerDeps
+from .ports import BackendUnsupported
 from .product_interest import ProductInterest
 from .project_archive_routes import create_project_archive_router, prune_archive_tasks
 from .project_archive_services import (
@@ -122,6 +140,9 @@ from .project_archive_services import (
     project_archive_snapshots_enabled,
     run_project_archive_snapshot_once,
 )
+from .project_backends import DirectProjectBackend, ManagedBackends
+from .project_runtime import advisory_index, feed_findings, matching
+from .project_runtime import repository as cache_manager
 from .python_runtime_services import (
     get_python_runtime_status,
     validate_python_runtime,
@@ -137,10 +158,13 @@ from .request_diagnostics import configure_diagnostics, trace_request
 from .runtime_value_services import get_env_int_with_floor
 from .saved_view_routes import create_saved_view_router
 from .saved_view_services import saved_view_store
+from .sbom_assembly import DEFAULT_LIMITS as SBOM_LIMITS
+from .sbom_upload_services import SbomUploadStore
 from .settings_files import write_settings_file
 from .settings_routes import create_settings_router
 from .shutdown_signals import chain_shutdown_signals
 from .source_sync import SourceSync
+from .source_sync_state import SOURCE_BACKEND, UNLISTED
 from .ssvc_enrichment_services import run_kev_refresh_loop
 from .startup_page_services import (
     build_startup_page_html,
@@ -167,6 +191,112 @@ from .vulnerability_support_services import sort_projects_by_version
 logger = logging.getLogger("mosa")
 logger.setLevel(logging.INFO)
 configure_diagnostics()
+
+# The stores of direct projects and of the advisory mirror. Nothing is opened
+# here: each store connects to its file on first use.
+sbom_upload_store = SbomUploadStore()
+advisory_mirror = AdvisoryMirror(advisory_index, default_units(test_data=local_advisories_from_env()))
+advisory_scheduler = AdvisoryScheduler(advisory_mirror, sync_interval_from_env())
+# Direct versions read the assessment record committed by mosa (ADR 0035).
+direct_project_backend = DirectProjectBackend(
+    sbom_upload_store, advisory_index, cache_manager.exported_assessment,
+    # A new release may match differently: every direct version is read
+    # again once after an upgrade.
+    matcher_revision=matching.release, matching=matching,
+)
+
+
+async def _report_bom(_client, project_uuid):
+    return await asyncio.to_thread(cache_manager.stored_bom, project_uuid)
+
+
+async def _report_findings(_client, project_uuid):
+    return await asyncio.to_thread(cache_manager.stored_findings, project_uuid)
+
+
+feed_comparison = FeedComparison(
+    advisory_index,
+    read_bom=_report_bom,
+    read_findings=_report_findings,
+    knows=lambda project_uuid: cache_manager.sync_state.row(project_uuid) is not None,
+    enabled=comparison_enabled_from_env(), matches=feed_findings,
+)
+
+
+# The findings the feeds give each Dependency-Track version are stored for the
+# managed projects when the administrator turns them on (ADR 0023, decision
+# 15). A version's stored BOM and every advisory sync bring them up to date.
+def materialize_managed_version(project_uuid: str) -> None:
+    row = cache_manager.sync_state.row(project_uuid)
+    if not row or row.get("gone") or row.get("backend") not in (SOURCE_BACKEND, UNLISTED):
+        return
+    # Archive restores can import a BOM before either backend lists the version.
+    if row["backend"] == UNLISTED and sbom_upload_store.version_by_uuid(project_uuid):
+        return
+    if feed_findings.refresh(project_uuid):
+        cache_manager.matches_changed(project_uuid)
+
+
+cache_manager.add_bom_listener(materialize_managed_version)
+
+
+def refresh_managed_feed_findings() -> None:
+    """Match every stored Dependency-Track version again where the feeds
+    changed. Runs on a worker thread after an advisory sync."""
+    if not (managed_feed_findings_enabled() or feed_comparison.enabled):
+        return
+    for row in cache_manager.sync_state.rows():
+        if row.get("gone") or row.get("backend") not in (SOURCE_BACKEND, UNLISTED):
+            continue
+        try:
+            materialize_managed_version(row["project_uuid"])
+        except Exception:
+            logger.exception("Cannot match the feed findings of %s", row["project_uuid"])
+
+
+_match_wakeup: asyncio.Event | None = None
+_match_loop: asyncio.AbstractEventLoop | None = None
+
+
+def schedule_managed_matches() -> None:
+    loop, wakeup = _match_loop, _match_wakeup
+    if loop and wakeup and not loop.is_closed():
+        loop.call_soon_threadsafe(wakeup.set)
+
+
+async def _match_stored_versions() -> None:
+    """Coalesce startup, settings and mirror changes into one background pass."""
+    global _match_loop, _match_wakeup
+    _match_loop = asyncio.get_running_loop()
+    _match_wakeup = asyncio.Event()
+    _match_wakeup.set()
+    try:
+        while True:
+            await _match_wakeup.wait()
+            _match_wakeup.clear()
+            try:
+                await asyncio.to_thread(refresh_managed_feed_findings)
+            except Exception:
+                logger.exception("Could not refresh stored matches")
+    finally:
+        _match_loop = _match_wakeup = None
+
+
+def advisories_synced() -> None:
+    source_sync.local_versions_changed()
+    schedule_managed_matches()
+
+
+def managed_backends(client: Any) -> ManagedBackends:
+    """The router of every project backend, over one Dependency-Track client."""
+    return ManagedBackends(client, direct_project_backend, feed_comparison=feed_comparison)
+
+
+# The cache manager records the versions of local backends beside
+# Dependency-Track's and exports their assessments to the backend itself,
+# never to Dependency-Track (ADR 0023, decision 7). The sync scheduler reads
+# the local backends from the cache manager.
+cache_manager.local_backends = (direct_project_backend,)
 
 python_runtime_status = validate_python_runtime()
 logger.info(
@@ -291,6 +421,9 @@ async def _initialize_application_runtime() -> None:
         # invalidate a deployment that explicitly requires free threading.
         validate_python_runtime()
         _runtime_tasks = await start_application_runtime(startup_service_deps)
+        match_task = asyncio.create_task(_match_stored_versions())
+        background_tasks.add(match_task)
+        match_task.add_done_callback(background_tasks.discard)
         if production_security.PACKAGED:
             check_task = asyncio.create_task(_check_started_instance())
             background_tasks.add(check_task)
@@ -338,6 +471,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     global _runtime_tasks, _startup_task
     _runtime_tasks = None
     event_hub.reopen()
+    advisory_scheduler.start()
     # Uvicorn runs the teardown below only after open connections finished;
     # end live-update streams when the stop signal arrives instead.
     restore_signal_handlers = chain_shutdown_signals(event_hub.close)
@@ -351,6 +485,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             yield
     finally:
         restore_signal_handlers()
+        advisory_scheduler.stop()
         # Backstop for shutdowns without a signal (tests, embedding).
         event_hub.close()
         if _startup_task and not _startup_task.done():
@@ -402,9 +537,21 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(MatchPending)
+async def incomplete_match(_request: Request, exc: MatchPending):
+    return JSONResponse({"detail": str(exc)}, status_code=503, headers={"Retry-After": "5"})
+
+
 @app.exception_handler(QueryCapacityError)
 async def busy_response(request: Request, exc: QueryCapacityError):
     return JSONResponse({"detail": str(exc)}, status_code=429, headers={"Retry-After": "1"})
+
+
+@app.exception_handler(BackendUnsupported)
+async def unsupported_response(request: Request, exc: BackendUnsupported):
+    """The backend of a project version cannot do what was asked, for example
+    store an assessment for a direct project (ADR 0024)."""
+    return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
 
 async def runtime_startup_gate(request: Request, call_next):
@@ -491,7 +638,8 @@ app.state.event_hub = event_hub
 # the sync scheduler. Process-local as well.
 product_interest = ProductInterest()
 source_state_tracker = SourceStateTracker(event_hub)
-# The background owner of every Dependency-Track read (ADR 0004 step 5).
+# The background owner of every read of a project backend (ADR 0004 step 5,
+# ADR 0024).
 source_sync = SourceSync(
     cache_manager,
     hub=event_hub,
@@ -499,6 +647,9 @@ source_sync = SourceSync(
     source_state=source_state_tracker,
 )
 cache_manager.attach_scheduler(source_sync)
+# New advisories can change the findings of direct projects: after an
+# advisory sync their versions are matched again.
+advisory_mirror.on_finished = advisories_synced
 # Every authenticated API request counts as use: the sync reads the source
 # only while mosa is in use (ADR 0004, "Idle without users").
 add_request_listener(product_interest.note_request)
@@ -582,14 +733,20 @@ assessment_service_deps = build_assessment_service_deps(
 
 code_evidence_store = CodeEvidenceStore(logger=logger)
 
-project_archive_service_deps = build_project_archive_service_deps(
-    cache_manager=cache_manager,
-    logger=logger,
-    sort_projects_by_version=sort_projects_by_version,
-    version=VERSION,
-    build_commit=BUILD_COMMIT,
-    archive_path_provider=get_project_archive_path,
-    code_evidence_store=code_evidence_store,
+project_archive_service_deps = dataclasses.replace(
+    build_project_archive_service_deps(
+        cache_manager=cache_manager,
+        logger=logger,
+        sort_projects_by_version=sort_projects_by_version,
+        version=VERSION,
+        build_commit=BUILD_COMMIT,
+        archive_path_provider=get_project_archive_path,
+        code_evidence_store=code_evidence_store,
+    ),
+    # A direct version restored from an archive is announced like an upload.
+    local_version_changed=lambda project_uuid, user: source_sync.local_version_changed(
+        project_uuid, by=user
+    ),
 )
 
 
@@ -641,6 +798,7 @@ api_router.include_router(
             get_runtime_status=get_python_runtime_status,
         ),
         not_found_response=NOT_FOUND_RESPONSE,
+        current_user_dependency=get_current_user,
     )
 )
 
@@ -670,11 +828,12 @@ general_api_route_deps = build_general_api_route_deps(
     task_event_hub=task_event_hub,
     load_team_mapping_document=lambda: load_team_mapping_document(),
 )
-assessment_events = AssessmentEventProducer(event_hub, cache_manager.get_cached_project_versions)
+assessment_events = AssessmentEventProducer(event_hub, cache_manager.get_followed_project_versions)
 # Opening a project, polling its task and MCP project tools renew interest.
 general_api_route_deps = dataclasses.replace(
     general_api_route_deps, note_interest=product_interest.touch, build_capacity=build_capacity,
     publish_local_save=assessment_events, review_capacity=review_capacity,
+    wrap_dt_client=managed_backends,
 )
 
 # A save patches the live snapshots and confirms it here; a snapshot that
@@ -696,27 +855,43 @@ cache_manager.add_assessment_change_listener(
 # that refetches on the event sees the refreshed snapshot.
 cache_manager.add_assessment_change_listener(assessment_events)
 
+async def get_project_backends(
+    client: Annotated[Any, Depends(get_client)],
+) -> AsyncIterator[ManagedBackends]:
+    """The project surface of every managed backend (ADR 0024). Routes read
+    projects through it, so a direct project's version is served from mosa
+    and never reaches Dependency-Track."""
+    yield managed_backends(client)
+
+
 api_router.include_router(
     create_general_api_router(
         general_api_route_deps,
         current_user_dependency=get_current_user,
-        client_dependency=get_client,
+        client_dependency=get_project_backends,
     )
 )
 
 
 api_router.include_router(
     create_project_archive_router(
-        build_project_archive_route_deps(
-            archive_tasks=project_archive_tasks,
-            review_capacity=review_capacity,
-            service_deps=project_archive_service_deps,
-            logger=logger,
-            background_tasks=background_tasks,
-            get_user_role=lambda user: get_user_role(user),
-            dt_settings_cls=DTSettings,
-            get_dt_client_cls=lambda: DTClient,
-            archive_path_provider=get_project_archive_path,
+        # The archive reaches every project backend through the router, and
+        # an import that creates a direct project needs the right that
+        # creating one needs (``create_direct_project_router`` below).
+        dataclasses.replace(
+            build_project_archive_route_deps(
+                archive_tasks=project_archive_tasks,
+                review_capacity=review_capacity,
+                service_deps=project_archive_service_deps,
+                logger=logger,
+                background_tasks=background_tasks,
+                get_user_role=lambda user: get_user_role(user),
+                dt_settings_cls=DTSettings,
+                get_dt_client_cls=lambda: DTClient,
+                archive_path_provider=get_project_archive_path,
+            ),
+            wrap_dt_client=managed_backends,
+            is_sysadmin=lambda user: get_user_profile(user)["sysadmin"],
         ),
         current_user_dependency=get_current_user,
     )
@@ -740,6 +915,7 @@ api_router.include_router(
             get_user_roles_path=lambda: get_user_roles_path(),
             get_rescore_rules_path=lambda: get_rescore_rules_path(),
             write_settings_file=write_settings_file,
+            managed_matches_changed=schedule_managed_matches,
             mapping_report=lambda **kwargs: mapping_report_service.current(**kwargs),
             load_team_mapping_document=lambda: load_team_mapping_document(),
             mapping_tree=lambda *args: mapping_report_service.tree(*args),
@@ -783,9 +959,10 @@ async def run_project_archive_snapshot_loop() -> None:
             try:
                 settings = DTSettings()
                 async with DTClient(settings.api_url, api_key=settings.api_key) as client:
+                    # Every backend's projects, as in the project list.
                     results = await run_project_archive_snapshot_once(
                         project_archive_service_deps,
-                        client,
+                        managed_backends(client),
                     )
                 success_count = sum(
                     1 for result in results if result.get("status") == "success"
@@ -807,6 +984,7 @@ startup_service_deps = build_startup_service_deps(
     version=VERSION,
     build_commit=BUILD_COMMIT,
     initialize_cache_manager=lambda: cache_manager.initialize(),
+    migrate_code_evidence=code_evidence_store.migrate_existing,
     run_background_sync_loop=lambda: cache_manager.background_sync_loop(),
 )
 
@@ -817,11 +995,28 @@ api_router.include_router(
     create_code_evidence_router(code_evidence_store, lambda user: get_user_role(user), get_current_user)
 )
 
+def can_manage_sboms(user: str) -> bool:
+    """Who may upload, remove and edit the SBOMs of direct projects in the
+    browser (ADR 0023): sysadmins and reviewers. A CI pipeline uploads with
+    the token of an automation user instead (ADR 0025)."""
+    return get_user_profile(user)["sysadmin"] or get_user_role(user).upper() == "REVIEWER"
+
+
 api_router.include_router(
     create_access_token_router(
         access_token_store,
         session_user_dependency=get_session_user,
         get_user_role=lambda user: get_user_role(user),
+    )
+)
+
+api_router.include_router(
+    create_automation_token_router(
+        access_token_store,
+        session_user_dependency=get_session_user,
+        is_sysadmin=lambda user: get_user_profile(user)["sysadmin"],
+        automation_users=lambda: automation_users(),
+        is_direct_project=lambda name: asyncio.to_thread(sbom_upload_store.is_direct, name),
     )
 )
 
@@ -843,6 +1038,41 @@ api_router.include_router(
         review_markers_kept=lambda: cache_manager.recreated_review_kept,
         scheduler=source_sync,
         is_reviewer=lambda user: get_user_role(user).upper() == "REVIEWER",
+    )
+)
+
+
+async def _remote_project_names() -> set[str]:
+    """Project names held by Dependency-Track (the remote system, ADR 0023)."""
+    client = await get_shared_client()
+    projects = await client.get_projects()
+    return {project["name"] for project in projects if project.get("name")}
+
+
+api_router.include_router(
+    create_direct_project_router(
+        store=sbom_upload_store,
+        get_session_user=get_session_user,
+        get_current_user=get_current_user,
+        authenticate_token=authenticate_access_token,
+        is_sysadmin=lambda user: get_user_profile(user)["sysadmin"],
+        remote_project_names=_remote_project_names,
+        can_manage=lambda user: can_manage_sboms(user),
+        is_automation_user=lambda user: is_automation_user(user),
+        max_bytes=SBOM_LIMITS["max_bytes"],
+        version_changed=lambda project_uuid, user: source_sync.local_version_changed(project_uuid, by=user),
+        version_removed=source_sync.forget_version,
+    )
+)
+
+
+api_router.include_router(
+    create_advisory_feed_router(
+        advisory_mirror,
+        get_session_user=get_session_user,
+        is_sysadmin=lambda user: get_user_profile(user)["sysadmin"],
+        interval_hours=advisory_scheduler.interval.total_seconds() / 3600,
+        recheck=lambda user: source_sync.request_local_reads(by=user),
     )
 )
 

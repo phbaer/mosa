@@ -35,8 +35,8 @@ aggregate state follows these rules:
   substantive details. Narrowed meanings:
   - **Team assessments differ** (`TEAM_ASSESSMENT_MISMATCH`): a team
     contradicts itself. Its current blocks differ (state, justification or
-    text) across the findings of one scope (findings with a different
-    version override are another scope) or within one finding. Teams may
+    text) across the findings of one scope (a version with a
+    [dedicated assessment](#dedicated-assessments) is a scope of its own) or within one finding. Teams may
     disagree with each other, since a vulnerability affects components
     differently; that is not a conflict, and a reviewer's Global decision
     settles it.
@@ -70,6 +70,9 @@ aggregate state follows these rules:
   `[Rescored Vector: ...]`, and `[Assigned: ...]`.
 - The [response](#response) is a tag of its own ahead of the blocks:
   `[Response: UPDATE]`.
+- A team block with `[Decides Versions: <version ids>]` is a dedicated record: it
+  decides only the listed versions (ADR 0033). Without the tag it decides every
+  version. `[Version Coverage: …]` is a free-text flag of the team, not a version list.
 - A transferred former-team block remains readable with `[Historical: yes]`;
   historical blocks do not count toward current team coverage or aggregate state.
   The current team's copied block records `[Copied From: TeamA]`, and its
@@ -165,18 +168,18 @@ computes the same with the web client's mirror.
 | :--- | :--- |
 | Findings | The vulnerability's findings Dependency-Track reports now, in every project version, including new findings of a new version and suppressed ones (suppression does not change the lifecycle). Gone findings are not part of the vulnerability ([Gone findings](review-workflows.md#gone-findings)) |
 | Finding state | The finding's analysis state; `NOT_SET` or absent means the finding has no state |
-| Required teams | The vulnerability's team tags from the [team mapping](#team-mapping), an alias read as its team. The catch-all `*` team (for example Unknown) is a required team like any other; only the tag `Unassigned` is not. With version overrides, the teams owning the scope's findings |
+| Required teams | The vulnerability's team tags from the [team mapping](#team-mapping), an alias read as its team. The catch-all `*` team (for example Unknown) is a required team like any other; only the tag `Unassigned` is not. With dedicated assessments, the teams owning the scope's findings |
 | Team assessed | A **current** block (not `[Historical: yes]`) of that team, or of one of its aliases, compared without case and surrounding space, with a state other than `NOT_SET`, on any finding |
 | General decides | A current `[Team: General]` block with a state other than `NOT_SET`, on any finding: the reviewer's (manual) [Global decision](#the-global-decision). A General block that is `NOT_SET` does not decide. A General decision stands for every required team without a block of its own, pending or approved |
 | Pending review | Any finding's text holds `[Status: Pending Review]` outside its SSVC details. The marker belongs to the finding's whole text, not to one block (accepted, ADR 0014) |
 | Legacy | Assessed findings without any block under a `--- [Team: …] ---` header (text ahead of the first header is no block), or whose only block is a General block that is `NOT_SET` |
-| Inconsistency reasons | The reasons as defined [above](#vulnerabilities-and-assessments) (the bullets on inconsistency reasons and on what findings are compared on) and in [Version override](#version-override): `MISSING_RESCORING_VECTOR`, `ANALYSIS_STATE_MISMATCH`, `TEAM_ASSESSMENT_MISMATCH`, `ASSESSMENT_DETAILS_MISMATCH`, `VERSION_OVERRIDE_PARTIAL`, `VERSION_OVERRIDE_LABEL_MISMATCH`. What each compares is defined there, not here |
-| Version overrides | With an override marker on any finding the rules run per scope and are combined ([Scopes and lifecycle](#scopes-and-lifecycle)) |
+| Inconsistency reasons | The reasons as defined [above](#vulnerabilities-and-assessments) (the bullets on inconsistency reasons and on what findings are compared on) and in [Dedicated assessments](#dedicated-assessments): `MISSING_RESCORING_VECTOR`, `ANALYSIS_STATE_MISMATCH`, `TEAM_ASSESSMENT_MISMATCH`, `ASSESSMENT_DETAILS_MISMATCH`. What each compares is defined there, not here |
+| Dedicated assessments | With a dedicated record the rules run per scope and are combined ([Scopes and lifecycle](#scopes-and-lifecycle)) |
 
 #### Rules
 
 The first rule that matches decides. Inside each scope when the vulnerability
-has version overrides.
+has a dedicated assessment.
 
 | Rule | Condition | Lifecycle (API) |
 | :--- | :--- | :--- |
@@ -455,71 +458,76 @@ Dependency-Track receives the response with every export; see
 [Export](import-export.md#export). The VDR carries it as `analysis.response`;
 see [CycloneDX](cyclonedx-export.md#what-the-vdr-contains).
 
-### Version override
+### Dedicated assessments
 
-A finding can carry a version override marker
-([ADR 0010](adr/0010-version-overrides.md)): its version has its own
-assessment, shared by every version with the same label. Implemented so far
-(plan steps 4 and 5) are the marker as a field that every writer keeps and
-the lifecycle per scope; scoped saves, the override operations and the
-export come with the later steps of the
-[design](version-overrides-design.md#19-plan).
+A team records one assessment for all versions. A version that needs another
+decision gets a **dedicated record**: a further block of the same team that
+names the versions it decides
+([ADR 0033](adr/0033-version-scoped-assessment-records.md)).
 
-- **In the text** it is two tags ahead of the team blocks, after the
-  rescoring and response tags:
-  `[Response: UPDATE] [Version Override: LTS 2.x] [Override Reason: Backported fix]`.
-- **Label:** 1-40 characters from `A-Z a-z 0-9 space . _ + -`, compared
-  case-insensitively with white space collapsed. `base` and `ambiguous` are
-  reserved. **Reason:** 1-200 characters on one line, without `[`, `]` or
-  `---`. A tag with another value is free text.
-- **As a field** it is `version_override: {label, reason}` of the finding
-  (`null` without one), in `GET /api/assessments/fields`.
-- **Read only.** Every save, team or General, every bulk workflow
-  (Synchronize, Combine and repair, automatic assessments, restores), a
-  clear (clearing everything keeps the tags only) and an MCP save keep each
-  finding's marker as stored. A save may repeat the finding's marker or send
-  none; any other marker is refused with 422. Agent text and copied text
-  cannot contain the tags.
-- **Adopted from Dependency-Track** with a marker, the value is stored
-  unchanged as revision 0 (origin `import`) and followed by revision 1
-  (origin `import-review`) that adds `[Status: Pending Review]` and is
-  exported; see [Import](import-export.md).
+- **In the text** it is a team block with `[Decides Versions: <ids>]`, the ids
+  being project version ids (`project_uuid`). Its body is the reason, written
+  once; the first line is shown where space is short.
+- **Which block decides.** For a version, a team's decision is its block that
+  lists the version, else its block without the tag. A finding's analysis state
+  comes from the blocks that decide its version.
+- **Writing.** A team's records are edited with the team's own assessment form:
+  on the team's tab, **+ Dedicated assessment** starts an empty one for the
+  chosen versions, and each saved record can be selected and changed there. A
+  new record needs at least one version and a state. `POST /api/assessment` with
+  `decides_versions` writes the block into the findings of exactly those
+  versions. A finding holds only the records that list its version, so a save of
+  the team's own assessment does not copy a record to other versions. A save is refused with 422 when the list does not match the saved
+  findings, or when the team already has a current block listing one of the
+  versions. To change the versions of a record, remove it and add it again.
+- **Deleting.** `POST /api/assessment/delete` with `team` and
+  `decides_versions` removes that record; the team's own block stays and
+  decides those versions again.
+- **Approval** is per block, as for any team block: an analyst's record waits
+  for review.
+- **Bulk repairs.** Synchronize and Repair Assessments leave a vulnerability
+  with a dedicated record alone and count it as `dedicated_records`, because
+  they merge blocks by team.
+- **Keeping one finding's assessment.** Cleaning up with a whole assessment
+  copies the kept finding's records only to findings of versions they list. A
+  finding keeps its own records, unless the kept one has a record of the same
+  team for its version.
+- **Export.** The [CycloneDX VDR](cyclonedx-export.md) states the decision of
+  the exported version and names the dedicated records that apply to it.
 
 #### Scopes and lifecycle
 
-The markers divide a vulnerability's findings into **scopes**
+Dedicated records divide a vulnerability's findings into **scopes**
 (`mosa/assessment_scopes.py`, mirrored by `frontend/src/lib/assessmentScopes.ts`):
 
-- A project version whose findings carry no marker belongs to **base**. One
-  label makes it part of that label's scope, with every finding of the
-  version, including untouched (new) findings without the marker. Two labels
-  in one version make it **ambiguous**.
-- The [lifecycle rules](#lifecycle-decision-table) run **inside each
-  scope**, with the teams that own the scope's findings as required teams,
-  and combine worst first as the table says. An
-  override that differs from base is therefore not a conflict, and a pending
-  override is never Assessed.
-- Two new reasons make a scope Conflicting:
-  **Override not on every finding** (`VERSION_OVERRIDE_PARTIAL`, an assessed
-  finding without the marker in an overridden version) and
-  **Two overrides in one version** (`VERSION_OVERRIDE_LABEL_MISMATCH`).
-  Findings of one label with different reasons differ in their details
-  (`ASSESSMENT_DETAILS_MISMATCH`).
-- An untouched finding without the marker in an overridden version is a
-  **gap**: its scope is Incomplete, and `list_metadata.override_gaps` names
-  it.
-- The technical state (sorting, filters) is the **primary scope's**: base
-  when it has findings, else the scope with the most findings.
-- `list_metadata.assessment_scopes` lists the scopes of a vulnerability with
-  an override (name, label, reason, versions, finding keys, pending,
-  lifecycle, required teams, reasons, gaps); it is absent without one. The
-  statistics count such a vulnerability once by its combined state, and
-  `groups_with_overrides` counts them.
-- The card lists the overrides read-only ("Version overrides: legacy · 2.0 ·
-  pending approval"), and the finding matrix marks each overridden version
-  column. Saves are not scoped yet (step 7): until then, a save into an
-  overridden version keeps each finding's stored marker, so a gap it fills
-  shows as **Override not on every finding**.
+- A version with a block that lists it is a scope of its own, with every
+  finding of the version. All other versions form **base**.
+- The [lifecycle rules](#lifecycle-decision-table) run **inside each scope** on
+  the blocks that decide its versions, with the teams that own the scope's
+  findings as required teams, and combine worst first as the table says. A
+  record that differs from the team's own block is therefore not a conflict,
+  and a pending record is never Assessed.
+- A finding of a listed version that does not hold the record is judged by the
+  team's own block: it disagrees with the others (Conflicting) or, without any
+  assessment, leaves the scope Incomplete.
+- The technical state (card verdict, sorting, filters) is the **worst** of the
+  scopes' decisions, so a version judged worse by a dedicated record shows. A
+  scope's own General decision still counts for that scope.
+- `list_metadata.assessment_scopes` lists the scopes of a vulnerability with a
+  dedicated record; it is absent without one. The statistics count such a
+  vulnerability once by its combined state, and
+  `groups_with_dedicated_records` counts them.
+
+#### Former version overrides
+
+Version overrides ([ADR 0010](adr/0010-version-overrides.md)) marked findings
+with `[Version Override: …]` and `[Override Reason: …]`. Those tags have no
+meaning any more and stay as plain text until migrated. The bulk workflow
+**Migrate version overrides** previews the findings it would change and, on
+apply, lists on each marked finding's team blocks the versions that shared the
+label, puts the reason at the start of each block's text, and removes the tags.
+It writes one revision per changed finding. Findings without the tags are not
+changed, so a gap stays visible; a version with two labels is skipped.
 
 ## SSVC And Original Severity
 
@@ -650,8 +658,8 @@ and on-demand CVE-specific requests go to `raw.githubusercontent.com`; no local
 assessment text or deployment context is sent. Manual calculation/saving works
 without either source or network access.
 TLS verification stays enabled. For deployments behind a TLS-inspecting proxy,
-configure HTTPX's `SSL_CERT_FILE` with a trusted CA bundle (for example the system
-CA store); do not disable certificate verification.
+see [Certificate authorities for outbound HTTPS](configuration.md#certificate-authorities-for-outbound-https);
+do not disable certificate verification.
 
 <a id="team-mapping-and-analyser-guidance"></a>
 
@@ -680,7 +688,7 @@ each team lists what it owns.
 | Field | Meaning |
 | :--- | :--- |
 | `aliases` | Former names of the team; legacy tags with these names count as the team |
-| `projects` | Dependency-Track project names (case-insensitive); the team owns the project's findings no component entry owns |
+| `projects` | Project names (case-insensitive); the team owns the project's findings no component entry owns. A project is listed by its ID: a Dependency-Track project by its name, a direct project as `direct:<name>` ([ADR 0027](adr/0027-project-id-label-type.md)). The editor shows the name and the type instead. The prefix `dt:` is not accepted here |
 | `components` | Component selectors (below); `*` makes the team the catch-all, at most one team owns it |
 
 A string or a list of strings is shorthand for `components`
@@ -697,7 +705,7 @@ Component selectors are deterministic CycloneDX selectors:
 | `cs,purl::...` | Case-sensitive PURL |
 | `nogroup::name` | Only components known to have no group |
 | `cs,nogroup::name` | Case-sensitive no-group match |
-| `project:<project>::<selector>` | Any selector above, only inside that Dependency-Track project (case-insensitive), for example `project:ViewPoint_Product::core` or `project:P::purl::pkg:npm/x` |
+| `project:<project>::<selector>` | Any selector above, only inside that project (case-insensitive), for example `project:ViewPoint_Product::core`, `project:P::purl::pkg:npm/x` or, for a direct project, `project:direct:Shop API::core` |
 | `project::<project>` | The same as listing the project under `projects` |
 | `*` | Catch-all; never creates an automatic scan target |
 
@@ -721,7 +729,7 @@ Only when no component of any chain is mapped does the project decide: the
 team listing the project (`projects`, or `project::<project>`), and last the
 team owning `*`. Mapping does not otherwise match BOM refs,
 Dependency-Track UUIDs, or component versions. The project name is the
-Dependency-Track project of the version; where it is not known (the
+name of the version's project in the project list; where it is not known (the
 dependency-chain endpoint), the BOM's root component names it.
 
 **Validation.** A save is refused, with messages naming the teams, when a

@@ -36,6 +36,7 @@ Effect = Baseline | NoRecordEffect | Upcaster
 
 MIGRATION_RECORD_EFFECTS: dict[tuple[str, int], Effect] = {
     ("assessment_outbox", 10): NoRecordEffect("Rebuild derived assessment fields; canonical text and history are unchanged"),
+    ("assessment_outbox", 12): NoRecordEffect("Rebuild derived assessment fields; the decides-versions column is read from the canonical text"),
     ("local_store", 2): Baseline(),
     ("assessment_outbox", 3): Baseline(),
     ("assessment_outbox", 4): Baseline(),
@@ -48,5 +49,10 @@ MIGRATION_RECORD_EFFECTS: dict[tuple[str, int], Effect] = {
     ("local_store", 8): NoRecordEffect("sync_versions only, which is not dumped"),
     ("code_analysis_results", 5): NoRecordEffect("preserves existing applications; optional material and attribution fields default to empty or unknown"),
     ("code_analysis_results", 6): NoRecordEffect("drops the retired code-analysis result tables, whose rows are not dumped"),
+    ("local_store", 13): NoRecordEffect("derived inventory tokens and indexed matcher outputs"),
+    ("local_store", 12): NoRecordEffect("derived match results and component identities"),
     ("local_store", 9): NoRecordEffect("sync_versions only, which is not dumped"),
+    ("sbom_uploads", 5): NoRecordEffect("version UUID derived from project and version"),
+    ("sbom_uploads", 4): NoRecordEffect("ran before uploads were dumped (format minor 7); every dump is written from a fully migrated database, so every upload has its root_key"),
+    ("access_tokens", 5): NoRecordEffect("how the scopes column stores its list; the dump keeps scopes as a list of strings"),
 }

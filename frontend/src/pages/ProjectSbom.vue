@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { getProjects, getSbomHierarchy } from '../lib/api'
 import { buildSbomTree, type SbomHierarchy, type SbomTree } from '../lib/sbom-hierarchy'
 import SbomHierarchyTree from '../components/SbomHierarchyTree.vue'
+import ProjectTypeIcon from '../components/ProjectTypeIcon.vue'
+import { projectLabelOfId, projectTypeOfId } from '../lib/projectNames'
 
 interface VersionOption {
     uuid: string
@@ -24,7 +26,7 @@ const returnHref = computed(() => {
 })
 
 const backLabel = computed(() => {
-    if (returnHref.value === projectHref.value) return `← Back to ${projectName.value}`
+    if (returnHref.value === projectHref.value) return `← Back to ${projectLabelOfId(projectName.value)}`
     return /[?&]vuln=/.test(returnHref.value) ? '← Back to the finding' : '← Back to the project view'
 })
 
@@ -34,7 +36,11 @@ function backToProject(event: MouseEvent) {
 }
 const projectName = computed(() => String(route.params.name ?? ''))
 // Links from a finding open this view on its version and searching for its component.
+// `version` is the version's UUID, or its name where a page knows only that.
 const requestedVersion = computed(() => (typeof route.query.version === 'string' ? route.query.version : ''))
+const findRequestedVersion = () =>
+    versions.value.find(option => option.uuid === requestedVersion.value)
+    ?? versions.value.find(option => option.version === requestedVersion.value)
 const requestedQuery = computed(() => (typeof route.query.q === 'string' ? route.query.q : ''))
 const versions = ref<VersionOption[]>([])
 const selectedUuid = ref('')
@@ -55,8 +61,7 @@ async function loadVersions() {
         versions.value = projects
             .filter(project => project.name === projectName.value && project.uuid)
             .map(project => ({ uuid: project.uuid, version: String(project.version || '') }))
-        const requested = versions.value.find(option => option.uuid === requestedVersion.value)
-        selectedUuid.value = requested?.uuid ?? versions.value[0]?.uuid ?? ''
+        selectedUuid.value = findRequestedVersion()?.uuid ?? versions.value[0]?.uuid ?? ''
     } catch (err: any) {
         error.value = `Could not load the versions: ${err?.message ?? err}`
     } finally {
@@ -86,8 +91,9 @@ watch(selectedUuid, uuid => {
 })
 
 // The page is kept alive, so a new link with other parameters reaches it here.
-watch(requestedVersion, uuid => {
-    if (versions.value.some(option => option.uuid === uuid)) selectedUuid.value = uuid
+watch(requestedVersion, () => {
+    const requested = findRequestedVersion()
+    if (requested) selectedUuid.value = requested.uuid
 })
 
 onMounted(async () => {
@@ -113,7 +119,7 @@ onMounted(async () => {
         <div class="flex flex-wrap items-end justify-between gap-4">
             <div>
                 <h2 class="text-3xl font-bold">SBOM hierarchy</h2>
-                <p class="mt-1 text-gray-400">Project <span class="text-blue-400">{{ projectName }}</span></p>
+                <p class="mt-1 flex items-center gap-1.5 text-gray-400">Project <span class="inline-flex items-center gap-1.5"><span class="text-blue-400" data-testid="sbom-project-label">{{ projectLabelOfId(projectName) }}</span><ProjectTypeIcon :type="projectTypeOfId(projectName)" :size="12" class="order-first !p-0.5" /></span></p>
             </div>
             <label v-if="versions.length > 0" class="flex items-center gap-2 text-sm text-gray-300">
                 Version

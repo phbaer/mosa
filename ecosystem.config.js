@@ -30,6 +30,10 @@ module.exports = {
                 // committed development key only with the flag below.
                 MOSA_SESSION_SECRET_KEY: "mosa-dev-only-local-mock-stack-session-key",
                 MOSA_SESSION_ALLOW_DEV_KEY: "true",
+                // Test advisories for the made-up packages of the mock
+                // Dependency-Track, so the vulnerability feeds find something
+                // in its projects (test_setup/README.md).
+                MOSA_ADVISORY_TEST_DATA: "test_setup/advisories",
                 PYTHONUNBUFFERED: "1"
             }
         },

@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from .project_names import canonical_project_name
 from .source_sync_state import SourceUnavailable, SyncStateStore
 from .source_write_policy import (
     EXPORT_MODE_DISABLED,
@@ -56,7 +57,7 @@ def create_sync_router(
         if req.project_uuid:
             uuids = [row["project_uuid"] for row in rows if row["project_uuid"] == req.project_uuid]
         else:
-            name = str(req.product).strip().lower()
+            name = canonical_project_name(str(req.product).strip()).lower()
             uuids = [
                 row["project_uuid"]
                 for row in rows
@@ -65,6 +66,20 @@ def create_sync_router(
         if not uuids:
             raise HTTPException(status_code=404, detail="No active project version found")
         return uuids
+
+    def asks_the_source(req: SyncRequest) -> bool:
+        """Whether an analysis request names a version of the source. False
+        only when every version it names is a local backend's (a direct
+        project): for those the request is a plain read
+        (``SourceSync.request_analysis``), which needs neither source writes
+        nor a source that takes analysis requests. A request that names no
+        version counts as asking the source, so it is refused as before."""
+        try:
+            uuids = versions_of(req)
+        except HTTPException:
+            return True
+        local = {row["project_uuid"] for row in sync_state().local_versions()}
+        return any(uuid not in local for uuid in uuids)
 
     def require_reviewer(user: str) -> None:
         if not is_reviewer(user):
@@ -100,13 +115,15 @@ def create_sync_router(
     ) -> dict[str, Any]:
         """Ask the source to analyse a version, or every active version of a
         product, again; each is read when its analysis has finished
-        (reviewers only). 501 when the source cannot be asked."""
+        (reviewers only). 501 when the source cannot be asked. A version of
+        a local backend is read again instead: reading it matches it anew."""
         require_reviewer(user)
-        if get_export_mode() == EXPORT_MODE_DISABLED:
+        source_asked = asks_the_source(req)
+        if source_asked and get_export_mode() == EXPORT_MODE_DISABLED:
             raise HTTPException(status_code=409, detail=SOURCE_READ_ONLY_REASON)
         if scheduler is None:
             raise HTTPException(status_code=503, detail="The sync scheduler is not running")
-        if not scheduler.can_request_analysis:
+        if source_asked and not scheduler.can_request_analysis:
             raise HTTPException(
                 status_code=501, detail="The source cannot be asked for an analysis"
             )
@@ -162,6 +179,8 @@ def create_sync_router(
                 raise HTTPException(
                     status_code=422, detail="changed_since must be an ISO 8601 time"
                 ) from exc
+        if product:
+            product = canonical_project_name(product)
         return {
             "versions": sync_state().list_versions(
                 product=product, changed_since=changed_since

@@ -14,13 +14,16 @@ from unittest.mock import patch
 import pytest
 
 from mosa import dt_cache, main
+from mosa.assessment_scopes import Version
 from mosa.assessment_services import AssessmentServiceDeps, build_assessment_payloads
 from mosa.assessment_use_cases import (
     AssessmentConflictError,
     AssessmentPermissionError,
     AssessmentRequest,
     AssessmentValidationError,
+    _applied_text,
     clean_up_assessment,
+    delete_assessment,
     save_assessment,
 )
 from mosa.grouped_vuln_services import (
@@ -225,13 +228,12 @@ async def test_keeping_one_version_makes_the_group_consistent_and_is_recorded(de
     assert _reasons(*(_details(instance) for instance in FINDINGS)) == []
 
 
-async def test_a_finding_keeps_its_own_records_and_version_override(deps):
+async def test_a_finding_keeps_its_own_records(deps):
     record = (
         "--- [Team: Former] [State: EXPLOITABLE] [Assessed By: alice] "
         "[Justification: NOT_SET] [Historical: yes] ---\nReachable then."
     )
-    override = "[Version Override: legacy line] [Override Reason: Built differently]"
-    await _seed(WITH_SSVC, WITH_SSVC, f"{override}\n\n{record}\n\n{TEAMS}")
+    await _seed(WITH_SSVC, WITH_SSVC, f"{record}\n\n{TEAMS}")
 
     await clean_up_assessment(
         deps, [LATER], action="apply", team=None, source=_key(EARLY), user="rita", role="REVIEWER",
@@ -239,7 +241,6 @@ async def test_a_finding_keeps_its_own_records_and_version_override(deps):
 
     details = _details(LATER)
     assert "Reachable then." in details and "[Historical: yes]" in details
-    assert "[Version Override: legacy line]" in details
     assert read_record(details) == RECORD
     assert _reasons(WITH_SSVC, WITH_SSVC, details) == []
 
@@ -562,16 +563,11 @@ async def test_a_save_gives_a_later_finding_the_response_the_others_agree_on(dep
 
 
 async def test_global_cleanup_preview_removes_pending_only_without_changing_teams(deps):
-    from mosa.assessment_model import (
-        parse_assessment,
-        version_override,
-        with_version_override,
-    )
+    from mosa.assessment_model import parse_assessment
     from mosa.assessment_review import changes_requests, with_changes_requests
 
     requests = [{'team': 'Identity', 'rationale': 'More evidence', 'reviewer': 'rita', 'requested_at_ms': 1794822866568}]
-    scope = {'label': '7.x exception', 'reason': 'Different configuration'}
-    text = with_changes_requests(with_version_override(f'{TEAMS}\n\n{PENDING}', scope), requests)
+    text = with_changes_requests(f'{TEAMS}\n\n{PENDING}', requests)
     await _seed(text, origin="assessment-changes-requested")
     assert changes_requests(_details(EARLY)) == requests
     before = parse_assessment('NOT_AFFECTED', _details(EARLY), False)
@@ -581,7 +577,6 @@ async def test_global_cleanup_preview_removes_pending_only_without_changing_team
     after = preview[0]['after']
     assert PENDING not in after['details']
     assert parse_assessment(after['state'], after['details'], False)['teams'] == before['teams']
-    assert version_override(after['details']) == scope
     assert changes_requests(after['details']) == requests
     assert PENDING in _details(EARLY)  # preview writes nothing
     await clean_up_assessment(deps, [EARLY], action='clear', team='General', source=None,
@@ -609,3 +604,146 @@ async def test_global_cleanup_removes_ssvc_and_general_while_retaining_team_meta
     assert after['rescored_score'] is None and after['rescored_vector'] is None
     assert after['free_text'] == '' and after['response'] is None
     assert read_record(_details(EARLY)) is None
+
+
+async def test_a_dedicated_assessment_is_saved_once_per_version_and_deleted_alone(deps):
+    """ADR 0033: the record is written to the listed versions, a second one for
+    the same version is refused, and deleting it leaves the team's default."""
+    default = (
+        "--- [Team: TeamA] [State: NOT_AFFECTED] [Assessed By: ann] "
+        "[Justification: CODE_NOT_PRESENT] ---\nNot shipped."
+    )
+    await _seed(default, default, default)
+
+    def request(versions):
+        instances = [
+            {**LATER, "analysis_details": _details(LATER), "analysis_state": _stored(LATER)["analysisState"]}
+        ]
+        return AssessmentRequest(
+            instances=instances, state="EXPLOITABLE", details="Built differently.",
+            team="TeamA", decides_versions=versions,
+        )
+
+    listed = LATER["project_uuid"]
+    await save_assessment(deps, request(listed), user="ana", client=None, role="ANALYST")
+
+    assert f"[Decides Versions: {listed}]" in _details(LATER)
+    assert _stored(LATER)["analysisState"] == "EXPLOITABLE"
+    assert _details(EARLY) == default
+
+    with pytest.raises(AssessmentValidationError, match="already has a dedicated assessment"):
+        second = request(f"{listed}, p-other")
+        second.instances.append({**EARLY, "project_uuid": "p-other", "analysis_details": "", "analysis_state": "NOT_SET"})
+        await save_assessment(deps, second, user="ana", client=None, role="ANALYST")
+
+    await delete_assessment(
+        deps, [LATER], team="TeamA", decides_versions=listed, user="ana", role="ANALYST",
+    )
+
+    assert "Built differently." not in _details(LATER)
+    assert "Not shipped." in _details(LATER)
+    assert _stored(LATER)["analysisState"] == "NOT_AFFECTED"
+
+
+async def test_a_dedicated_assessment_sent_as_fields_keeps_the_default_block(deps):
+    """The card saves a dedicated record with the form's fields: the whole
+    text of the listed versions, the team's default block beside the record."""
+    default = (
+        "--- [Team: TeamA] [State: NOT_AFFECTED] [Assessed By: ann] "
+        "[Justification: CODE_NOT_PRESENT] ---\nNot shipped."
+    )
+    await _seed(default, default, default)
+    listed = LATER["project_uuid"]
+    request = AssessmentRequest(
+        instances=[{**LATER, "analysis_details": default, "analysis_state": _stored(LATER)["analysisState"]}],
+        state="EXPLOITABLE",
+        team="TeamA",
+        decides_versions=listed,
+        fields={"teams": [
+            {"team": "TeamA", "state": "NOT_AFFECTED", "justification": "CODE_NOT_PRESENT", "details": "Not shipped."},
+            {"team": "TeamA", "state": "EXPLOITABLE", "decides_versions": listed, "details": "Built differently."},
+        ]},
+    )
+
+    await save_assessment(deps, request, user="ana", client=None, role="ANALYST")
+
+    assert f"[Decides Versions: {listed}]" in _details(LATER)
+    assert "Not shipped." in _details(LATER)
+    assert _stored(LATER)["analysisState"] == "EXPLOITABLE"
+    assert _details(EARLY) == default
+
+
+async def test_a_save_keeps_a_dedicated_record_out_of_other_versions(deps):
+    """A save of the team's default sends one text for all findings. Findings
+    of versions the record does not list never receive the record."""
+    default = (
+        "--- [Team: TeamA] [State: NOT_AFFECTED] [Assessed By: ann] "
+        "[Justification: CODE_NOT_PRESENT] ---\nNot shipped."
+    )
+    await _seed(default, default, default)
+    listed = LATER["project_uuid"]
+    other = {**EARLY, "project_uuid": "p-other"}
+    record = {"team": "TeamA", "state": "EXPLOITABLE", "decides_versions": listed, "details": "Built differently."}
+    request = AssessmentRequest(
+        instances=[
+            {**LATER, "analysis_details": default, "analysis_state": _stored(LATER)["analysisState"]},
+            {**other, "analysis_details": "", "analysis_state": "NOT_SET"},
+        ],
+        state="EXPLOITABLE",
+        team="TeamA",
+        fields={"teams": [
+            {"team": "TeamA", "state": "NOT_AFFECTED", "justification": "CODE_NOT_PRESENT", "details": "Not shipped."},
+            record,
+        ]},
+    )
+
+    await save_assessment(deps, request, user="ana", client=None, role="ANALYST")
+
+    assert "Built differently." in _details(LATER)
+    assert "Built differently." not in _details(other)
+    assert "Not shipped." in _details(other)
+    assert "[Status: Pending Review]" in _details(other)
+    assert _stored(other)["analysisState"] == "NOT_AFFECTED"
+
+
+def test_keeping_a_whole_assessment_leaves_records_with_their_versions():
+    """ADR 0033: the kept finding's record stays with its versions, and a
+    target keeps its own record."""
+    def record(version, text):
+        return (
+            f"--- [Team: TeamA] [State: EXPLOITABLE] [Decides Versions: {version}] ---\n{text}"
+        )
+
+    source = f"{record('p-source', 'Source only.')}\n\n--- [Team: TeamA] [State: NOT_AFFECTED] ---\nKept."
+    target = f"{record('p-target', 'Own record.')}\n\n--- [Team: TeamA] [State: IN_TRIAGE] ---\nOld."
+
+    applied = _applied_text(target, source, None, True, Version("p-target"))
+
+    assert "Kept." in applied and "Own record." in applied
+    assert "Source only." not in applied and "Old." not in applied
+
+
+@pytest.mark.parametrize("approve", [False, True])
+async def test_a_record_never_overwrites_the_teams_own_block(deps, approve):
+    """Review provenance is per block: saving or approving a record beside a
+    default block awaiting review keeps both (ADR 0033)."""
+    default = (
+        "--- [Team: TeamA] [State: NOT_AFFECTED] [Assessed By: ann] "
+        "[Justification: CODE_NOT_PRESENT] ---\nNot shipped."
+    )
+    await _seed(default, default, default)
+    listed = LATER["project_uuid"]
+    pending = f"{default}\n\n[Status: Pending Review]"
+    await save_assessment(
+        deps,
+        AssessmentRequest(
+            instances=[{**LATER, "analysis_details": pending, "analysis_state": "NOT_AFFECTED"}],
+            state="EXPLOITABLE", details="Flag on.", team="TeamA",
+            decides_versions=listed, approve=approve,
+        ),
+        user="rita", client=None, role="REVIEWER",
+    )
+
+    text = _details(LATER)
+    assert "Not shipped." in text and "Flag on." in text
+    assert text.count("[Decides Versions:") == 1

@@ -37,6 +37,9 @@ interface PrepareAssessmentSubmissionInput {
     response?: string
     teamDrafts: Map<string, AssessmentDraft>
     takeoverSources?: Map<string, string>
+    /** The versions of the dedicated assessment being saved (ADR 0033);
+     * ``allInstances`` are then the findings of those versions. */
+    decidesVersions?: string
     isReviewer: boolean
     pendingVector: string
     pendingScore: number | null
@@ -262,7 +265,7 @@ const changesOtherTeam = (
     if (state === 'NOT_SET' && !details.trim() && justification === 'NOT_SET') return false
     if (takeoverSources?.has(teamName)) return true
     const existing = parseAssessmentBlocks(currentText)
-        .find(block => !block.historical && assessmentTeamKey(block.team) === assessmentTeamKey(teamName))
+        .find(block => !block.historical && !block.decidesVersions && assessmentTeamKey(block.team) === assessmentTeamKey(teamName))
     if (!existing) return true
     return !(
         (existing.state || 'NOT_SET') === state
@@ -339,6 +342,7 @@ export const prepareAssessmentSubmission = (
                 versionCoverageChecked: draft.versionCoverageChecked,
                 ticket: draft.ticket,
                 copiedFrom: input.takeoverSources?.get(teamName),
+                decidesVersions: teamName === targetTeam ? input.decidesVersions : undefined,
             },
         )
         mergedText = result.text
@@ -374,6 +378,7 @@ export const prepareAssessmentSubmission = (
             justification: input.justification && input.justification !== 'NOT_SET' ? input.justification : undefined,
             suppressed: input.suppressed,
             team: input.selectedTeam || undefined,
+            ...(input.decidesVersions ? { decides_versions: input.decidesVersions } : {}),
             original_analysis: input.force ? {} : seenAnalysis(input.allInstances, input.originalAnalysis),
             force: input.force,
             // Said in so many words: the server removes the pending status

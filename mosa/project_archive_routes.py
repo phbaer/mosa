@@ -1,8 +1,17 @@
+"""HTTP routes of the project archive: export, import preview and apply,
+their tasks, and the stored snapshots.
+
+Every route needs a reviewer. A task talks to Dependency-Track with the
+credentials of the request, and reaches every project backend through the
+router that ``wrap_dt_client`` puts around that client (ADR 0024).
+"""
+
 import asyncio
 import json
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -19,10 +28,12 @@ from .grouped_vuln_task_services import prune_grouped_vuln_tasks
 from .project_archive_reader import (
     ARCHIVE_MAX_TOTAL_UNCOMPRESSED,
     ProjectArchiveError,
+    ProjectArchiveForbidden,
     ProjectArchiveVersionError,
 )
 from .project_archive_services import (
     ARCHIVE_FILE_SUFFIX,
+    ArchiveActor,
     ProjectArchiveChecksumError,
     ProjectArchiveServiceDeps,
     ProjectArchiveValidationError,
@@ -33,6 +44,8 @@ from .project_archive_services import (
     resolve_archive_download_path,
     store_uploaded_archive,
 )
+from .project_backends import ManagedBackends
+from .project_names import canonical_project_name, project_text
 from .query_execution_services import JobCapacity
 from .review_jobs import ReviewJob, reviewer_job
 from .source_write_policy import (
@@ -63,6 +76,12 @@ class ProjectArchiveRouteDeps:
     create_tracked_task: Callable[[Any], Any]
     archive_path_provider: Callable[[], str]
     review_capacity: JobCapacity = field(default_factory=lambda: JobCapacity(4))
+    # Puts the router over every project backend around a Dependency-Track
+    # client. The default knows Dependency-Track only.
+    wrap_dt_client: Callable[[Any], ManagedBackends] = ManagedBackends
+    # Who may create a project in mosa, which an import does for a direct
+    # project that does not exist. The default lets nobody.
+    is_sysadmin: Callable[[str], bool] = lambda _user: False
 
 
 def _now() -> datetime:
@@ -164,6 +183,8 @@ def _archive_http_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=422, detail=str(exc))
     if isinstance(exc, ProjectArchiveChecksumError):
         return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, ProjectArchiveForbidden):
+        return HTTPException(status_code=403, detail=str(exc))
     if isinstance(exc, ProjectArchiveValidationError):
         return HTTPException(status_code=400, detail=str(exc))
     return HTTPException(status_code=500, detail=str(exc))
@@ -176,6 +197,44 @@ def _client_context_from_request(
     settings = deps.dt_settings_cls()
     token = forwardable_bearer(request.headers.get("Authorization"))
     return settings, token, dict(request.cookies)
+
+
+@asynccontextmanager
+async def _project_backends(
+    deps: ProjectArchiveRouteDeps,
+    client_context: tuple[Any, str | None, dict[str, str]],
+) -> AsyncIterator[ManagedBackends]:
+    """The project backends for one task. The Dependency-Track client uses
+    the credentials of the request that started the task and is closed when
+    the task ends."""
+    settings, token, cookies = client_context
+    client_cls = deps.get_dt_client_cls()
+    async with client_cls(
+        settings.api_url,
+        api_key=settings.api_key,
+        token=token or "",
+        cookies=cookies,
+    ) as client:
+        yield deps.wrap_dt_client(client)
+
+
+def _refuse_blocked_apply(deps: ProjectArchiveRouteDeps, preview: dict[str, Any], user: str) -> None:
+    """Refuse an apply that the service would refuse as well, before it is
+    queued. The preview says what applying needs; the service checks again
+    against the state at that time.
+
+    Export mode ``disabled`` blocks an archive whose import writes to
+    Dependency-Track, and not one that is written inside mosa. An import
+    that creates a project needs the right to create one.
+    """
+    if preview.get("writes_to_source", True) and get_export_mode() == EXPORT_MODE_DISABLED:
+        raise HTTPException(status_code=409, detail=SOURCE_READ_ONLY_REASON)
+    if preview.get("creates_project") and not deps.is_sysadmin(user):
+        raise HTTPException(
+            status_code=403,
+            detail=f"The project {project_text(str(preview.get('project_name') or ''))} does not exist. Applying this "
+            "archive would create it, and only a sysadmin can create a project.",
+        )
 
 
 def _register_task_routes(
@@ -260,30 +319,24 @@ def _register_export_routes(
             deps,
             task_id=str(uuid.uuid4()),
             kind="export",
-            message=f"Queued export for {req.project_name}",
+            message=f"Queued export for {project_text(canonical_project_name(req.project_name))}",
             user=user,
         )
-        settings, token, cookies = _client_context_from_request(deps, request)
+        client_context = _client_context_from_request(deps, request)
 
         async def run_export():
             _update_task(
                 task,
                 status="running",
-                message="Collecting Dependency-Track project data...",
+                message="Collecting project data...",
                 progress=5,
             )
             try:
-                client_cls = deps.get_dt_client_cls()
-                async with client_cls(
-                    settings.api_url,
-                    api_key=settings.api_key,
-                    token=token or "",
-                    cookies=cookies,
-                ) as client:
+                async with _project_backends(deps, client_context) as backends:
                     result = await export_project_archive(
                         deps.service_deps,
-                        client,
-                        project_name=req.project_name,
+                        backends,
+                        project_name=canonical_project_name(req.project_name),
                         versions=req.versions,
                         refresh=req.refresh,
                         created_by=user,
@@ -328,7 +381,7 @@ def _register_import_routes(
         # UploadFile.size counts the bytes received by the multipart parser.
         if file.size is not None and file.size > ARCHIVE_MAX_TOTAL_UNCOMPRESSED:
             raise HTTPException(status_code=413, detail="Project archive exceeds 16 GiB")
-        settings, token, cookies = _client_context_from_request(deps, request)
+        client_context = _client_context_from_request(deps, request)
         task_id = str(uuid.uuid4())
         try:
             upload = await run_in_threadpool(
@@ -359,16 +412,10 @@ def _register_import_routes(
                 progress=10,
             )
             try:
-                client_cls = deps.get_dt_client_cls()
-                async with client_cls(
-                    settings.api_url,
-                    api_key=settings.api_key,
-                    token=token or "",
-                    cookies=cookies,
-                ) as client:
+                async with _project_backends(deps, client_context) as backends:
                     preview = await preview_project_archive(
                         deps.service_deps,
-                        client,
+                        backends,
                         archive_path=archive_path,
                     )
                 _update_task(
@@ -399,15 +446,15 @@ def _register_import_routes(
         user: CurrentUser,
         slot: Annotated[ReviewJob, Depends(reviewer_job(deps, current_user_dependency))],
     ):
-        if get_export_mode() == EXPORT_MODE_DISABLED:
-            raise HTTPException(status_code=409, detail=SOURCE_READ_ONLY_REASON)
         task = _task_for_user(deps, task_id, user)
         if not task:
             raise HTTPException(status_code=404, detail="Archive task not found")
         upload = task.get("_upload")
         if task.get("kind") != "import_preview" or task.get("status") != "completed" or not upload:
             raise HTTPException(status_code=409, detail="A completed import preview is required")
-        settings, token, cookies = _client_context_from_request(deps, request)
+        _refuse_blocked_apply(deps, task.get("result") or {}, user)
+        actor = ArchiveActor(user, may_create_projects=deps.is_sysadmin(user))
+        client_context = _client_context_from_request(deps, request)
         # Claim this preview without yielding. A retry must preview current source state.
         archive_path = upload.path
         task["kind"] = "import_apply"
@@ -423,24 +470,19 @@ def _register_import_routes(
             _update_task(
                 task,
                 status="running",
-                message="Applying project archive to Dependency-Track...",
+                message="Applying project archive...",
                 progress=5,
             )
             try:
                 if not await asyncio.to_thread(upload.unchanged):
                     raise ProjectArchiveValidationError("Upload changed since preview")
-                client_cls = deps.get_dt_client_cls()
-                async with client_cls(
-                    settings.api_url,
-                    api_key=settings.api_key,
-                    token=token or "",
-                    cookies=cookies,
-                ) as client:
+                async with _project_backends(deps, client_context) as backends:
                     result = await apply_project_archive(
                         deps.service_deps,
-                        client,
+                        backends,
                         archive_path=archive_path,
                         mode=req.mode,
+                        actor=actor,
                     )
                 _update_task(
                     task,

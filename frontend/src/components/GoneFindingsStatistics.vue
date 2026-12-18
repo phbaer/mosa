@@ -2,13 +2,18 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { CircleSlash } from '@lucide/vue'
 import { getGoneFindings } from '../lib/api'
-import { CARRY_OVER, REASONS } from '../lib/goneFindings'
+import { CARRY_OVER, reasonName } from '../lib/goneFindings'
+import { usePageExternalSystem } from '../lib/projectExternalSystem'
 import type { GoneFindingsOfVersion } from '../types'
 
-// The full picture of findings Dependency-Track no longer reports, for all
+// The full picture of findings that are no longer reported, for all
 // versions of a project: counts by reason and by what became of their
 // assessments, and how many went per day.
 const props = defineProps<{ projectName: string }>()
+
+// A reason names the project's external system, when it has one.
+const externalSystem = usePageExternalSystem()
+const reasonOf = (reason: string) => reasonName(reason, externalSystem.value)
 
 const versions = ref<GoneFindingsOfVersion[]>([])
 const error = ref('')
@@ -111,7 +116,7 @@ onMounted(() => void load())
                     <ul class="mt-1 space-y-0.5 text-xs" data-testid="gone-findings-statistics-reasons">
                         <li v-for="[reason, count] in sorted(totals.byReason)" :key="reason" class="flex items-center gap-2">
                             <span class="h-2 w-2 rounded-full" :class="REASON_COLORS[reason] || 'bg-gray-400'"></span>
-                            <span class="flex-1 text-gray-300">{{ REASONS[reason] || reason }}</span>
+                            <span class="flex-1 text-gray-300">{{ reasonOf(reason) }}</span>
                             <span class="font-mono text-gray-200">{{ count }}</span>
                         </li>
                     </ul>
@@ -134,7 +139,7 @@ onMounted(() => void load())
                         :key="point.day"
                         class="flex min-w-[6px] flex-1 flex-col-reverse overflow-hidden rounded-sm"
                         :style="{ height: `${Math.max(4, (point.total / trendMax) * 100)}%` }"
-                        :title="`${point.day}: ${point.total} went (${sorted(point.went).map(([r, c]) => `${c} ${(REASONS[r] || r).toLowerCase()}`).join(', ')})`"
+                        :title="`${point.day}: ${point.total} went (${sorted(point.went).map(([r, c]) => `${c} ${reasonOf(r).toLowerCase()}`).join(', ')})`"
                     >
                         <div
                             v-for="[reason, count] in sorted(point.went)"

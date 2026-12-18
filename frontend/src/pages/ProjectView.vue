@@ -6,8 +6,8 @@ import { useRoute, useRouter } from 'vue-router'
 import {
     getGroupedVulns,
     getAssessmentDetails,
-    getProjectArchiveTaskDownloadUrl,
     getProjects,
+    getProjectArchiveTaskDownloadUrl,
     getRescoreRules,
     getStatistics,
     getTaskStatistics,
@@ -20,8 +20,13 @@ import {
 import type { BulkWorkflowApplyResponse, TaskResponse, TaskVulnGroupListCounts, TaskVulnGroupListQuery } from '../lib/api'
 import { calculateScoreFromVector } from '../lib/cvss'
 import { versionsInRanges } from '../lib/projectVersionRanges'
+import { projectSupports } from '../lib/projectCapabilities'
+import { externalSystemOf, sharedExternalSystem } from '../lib/projectExternalSystem'
+import { directProjectPagePath, localProjectName, projectLabelOfId } from '../lib/projectNames'
+import ProjectNameConflictNotice from '../components/ProjectNameConflictNotice.vue'
+import VulnerabilityCheckNotice from '../components/VulnerabilityCheckNotice.vue'
 import { useCacheStatus } from '../lib/useCacheStatus'
-import type { GroupedVuln, ProjectArchiveTask, Statistics } from '../types'
+import type { GroupedVuln, Project, ProjectArchiveTask, Statistics } from '../types'
 import { projectHeaderState } from '../lib/projectHeaderStore'
 import { filterQueryString, parseFilterQueryString, useProjectVulnFilters } from '../lib/useProjectVulnFilters'
 import {
@@ -96,16 +101,23 @@ const toggleSearchTokenMenu = () => {
 const projectToolbarElement = ref<HTMLElement | null>(null)
 const projectToolbarHeight = ref(52)
 const projectToolbarOffset = computed(() => projectToolbarHeight.value + 12)
+// Toolbar height sets the observed list's padding. Apply changes outside
+// ResizeObserver delivery so the list can finish its current layout pass.
+let toolbarFrame: number | undefined
 const projectToolbarResizeObserver = typeof ResizeObserver === 'undefined'
     ? null
-    : new ResizeObserver(entries => {
-        if (entries.length && projectToolbarElement.value) {
-            projectToolbarHeight.value = Math.ceil(projectToolbarElement.value.getBoundingClientRect().height)
-        }
+    : new ResizeObserver(() => {
+        if (toolbarFrame !== undefined) return
+        toolbarFrame = requestAnimationFrame(() => {
+            toolbarFrame = undefined
+            const toolbar = projectToolbarElement.value
+            if (toolbar) projectToolbarHeight.value = Math.ceil(toolbar.getBoundingClientRect().height)
+        })
     })
 const setProjectToolbarElement = (element: Element | ComponentPublicInstance | null) => {
-    if (projectToolbarElement.value) projectToolbarResizeObserver?.unobserve(projectToolbarElement.value)
     const toolbar = element instanceof HTMLElement ? element : null
+    if (toolbar === projectToolbarElement.value) return
+    if (projectToolbarElement.value) projectToolbarResizeObserver?.unobserve(projectToolbarElement.value)
     projectToolbarElement.value = toolbar
     if (toolbar) {
         projectToolbarHeight.value = Math.ceil(toolbar.getBoundingClientRect().height)
@@ -499,6 +511,7 @@ watch(() => viewMode.value, (newMode) => {
 
 onUnmounted(() => {
     projectToolbarResizeObserver?.disconnect()
+    if (toolbarFrame !== undefined) cancelAnimationFrame(toolbarFrame)
     globalThis.removeEventListener(EVIDENCE_UPDATED_EVENT, refreshEvidenceFilters)
     listItemCache.clear()
     projectHeaderState.bulkWorkflowHandler.value = null
@@ -552,6 +565,7 @@ const {
     lifecycleFilters,
     teamAssessmentFilter,
     inconsistencyReasonFilters,
+    foundByFilters,
     originalSeverityFilters,
     ssvcFilters,
     evidenceFilters,
@@ -661,6 +675,7 @@ const taskGroupListQuery = computed<TaskVulnGroupListQuery>(() => buildTaskVulnG
     lifecycleFilters: lifecycleFilters.value,
     teamAssessmentFilter: teamAssessmentFilter.value,
     inconsistencyReasonFilters: inconsistencyReasonFilters.value,
+    foundByFilters: foundByFilters.value,
     originalSeverityFilters: originalSeverityFilters.value,
     ssvcFilters: ssvcFilters.value,
     evidenceFilters: evidenceFilters.value,
@@ -820,6 +835,7 @@ const listFilterOptions = computed(() => ({
     dependencyFilter: selectedDependencyFilters.value,
     teamAssessmentFilter: teamAssessmentFilter.value,
     inconsistencyReasonFilter: inconsistencyReasonFilters.value,
+    foundByFilter: foundByFilters.value,
     originalSeverityFilters: originalSeverityFilters.value,
     ssvcFilters: ssvcFilters.value,
     evidenceFilters: evidenceFilters.value,
@@ -1108,7 +1124,6 @@ function refreshEvidenceFilters(event?: Event) {
 const {
     handleLocalAssessmentUpdate,
     handleBulkUpdates,
-    handleTeamMappingUpdated,
     replaceGroup,
 } = useProjectAssessmentUpdates({
     groups,
@@ -1120,7 +1135,6 @@ const {
     fetchStats,
     isTaskWindowActive: isTaskWindowListActive,
     refreshTaskWindow: refreshActiveTaskWindowAndDetails,
-    refreshOwnership: fetchVulns,
     onAssessmentChanged: group => activity.record(group, 'updated'),
 })
 
@@ -1241,14 +1255,15 @@ const exportCurrentProjectArchive = async () => {
     archiveExporting.value = true
     archiveExportError.value = ''
     archiveExportTask.value = null
-    archiveExportMessage.value = `Queueing archive export for ${name}...`
+    const label = projectLabelOfId(name)
+    archiveExportMessage.value = `Queueing archive export for ${label}...`
     try {
         const { task_id } = await startProjectArchiveExport({ project_name: name, refresh: true })
         archiveExportTask.value = {
             id: task_id,
             kind: 'export',
             status: 'pending',
-            message: `Queued archive export for ${name}`,
+            message: `Queued archive export for ${label}`,
             progress: 0,
         }
         const task = await waitForProjectArchiveTask(task_id, (status) => {
@@ -1256,7 +1271,7 @@ const exportCurrentProjectArchive = async () => {
             archiveExportMessage.value = status.message
         })
         archiveExportTask.value = task
-        archiveExportMessage.value = `Archive ready for ${name}`
+        archiveExportMessage.value = `Archive ready for ${label}`
         window.location.href = getProjectArchiveTaskDownloadUrl(task.id)
     } catch (err: any) {
         archiveExportError.value = err.message || 'Project archive export failed'
@@ -1521,6 +1536,7 @@ const activeFilterChips = computed(() => buildActiveFilterChips({
     lifecycleOptions: LIFECYCLE_OPTIONS,
     teamAssessmentFilter: teamAssessmentFilter.value,
     inconsistencyReasonFilters: inconsistencyReasonFilters.value,
+    foundByFilters: foundByFilters.value,
     inconsistencyReasonOptions: INCONSISTENCY_REASON_OPTIONS,
     originalSeverityFilters: originalSeverityFilters.value,
     ssvcFilters: ssvcFilters.value,
@@ -1567,6 +1583,9 @@ const removeActiveFilterChip = (key: ActiveFilterChipKey) => {
             break
         case 'inconsistencyReason':
             inconsistencyReasonFilters.value = []
+            break
+        case 'foundBy':
+            foundByFilters.value = []
             break
         case 'analysis':
             analysisFilters.value = allAnalysisFilterValues.value
@@ -1660,6 +1679,7 @@ const customFilterArgs = computed(() => ({
     lifecycleFilters: lifecycleFilters.value,
     teamAssessmentFilter: teamAssessmentFilter.value,
     inconsistencyReasonFilters: inconsistencyReasonFilters.value,
+    foundByFilters: foundByFilters.value,
     defaultTeamAssessmentFilter: teamFilters.value.length ? defaultTeamAssessmentFilter.value : 'ANY',
     defaultAwaitingReviewOnly: defaultAwaitingReviewOnly.value,
     defaultLifecycleFilters: defaultLifecycleFilters.value,
@@ -1682,6 +1702,7 @@ const activeFactoryViewName = computed(() => {
         lifecycleFilters: defaultLifecycleFilters.value,
         teamAssessmentFilter: customFilterArgs.value.defaultTeamAssessmentFilter,
         inconsistencyReasonFilters: [],
+        foundByFilters: [],
     }
     if (hasCustomProjectVulnFilterState(scopeWithoutPresetStatus)) return ''
     return FILTER_PRESETS.find(option => option.key === preset)?.label || ''
@@ -1723,24 +1744,66 @@ const filterSidebarProps = computed(() => ({
     dependencyOptions: DEPENDENCY_OPTIONS,
 }))
 
-let trackedVersionRequest = 0
-const loadTrackedProjectVersions = async (name: string) => {
-    const request = ++trackedVersionRequest
+// The project's entry in the project list. It carries the capability flags
+// (ADR 0024): what the header and the cards may offer. A project the list does
+// not return, or a failed lookup, keeps the defaults, so the header never
+// hides a control because of a failed request. The entry also says when two
+// projects have this full name.
+const projectCapabilities = ref<Project | null>(null)
+provide('projectCapabilities', projectCapabilities)
+// Every version of the project, as the project list gives them. Each says
+// for itself whether it has a report on its vulnerability check.
+const projectVersions = ref<Project[]>([])
+// The system the texts of this page name as the place assessments go to and
+// come from; null for a project mosa holds itself (lib/projectExternalSystem.ts).
+// The list of all projects names the system all projects share, or a neutral
+// name when it holds projects of several systems.
+const allProjects = ref<Project[]>([])
+const externalSystem = computed(() => (
+    routeProjectName() === '_all_'
+        ? sharedExternalSystem(allProjects.value)
+        : externalSystemOf(projectCapabilities.value)
+))
+provide('externalSystem', externalSystem)
+// The page that manages the uploaded SBOMs of the project. This page is
+// addressed by the full name; that one takes the name inside the namespace.
+const manageSbomsPath = computed(() => (
+    projectCapabilities.value && projectSupports(projectCapabilities.value, 'sbomUpload')
+        ? directProjectPagePath(localProjectName(projectCapabilities.value))
+        : null
+))
+// The project the flags were asked for. The header state is synced on every
+// selection in the list; the flags are asked once per project.
+let capabilitiesProject: string | null = null
+const loadProjectCapabilities = async (name: string) => {
+    if (name === capabilitiesProject) return
+    capabilitiesProject = name
+    projectCapabilities.value = null
+    projectVersions.value = []
+    allProjects.value = []
     trackedProjectVersions.value = []
-    if (!name || name === '_all_') return
+    if (!name) return
     try {
-        const projects = await getProjects(name)
-        if (request !== trackedVersionRequest) return
-        trackedProjectVersions.value = projects.filter(project => project.name === name)
-            .map(project => project.version).filter(Boolean)
+        const projects = await getProjects(name === '_all_' ? undefined : name)
+        if (capabilitiesProject !== name) return
+        if (name === '_all_') {
+            allProjects.value = projects
+            return
+        }
+        projectVersions.value = projects.filter((project) => project.name === name)
+        projectCapabilities.value = projectVersions.value[0] ?? null
+        trackedProjectVersions.value = projectVersions.value
+            .map((project) => project.version).filter(Boolean)
     } catch {
-        // The task facets still provide the versions represented in findings.
+        // Forget the project, so the next sync of the header asks again.
+        if (capabilitiesProject === name) capabilitiesProject = null
     }
 }
 
 const syncProjectHeaderState = () => {
     const name = routeProjectName()
     const isAllProjects = name === '_all_'
+    void loadProjectCapabilities(name)
     projectHeaderState.currentProjectName.value = isAllProjects ? null : name
     projectHeaderState.isAllProjects.value = isAllProjects
     if (!isAllProjects && name) {
@@ -1785,7 +1848,6 @@ const loadProjectRouteState = () => {
         return
     }
 
-    void loadTrackedProjectVersions(name)
     void fetchVulns()
     syncStatsForProjectRoute()
 }
@@ -1847,7 +1909,10 @@ watch(currentUserRole, (role) => {
                 <button v-for="team in selection.matches" :key="team" type="button" class="m-1 rounded border border-gray-600/60 px-2 py-1 focus-visible:outline focus-visible:outline-blue-400" @click="selectTeamToken(selection.chip.raw, team)">{{ team }}</button>
                 <button type="button" class="m-1 underline" @click="selectTeamToken(selection.chip.raw)">Remove team search</button>
             </div>
-            <div class="flex items-center gap-2">
+            <!-- The search keeps at least 22rem; when the actions do not fit
+                 beside it, they move to a line of their own and wrap there. -->
+            <div class="flex flex-wrap items-center gap-2" data-testid="project-toolbar-row">
+              <div class="flex min-w-0 flex-[1_1_22rem] items-center gap-2" data-testid="project-toolbar-search">
                 <button
                     v-if="!isFilterRailVisible"
                     type="button"
@@ -1943,6 +2008,8 @@ watch(currentUserRole, (role) => {
                         </button>
                     </div>
                 </div>
+              </div>
+              <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2" data-testid="project-toolbar-actions">
                 <ProjectActivityMenu v-if="!detailOpen"
                     :entries="activity.entries.value" :persistent="activity.persistent.value"
                     :busy="activityBusy" :error="activityError"
@@ -1959,11 +2026,19 @@ watch(currentUserRole, (role) => {
                     class="inline-flex h-10 items-center rounded-xl border border-gray-600/50 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-gray-100"
                 >SBOM</router-link>
                 <SourceSyncMenu
-                    v-if="projectHeaderState.isReviewer.value"
+                    v-if="projectHeaderState.isReviewer.value && projectSupports(projectCapabilities, 'sync')"
                     :project-name="($route.params.name as string)"
                 />
+                <router-link
+                    v-if="manageSbomsPath"
+                    :to="manageSbomsPath"
+                    class="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-gray-600/50 bg-slate-950/35 px-3 text-xs font-semibold uppercase tracking-wider text-slate-200 transition-colors hover:bg-slate-900/55 hover:text-gray-100"
+                    data-testid="manage-sboms"
+                >
+                    Manage SBOMs
+                </router-link>
                 <button
-                    v-if="currentUserRole === 'REVIEWER'"
+                    v-if="currentUserRole === 'REVIEWER' && projectSupports(projectCapabilities, 'archive')"
                     type="button"
                     title="Export project archive"
                     :disabled="archiveExporting"
@@ -1982,7 +2057,17 @@ watch(currentUserRole, (role) => {
                 >
                     Reset
                 </button>
+              </div>
             </div>
+            <ProjectNameConflictNotice
+                v-if="projectCapabilities?.mosaNameConflict"
+                class="rounded-xl border border-amber-400/20 bg-amber-500/10 p-3"
+            />
+            <VulnerabilityCheckNotice
+                :versions="projectVersions"
+                :project-name="($route.params.name as string)"
+                :can-check-again="projectHeaderState.isReviewer.value && projectSupports(projectCapabilities, 'sync')"
+            />
             <div
                 v-if="showLoadingStatus"
                 class="rounded-xl border border-blue-400/20 bg-blue-500/10 p-3 text-sm text-blue-100"
@@ -2188,7 +2273,8 @@ watch(currentUserRole, (role) => {
                             ></div>
                         </div>
                     </div>
-                    <div v-if="showReviewBacklog" class="flex shrink-0 items-center justify-between pb-2 pr-2" data-testid="review-backlog-heading">
+                    <!-- As high as the navigation above the open finding, so the list and the finding start on one line. -->
+                    <div v-if="showReviewBacklog" class="flex min-h-12 shrink-0 items-center justify-between pb-2 pr-2" data-testid="review-backlog-heading">
                         <h2 class="font-bold">Review backlog <span class="ml-1 text-sm font-normal text-gray-400">{{ filteredGroupCount }}</span></h2>
                         <button type="button" class="text-sm text-cyan-300 underline" @click="showFilterDrawer = true">Filters</button>
                     </div>
@@ -2237,8 +2323,6 @@ watch(currentUserRole, (role) => {
                                 :data-group-id="item.id"
                                 @select="selectGroupWithDraftGuard"
                                 @reload="handleReloadGroup"
-                                @update="handleTeamMappingUpdated"
-                                @update:assessment="(data) => handleLocalAssessmentUpdate(item.group, data)"
                             />
                         </TransitionGroup>
                         <div
@@ -2336,8 +2420,8 @@ watch(currentUserRole, (role) => {
     </div>
 
         <div v-if="detailOpen" data-testid="finding-review-workspace"
-            class="review-detail absolute inset-0 z-30 flex min-h-0 flex-col pb-2">
-            <nav aria-label="Finding navigation" class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm text-gray-300">
+            class="review-detail absolute inset-0 z-30 flex min-h-0 flex-col pb-6">
+            <nav aria-label="Finding navigation" class="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 pb-2 text-sm text-gray-300">
                 <button ref="backButton" type="button" class="font-semibold text-cyan-300" @click="closeSelectedGroupWithDraftGuard">← Back to findings</button>
                 <button v-if="!showStatisticsRail" type="button" class="text-cyan-300" @click="openStatisticsDrawer">Statistics</button>
                 <ProjectActivityMenu
@@ -2367,7 +2451,6 @@ watch(currentUserRole, (role) => {
                 :component-scope-in-backlog="showReviewBacklog"
                 class="h-full min-h-0 w-full"
                 @close="closeSelectedGroupWithDraftGuard"
-                @update="handleTeamMappingUpdated"
                 @update:assessment="(data) => selectedGroup && handleLocalAssessmentUpdate(selectedGroup, data)"
             />
         </div>
@@ -2458,7 +2541,8 @@ watch(currentUserRole, (role) => {
 .with-review-backlog .project-findings { grid-template-columns: var(--backlog-width) minmax(0, 1fr); }
 .with-review-backlog.with-statistics-rail .project-findings { grid-template-columns: var(--backlog-width) minmax(0, 1fr) var(--project-sidebar-width); }
 .with-review-backlog .review-detail { left: calc(var(--backlog-width) + 1.25rem); }
-.with-review-backlog [data-testid="vuln-list-scroll"] { width: 100%; padding-right: .4rem; }
+/* The list, the open finding and the statistics end on one line: the sidebar frame leaves 1.5rem below itself. */
+.with-review-backlog [data-testid="vuln-list-scroll"] { width: 100%; padding-right: .4rem; margin-bottom: 1.5rem; }
 @media (max-width: 640px) {
     .review-detail { inset-inline: -1rem; }
 }

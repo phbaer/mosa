@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import type { GroupedVuln } from '../types'
 import { scoreSeverity, type VulnListItem } from '../lib/vulnListIndex'
 import { savedRescoredScore } from '../lib/vulnCardSeverity'
+import { usePageExternalSystem } from '../lib/projectExternalSystem'
 import VulnGroupCardHeader from './VulnGroupCardHeader.vue'
 import { lifecycleLabel, lifecycleClass } from '../lib/vulnCardPresentation'
 import VulnSeverityRail from './VulnSeverityRail.vue'
@@ -19,8 +20,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-    (e: 'update', group?: GroupedVuln): void
-    (e: 'update:assessment', data: any): void
     (e: 'select', group: GroupedVuln): void
     (e: 'reload', group: GroupedVuln): void
 }>()
@@ -48,6 +47,12 @@ const productComponents = computed(() => group.value.list_metadata?.product_comp
 
 const handleClick = () => emit('select', group.value)
 const handleReload = () => emit('reload', group.value)
+// The reload reads the assessments again from the project's external system;
+// a project mosa holds itself has none to name.
+const externalSystem = usePageExternalSystem()
+const reloadTitle = computed(() => externalSystem.value
+    ? `Reload vulnerability assessments from ${externalSystem.value}`
+    : 'Reload vulnerability assessments')
 
 const nonCompliant = computed(() => Boolean(group.value.non_compliant_assessment_teams?.length))
 const showStatusCorner = computed(() => listItem.value.assessmentComplete && !isPendingReview.value)
@@ -97,7 +102,6 @@ const workflowFlags = computed(() => {
                 :changesRequestedTeams="listItem.changesRequestedTeams"
                 :expanded="false"
                 :compacted="compacted"
-                :canApprove="false"
                 :isPendingReview="isPendingReview"
                 :dependencyRelationship="dependencyRelationship"
                 :instanceCountOverride="listItem.instanceCount"
@@ -118,7 +122,7 @@ const workflowFlags = computed(() => {
                         class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-gray-300 hover:bg-gray-700/60 disabled:cursor-wait disabled:opacity-70"
                         :class="{ 'text-red-300': reloadError }"
                         :disabled="reloading"
-                        :title="reloadError || 'Reload vulnerability assessments from Dependency-Track'"
+                        :title="reloadError || reloadTitle"
                         :aria-label="reloading ? `Reloading ${group.id}` : `Reload ${group.id}`"
                         @click.stop="handleReload"
                     >

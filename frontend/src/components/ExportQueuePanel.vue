@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { projectLabelOfId } from '../lib/projectNames'
 import { computed, onMounted, ref } from 'vue'
 import { AlertTriangle, RefreshCw, Trash2, Upload } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
@@ -73,7 +74,8 @@ const statusLabel = (item: ExportQueueItem): string => {
 }
 
 const findingLabel = (item: ExportQueueItem): string => {
-    const project = [item.project_name, item.project_version].filter(Boolean).join(' ')
+    // `project_name` is the project's ID; the row names it by its label.
+    const project = [item.project_name && projectLabelOfId(item.project_name), item.project_version].filter(Boolean).join(' ')
     const component = [item.component_name, item.component_version].filter(Boolean).join('@')
     return [project || item.project_uuid, component || item.component_uuid].join(' · ')
 }

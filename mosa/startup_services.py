@@ -104,6 +104,7 @@ class StartupServiceDeps:
     build_commit: str
     runtime_details_provider: Callable[[], Mapping[str, Mapping[str, Any]]]
     initialize_cache_manager: Callable[[], Awaitable[None]]
+    migrate_code_evidence: Callable[[], None]
     run_background_sync_loop: Callable[[], Awaitable[None]]
     create_task: Callable[..., asyncio.Task[Any]]
     console_writer: Callable[[str], None] = write_startup_console_line
@@ -160,6 +161,8 @@ async def start_application_runtime(
     )
     deps.console_writer(dt_cache_line)
     deps.logger.info(dt_cache_line)
+
+    await asyncio.to_thread(deps.migrate_code_evidence)
 
     ready_line = (
         "mosa startup ready: runtime tasks starting "

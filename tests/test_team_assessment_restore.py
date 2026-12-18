@@ -750,7 +750,7 @@ def _store(*instances):
     """What mosa has stored for the findings, as the task snapshot shows it."""
     for instance in instances:
         main.cache_manager._save_project_cache(
-            main.cache_manager._findings_path(instance["project_uuid"]),
+            main.cache_manager._findings_ref(instance["project_uuid"]),
             [{
                 "component": {"uuid": instance["component_uuid"]},
                 "vulnerability": {"uuid": instance["vulnerability_uuid"]},

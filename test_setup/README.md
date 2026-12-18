@@ -26,6 +26,19 @@ To stop the stack:
 pm2 delete mock-dt mosa-backend mosa-frontend
 ```
 
+## Test advisories
+
+The pm2 stack sets `MOSA_ADVISORY_TEST_DATA=test_setup/advisories`, so the backend reads the OSV records of [`advisories/`](advisories) into its advisory mirror as the source `test:local` ([Configuration](../docs/configuration.md)). They name the made-up package `org.example:team-test-lib`, which the mock Dependency-Track has in every project at version 1.0.0, so the vulnerability feeds find something without a download.
+
+| Advisory | What it shows |
+| --- | --- |
+| `MOSA-TEST-0001` | Affects `team-test-lib` below 1.0.1. The mock Dependency-Track does not list it: a finding of the feeds only. |
+| `MOSA-TEST-0002` | An alias of `CVE-2024-TEAM`, which the mock Dependency-Track lists for `team-test-lib` 1.0.0: an agreement. |
+
+Open a project of the mock Dependency-Track and its **Vulnerability feeds** note to see the comparison: the two rows above, and the mock's made-up findings as found by Dependency-Track only. The first sync of the feeds starts about a minute after the backend; a system administrator can start it under **Settings → Vulnerability feeds**. A direct project whose uploaded SBOM contains `pkg:maven/org.example/team-test-lib@1.0.0` gets both advisories as findings.
+
+A record removed from the directory stays in the mirror until the mirror file is deleted (`advisory_index.sqlite3`). The real feeds are synced as well when the stack can reach them, and then also match the real packages of the mock projects.
+
 ## Approval examples
 
 Open **Vulnerable Project** (version **1.0.0**), select the **All** quick view and search

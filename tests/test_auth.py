@@ -2,12 +2,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
 import httpx2
+import jwt
 import pytest
 from authlib.integrations.base_client.errors import MismatchingStateError, OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import HTTPException
 from fastapi.responses import RedirectResponse
-from jose import jwt
 from joserfc.errors import JoseError
 
 from mosa import auth
@@ -457,6 +457,27 @@ def test_callback_issues_a_typed_expiring_versioned_cookie(client):
     [header] = _session_cookie_headers(response)
     assert "Max-Age=43200" in header
     assert "HttpOnly" in header
+
+
+def test_an_automation_user_cannot_sign_in_or_keep_a_session(client, monkeypatch, tmp_path):
+    """An automation user is an account for a machine (ADR 0025). A person
+    signed in as one could list and revoke its tokens."""
+    import json
+
+    roles = tmp_path / "roles.json"
+    roles.write_text(json.dumps({"ci-shop": {"automation": True}}))
+    monkeypatch.setenv("USER_ROLES_PATH", str(roles))
+    oidc_client = fake_oidc_client(token={"userinfo": {"sub": "ci-shop"}})
+    with patch("mosa.auth.get_oidc_client", return_value=oidc_client):
+        refused = client.get("/auth/callback?code=code&state=state", follow_redirects=False)
+    assert refused.status_code == 403
+    assert _session_cookie_headers(refused) == []
+
+    # A session that began before the user was marked ends with the marking.
+    token = _login(client, "testuser").cookies["session_token"]
+    assert _me(client, token).status_code == 200
+    roles.write_text(json.dumps({"testuser": {"automation": True}}))
+    assert _me(client, token).status_code == 403
 
 
 def test_legacy_cookie_without_expiry_is_rejected(client):

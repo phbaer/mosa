@@ -1,10 +1,30 @@
-import { marked } from 'marked'
+import { Marked, type Tokens } from 'marked'
+
+const escapeHtml = (text: string): string => text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
 
 /**
- * Renders Markdown to HTML through an allow-list: anything not listed is
- * removed with its content, every attribute is dropped, and links survive
- * only as plain http(s) URLs without credentials. Used for code evidence
- * written by agents, untrusted text.
+ * Markdown is the only way to get formatting: HTML written in the source is
+ * shown as the text it is. Dropping it would also drop the words around it,
+ * for example everything after "a <script> element" or "List<String>".
+ */
+const parser = new Marked({
+    renderer: {
+        html({ text, block }: Tokens.HTML | Tokens.Tag): string {
+            const escaped = escapeHtml(text)
+            return block ? `<p>${escaped}</p>\n` : escaped
+        },
+    },
+})
+
+/**
+ * Renders Markdown to HTML through an allow-list: HTML in the source becomes
+ * text, any other element that is not listed is removed with its content,
+ * every attribute is dropped, and links survive only as plain http(s) URLs
+ * without credentials. Used for untrusted text: code evidence written by
+ * agents and advisory descriptions.
  */
 const ALLOWED_TAGS = new Set([
     'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'LI', 'TABLE', 'THEAD',
@@ -24,9 +44,9 @@ export const safeLinkUrl = (value: string | null | undefined): string | null => 
     }
 }
 
-export const renderSafeMarkdown = (markdown: string, options: { imagePrefix?: string } = {}): string => {
+export const renderSafeMarkdown = (source: string, options: { imagePrefix?: string } = {}): string => {
     const template = document.createElement('template')
-    template.innerHTML = marked.parse(String(markdown || ''), { async: false }) as string
+    template.innerHTML = parser.parse(String(source || ''), { async: false }) as string
     for (const element of Array.from(template.content.querySelectorAll('*'))) {
         if (!ALLOWED_TAGS.has(element.tagName) && !(options.imagePrefix && element.tagName === 'IMG')) {
             element.remove()
@@ -60,7 +80,8 @@ const BLOCK_TAGS = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'TR',
 /**
  * The text of Markdown, for a summary shown as plain text: rendered through
  * the same allow-list as renderSafeMarkdown, then reduced to its text, one
- * line per block. Never returns markup; callers interpolate it as text.
+ * line per block. The result is text, not markup, and may contain "<" or
+ * ">" from the source: callers must interpolate it as text.
  */
 export const markdownToPlainText = (markdown: string): string => {
     const template = document.createElement('template')

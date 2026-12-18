@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
 import BulkWorkflowModal from '../BulkWorkflowModal.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -655,6 +656,27 @@ describe('BulkWorkflowModal', () => {
             expect(mocks.previewBulkWorkflow).toHaveBeenLastCalledWith(
                 'team-assessment-restore', 'task-1', {}, expect.any(Function), 'history-1',
             )
+        })
+
+        it('offers no history read for a project mosa holds itself: no external system keeps one', async () => {
+            const sourceIn = async (provide: Record<string, unknown>) => {
+                const wrapper = mount(BulkWorkflowModal, { props: { show: false, taskId: 'task-1' }, global: { provide } })
+                await wrapper.setProps({ show: true })
+                await flushPromises()
+                await wrapper.get('[data-testid="bulk-workflow-team-assessment-restore"]').trigger('click')
+                await flushPromises()
+                return wrapper.get('[data-testid="bulk-workflow-source"]')
+            }
+
+            const named = await sourceIn({ externalSystem: ref('Another tracker') })
+            expect(named.get('[data-testid="bulk-workflow-source-history"]').text()).toBe('Read Another tracker history')
+            expect(named.text()).toContain('or the history Another tracker keeps of each finding in view')
+
+            const own = await sourceIn({ externalSystem: ref(null) })
+            expect(own.find('[data-testid="bulk-workflow-source-history"]').exists()).toBe(false)
+            expect(own.text()).not.toContain('history')
+            // The file to restore from is still one that Dependency-Track exported.
+            expect(own.text()).toContain('A CycloneDX VDR that Dependency-Track exported')
         })
 
         it('uploads, previews and applies with the source id', async () => {

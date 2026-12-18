@@ -38,7 +38,9 @@ Deployment rules:
 - `./data` mounts at `/app/data`; mappings, roles, rules, the local database,
   and archives survive container restarts. `data/dt_cache` holds
   the database (`mosa.sqlite3`), which includes local assessments not yet
-  exported: back it up, and do not clear it as if it were a cache.
+  exported: back it up, and do not clear it as if it were a cache. Every
+  file mosa writes, and which of them are caches, is listed in
+  [Data files on disk](configuration.md#data-files-on-disk).
 - Back up with the instance dump while the backend runs:
   `docker compose exec mosa python -m mosa.backup export` writes a checked
   file to `data/backups` that holds every record and the settings files;
@@ -71,7 +73,9 @@ Deployment rules:
   backend refuses to start until the restore is completed or undone.
 - If the Dependency-Track API uses a different origin from the frontend or requires a path prefix, set `MOSA_DT_API_URL` to its HTTPS base URL reachable from the mosa container. Previous demo deployments can retain their PostgreSQL volume for migration.
 - If proxies are configured, list exact internal hostnames/IPs in `NO_PROXY`;
-  do not rely only on CIDR entries.
+  do not rely only on CIDR entries. Behind a TLS-inspecting proxy, give mosa
+  the proxy's certificate authority; see
+  [Certificate authorities for outbound HTTPS](configuration.md#certificate-authorities-for-outbound-https).
 - mosa delegates OIDC discovery, state and nonce handling, the authorization-
   code flow with S256 PKCE, token exchange, and JWKS-backed ID-token validation
   to Authlib. Its transient login state lives in a signed, HttpOnly cookie that
@@ -140,8 +144,7 @@ Deployment rules:
   imports every active version at that rate. See
   [Sync scheduler](runtime.md#sync-scheduler) and
   [ADR 0004](adr/0004-background-sync-and-event-stream.md).
-  plans to replace this with a background scheduler.
-- Process-local cache objects and named project searches use LRU limits, and
+- Named project searches use an LRU limit, and
   completed grouped tasks have a separate retained-count cap. These bounds keep
   long-running and multi-user instances from growing without limit.
 - nginx proxies `MOSA_CONTEXT_PATH` to mosa and defaults it to `/mosa`.
@@ -186,12 +189,17 @@ Deployment rules:
   this upgrade failure requires no database edits. See the
   [migration policy](development.md#sqlite-migrations).
 - After updating an image, check `/api/version` for the intended commit;
-  image tags and merged PRs alone do not establish the running build. For MCP
+  image tags and merged PRs alone do not establish the running build. The
+  route needs a sign-in like every route under `/api`: open it in a signed-in
+  browser, or send a personal access token
+  ([AI and API access](ai-access.md)). Without credentials only
+  `/api/startup` answers; it reports whether startup has finished and names
+  no version. For MCP
   updates, reconnect the client and inspect `tools/list`: justification and
   `code_evidence_ids` must appear on preview/save, and attachment-capable
   builds list `add_code_evidence_attachment`. These checks need no assessment
   writes. A server still reporting `39f637de` predates those capabilities.
-- `/api/performance-status` reports grouped-query/build/post-processing
+- `/api/performance-status` (signed-in users) reports grouped-query/build/post-processing
   saturation, retained task counts, process-local cache pressure, and the
   active Python/GIL state.
   API responses include a `Server-Timing: app;dur=...` header for browser and

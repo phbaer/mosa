@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { projectTextOfId } from '../../lib/projectNames'
 // The checks of the draft, grouped by kind (errors first, then by the
 // findings concerned), each with a jump to what it is about and, where the
 // action is unambiguous, a fix that edits the draft.
@@ -23,7 +24,7 @@ const toggle = (kind: string) => {
     collapsed.value = next
 }
 const jumpLabel = (target: CheckTarget) =>
-    target.entry ? t('teamMapping.showEntry', { entry: target.entry }) : target.team ? t('teamMapping.showTeam', { team: target.team }) : t('teamMapping.showProject', { project: target.project })
+    target.entry ? t('teamMapping.showEntry', { entry: target.entry }) : target.team ? t('teamMapping.showTeam', { team: target.team }) : t('teamMapping.showProject', { project: projectTextOfId(target.project ?? '') })
 </script>
 
 <template>

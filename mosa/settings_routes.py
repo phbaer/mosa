@@ -18,9 +18,11 @@ from fastapi import (
     UploadFile,
 )
 
-from . import assessment_emails, auth, workspace_cleanup
+from . import assessment_emails, auth, managed_feed_findings, workspace_cleanup
 from .access_token_services import access_token_store
 from .backup_routes import backup_router
+from .logic import is_automation_user
+from .project_names import canonical_project_name
 from .rescore_rule_services import rescore_editor_catalog
 from .settings_files import write_settings_file as default_write_settings_file
 from .team_config import (
@@ -51,6 +53,7 @@ class SettingsRouteDeps:
     get_team_groups_path: Callable[[], str]
     get_user_roles_path: Callable[[], str]
     get_rescore_rules_path: Callable[[], str]
+    managed_matches_changed: Callable[[], None] = lambda: None
     connected_users: Callable[[], list[str]] = list
     # Validates the document of a settings file, then writes it atomically
     # (``mosa.settings_files.write_settings_file``).
@@ -213,6 +216,8 @@ def _register_mapping_routes(
             not isinstance(projects, list) or not all(isinstance(item, str) for item in projects)
         ):
             raise HTTPException(status_code=422, detail="projects must be a list of names")
+        if projects:
+            projects = [canonical_project_name(name) for name in projects]
         return await deps.mapping_preview(selector_mapping(mapping), projects or None)
 
     @router.post("/settings/mapping", responses=forbidden_response)
@@ -349,6 +354,31 @@ def _register_role_routes(
         response.headers["ETag"] = revision(payload)
         return payload
 
+    @router.get("/settings/managed-feed-findings")
+    def managed_feed_findings_settings(response: Response, user: Annotated[str, Depends(auth.get_session_user)]):
+        _require_sysadmin(deps, user, "Only system administrators can view this setting")
+        values = managed_feed_findings.settings()
+        response.headers["ETag"] = revision(values)
+        return values
+
+    @router.put("/settings/managed-feed-findings")
+    async def save_managed_feed_findings_settings(
+        payload: dict, response: Response, user: Annotated[str, Depends(auth.get_session_user)],
+        if_match: Annotated[str | None, Header()] = None,
+    ):
+        _require_sysadmin(deps, user, "Only system administrators can modify this setting")
+        errors = managed_feed_findings.settings_errors(payload)
+        if errors:
+            raise HTTPException(422, errors[0])
+        async with edit_lock:
+            current = await asyncio.to_thread(managed_feed_findings.settings)
+            if if_match is not None and revision(current) != if_match:
+                raise HTTPException(412, "Setting changed. Reload before saving.")
+            await asyncio.to_thread(deps.write_settings_file, "managed_feed_findings", payload=payload)
+        deps.managed_matches_changed()
+        response.headers["ETag"] = revision(payload)
+        return payload
+
     @router.get("/settings/roles", responses=forbidden_response)
     async def get_roles(user: CurrentUser, response: Response):
         _require_sysadmin(deps, user, "Only system administrators can view roles")
@@ -406,7 +436,8 @@ def _register_role_routes(
         roles = deps.load_user_roles()
         if roles is None:
             return []
-        return sorted(roles.keys())
+        # People only: an automation user is not someone to name in an assessment.
+        return sorted(name for name in roles if not is_automation_user(name, roles))
 
 
 def _register_rescore_rule_routes(

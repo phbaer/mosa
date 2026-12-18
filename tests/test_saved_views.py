@@ -266,3 +266,30 @@ def test_reopening_filters_are_saved_and_validated():
         'reopen_reason=assessment_changed&reopened=true')
     with pytest.raises(SavedViewError):
         canonical_query('reopen_reason=invented')
+
+
+def test_api_keys_views_by_the_full_project_name(as_user):
+    """A direct project and a Dependency-Track project of one local name
+    have their own views and defaults, and ``dt:`` names the latter (ADR 0026)."""
+    anna = as_user("anna")
+    remote = anna.post("/api/views", json={"name": "Remote", "project": "dt:Shop API", "query": QUERY}).json()
+    direct = anna.post("/api/views", json={"name": "Direct", "project": "direct:Shop API", "query": QUERY}).json()
+    assert (remote["project"], direct["project"]) == ("Shop API", "direct:Shop API")
+
+    def listing(project):
+        return anna.get("/api/views", params={"project": project}).json()
+
+    def codes(project):
+        return [view["code"] for view in listing(project)["views"]]
+
+    assert codes("Shop API") == [remote["code"]]
+    assert codes("dt:Shop API") == [remote["code"]]
+    assert codes("direct:Shop API") == [direct["code"]]
+
+    default = anna.put("/api/views/defaults", json={"project": "dt:Shop API", "code": remote["code"]})
+    assert default.json()["effective"]["code"] == remote["code"]
+    assert listing("Shop API")["defaults"]["effective"]["code"] == remote["code"]
+    assert listing("direct:Shop API")["defaults"]["effective"]["source"] == "builtin"
+
+    moved = anna.patch(f"/api/views/{direct['code']}", json={"project": "dt:Other"})
+    assert moved.json()["project"] == "Other"

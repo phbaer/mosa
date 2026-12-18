@@ -20,7 +20,7 @@ interface ScopeCase {
     inconsistency_reasons: string[]
     lifecycle: string
     technical_state: string
-    scopes?: Array<{ name: string; lifecycle: string; override_gaps?: string[] }>
+    scopes?: Array<{ name: string; lifecycle: string }>
 }
 const scopeCases = scopeCasesJson as ScopeCase[]
 
@@ -70,14 +70,13 @@ describe('what the findings of a vulnerability must agree on', () => {
             for (const expected of scopeCase.scopes!) {
                 const scope = scoped.scopes.find(item => item.name === expected.name)!
                 expect(scope.lifecycle).toBe(expected.lifecycle)
-                expect(scope.gaps).toEqual(expected.override_gaps || [])
             }
         })
     }
 
-    it('finds no overrides in the cases without scopes', () => {
+    it('finds no dedicated records in the cases without scopes', () => {
         for (const scopeCase of scopeCases.filter(item => !item.scopes)) {
-            expect(getAssessmentScopes(groupOf(scopeCase.instances, scopeCase.tags)).hasOverrides).toBe(false)
+            expect(getAssessmentScopes(groupOf(scopeCase.instances, scopeCase.tags)).hasDedicated).toBe(false)
         }
     })
 

@@ -16,7 +16,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from typing import Any
 
-from ..access_token_services import ACCESS_TOKEN_MIGRATION_NAMESPACE
+from ..access_token_services import ACCESS_TOKEN_MIGRATION_NAMESPACE, encode_scopes
 from ..assessment_outbox_services import (
     ASSESSMENT_OUTBOX_MIGRATION_NAMESPACE,
     LEGACY_FILE_IMPORT_KEY,
@@ -40,8 +40,10 @@ from ..local_store import (
     source_analysis_row,
 )
 from ..saved_view_services import SAVED_VIEWS_MIGRATION_NAMESPACE
+from ..sbom_upload_services import direct_project_uuid
 from ..sqlite_migration_services import run_sqlite_migrations
-from .entities import MIGRATION_PATHS
+from .blobs import decode_blob
+from .entities import MIGRATION_PATHS, SBOM_UPLOADS_MIGRATION_NAMESPACE
 from .errors import DumpError
 
 LEGACY_PENDING_UPDATES_KEY = "legacy_pending_updates_imported"
@@ -358,7 +360,7 @@ class SqliteDumpTarget:
                 record["username"],
                 record["name"],
                 record["token_hash"],
-                " ".join(record["scopes"]),
+                encode_scopes(record["scopes"]),
                 record["created_at"],
                 record["expires_at"],
                 record["last_used_at"],
@@ -532,6 +534,60 @@ class SqliteDumpTarget:
                 record["subject"],
                 record["project"],
                 record["code"],
+                record["updated_at"],
+                record["updated_by"],
+            ),
+        )
+
+    def _write_direct_project(self, record: dict[str, Any]) -> None:
+        self._db(SBOM_UPLOADS_MIGRATION_NAMESPACE).execute(
+            "INSERT INTO direct_projects (name, created_at, created_by) VALUES (?, ?, ?)",
+            (record["name"], record["created_at"], record["created_by"]),
+        )
+
+    def _write_sbom_upload(self, record: dict[str, Any]) -> None:
+        """With its ``seq``, so the latest upload of each root stays the
+        latest. The document is written as the bytes that were uploaded."""
+        self._db(SBOM_UPLOADS_MIGRATION_NAMESPACE).execute(
+            """
+            INSERT INTO sbom_uploads (
+                seq, upload_id, project, version, source, root_key, digest,
+                size_bytes, components, uploaded_at, uploader, token_id, document, version_uuid
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["seq"],
+                record["upload_id"],
+                record["project"],
+                record["version"],
+                record["source"],
+                record["root_key"],
+                record["digest"],
+                record["size_bytes"],
+                record["components"],
+                record["uploaded_at"],
+                record["uploader"],
+                record["token_id"],
+                sqlite3.Binary(decode_blob(record["document_base64"])),
+                direct_project_uuid(record["project"], record["version"]),
+            ),
+        )
+
+    def _write_sbom_root_override(self, record: dict[str, Any]) -> None:
+        self._db(SBOM_UPLOADS_MIGRATION_NAMESPACE).execute(
+            """
+            INSERT INTO sbom_root_overrides (
+                project, version, root_key, root_name, root_version, children,
+                updated_at, updated_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["project"],
+                record["version"],
+                record["root_key"],
+                record["root_name"],
+                record["root_version"],
+                json.dumps(record["children"]),
                 record["updated_at"],
                 record["updated_by"],
             ),

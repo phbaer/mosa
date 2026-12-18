@@ -1,20 +1,15 @@
 """Original severity is independent of local rescoring."""
 
-import math
+from .matcher.cvss import severity_of, valid_score
 
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "UNKNOWN")
 
 
 def original_severity(score, fallback=None) -> str:
-    if score is not None and not isinstance(score, bool):
-        try:
-            value = float(score)
-            if math.isfinite(value) and 0 <= value <= 10:
-                for minimum, severity in ((9, "CRITICAL"), (7, "HIGH"), (4, "MEDIUM"), (0.1, "LOW"), (0, "INFO")):
-                    if value >= minimum:
-                        return severity
-        except (TypeError, ValueError):
-            pass
+    """The severity of the source's own score, else the source's label, else UNKNOWN."""
+    severity = severity_of(valid_score(score))
+    if severity is not None:
+        return severity
     label = str(fallback or "UNKNOWN").upper()
     return label if label in SEVERITIES else "UNKNOWN"
 

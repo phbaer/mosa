@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mosa:dump:1:sbom_upload",
+  "title": "mosa.dump.sbom_upload/1: one SBOM uploaded for a version of a direct project, kept as received (ADR 0023)",
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The order of the uploads. The upload with the largest seq of a root_key is the one assembled."
+    },
+    "upload_id": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "project": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "version": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "source": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "root_key": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The SHA-256 of the document's bytes."
+    },
+    "size_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "components": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "uploaded_at": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/timestamp"
+    },
+    "uploader": {
+      "type": "string"
+    },
+    "token_id": {
+      "type": "string"
+    },
+    "document_base64": {
+      "type": "string",
+      "description": "The uploaded bytes in base64 (RFC 4648, with padding). They must give size_bytes and digest."
+    }
+  },
+  "required": [
+    "seq",
+    "upload_id",
+    "project",
+    "version",
+    "source",
+    "root_key",
+    "digest",
+    "size_bytes",
+    "components",
+    "uploaded_at",
+    "uploader",
+    "token_id",
+    "document_base64"
+  ],
+  "additionalProperties": false
+}

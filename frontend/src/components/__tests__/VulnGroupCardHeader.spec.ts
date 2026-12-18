@@ -10,7 +10,7 @@ const mountHeader = (displayState: string, affected_versions: any[] = [], metada
         },
         displayState, technicalState: 'NOT_AFFECTED',
         normalizedTags: ['Team A', 'Team B'], assessedTeams: new Set(['Team A']),
-        expanded: false, canApprove: false, isPendingReview: false,
+        expanded: false, isPendingReview: false,
         dependencyRelationship: 'UNKNOWN',
         ...headerProps,
     },
@@ -157,7 +157,7 @@ describe('new findings', () => {
                     }],
                 } as any,
                 displayState: 'OPEN', technicalState: 'NOT_SET', normalizedTags: [], assessedTeams: new Set<string>(),
-                expanded: false, compact: true, canApprove: false, isPendingReview: false,
+                expanded: false, compact: true, isPendingReview: false,
                 dependencyRelationship: 'UNKNOWN', oldestAttributedOnMsOverride: attributed,
             },
         })
@@ -226,6 +226,30 @@ describe('product modules', () => {
         expect(wrapper.get('[data-testid="product-components"]').attributes('title')).toBe('Product components: Gateway, Worker')
         expect(wrapper.get('[data-testid="product-components"] [role="img"]').attributes('aria-label')).toBe('Product components')
         expect(wrapper.get('[data-testid="component-summary"]').text()).toContain('openssl')
+        wrapper.unmount()
+    })
+})
+
+describe('source marker', () => {
+    it.each([
+        [['dependency-track'], 'Dependency-Track'],
+        [['feeds'], 'Feeds'],
+        [['dependency-track', 'feeds'], 'Both'],
+    ])('marks %j as %s', (mosaFoundBy, label) => {
+        const wrapper = mount(VulnGroupCardHeader, {
+            props: {
+                group: { id: 'CVE-TEST', tags: [], affected_versions: [], mosaFoundBy, list_metadata: { lifecycle: 'OPEN' } },
+                displayState: 'OPEN', technicalState: 'NOT_AFFECTED', normalizedTags: [], assessedTeams: new Set<string>(),
+                expanded: false, isPendingReview: false, dependencyRelationship: 'UNKNOWN',
+            },
+        })
+        expect(wrapper.get('[data-testid="found-by-marker"]').text()).toBe(label)
+        wrapper.unmount()
+    })
+
+    it('shows no marker when the group carries no source mark', () => {
+        const wrapper = mountHeader('OPEN')
+        expect(wrapper.find('[data-testid="found-by-marker"]').exists()).toBe(false)
         wrapper.unmount()
     })
 })

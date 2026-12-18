@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import Settings from '../Settings.vue'
 import MembershipPicker from '../../components/MembershipPicker.vue'
 import * as api from '../../lib/api'
+import { sourceWritesDisabled } from '../../lib/sourceWritePolicy'
 import { ref, computed } from 'vue'
 
 vi.mock('../../lib/api', () => ({
@@ -157,7 +158,7 @@ describe('Settings.vue', () => {
         expect(wrapper.get('[data-testid="backend-python-version"]').text()).toContain('CPython 3.14.4')
         expect(wrapper.get('[data-testid="backend-gil-state"]').text()).toContain('GIL disabled')
         expect(wrapper.get('[data-testid="backend-executor-queries"]').text()).toContain('Capacity')
-        expect(wrapper.get('[data-testid="backend-runtime-panel"]').text()).toContain('Memory entries')
+        expect(wrapper.get('[data-testid="backend-runtime-panel"]').text()).toContain('Named queries')
     })
 
     it('shows the team mapping editor on the Team Mapping tab', async () => {
@@ -437,6 +438,57 @@ describe('Settings.vue', () => {
         await saveButton.trigger('click')
 
         expect(api.updateRescoreRules).toHaveBeenCalled()
+    })
+
+    describe('applying a project archive while writes to the source are disabled', () => {
+        // A previewed archive on the Archives tab; `preview` is what the server said of it.
+        const previewed = async (preview: Record<string, unknown>) => {
+            vi.mocked(api.uploadProjectArchiveImport).mockResolvedValue({ task_id: 'task' })
+            vi.mocked(api.waitForProjectArchiveTask).mockResolvedValue({
+                id: 'task', kind: 'import_preview', status: 'completed', message: 'Ready', progress: 100,
+                result: { project_name: 'direct:shop', versions: [], warnings: [], ...preview },
+            } as any)
+            const wrapper = mount(Settings, {
+                global: {
+                    provide: { user: mockUser, realRole: computed(() => mockUser.value.role) },
+                    stubs: ['router-link'],
+                },
+            })
+            await flushPromises()
+            await wrapper.findAll('button').find(button => button.text() === 'Archives')!.trigger('click')
+            await flushPromises()
+            Object.defineProperty(wrapper.get('input[type="file"]').element, 'files', {
+                value: [new File(['zip'], 'archive.zip')],
+            })
+            await wrapper.findAll('button').find(button => button.text() === 'Upload Preview')!.trigger('click')
+            await flushPromises()
+            return ['Create Missing', 'Update Existing'].map(
+                label => wrapper.findAll('button').find(button => button.text() === label)!,
+            )
+        }
+
+        beforeEach(() => { sourceWritesDisabled.value = true })
+        afterEach(() => { sourceWritesDisabled.value = false })
+
+        it('applies the archive of a direct project, which is written inside mosa', async () => {
+            const [createMissing, updateExisting] = await previewed({ writes_to_source: false })
+
+            expect(createMissing.attributes('disabled')).toBeUndefined()
+            expect(updateExisting.attributes('disabled')).toBeUndefined()
+            await createMissing.trigger('click')
+            expect(api.applyProjectArchiveImport).toHaveBeenCalledWith('task', 'create_missing')
+        })
+
+        it('blocks an archive that writes to Dependency-Track, and one whose preview does not say', async () => {
+            for (const preview of [{ writes_to_source: true }, {}]) {
+                const buttons = await previewed(preview)
+                for (const button of buttons) {
+                    expect(button.attributes('disabled')).toBeDefined()
+                    await button.trigger('click')
+                }
+            }
+            expect(api.applyProjectArchiveImport).not.toHaveBeenCalled()
+        })
     })
 
 })

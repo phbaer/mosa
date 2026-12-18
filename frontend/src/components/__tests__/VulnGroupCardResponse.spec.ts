@@ -74,7 +74,6 @@ const mountCard = async (details: string, role = 'REVIEWER') => {
         props: { group: group(details) as any },
         global: { provide: { user: ref({ role, username: 'rita' }) }, stubs: { teleport: true } },
     })
-    await wrapper.find('.cursor-pointer').trigger('click')
     const reviewTab = wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Assessment'))
     await reviewTab?.trigger('click')
     await flushPromises()
@@ -245,7 +244,7 @@ describe('the response of the Global assessment in the form', () => {
 
     it('is on the form in the assessment workspace without opening a tab', async () => {
         const wrapper = mount(VulnGroupCard, {
-            props: { group: group(`[Response: UPDATE]\n\n${GENERAL}\n\n${SECURITY}`) as any, inModal: true, workspace: true, workspaceAvailable: true },
+            props: { group: group(`[Response: UPDATE]\n\n${GENERAL}\n\n${SECURITY}`) as any, workspace: true, workspaceAvailable: true },
             global: { provide: { user: ref({ role: 'REVIEWER', username: 'rita' }) }, stubs: { teleport: true } },
         })
         await flushPromises()
@@ -264,7 +263,6 @@ describe('the response where the Global assessment is displayed', () => {
     const mountDetails = (details: string) => mount(VulnGroupAssessmentDetails, {
         props: {
             assessment: { state: 'EXPLOITABLE', details, comments: [], instances: [] },
-            showDependencies: false,
         },
     })
 

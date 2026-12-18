@@ -35,7 +35,7 @@ vi.mock('../../components/VulnRowCompact.vue', () => ({
         name: 'VulnRowCompact',
         template: `<div class="vuln-card" :data-group-id="item.id" @click="$emit('select', item.group)">{{ item.id }}</div>`,
         props: ['item', 'selected', 'reloading', 'reloadError'],
-        emits: ['select', 'update', 'update:assessment', 'reload'],
+        emits: ['select', 'reload'],
     },
 }))
 
@@ -49,7 +49,7 @@ vi.mock('../../components/VulnDetailInspector.vue', () => ({
             </aside>
         `,
         props: ['group'],
-        emits: ['close', 'update', 'update:assessment'],
+        emits: ['close', 'update:assessment'],
     },
 }))
 

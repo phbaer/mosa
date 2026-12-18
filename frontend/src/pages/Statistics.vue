@@ -6,6 +6,8 @@ import { getStatistics } from '../lib/api'
 import type { Statistics } from '../types'
 import { BarChart3, ListFilter } from '@lucide/vue'
 import ProjectStatistics from '../components/ProjectStatistics.vue'
+import ProjectTypeIcon from '../components/ProjectTypeIcon.vue'
+import { projectLabelOfId, projectTypeOfId } from '../lib/projectNames'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -32,7 +34,7 @@ onMounted(async () => {
     <div class="flex justify-between items-center">
         <div>
             <h2 class="text-3xl font-bold">{{ t('statistics.title') }}</h2>
-            <p v-if="projectName" class="text-gray-400 mt-1">{{ t('statistics.project') }}: <span class="text-blue-400">{{ projectName }}</span></p>
+            <p v-if="projectName" class="mt-1 flex items-center gap-1.5 text-gray-400">{{ t('statistics.project') }}: <span class="inline-flex items-center gap-1.5"><span class="text-blue-400" data-testid="statistics-project-label">{{ projectLabelOfId(projectName) }}</span><ProjectTypeIcon :type="projectTypeOfId(projectName)" :size="12" class="order-first !p-0.5" /></span></p>
             <p v-else class="text-gray-400 mt-1">{{ t('statistics.globalView') }}</p>
         </div>
         <div v-if="idFilter" class="bg-gray-800 border border-gray-700 px-3 py-1 rounded text-sm flex items-center gap-2">

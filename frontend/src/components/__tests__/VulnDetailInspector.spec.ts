@@ -228,6 +228,52 @@ describe('VulnDetailInspector assessment workspace', () => {
         expect(aside().dataset.workspace).toBe('closed')
     })
 
+    describe('with a dropdown of the finding matrix open', () => {
+        const dropdown = () => document.querySelector<HTMLElement>('[data-bubble-root]')
+        const openChains = async () => {
+            document.querySelector<HTMLElement>('[data-testid="finding-matrix-chain-toggle"]')!.click()
+            await flushPromises()
+        }
+        const zIndexOf = (element: HTMLElement) => Number([...element.classList].join(' ').match(/(?:^| )z-\[(\d+)\]/)?.[1])
+
+        it('shows the dropdown above the workspace', async () => {
+            await mountInspector()
+            await openWorkspace()
+            await openChains()
+
+            expect(dropdown()).not.toBeNull()
+            expect(zIndexOf(dropdown()!)).toBeGreaterThan(zIndexOf(aside()))
+        })
+
+        it('closes only the dropdown on the first Esc, and the workspace on the second', async () => {
+            await mountInspector()
+            await openWorkspace()
+            await openChains()
+
+            expect(pressEscape(dropdown()!).defaultPrevented).toBe(true)
+            await flushPromises()
+            expect(dropdown()).toBeNull()
+            expect(aside().dataset.workspace).toBe('open')
+
+            pressEscape(document.body)
+            await flushPromises()
+            expect(aside().dataset.workspace).toBe('closed')
+        })
+
+        it('leaves Tab to the dropdown, which is outside the workspace element', async () => {
+            await mountInspector()
+            await openWorkspace()
+            await openChains()
+
+            const close = dropdown()!.querySelector<HTMLElement>('button[aria-label="Close"]')!
+            close.focus()
+            const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+            close.dispatchEvent(event)
+            expect(event.defaultPrevented).toBe(false)
+            expect(document.activeElement).toBe(close)
+        })
+    })
+
     it('keeps the workspace on Esc in an editable element', async () => {
         await mountInspector()
         await openWorkspace()

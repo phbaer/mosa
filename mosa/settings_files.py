@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from . import assessment_emails, logic
+from . import assessment_emails, logic, managed_feed_findings
 from .file_io_services import atomic_write_bytes, json_document_bytes
 from .rescore_rule_services import validate_rescore_rule_config
 from .team_config import is_team_format, team_config_errors
@@ -58,8 +58,15 @@ def validate_user_roles_config(config: Any) -> list[str]:
         if not isinstance(entry, dict):
             errors.append(f"Role of {key!r} must be a string or a user profile")
             continue
-        if entry.keys() - {"role", "sysadmin", "teams"}:
+        if entry.keys() - {"role", "sysadmin", "teams", "automation"}:
             errors.append(f"Unknown user profile field for {key!r}")
+        if not isinstance(entry.get("automation", False), bool):
+            errors.append(f"automation for {key!r} must be a boolean")
+        elif entry.get("automation") and (
+            str(entry.get("role", "ANALYST")).upper() == "REVIEWER" or entry.get("sysadmin") or entry.get("teams")
+        ):
+            # An automation user only uploads SBOMs with a token (ADR 0025).
+            errors.append(f"Automation user {key!r} cannot be a reviewer or sysadmin and has no teams")
         if str(entry.get("role", "ANALYST")).upper() not in ("ANALYST", "REVIEWER"):
             errors.append(f"Invalid assessment role for {key!r}")
         if not isinstance(entry.get("sysadmin", False), bool):
@@ -119,6 +126,7 @@ SETTINGS_FILES: tuple[SettingsFile, ...] = (
         _rescore_rules,
     ),
     SettingsFile("assessment_emails", assessment_emails.settings_path, assessment_emails.settings_errors),
+    SettingsFile("managed_feed_findings", managed_feed_findings.settings_path, managed_feed_findings.settings_errors),
 )
 
 SETTINGS_FILE_NAMES = tuple(item.name for item in SETTINGS_FILES)

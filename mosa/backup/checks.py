@@ -1,12 +1,14 @@
-"""Referential (R1-R6) and semantic (W1-W8) checks over the records of a
+"""Referential (R1-R8) and semantic (W1-W8) checks over the records of a
 dump. Records are fed in the fixed entity order; export, verify and restore
 share this checker. Key sets are held in memory, which grows with the
 number of assessments."""
 
+import hashlib
 from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any
 
+from .blobs import decode_blob
 from .entities import ENTITIES
 from .errors import Finding
 
@@ -23,6 +25,21 @@ def _key(record: dict[str, Any]) -> tuple[str, str, str]:
     return (key["project_uuid"], key["component_uuid"], key["vulnerability_uuid"])
 
 
+def document_problem(record: dict[str, Any]) -> str | None:
+    """Why the document of an ``sbom_upload`` record is not the upload it
+    describes, or None. The digest is the upload's identity for a root
+    without a name, and the store never checks it again after a restore."""
+    try:
+        document = decode_blob(record["document_base64"])
+    except ValueError as exc:
+        return str(exc)
+    if len(document) != record["size_bytes"]:
+        return f"it is {len(document)} bytes, not {record['size_bytes']}"
+    if hashlib.sha256(document).hexdigest() != record["digest"]:
+        return "its SHA-256 differs from the digest"
+    return None
+
+
 class RecordChecker:
     def __init__(self) -> None:
         self.errors: list[Finding] = []
@@ -34,6 +51,8 @@ class RecordChecker:
         self._update_ids: set[str] = set()
         self._token_hashes: set[str] = set()
         self._evidence: set[str] = set()
+        self._direct_projects: set[str] = set()
+        self._upload_ids: set[str] = set()
         self.has_evidence_material = False
         self.has_pending_evidence = False
         self._snapshots: dict[tuple[str, str], tuple[str, int]] = {}
@@ -121,6 +140,10 @@ class RecordChecker:
                     f"Application to {record['finding_uuid']!r} names the unknown "
                     f"code evidence {record['evidence_id']!r}",
                 )
+        elif entity == "direct_project":
+            self._direct_projects.add(record["name"])
+        elif entity == "sbom_upload":
+            self._add_sbom_upload(record)
         elif entity == "source_snapshot":
             self._snapshots[(record["kind"], record["project_uuid"])] = (
                 record["form"],
@@ -129,6 +152,21 @@ class RecordChecker:
         elif entity in _LIST_ITEMS:
             project = "" if entity == "source_project" else record["project_uuid"]
             self._items[(_LIST_ITEMS[entity], project)] += 1
+
+    def _add_sbom_upload(self, record: dict[str, Any]) -> None:
+        upload_id = record["upload_id"]
+        if upload_id in self._upload_ids:
+            self._error("R2", f"Duplicate SBOM upload id {upload_id!r}")
+        self._upload_ids.add(upload_id)
+        if record["project"] not in self._direct_projects:
+            self._error(
+                "R7",
+                f"SBOM upload {upload_id!r} belongs to {record['project']!r}, "
+                "which is not a direct project",
+            )
+        problem = document_problem(record)
+        if problem is not None:
+            self._error("R8", f"The document of SBOM upload {upload_id!r} is damaged: {problem}")
 
     def finish(
         self,

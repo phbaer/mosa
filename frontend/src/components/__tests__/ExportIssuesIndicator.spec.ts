@@ -58,6 +58,9 @@ describe('ExportIssuesIndicator', () => {
         const indicator = wrapper.get('[data-testid="export-issues-indicator"]')
         expect(indicator.text()).toContain('Export: 10 failing')
         expect(indicator.attributes('title')).toContain('waiting since')
+        // The count is over all projects, so the text names no system.
+        expect(indicator.attributes('title')).toMatch(/^Assessment exports: 10 failing\./)
+        expect(indicator.attributes('title')).not.toContain('Dependency-Track')
         await indicator.trigger('click')
         expect(wrapper.emitted('open')).toHaveLength(1)
         wrapper.unmount()

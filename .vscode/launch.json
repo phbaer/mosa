@@ -29,6 +29,13 @@
     ],
     "configurations": [
         {
+            "name": "mosa: Presentation",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "./scripts/present-mosa.sh",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "mosa: Backend",
             "type": "debugpy",
             "python": "${workspaceFolder}/.venv/bin/python",

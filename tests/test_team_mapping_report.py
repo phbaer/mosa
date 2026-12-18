@@ -586,6 +586,9 @@ def test_tree_and_preview_routes(client, monkeypatch):
         assert client.post("/api/settings/mapping/preview", json=body).json() == {"changed": 1}
         # The team format reaches the engine as selectors.
         assert seen["args"] == ({"project::P": "Core"}, None)
+        # The projects of a preview are full names: "dt:" is taken off (ADR 0026).
+        client.post("/api/settings/mapping/preview", json={**body, "projects": ["dt:P", "direct:P"]})
+        assert seen["args"] == ({"project::P": "Core"}, ["P", "direct:P"])
         assert client.post("/api/settings/mapping/preview", json={"mapping": []}).status_code == 422
         # The tree of a draft: the draft reaches the engine as selectors.
         assert client.post("/api/settings/mapping/tree", json=draft_body).json() == {
