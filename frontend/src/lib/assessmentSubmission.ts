@@ -13,8 +13,6 @@ export interface AssessmentDraft {
     details: string
     justification: string
     assigned: string[]
-    evidenceReviewed: boolean
-    versionCoverageChecked: boolean
     ticket: string
 }
 
@@ -26,8 +24,6 @@ interface PrepareAssessmentSubmissionInput {
     details: string
     justification: string
     currentAssigned: string[]
-    evidenceReviewed: boolean
-    versionCoverageChecked: boolean
     ticket: string
     /**
      * The response chosen in the Global form ("NOT_SET" for none), given
@@ -259,7 +255,7 @@ const changesOtherTeam = (
     const state = draft.state || 'NOT_SET'
     const justification = draft.justification || 'NOT_SET'
     const details = cleanStructuredAssessmentDetails(draft.details)
-    if (state === 'NOT_SET' && !details.trim() && justification === 'NOT_SET') return false
+    if (state === 'NOT_SET' && !details.trim() && !draft.ticket.trim() && justification === 'NOT_SET') return false
     if (takeoverSources?.has(teamName)) return true
     const existing = parseAssessmentBlocks(currentText)
         .find(block => !block.historical && assessmentTeamKey(block.team) === assessmentTeamKey(teamName))
@@ -269,8 +265,6 @@ const changesOtherTeam = (
         && (existing.justification || 'NOT_SET') === justification
         && sameText(existing.details, details)
         && sameText(existing.ticket, draft.ticket)
-        && Boolean(existing.evidenceReviewed) === Boolean(draft.evidenceReviewed)
-        && Boolean(existing.versionCoverageChecked) === Boolean(draft.versionCoverageChecked)
         && [...(existing.assigned || [])].sort().join(',') === [...(draft.assigned || [])].sort().join(',')
     )
 }
@@ -297,8 +291,6 @@ export const prepareAssessmentSubmission = (
         details: input.details,
         justification: input.justification,
         assigned: [...input.currentAssigned],
-        evidenceReviewed: input.evidenceReviewed,
-        versionCoverageChecked: input.versionCoverageChecked,
         ticket: input.ticket.trim(),
     })
 
@@ -335,8 +327,6 @@ export const prepareAssessmentSubmission = (
             !input.isApprove,
             draft.assigned,
             {
-                evidenceReviewed: draft.evidenceReviewed,
-                versionCoverageChecked: draft.versionCoverageChecked,
                 ticket: draft.ticket,
                 copiedFrom: input.takeoverSources?.get(teamName),
             },

@@ -213,7 +213,7 @@ async function mockCommonShell(page: Page) {
         await route.fulfill({
             status: 200,
             contentType: 'application/json',
-            body: JSON.stringify({ version: '1.0.0', build: 'docs' }),
+            body: JSON.stringify({ version: '1.0.0', build: 'docs', ticket_required_states: ['EXPLOITABLE', 'RESOLVED', 'IN_TRIAGE'] }),
         })
     })
 
@@ -1576,7 +1576,10 @@ test.describe('Capture README screenshots', () => {
 
         const card = await openProjectCard(page, 'CVE-2024-9999')
         await selectDetailTab(card, 'Assessment')
-        await expect(card.getByText('Review checks')).toBeVisible({ timeout: 10000 })
+        await card.locator('#analysis-state-select').click()
+        await page.locator('.select-option').filter({ hasText: 'Exploitable' }).first().click()
+        await card.locator('#assessment-ticket').fill('SEC-1234')
+        await card.locator('#assessment-ticket').blur()
         await expect(card.getByTestId('ticket-requirement-badge')).toHaveText('Required', { timeout: 10000 })
 
         await captureWithPadding(card.getByTestId('review-context'), docsScreenshot('vuln-card-review-context'))

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
-import { sourceWritesDisabled } from '../../lib/sourceWritePolicy'
+import { sourceWritesDisabled, ticketRequiredStates } from '../../lib/sourceWritePolicy'
 import VulnGroupCard from '../VulnGroupCard.vue'
 import SsvcCalculator from '../SsvcCalculator.vue'
 import defaultRescoreRules from '../../../../data/rescore_rules.json'
@@ -457,7 +457,6 @@ describe('VulnGroupCard', () => {
         expect((wrapper.vm as any).state).toBe('NOT_AFFECTED')
         expect((wrapper.vm as any).details).toBe('Former rationale')
         expect((wrapper.vm as any).currentAssigned).toEqual([])
-        expect((wrapper.vm as any).evidenceReviewed).toBe(false)
         expect(wrapper.get('[data-testid="assessment-submit-button"]').attributes('disabled')).toBeUndefined()
     })
 
@@ -1193,29 +1192,40 @@ describe('VulnGroupCard', () => {
 
         await openReviewTab(wrapper)
 
-        const context = wrapper.get('[data-testid="review-context"]')
-        expect(context.text()).toContain('0/2 required')
-        expect(wrapper.get('[data-testid="ticket-requirement-badge"]').text()).toBe('Optional')
-        expect(context.text()).toContain('Optional unless rescoring leaves this High or Critical.')
-        expect(wrapper.get('input[placeholder="e.g. SEC-1234 or remediation ticket"]').attributes('aria-required')).toBe('false')
+        expect(wrapper.text()).not.toContain('Review checks')
+        expect(wrapper.get('#assessment-ticket').attributes('aria-required')).toBe('false')
     })
 
-    it('requires ticket reference for high rescored severity', async () => {
+    it.each(['ANALYST', 'REVIEWER'])('keeps the ticket visible and validates Exploitable for %s', async role => {
+        ticketRequiredStates.value = ['EXPLOITABLE', 'RESOLVED', 'IN_TRIAGE']
+        onTestFinished(() => { ticketRequiredStates.value = [] })
         const wrapper = mount(VulnGroupCard, {
-            props: { group: { ...mockGroup, rescored_cvss: 7.2 } },
-            global: {
-                provide: { user: ref({ role: 'REVIEWER', username: 'tester' }) },
-                stubs: { teleport: true },
-            },
+            props: { group: { ...mockGroup, rescored_cvss: 8.8 }, activeTeamFilter: 'Security' },
+            global: { provide: { user: ref({ role, username: 'tester' }) }, stubs: { teleport: true } },
         })
-
         await openReviewTab(wrapper)
-
-        const context = wrapper.get('[data-testid="review-context"]')
-        expect(context.text()).toContain('0/3 required')
-        expect(wrapper.get('[data-testid="ticket-requirement-badge"]').text()).toBe('Required')
-        expect(context.text()).toContain('Required for HIGH after rescoring.')
-        expect(wrapper.get('input[placeholder="e.g. SEC-1234 or remediation ticket"]').attributes('aria-required')).toBe('true')
+        const vm = wrapper.vm as any
+        vm.selectedTeam = 'Security'
+        await flushPromises()
+        for (const decision of ['NOT_AFFECTED', 'FALSE_POSITIVE', 'NOT_SET', 'IN_TRIAGE', 'RESOLVED']) {
+            vm.state = decision
+            await flushPromises()
+            expect(wrapper.get('#assessment-ticket').attributes('aria-required')).toBe(String(['RESOLVED', 'IN_TRIAGE'].includes(decision)))
+            expect(wrapper.find('#justification-label').exists()).toBe(decision === 'NOT_AFFECTED')
+        }
+        vm.state = 'EXPLOITABLE'
+        vm.details = 'Reachable'
+        await flushPromises()
+        const input = wrapper.get('#assessment-ticket')
+        expect(input.attributes('aria-required')).toBe('true')
+        await input.setValue('   ')
+        expect(vm.canApplyAssessment).toBe(false)
+        await input.setValue('SEC-123')
+        expect(vm.canApplyAssessment).toBe(true)
+        await input.setValue('')
+        ticketRequiredStates.value = []
+        await flushPromises()
+        expect(vm.canApplyAssessment).toBe(true)
     })
 
     it('handles assessment update errors', async () => {
@@ -2690,7 +2700,7 @@ describe('VulnGroupCard', () => {
             await wrapper.get('#analysis-details-textarea').setValue('Reachable through the parser.')
             ;(wrapper.vm as any).teamDrafts.set('Security', {
                 state: 'IN_TRIAGE', details: 'Team draft', justification: 'NOT_SET', assigned: [],
-                evidenceReviewed: false, versionCoverageChecked: false, ticket: '',
+                ticket: '',
             })
             await flushPromises()
             expect((wrapper.vm as any).formTouched).toBe(true)

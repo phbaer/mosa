@@ -29,7 +29,7 @@ describe('assessmentSubmission', () => {
         ].join('\n')
         const draft = (state: string, details: string, justification: string, ticket: string) => ({
             state, details, justification, ticket,
-            assigned: [], evidenceReviewed: false, versionCoverageChecked: false,
+            assigned: [],
         })
         const prepared = prepareAssessmentSubmission({
             allInstances: [{ ...instances[0]!, analysis_state: 'EXPLOITABLE', analysis_details: stored }],
@@ -39,10 +39,9 @@ describe('assessmentSubmission', () => {
             details: 'Decided.',
             justification: 'CODE_NOT_PRESENT',
             currentAssigned: [],
-            evidenceReviewed: false,
-            versionCoverageChecked: false,
             ticket: '',
             teamDrafts: new Map([
+                ['TeamB', draft('NOT_SET', '', 'NOT_SET', 'SEC-42')],
                 // The tab was opened and left as it was.
                 ['Phoenix', draft('NOT_AFFECTED', 'Not shipped.', 'CODE_NOT_PRESENT', '')],
                 // A form that never showed the team's assessment.
@@ -64,7 +63,8 @@ describe('assessmentSubmission', () => {
         // A reviewer's approval is sent as such.
         expect(prepared.payload.approve).toBe(true)
         const teams = Object.fromEntries(prepared.payload.fields!.teams.map(team => [team.team, team]))
-        expect(Object.keys(teams).sort()).toEqual(['General', 'Phoenix', 'R-Web'])
+        expect(Object.keys(teams).sort()).toEqual(['General', 'Phoenix', 'R-Web', 'TeamB'])
+        expect(teams.TeamB).toMatchObject({ state: 'NOT_SET', ticket: 'SEC-42' })
         expect(teams.General).toMatchObject({ state: 'NOT_AFFECTED', assessed_by: 'reviewer' })
         // Not written again under the saving user's name and time.
         expect(teams.Phoenix).toMatchObject({ assessed_by: 'paul', assessed_at_ms: 1791500000000 })
@@ -77,7 +77,7 @@ describe('assessmentSubmission', () => {
 
     it('keeps assessor and date when the team changes only its ticket', () => {
         const stored = [
-            '--- [Team: TeamA] [State: NOT_AFFECTED] [Assessed By: alice] [Date: 1790000000000] [Justification: CODE_NOT_REACHABLE] [Ticket: EXP-1] ---',
+            '--- [Team: TeamA] [State: NOT_AFFECTED] [Assessed By: alice] [Date: 1790000000000] [Justification: CODE_NOT_REACHABLE] [Evidence Reviewed: yes] [Version Coverage: yes] [Ticket: EXP-1] ---',
             'Not reachable.',
             '',
             '[Status: Pending Review]',
@@ -90,8 +90,6 @@ describe('assessmentSubmission', () => {
             details: 'Not reachable.',
             justification: 'CODE_NOT_REACHABLE',
             currentAssigned: [],
-            evidenceReviewed: false,
-            versionCoverageChecked: false,
             ticket: 'EXP-1, EXP-2',
             teamDrafts: new Map(),
             isReviewer: false,
@@ -109,7 +107,7 @@ describe('assessmentSubmission', () => {
 
         const [team] = prepared.payload.fields!.teams
         expect(team).toMatchObject({
-            team: 'TeamA', ticket: 'EXP-1, EXP-2',
+            team: 'TeamA', ticket: 'EXP-1, EXP-2', evidence_reviewed: 'yes', version_coverage: 'yes',
             assessed_by: 'alice', assessed_at_ms: 1790000000000,
         })
     })
@@ -123,8 +121,6 @@ describe('assessmentSubmission', () => {
             details: 'Current team details',
             justification: 'NOT_SET',
             currentAssigned: ['alice'],
-            evidenceReviewed: true,
-            versionCoverageChecked: true,
             ticket: 'SEC-1234',
             teamDrafts: new Map([
                 ['TeamB', {
@@ -132,8 +128,6 @@ describe('assessmentSubmission', () => {
                     details: 'Other team details',
                     justification: 'CODE_NOT_PRESENT',
                     assigned: ['bob'],
-                    evidenceReviewed: false,
-                    versionCoverageChecked: true,
                     ticket: 'APP-9',
                 }],
             ]),
@@ -156,13 +150,11 @@ describe('assessmentSubmission', () => {
             details: 'Current team details',
             justification: 'NOT_SET',
             assigned: ['alice'],
-            evidenceReviewed: true,
-            versionCoverageChecked: true,
             ticket: 'SEC-1234',
         })
         expect(prepared.reviewText).toContain('--- [Team: TeamA] [State: EXPLOITABLE]')
-        expect(prepared.reviewText).toContain('[Evidence Reviewed: yes]')
-        expect(prepared.reviewText).toContain('[Version Coverage: yes]')
+        expect(prepared.reviewText).not.toContain('[Evidence Reviewed:')
+        expect(prepared.reviewText).not.toContain('[Version Coverage:')
         expect(prepared.reviewText).toContain('[Ticket: SEC-1234]')
         expect(prepared.reviewText).toContain('[Rescored: 9.8]')
         expect(prepared.reviewText).toContain('[Rescored Vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H]')
@@ -185,8 +177,8 @@ describe('assessmentSubmission', () => {
             assessed_at_ms: expect.any(Number),
             assigned: ['alice'],
             ticket: 'SEC-1234',
-            evidence_reviewed: 'yes',
-            version_coverage: 'yes',
+            evidence_reviewed: null,
+            version_coverage: null,
             details: 'Current team details',
         }))
         expect(prepared.payload.fields?.teams.find(team => team.team === 'TeamB')).toEqual(expect.objectContaining({
@@ -194,7 +186,7 @@ describe('assessmentSubmission', () => {
             justification: 'CODE_NOT_PRESENT',
             ticket: 'APP-9',
             evidence_reviewed: null,
-            version_coverage: 'yes',
+            version_coverage: null,
             details: 'Other team details',
         }))
         // No reload happened: the value shown in the view is what the edit
@@ -218,8 +210,6 @@ describe('assessmentSubmission', () => {
             details: 'Reviewed earlier rationale',
             justification: 'NOT_SET',
             currentAssigned: [],
-            evidenceReviewed: false,
-            versionCoverageChecked: false,
             ticket: '',
             teamDrafts: new Map(),
             takeoverSources: new Map([['TeamB', 'TeamA']]),
@@ -254,8 +244,6 @@ describe('assessmentSubmission', () => {
             details: 'Form details',
             justification: 'CODE_NOT_PRESENT',
             currentAssigned: [],
-            evidenceReviewed: false,
-            versionCoverageChecked: false,
             ticket: '',
             teamDrafts: new Map(),
             isReviewer: true,
@@ -402,8 +390,6 @@ describe('assessmentSubmission', () => {
         details: 'Not shipped.',
         justification: 'CODE_NOT_PRESENT',
         currentAssigned: [],
-        evidenceReviewed: false,
-        versionCoverageChecked: false,
         ticket: '',
         teamDrafts: new Map(),
         isReviewer: false,

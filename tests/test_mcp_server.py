@@ -232,6 +232,7 @@ async def test_get_vulnerability_exposes_findings_revisions_and_blocks(service):
             "team": "Team B",
             "state": "IN_TRIAGE",
             "justification": "NOT_SET",
+            "ticket": None,
             "assessed_by": "bob",
             "reviewed_by": None,
             "assessed_at_ms": None,
@@ -270,6 +271,17 @@ async def test_preview_shows_the_result_without_saving(service):
     assert teams["Team B"]["details"] == "Team B is still checking."
     assert main.cache_manager.get_assessment_overlay("p1", "component-1", "vuln-1") is None
     assert access_token_store.list_audit() == []
+
+
+async def test_ticket_required_for_exploitable_in_preview_and_save(service):
+    token = _token()
+    args = {**ARGS, "state": "EXPLOITABLE", "details": "Reachable"}
+    with pytest.raises(McpToolError, match="Ticket reference"):
+        await service.preview_assessment(token, **args)
+    preview = await service.preview_assessment(token, **args, ticket="SEC-44")
+    with pytest.raises(McpToolError, match="Ticket reference"):
+        await service.save_assessment(token, **args, expected_revisions=preview["expected_revisions"])
+    assert main.cache_manager.assessment_outbox.list_pending() == []
 
 
 async def test_save_records_a_pending_team_draft_with_provenance(service):
@@ -570,7 +582,7 @@ def test_tools_are_listed_and_callable_over_http(client, project):
     for tool in tools.values():
         assert tool["inputSchema"]["additionalProperties"] is False
     for name in ("save_assessment", "preview_assessment"):
-        assert {"justification", "code_evidence_ids"} <= tools[name]["inputSchema"]["properties"].keys()
+        assert {"justification", "ticket", "code_evidence_ids"} <= tools[name]["inputSchema"]["properties"].keys()
 
     called = _rpc(
         client, plain, "tools/call", {"name": "get_sync_status", "arguments": {}}
@@ -603,7 +615,8 @@ def test_tools_are_listed_and_callable_over_http(client, project):
     assert "NOT_AFFECTED" in rules["analysis_states"]
     # Team groups are reviewer-only in the REST API and stay out of here.
     assert "CODE_NOT_REACHABLE" in rules["analysis_justifications"]
-    assert set(rules) == {"analysis_states", "analysis_justifications", "team_mapping", "rescore_rules"}
+    assert rules["ticket_required_states"] == ["EXPLOITABLE", "RESOLVED", "IN_TRIAGE"]
+    assert set(rules) == {"analysis_states", "analysis_justifications", "team_mapping", "rescore_rules", "ticket_required_states"}
 
 
 def test_only_post_reaches_the_transport(client, project):
@@ -1056,6 +1069,8 @@ async def test_mcp_http_read_exposes_server_recorded_approval_identity_and_time(
                       finding_uuid=f'{p}:{c}:vuln-1', project_name='TestApp')
                  for p, c in [('p1', 'component-1'), ('p2', 'component-2')]]
     fields = main.cache_manager.get_assessment_fields('p1', 'component-1', 'vuln-1')
+    # Approval derives the Global decision from Team B's In Triage assessment.
+    next(team for team in fields['teams'] if team['team'] == 'Team B')['ticket'] = 'SEC-17'
     await save_assessment(main.general_api_route_deps, AssessmentRequest(
         instances=instances, team=None, state='NOT_AFFECTED', approve=True,
         fields={'teams': fields['teams']}), user='rita', role='REVIEWER', client=None)
@@ -1073,6 +1088,8 @@ async def test_mcp_http_read_exposes_server_recorded_approval_identity_and_time(
             assert block['reviewed_by'] == 'rita'
             assert isinstance(block['reviewed_at_ms'], int)
             times.add(block['reviewed_at_ms'])
+            if block['team'] == 'General':
+                assert block['ticket'] == 'SEC-17'
             if block['team'] == 'Team A':
                 assert block['assessed_by'].startswith('alice (via ')
                 assert isinstance(block['assessed_at_ms'], int)

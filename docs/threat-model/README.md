@@ -141,7 +141,7 @@ targets inside the write transaction and refresh only committed findings.
 
 ## Analysis evidence
 
-The [executable model](model.py) uses OWASP pytm 1.3.1. The updated [inventory](findings.tsv) contains **429 rule matches across 76 distinct rules**. The model still includes externally re-exposed HTTP and storage, because neither Compose nor application code can enforce host network and sharing policy. Generic rules also match processes without a corresponding SOAP or LDAP input. Treat each match as a prompt to inspect a concrete boundary.
+The [executable model](model.py) uses OWASP pytm 1.3.1. The updated [inventory](findings.tsv) contains **438 rule matches across 76 distinct rules**. The model still includes externally re-exposed HTTP and storage, because neither Compose nor application code can enforce host network and sharing policy. Generic rules also match processes without a corresponding SOAP or LDAP input. Treat each match as a prompt to inspect a concrete boundary.
 
 On 2026-12-18, the OKF workflow step verified the upstream SHA-256, installed
 the hash-pinned PyYAML wheel from an empty cache, and passed conformance

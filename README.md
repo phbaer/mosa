@@ -12,6 +12,11 @@ a clearer, more approachable way to handle software vulnerability reviews.
 
 By default, mosa connects to Dependency-Track at `/api/v1` on the configured frontend HTTPS origin. Set `MOSA_DT_API_URL` for a separate API host or path prefix.
 
+Analysts and reviewers can enter a ticket reference beside the decision.
+**Exploitable**, **Resolved** and **In Triage** require tickets by default.
+System administrators can choose the required decisions under [Settings → Behaviour → Assessment tickets](docs/configuration.md#assessment-tickets).
+Unchecked decisions accept a blank ticket.
+
 Under **Settings → User roles → Assessment emails**, sysadmins can enable email display in mosa and email export to Dependency-Track independently. Both default to off. MCP assessments use the token owner’s email. Exports can replace the agent name with a generic MCP marker. The User roles page also lists users with an open live-update connection.
 
 **Upgrading an existing installation?** The packaged container keeps seven daily backups and takes a separate backup before starting a new image. Follow the [migration guide for packaged deployments](docs/migration.md).

@@ -71,6 +71,26 @@ means the integration or override is disabled.
 
 Sysadmins can override email and agent-label defaults under **Settings → User roles → Assessment emails**. Saving takes effect for subsequent requests and exports. Refresh an existing assessment view to pick up display changes. The overrides are saved in `assessment_emails.json` alongside the user roles file and included in instance backups.
 
+### Assessment tickets
+
+Under **Settings → Behaviour → Assessment tickets**, system administrators
+choose which team and Global decisions require tickets. The defaults are
+**Exploitable**, **Resolved** and **In Triage**. Clear all selections to make
+tickets optional. Unchecked decisions accept a blank reference,
+regardless of rescoring. The server checks new and edited decisions on save,
+including approvals and [MCP submissions](ai-access.md). Existing assessments
+remain readable. References are free text. mosa does not contact a ticket tracker.
+
+`GET` and `PUT /api/settings/ticket-required-states` require a sysadmin
+session. Send `{"states": ["EXPLOITABLE", "RESOLVED", "IN_TRIAGE"]}` to restore the default selection
+or `{"states": []}` to disable the rule and pass the current
+ETag in `If-Match` to detect conflicting edits. The file
+`ticket_required_states.json` beside `USER_ROLES_PATH` overrides the
+deployment default. Signed-in clients read the effective flag as
+`ticket_required_states` from `GET /api/version`. Refresh an open tab
+after a policy change to see the new requirement immediately.
+
+
 The settings screen and its upload routes validate a new version of these
 files before writing it, then
 replace the file atomically: a rejected or interrupted write leaves the
@@ -99,6 +119,7 @@ See [AI and API access](ai-access.md) for behaviour and limits.
 | Variable | Purpose | Default |
 | :--- | :--- | :--- |
 | `MOSA_ACCESS_TOKENS_ENABLED` | Accept personal access tokens on `/api` (read-only) and serve the MCP endpoint at `<context path>/mcp` | `false` |
+| `MOSA_TICKET_REQUIRED_STATES` | [Assessment ticket](#assessment-tickets) states, comma-separated. An empty value makes tickets optional. Also accepts `NOT_AFFECTED`, `NOT_SET` and `FALSE_POSITIVE`. | `EXPLOITABLE,RESOLVED,IN_TRIAGE` |
 | `MOSA_ACCESS_TOKENS_PATH` | Separate file for token digests, the token audit log, and the browser session versions that logout and revocation depend on. Back it up with the main database: losing it restores revoked sessions. Leave unset to keep them in the database | `MOSA_DATABASE_PATH` |
 
 ## Authentication, Runtime, And Frontend

@@ -193,6 +193,8 @@ export const i18n = createI18n({
             settings: {
                 connectedUsers: "Connected users",
                 exportAgentLabel: "Include MCP agent labels in Dependency-Track exports",
+                behaviour: 'Behaviour',
+                ticketRequirement: {"title": "Assessment tickets", "help": "Require a ticket reference for the selected team and Global decisions. Leave all unchecked to make tickets optional."},
                 assessmentEmails: {"title": "Assessment emails", "display": "Show assessor and reviewer emails in mosa", "export": "Include assessor and reviewer emails in Dependency-Track exports", "history": "Applies to future exports. Previously exported addresses remain in Dependency-Track history."},
                 backup: {
                     title: "Backup and restore",
@@ -425,6 +427,8 @@ export const i18n = createI18n({
             settings: {
                 connectedUsers: "Verbundene Benutzer",
                 exportAgentLabel: "MCP-Agentennamen nach Dependency-Track exportieren",
+                behaviour: 'Verhalten',
+                ticketRequirement: {"title": "Tickets für Bewertungen", "help": "Ticketreferenz für die ausgewählten Team- und globalen Entscheidungen verlangen. Ohne Auswahl sind Tickets optional."},
                 assessmentEmails: {"title": "E-Mail-Adressen in Bewertungen", "display": "E-Mail-Adressen der Bewertenden und Prüfenden in mosa anzeigen", "export": "E-Mail-Adressen der Bewertenden und Prüfenden nach Dependency-Track exportieren", "history": "Gilt für zukünftige Exporte. Bereits exportierte Adressen bleiben im Verlauf von Dependency-Track."},
                 backup: {
                     title: "Sicherung und Wiederherstellung",
@@ -554,6 +558,8 @@ export const i18n = createI18n({
             settings: {
                 connectedUsers: "Utilisateurs connectés",
                 exportAgentLabel: "Inclure le nom des agents MCP dans les exports Dependency-Track",
+                behaviour: 'Comportement',
+                ticketRequirement: {"title": "Tickets d’évaluation", "help": "Exiger une référence de ticket pour les décisions sélectionnées des équipes et les décisions globales. Tout décocher pour rendre les tickets facultatifs."},
                 assessmentEmails: {"title": "E-mails des évaluations", "display": "Afficher les e-mails des évaluateurs et réviseurs dans mosa", "export": "Inclure ces e-mails dans les exports vers Dependency-Track", "history": "Ce réglage concerne les prochains exports. Les adresses déjà exportées restent dans l’historique de Dependency-Track."},
                 backup: {
                     title: "Sauvegarde et restauration",
@@ -683,6 +689,8 @@ export const i18n = createI18n({
             settings: {
                 connectedUsers: "Usuarios conectados",
                 exportAgentLabel: "Incluir los nombres de agentes MCP en las exportaciones a Dependency-Track",
+                behaviour: 'Comportamiento',
+                ticketRequirement: {"title": "Tickets de evaluación", "help": "Exigir una referencia de ticket para las decisiones seleccionadas de equipo y globales. Desmarque todas para que los tickets sean opcionales."},
                 assessmentEmails: {"title": "Correos de las evaluaciones", "display": "Mostrar los correos de evaluadores y revisores en mosa", "export": "Incluir estos correos en las exportaciones a Dependency-Track", "history": "Se aplica a futuras exportaciones. Las direcciones ya exportadas permanecen en el historial de Dependency-Track."},
                 backup: {
                     title: "Copia y restauración",

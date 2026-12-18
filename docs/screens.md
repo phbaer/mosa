@@ -250,11 +250,13 @@ The `assignee:` search token (URL parameter `assignee`) narrows the project view
 
 The expanded assessment form supports assigning users with known-user suggestions.
 
-### Review Context
+### Decision and ticket reference
 
-![Review context](screenshots/vuln-card-review-context.png)
+![Exploitable decision with a ticket reference](screenshots/vuln-card-review-context.png)
 
-The assessment editor groups review checks below the rationale. Decision fields, checks and rescoring use headings and spacing within one section. The submission dialog lists decisions by team, with rationale available on demand. With a Team filter, analysts see only that team's subview ("Other teams are hidden by the team filter"); reviewers start focused on it and can explicitly reveal Global and all-team controls with **Show all teams**. The reviewer-only Global subview shows the team overview with the worst effective state across team decisions, and also contains CVSS and rescoring, after the decision fields, so the score and assessment can be evaluated together. Ticket references are marked required only when the current rescored severity is High or Critical.
+Analysts and reviewers see **Ticket reference** for every decision. **Not Affected** places **Justification** beside the decision when space permits. The fields stack on small screens. The [ticket setting](configuration.md#assessment-tickets) controls which decisions require a reference.
+
+The submission dialog lists decisions and ticket references by team, with rationale available on demand. With a Team filter, analysts see only that team's subview ("Other teams are hidden by the team filter"); reviewers start focused on it and can explicitly reveal Global and all-team controls with **Show all teams**. The reviewer-only Global subview shows the team overview with the worst effective state across team decisions, and also contains CVSS and rescoring, after the decision fields, so the score and assessment can be evaluated together.
 
 ### Conflicting Assessment
 
@@ -373,6 +375,10 @@ Nothing is saved until **Save team mapping**. With unsaved changes a bar stays a
 ![Settings access tokens](screenshots/settings-access-tokens.png)
 
 The tab shows the MCP endpoint URL, the form for a new token, the user's tokens with their access level and last use, and recent changes made with tokens.
+
+### Settings Behaviour
+
+System administrators choose [which decisions require tickets](configuration.md#assessment-tickets).
 
 ### Settings Archives
 

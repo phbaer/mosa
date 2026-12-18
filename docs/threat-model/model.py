@@ -100,6 +100,8 @@ flow(okf_upstream, okf_check, "Supply validator from a pinned Git commit", "HTTP
 flow(pypi, okf_check, "Supply hash-locked PyYAML distribution", "HTTPS")
 flow(okf_check, builder, "Gate image build on documentation conformance", "CI job result")
 flow(builder, registry, "Publish built image", "HTTPS")
+flow(browser, ingress, "Read or change assessment ticket settings in a sysadmin session", "HTTPS")
+flow(state, api, "Read assessment ticket settings for server-side enforcement", "Filesystem")
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

@@ -464,7 +464,7 @@ Entities are written in this order, each sorted as listed:
 
 `config/` holds the settings files of `mosa/settings_files.py` byte for
 byte: `team_mapping`, `team_groups`, `user_roles`, `rescore_rules`,
-and `assessment_emails`. A file that does not exist is recorded as absent,
+`assessment_emails` and `ticket_required_states`. A file that does not exist is recorded as absent,
 and a restore leaves it absent: without `user_roles.json` the default assessment role is
 analyst. Export refuses a file that is not JSON; the semantic rules of each
 file only produce warnings on restore, because the source instance ran with

@@ -15,6 +15,7 @@ defineProps<{ rows: SavedDecisionRow[] }>()
             <dd class="min-w-0">
                 <p v-if="row.justification && row.justification !== 'NOT_SET'" class="mb-1 text-sm font-semibold text-gray-300">{{ stateLabel(row.justification) }}</p>
                 <p class="whitespace-pre-wrap break-words leading-relaxed text-gray-200">{{ row.rationale || 'No rationale recorded.' }}</p>
+                <p v-if="row.ticket" class="mt-1 break-words text-sm text-cyan-200">Ticket reference · {{ row.ticket }}</p>
                 <p v-if="row.partial && row.locations.length" class="mt-1 text-sm text-gray-400">{{ row.locations.join(', ') }}</p>
             </dd>
         </div>

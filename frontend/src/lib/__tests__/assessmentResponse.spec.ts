@@ -141,8 +141,6 @@ describe('the analysis response in a save', () => {
         details: 'Reachable.',
         justification: 'NOT_SET',
         currentAssigned: [],
-        evidenceReviewed: false,
-        versionCoverageChecked: false,
         ticket: '',
         teamDrafts: new Map(),
         isReviewer: true,

@@ -6,13 +6,13 @@ import { cardFlagLabel, workflowFlag } from '../lib/cardFlags'
 import { ref, computed, watch, inject, onMounted, onUnmounted, nextTick, type Component, type Ref } from 'vue'
 import { updateAssessment, getAssessmentDetails, getKnownUsers, deleteAssessment } from '../lib/api'
 import type { EarlierAssessment } from '../lib/api'
-import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
+import { sourceWritesDisabled, ticketRequiredStates } from '../lib/sourceWritePolicy'
 import EarlierAssessments from './EarlierAssessments.vue'
 
 import type { GroupedVuln, AssessmentPayload, AssessmentReopening } from '../types'
 import { Boxes, Package, ChevronDown, ChevronUp, Shield, RefreshCw, Calculator, ExternalLink, CheckCircle, RotateCcw, X, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, List, History, AlertTriangle, Loader2 } from '@lucide/vue'
 
-import { ANALYSIS_RESPONSE_OPTIONS, parseAssessmentResponse, parseAssessmentBlocks, getAssessmentSyncDraft, parseJustificationFromText, getAssessedTeams, isPendingReview as isPendingReviewHelper, getGroupGlobalDecision, getGroupLifecycle, getGroupTechnicalState, normalizeTags, STATE_PRIORITY, assessmentTeamKey, assessmentVariantKey, type AssessmentBlock } from '../lib/assessment-helpers'
+import { ANALYSIS_STATES, ANALYSIS_RESPONSE_OPTIONS, parseAssessmentResponse, parseAssessmentBlocks, getAssessmentSyncDraft, parseJustificationFromText, getAssessedTeams, isPendingReview as isPendingReviewHelper, getGroupGlobalDecision, getGroupLifecycle, getGroupTechnicalState, normalizeTags, STATE_PRIORITY, assessmentTeamKey, assessmentVariantKey, type AssessmentBlock } from '../lib/assessment-helpers'
 import { AMBIGUOUS_SCOPE, BASE_SCOPE, getAssessmentScopes } from '../lib/assessmentScopes'
 import { cleanStructuredAssessmentDetails, resolveAssessmentFormValues, resolveDependencyTrackConsensusInput, stripPendingReviewStatus } from '../lib/assessmentFormState'
 import { getApprovalUnavailableReason, getGroupAssessmentSyncIssues } from '../lib/assessmentSyncIssues'
@@ -132,15 +132,6 @@ const emit = defineEmits([
     'toggle-workspace',
 ])
 
-const ANALYSIS_STATES = [
-    { value: 'NOT_SET', label: 'Not Set', description: 'No decision for this assessment.' },
-    { value: 'EXPLOITABLE', label: 'Exploitable', description: 'The vulnerability is exploitable in this component.' },
-    { value: 'IN_TRIAGE', label: 'In Triage', description: 'The vulnerability is currently being investigated.' },
-    { value: 'RESOLVED', label: 'Resolved', description: 'The vulnerability has been resolved or mitigated.' },
-    { value: 'NOT_AFFECTED', label: 'Not Affected', description: 'The component is not affected by this vulnerability.' },
-    { value: 'FALSE_POSITIVE', label: 'False Positive', description: 'This finding is a false positive.' },
-]
-
 const JUSTIFICATION_OPTIONS = [
     { value: 'NOT_SET', label: 'Not Set', description: 'No justification provided.' },
     { value: 'CODE_NOT_PRESENT', label: 'Code Not Present', description: 'The vulnerable code is not present in the component.' },
@@ -168,8 +159,8 @@ const isWorkspace = computed(() => !!props.inModal && !!props.workspace)
 /** The one test for "the assessment form is visible". */
 const reviewVisible = computed(() => isWorkspace.value || activeDetailTab.value === 'review')
 const {
-    state, details, justification, assigned: currentAssigned, evidenceReviewed,
-    versionCoverageChecked, ticket: ticketReference, formTouched, teamDrafts,
+    state, details, justification, assigned: currentAssigned,
+    ticket: ticketReference, formTouched, teamDrafts,
     rememberDraft, loadDraft, clearDrafts,
 } = useAssessmentDrafts()
 // What is done about the finding. One value for the Global assessment,
@@ -509,7 +500,6 @@ const assessmentSubmitted = ref(false)
 const isInternalUpdate = ref(false)
 const showGeneratedText = ref(false)
 const generatedTextCopyState = ref<'idle' | 'copied' | 'error'>('idle')
-const assessmentTicketCopyState = ref<'idle' | 'copied' | 'error'>('idle')
 
 // Assignee state
 const assigneeInput = ref('')
@@ -793,17 +783,6 @@ const approvalUnavailableReason = computed(() => user?.value?.role === 'REVIEWER
 
 const lastRescoredScore = ref<number | null>(null)
 
-const stableRescoredScore = computed<number | null>(() => {
-    return props.group.rescored_cvss ?? null
-})
-
-const hasStableRescore = computed(() => {
-    const base = props.group.cvss ?? props.group.cvss_score
-    const rescored = stableRescoredScore.value
-    if (rescored == null || base == null) return false
-    return Math.abs(rescored - base) > 0.05
-})
-
 const cvssVectorEntries = computed(() => {
     const entries: { vector: string, label: string, theme: 'purple' | 'teal' | 'gray', adjusted?: boolean }[] = []
     // Original/base — always first
@@ -865,26 +844,17 @@ const applyEffectiveAssessmentSummary = async () => {
 
     const teams = effectiveTeamAssessments.value.filter(assessment => assessment.state !== 'NOT_SET')
         .map(assessment => assessment.team).sort((left, right) => left.localeCompare(right))
+    const tickets = effectiveTeamAssessments.value.filter(assessment => assessment.state === worst.state)
+        .flatMap(assessment => (assessment.ticket || '').split(',')).map(value => value.trim()).filter(Boolean)
     await moveToGlobalForm()
     if (!isCurrent()) return
+    if (!ticketReference.value.trim()) ticketReference.value = [...new Set(tickets)].join(', ')
     state.value = worst.state
     justification.value = worst.justification
     details.value = `Global state follows the owning-team assessments.\nAssessed Teams: ${teams.join(', ')}`
     formTouched.value = true
     applyRescoreRulesForState(worst.state)
 }
-
-const currentDisplayScore = computed(() => {
-    if (pendingScore.value !== null) return pendingScore.value
-    return props.group.rescored_cvss ?? (props.group.cvss || props.group.cvss_score) ?? 'N/A'
-})
-
-const isRescoredOrModified = computed(() => {
-    const base = props.group.cvss || props.group.cvss_score
-    const current = currentDisplayScore.value
-    if (current === 'N/A' || base === undefined) return false
-    return Math.abs(Number(current) - Number(base)) > 0.05
-})
 
 const hasSavedGlobalAssessment = computed(() => activeAssessmentBlocks.value.some(block =>
     assessmentTeamKey(block.team) === 'general' && block.state !== 'NOT_SET'
@@ -1277,8 +1247,6 @@ const updateFormFromGroup = (force = true) => {
             details: stripSsvcDocumentation(formValues.details).trim(),
             justification: formValues.justification,
             assigned: assignedBlock?.assigned ?? [],
-            evidenceReviewed: Boolean(assignedBlock?.evidenceReviewed),
-            versionCoverageChecked: Boolean(assignedBlock?.versionCoverageChecked),
             ticket: assignedBlock?.ticket || '',
         })
 
@@ -1403,7 +1371,6 @@ const handleAdoptTeamBlock = async (
 }
 
 watch(selectedTeam, (_newTeam, oldTeam) => {
-    assessmentTicketCopyState.value = 'idle'
     rememberDraft(oldTeam)
     updateFormFromGroup()
 })
@@ -1629,7 +1596,7 @@ const refreshDetails = async () => {
 
 
 const handleUpdate = async (force = false, isApprove = false, resubmit = false) => {
-    if (!isReviewer.value && assessmentMissingFields.value.length > 0) {
+    if (assessmentMissingFields.value.length > 0) {
         void revealAssessmentForm()
         await showAlert(
             'Assessment Incomplete',
@@ -1749,9 +1716,19 @@ const assessmentScoreTitle = computed(() => {
     return vector ? `CVSS vector: ${vector}` : 'No CVSS vector available'
 })
 const hasUnsavedDraft = computed(() => formTouched.value || ssvcTouched.value || responseTouched.value || resetRescoring.value)
+const isTicketReferenceRequired = computed(() => ticketRequiredStates.value.includes(state.value))
+const hasTicket = (ticket: string) => ticket.split(',').some(key => key.trim())
+const ticketReferenceMissing = computed(() => isTicketReferenceRequired.value && !hasTicket(ticketReference.value))
 const assessmentMissingFields = computed(() => {
-    if (isReviewer.value) return []
     const missing: string[] = []
+    if (ticketReferenceMissing.value) missing.push('ticket reference')
+    if (ticketRequiredStates.value.length) {
+        for (const [team, draft] of teamDrafts.value) {
+            if (team.includes('\u0000') || assessmentTeamKey(team) === assessmentTeamKey(selectedTeam.value || 'General')) continue
+            if (ticketRequiredStates.value.includes(draft.state) && !hasTicket(draft.ticket)) missing.push(`ticket reference for ${team}`)
+        }
+    }
+    if (isReviewer.value) return missing
     if (!selectedTeam.value) missing.push('team')
     if (!state.value || state.value === 'NOT_SET') missing.push('analysis state')
     if (!details.value.trim()) missing.push('analysis details')
@@ -1777,30 +1754,6 @@ const assessmentActionLabel = computed(() => {
         ? `Submit ${selectedTeam.value} for review`
         : 'Select a team'
 })
-const reviewContextRescoredSeverity = computed(() => {
-    if (!hasStableRescore.value && !isRescoredOrModified.value) return null
-    const score = Number(currentDisplayScore.value)
-    if (Number.isNaN(score)) return null
-    return scoreSeverity(score)
-})
-const isTicketReferenceRequired = computed(() => (
-    reviewContextRescoredSeverity.value === 'HIGH' ||
-    reviewContextRescoredSeverity.value === 'CRITICAL'
-))
-const ticketReferenceMissing = computed(() => isTicketReferenceRequired.value && !ticketReference.value.trim())
-const reviewContextRequiredTotal = computed(() => isTicketReferenceRequired.value ? 3 : 2)
-const reviewContextRequiredCompleted = computed(() => [
-    evidenceReviewed.value,
-    versionCoverageChecked.value,
-    ...(isTicketReferenceRequired.value ? [Boolean(ticketReference.value.trim())] : []),
-].filter(Boolean).length)
-const ticketRequirementHelp = computed(() => {
-    if (isTicketReferenceRequired.value && reviewContextRescoredSeverity.value) {
-        return `Required for ${reviewContextRescoredSeverity.value} after rescoring.`
-    }
-    return 'Optional unless rescoring leaves this High or Critical.'
-})
-
 const detailTabs = computed<Array<{ id: DetailTab, label: string, icon: Component }>>(() => [
     { id: 'overview', label: 'Context', icon: FileText },
     { id: 'review', label: 'Assessment', icon: ShieldCheck },
@@ -1945,8 +1898,6 @@ const usePreviousTeamAssessment = (block: AssessmentBlock) => {
     justification.value = block.justification || 'NOT_SET'
     details.value = stripPendingReviewStatus(stripSsvcDocumentation(block.details || '')).trim()
     currentAssigned.value = []
-    evidenceReviewed.value = false
-    versionCoverageChecked.value = false
     ticketReference.value = ''
     takeoverSources.value.set(selectedTeam.value, block.team)
     formTouched.value = true
@@ -2030,6 +1981,7 @@ type EffectiveTeamAssessment = {
     justification: string
     details: string
     source: 'team' | 'missing'
+    ticket?: string
 }
 
 const effectiveTeamAssessments = computed<EffectiveTeamAssessment[]>(() => allAssessmentTeams.value.map(team => {
@@ -2041,6 +1993,7 @@ const effectiveTeamAssessments = computed<EffectiveTeamAssessment[]>(() => allAs
             state: state.value,
             justification: justification.value,
             details: details.value,
+            ticket: ticketReference.value,
         }
         : null
     const manual = current || draft || saved
@@ -2051,6 +2004,7 @@ const effectiveTeamAssessments = computed<EffectiveTeamAssessment[]>(() => allAs
             justification: manual.justification || 'NOT_SET',
             details: manual.details || '',
             source: 'team',
+            ticket: manual.ticket,
         }
     }
 
@@ -2472,8 +2426,6 @@ const prepareCurrentSubmission = (force: boolean, isApprove: boolean) => prepare
             details: details.value,
             justification: justification.value,
             currentAssigned: currentAssigned.value,
-            evidenceReviewed: evidenceReviewed.value,
-            versionCoverageChecked: versionCoverageChecked.value,
             ticket: ticketReference.value,
             // Saved with the Global assessment only, like SSVC.
             response: selectedTeam.value ? undefined : response.value,
@@ -3334,33 +3286,51 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                         <!-- Assessment Section (Reviewer Global or Team Selected) -->
                         <div v-if="selectedTeam || isReviewer" class="min-w-0">
                             <div class="space-y-3">
-                                <div>
-                                    <label id="analysis-state-label" for="analysis-state-select" class="block text-xs font-semibold text-gray-400 mb-1">{{ selectedTeam ? 'Team decision' : canApprove ? 'Global decision to approve' : 'Global decision' }}</label>
-                                    <CustomSelect
-                                        id="analysis-state-select"
-                                        aria-labelledby="analysis-state-label"
-                                        :modelValue="state"
-                                        @update:modelValue="changeAssessmentState"
-                                        :options="ANALYSIS_STATES"
-                                        size="sm"
-                                    />
-                                    <p v-if="selectedTeam && !selectedBlockMeta && groupGlobalDecision.source === 'manual'"
-                                        class="mt-2 text-xs text-gray-400">
-                                        No saved team decision. Global applies: {{ stateLabelOf(groupGlobalDecision.state) }}.
-                                    </p>
+                                <div class="decision-fields" data-testid="review-context">
+                                    <div>
+                                        <label id="analysis-state-label" for="analysis-state-select" class="block text-xs font-semibold text-gray-400 mb-1">{{ selectedTeam ? 'Team decision' : canApprove ? 'Global decision to approve' : 'Global decision' }}</label>
+                                        <CustomSelect
+                                            id="analysis-state-select"
+                                            aria-labelledby="analysis-state-label"
+                                            :modelValue="state"
+                                            @update:modelValue="changeAssessmentState"
+                                            :options="ANALYSIS_STATES"
+                                            size="sm"
+                                        />
+                                        <p v-if="selectedTeam && !selectedBlockMeta && groupGlobalDecision.source === 'manual'"
+                                            class="mt-2 text-xs text-gray-400">
+                                            No saved team decision. Global applies: {{ stateLabelOf(groupGlobalDecision.state) }}.
+                                        </p>
 
-                                </div>
+                                    </div>
 
-                                <div v-if="state === 'NOT_AFFECTED'">
-                                    <label id="justification-label" for="justification-select" class="block text-xs font-semibold text-gray-400 mb-1">Justification</label>
-                                    <CustomSelect
-                                        id="justification-select"
-                                        aria-labelledby="justification-label"
-                                        :modelValue="justification"
-                                        @update:modelValue="justification = $event; formTouched = true"
-                                        :options="JUSTIFICATION_OPTIONS"
-                                        size="sm"
-                                    />
+                                    <div v-if="state === 'NOT_AFFECTED'">
+                                        <label id="justification-label" for="justification-select" class="block text-xs font-semibold text-gray-400 mb-1">Justification</label>
+                                        <CustomSelect
+                                            id="justification-select"
+                                            aria-labelledby="justification-label"
+                                            :modelValue="justification"
+                                            @update:modelValue="justification = $event; formTouched = true"
+                                            :options="JUSTIFICATION_OPTIONS"
+                                            size="sm"
+                                        />
+                                    </div>
+                                    <div class="min-w-0">
+                                        <div class="mb-1 flex items-center justify-between gap-x-2">
+                                            <label for="assessment-ticket" class="text-xs font-semibold text-gray-400">Ticket reference</label>
+                                            <span data-testid="ticket-requirement-badge" class="text-micro font-medium"
+                                                :class="isTicketReferenceRequired ? 'text-amber-300' : 'text-gray-400'">
+                                                {{ isTicketReferenceRequired ? 'Required' : 'Optional' }}
+                                            </span>
+                                        </div>
+                                        <input id="assessment-ticket" v-model="ticketReference" type="text"
+                                            placeholder="e.g. SEC-1234"
+                                            :required="isTicketReferenceRequired"
+                                            :aria-required="isTicketReferenceRequired"
+                                            :aria-invalid="ticketReferenceMissing"
+                                            class="w-full min-h-8 rounded-lg border border-gray-600/50 bg-gray-950/30 px-2.5 text-xs font-medium text-gray-200 hover:border-gray-600/60 hover:bg-gray-950/40 focus:border-[var(--mosa-action)] outline-none transition-all"
+                                            @input="formTouched = true" />
+                                    </div>
                                 </div>
 
                                 <!-- The response is the Global assessment's: one value for the finding. -->
@@ -3436,61 +3406,6 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                                     </div>
                                 </div>
 
-                                <div v-if="isReviewer" data-testid="review-context" class="border-t border-gray-700/60 pt-3">
-                                    <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-                                        <h5 class="text-xs font-bold uppercase tracking-wider text-gray-400">Review checks</h5>
-                                        <span
-                                            class="text-micro font-semibold"
-                                            :class="ticketReferenceMissing ? 'text-amber-300' : 'text-gray-500'"
-                                        >
-                                            {{ reviewContextRequiredCompleted }}/{{ reviewContextRequiredTotal }} required
-                                        </span>
-                                    </div>
-                                    <div class="review-checks grid gap-2">
-                                        <label class="flex items-center gap-2 py-1 text-xs text-gray-300">
-                                            <input
-                                                v-model="evidenceReviewed"
-                                                type="checkbox"
-                                                class="h-3.5 w-3.5 rounded border-gray-600 bg-gray-900 text-blue-500"
-                                                @change="formTouched = true"
-                                            />
-                                            Evidence reviewed
-                                        </label>
-                                        <label class="flex items-center gap-2 py-1 text-xs text-gray-300">
-                                            <input
-                                                v-model="versionCoverageChecked"
-                                                type="checkbox"
-                                                class="h-3.5 w-3.5 rounded border-gray-600 bg-gray-900 text-blue-500"
-                                                @change="formTouched = true"
-                                            />
-                                            Version coverage checked
-                                        </label>
-                                        <label class="col-span-full">
-                                            <span class="mb-1 flex flex-wrap items-center justify-between gap-2">
-                                                <span class="block text-xs font-semibold uppercase tracking-wide text-gray-500">Ticket reference</span>
-                                                <span
-                                                    data-testid="ticket-requirement-badge"
-                                                    class="rounded border px-1.5 py-0.5 text-micro font-bold uppercase tracking-wide"
-                                                    :class="isTicketReferenceRequired
-                                                        ? 'border-amber-700/50 bg-amber-950/30 text-amber-200'
-                                                        : 'border-gray-700 bg-gray-950/50 text-gray-500'"
-                                                >
-                                                    {{ isTicketReferenceRequired ? 'Required' : 'Optional' }}
-                                                </span>
-                                            </span>
-                                            <input
-                                                v-model="ticketReference"
-                                                type="text"
-                                                placeholder="e.g. SEC-1234 or remediation ticket"
-                                                :aria-required="isTicketReferenceRequired ? 'true' : 'false'"
-                                                class="w-full rounded border bg-gray-950 px-2 py-1.5 text-xs text-gray-200 focus:border-blue-500"
-                                                :class="ticketReferenceMissing ? 'border-amber-600/80' : 'border-gray-700'"
-                                                @input="formTouched = true"
-                                            />
-                                            <span class="mt-1 block text-micro text-gray-600">{{ ticketRequirementHelp }}</span>
-                                        </label>
-                                    </div>
-                                </div>
                             </div>
                         </div>
                         <aside class="review-reference" aria-label="Assessment reference">
@@ -3777,7 +3692,13 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
 }
 .scoring-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 1.5rem; align-items: start; }
 .scoring-tools > * { min-width: 0; }
-.review-checks { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.decision-fields {
+    display: grid;
+    gap: .75rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    max-width: 46rem;
+}
+.decision-fields > div { min-width: 0; }
 
 @container detail-nav (width > 38rem) {
     .detail-toolbar { flex-wrap: nowrap; }

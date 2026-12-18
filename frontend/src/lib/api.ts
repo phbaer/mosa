@@ -1,4 +1,4 @@
-import { sourceWritesDisabled } from './sourceWritePolicy'
+import { sourceWritesDisabled, ticketRequiredStates } from './sourceWritePolicy'
 import type { Release } from './whatsNew';
 import type { TeamDocument } from './team-config';
 import type {
@@ -102,6 +102,7 @@ export const getTaskStatistics = async (taskId: string): Promise<Statistics> => 
 export const getVersion = async (): Promise<MOSAVersionInfo> => {
     const res = await api.get<MOSAVersionInfo>('/version');
     sourceWritesDisabled.value = res.data.export_mode === 'disabled';
+    ticketRequiredStates.value = res.data.ticket_required_states ?? [];
     return res.data;
 };
 
@@ -1454,6 +1455,25 @@ export const saveAssessmentEmailSettings = async (value: AssessmentEmailSettings
     })
     return { settings: response.data, revision: response.headers.etag }
 }
+
+// Admin-managed behaviour settings use the same revision checks.
+export type BehaviourSetting = { states: string[] }
+function behaviourSetting(path: string) {
+    return {
+        async read() {
+            const response = await api.get<BehaviourSetting>(path)
+            return { settings: response.data, revision: response.headers.etag }
+        },
+        async save(value: BehaviourSetting, revision?: string) {
+            const response = await api.put<BehaviourSetting>(path, value, {
+                headers: revision ? { 'If-Match': revision } : {},
+            })
+            return { settings: response.data, revision: response.headers.etag }
+        },
+    }
+}
+export const { read: getTicketSettings, save: saveTicketSettings } =
+    behaviourSetting('/settings/ticket-required-states')
 
 export const getAssessmentEmails = async (usernames: string[]): Promise<Record<string, string>> =>
     (await axios.post(AUTH_BASE + '/assessment-emails', { usernames }, { withCredentials: true })).data

@@ -68,6 +68,12 @@ aggregate state follows these rules:
 - Assessment details use structured blocks such as `[Team: ...]`,
   `[State: ...]`, `[Assessed By: ...]`, `[Reviewed By: ...]`,
   `[Rescored Vector: ...]`, and `[Assigned: ...]`.
+- A ticket belongs to its team. Send `ticket` on a plain
+  merge or on each decision in `fields.teams`. A derived Global approval
+  carries the distinct tickets of the teams supplying its decision.
+  The [ticket rule](configuration.md#assessment-tickets) applies before saving.
+  The editor preserves historical evidence and coverage tags but no longer
+  asks for review confirmations.
 - The [response](#response) is a tag of its own ahead of the blocks:
   `[Response: UPDATE]`.
 - A transferred former-team block remains readable with `[Historical: yes]`;

@@ -111,6 +111,7 @@ def test_app_info_routes_return_metadata_and_generated_openapi(app_info_client, 
     assert client.get("/api/version").json() == {
         "version": "2.3.4",
         "export_mode": "disabled",
+        "ticket_required_states": ["EXPLOITABLE", "RESOLVED", "IN_TRIAGE"],
         "build": "abc123",
         "runtime": {
             "implementation": "CPython",

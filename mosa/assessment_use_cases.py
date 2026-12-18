@@ -50,6 +50,7 @@ from .assessment_snapshot_services import (
     assessment_group_instances,
     related_assessment_groups,
 )
+from .behaviour_settings import ticket_required_states
 from .evidence_recovery import deliver_saved_evidence
 from .logic import (
     active_assessment_block,
@@ -57,6 +58,7 @@ from .logic import (
     clear_global_assessment,
     historical_blocks_of,
     insert_assessment_blocks,
+    missing_required_ticket,
     parse_assessment_blocks,
     remove_assessment_blocks,
     replace_assessment_block,
@@ -154,6 +156,7 @@ class AssessmentRequest(BaseModel):
     # keeps what it would drop of it (``logic.keep_team_records``).
     _stored_details: dict[str, str] = PrivateAttr(default_factory=dict)
     comment: str | None = None
+    ticket: str | None = None
     justification: str | None = None
     # For a save as text (without ``fields``): the finding's response.
     # ``NOT_SET`` removes it; leaving it out keeps what each finding has,
@@ -647,6 +650,18 @@ def _validate_version_override_change(
             )
 
 
+def validate_assessment_tickets(
+    req: AssessmentRequest, payloads: AssessmentPayloads, stored_details: list[str],
+) -> None:
+    required = ticket_required_states.states()
+    if not required:
+        return
+    for (_, payload), existing in zip(payloads, stored_details, strict=True):
+        if team := missing_required_ticket(payload["details"], existing, req.team, required):
+            name = "Global" if _is_general(team) else team
+            raise AssessmentValidationError(f"Ticket reference required for this decision ({name}).")
+
+
 def _changes_response(req: AssessmentRequest, role: str) -> bool:
     """Whether this save decides the response. Only a reviewer's does, and
     only when it names one: in its fields, or beside its text. Any other
@@ -850,6 +865,7 @@ async def save_assessment(
         # A reviewer's save as text names the response beside the text.
         for _instance, payload in payloads:
             payload["details"] = with_response(payload["details"], req.response)
+    validate_assessment_tickets(req, payloads, stored_details)
     if suppressed_by_finding:
         for instance, payload in payloads:
             finding_uuid = instance.get("finding_uuid")

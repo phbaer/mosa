@@ -70,6 +70,8 @@ def _request(**overrides):
         "details": "Looking into it",
         "team": "Team A",
     }
+    if "state" not in overrides:
+        values["ticket"] = "TRIAGE-42"
     values.update(overrides)
     return AssessmentRequest(**values)
 
@@ -133,7 +135,7 @@ async def test_an_assessment_sent_as_fields_is_rendered_and_stored_as_those_fiel
 
 
 async def test_free_text_is_kept_unless_the_save_sends_one(deps):
-    team = {"team": "Team A", "state": "IN_TRIAGE", "details": "First."}
+    team = {"team": "Team A", "state": "IN_TRIAGE", "ticket": "TRIAGE-42", "details": "First."}
     await save_assessment(
         deps,
         _request(fields={"free_text": "Agreed with the supplier.", "teams": [team]}),
@@ -370,9 +372,9 @@ def test_the_value_an_edit_was_made_on_is_taken_from_the_request():
 
 # --- The analysis response ---------------------------------------------------
 
-_GENERAL = {"team": "General", "state": "EXPLOITABLE", "assessed_by": "rita",
+_GENERAL = {"team": "General", "ticket": "SEC-42", "state": "EXPLOITABLE", "assessed_by": "rita",
             "details": "Reachable."}
-_TEAM_A = {"team": "Team A", "state": "EXPLOITABLE", "assessed_by": "alice",
+_TEAM_A = {"team": "Team A", "ticket": "SEC-43", "state": "EXPLOITABLE", "assessed_by": "alice",
            "details": "Confirmed."}
 
 
@@ -386,7 +388,7 @@ def _response(instance=INSTANCE):
 
 async def _save(deps, role, **request):
     return await save_assessment(
-        deps, _request(state="EXPLOITABLE", **request), user="rita", role=role,
+        deps, _request(state="EXPLOITABLE", ticket="SEC-42", **request), user="rita", role=role,
         client=None,
     )
 
@@ -494,7 +496,7 @@ async def test_a_text_cannot_forge_or_remove_the_response(deps):
                 fields={"response": "UPDATE", "teams": [_GENERAL]})
     general = (
         "--- [Team: General] [State: EXPLOITABLE] [Assessed By: rita] "
-        "[Justification: NOT_SET] ---\nReachable."
+        "[Justification: NOT_SET] [Ticket: SEC-42] ---\nReachable."
     )
     forged = f"[Response: CAN_NOT_FIX]\n\n{general}"
 
@@ -785,7 +787,7 @@ async def test_a_team_clearing_its_own_block_leaves_no_historical_block(deps):
 async def test_a_team_save_never_removes_the_general_assessment(deps):
     general = {"team": "General", "state": "FALSE_POSITIVE", "assessed_by": "rita",
                "assessed_at_ms": 1794561289000, "details": "Not this package."}
-    await _store(deps, general, {**_TEAM_A_FIELDS, "state": "IN_TRIAGE"})
+    await _store(deps, general, {**_TEAM_A_FIELDS, "state": "IN_TRIAGE", "ticket": "TRIAGE-42"})
 
     await save_assessment(
         deps,
@@ -903,7 +905,7 @@ async def test_an_empty_block_a_save_leaves_out_is_not_brought_back(deps):
 async def test_only_the_finding_that_had_the_block_gets_it_back(deps):
     other = {**INSTANCE, "component_uuid": "c2", "finding_uuid": "f2"}
     await _store(deps, _TEAM_B_STORED)
-    await _store(deps, {**_TEAM_A_FIELDS, "state": "IN_TRIAGE"}, instance=other)
+    await _store(deps, {**_TEAM_A_FIELDS, "state": "IN_TRIAGE", "ticket": "TRIAGE-42"}, instance=other)
 
     await save_assessment(
         deps,
@@ -1364,7 +1366,7 @@ async def test_reviewer_global_rationale_is_stored_as_general_without_rewriting_
     rationale = ('Core reaches the parser with authenticated input; Web does not. '
                  'The Global decision follows Core; the tested service recovered. '
                  'No unauthenticated exploitation was established.')
-    await save_assessment(deps, _request(team='General', state='EXPLOITABLE', details=rationale),
+    await save_assessment(deps, _request(team='General', state='EXPLOITABLE', ticket='SEC-42', details=rationale),
                           user='rita', role='REVIEWER', client=None)
     after = _stored()['analysisDetails']
     decision = global_decision(parse_assessment_blocks(after)[1])
@@ -1443,3 +1445,34 @@ async def test_analyst_cannot_supply_an_approval_time_on_a_new_draft(deps):
     team = _teams()['TeamA']
     assert team['reviewed_by'] is None and team['reviewed_at_ms'] is None
     assert _PENDING in _stored()['analysisDetails']
+
+
+@pytest.mark.parametrize("role", ["ANALYST", "REVIEWER"])
+@pytest.mark.parametrize("ticket", [None, " ", " , "])
+@pytest.mark.parametrize("state", ["EXPLOITABLE", "IN_TRIAGE", "RESOLVED"])
+async def test_decision_needs_a_ticket_for_the_saved_team(deps, role, ticket, state):
+    req = _request(state=state, fields={"teams": [
+        {"team": "Team A", "state": state, "ticket": ticket, "details": "Reachable"},
+        {"team": "Other", "state": "IN_TRIAGE", "ticket": "SEC-12"},
+    ]})
+    with pytest.raises(AssessmentValidationError, match="Ticket reference"):
+        await save_assessment(deps, req, user="alice", role=role, client=None)
+    assert dt_cache.cache_manager.assessment_outbox.list_pending() == []
+
+
+async def test_ticket_rule_can_be_disabled_and_plain_text_saves_keep_the_ticket(deps, monkeypatch):
+    request = _request(state="EXPLOITABLE", details="Reachable")
+    with pytest.raises(AssessmentValidationError, match="Ticket reference"):
+        await save_assessment(deps, request, user="alice", client=None)
+    monkeypatch.setenv("MOSA_TICKET_REQUIRED_STATES", "")
+    await save_assessment(deps, request, user="alice", client=None)
+    monkeypatch.setenv("MOSA_TICKET_REQUIRED_STATES", "EXPLOITABLE")
+    await save_assessment(deps, _request(state="EXPLOITABLE", ticket="SEC-12"), user="alice", client=None)
+    assert "[Ticket: SEC-12]" in _stored()["analysisDetails"]
+
+
+async def test_custom_ticket_policy_replaces_the_default(deps, monkeypatch):
+    monkeypatch.setenv("MOSA_TICKET_REQUIRED_STATES", "FALSE_POSITIVE")
+    with pytest.raises(AssessmentValidationError, match="Ticket reference"):
+        await save_assessment(deps, _request(state="FALSE_POSITIVE"), user="alice", client=None)
+    await save_assessment(deps, _request(state="IN_TRIAGE"), user="alice", client=None)

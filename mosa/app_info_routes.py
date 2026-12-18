@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 
+from .behaviour_settings import ticket_required_states
 from .source_write_policy import get_export_mode
 
 
@@ -40,6 +41,7 @@ def create_app_info_router(
         return {
             "version": deps.version,
             "export_mode": get_export_mode(),
+            "ticket_required_states": ticket_required_states.states(),
             "build": deps.build_commit,
             "runtime": deps.get_runtime_status(),
         }

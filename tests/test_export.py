@@ -92,7 +92,7 @@ async def test_background_export_waits_in_manual_mode(queued, monkeypatch):
 async def test_disabled_export_keeps_local_edits_and_rejects_source_writes(client, queued, monkeypatch):
     monkeypatch.setenv("MOSA_EXPORT_MODE", "disabled")
     saved = client.post("/api/assessment", json={
-        "instances": [_instance(1)], "state": "EXPLOITABLE", "details": "Changed locally",
+        "instances": [_instance(1)], "state": "EXPLOITABLE", "ticket": "SEC-42", "details": "Changed locally",
         "team": "General",
     })
     assert saved.status_code == 200

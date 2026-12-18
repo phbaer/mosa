@@ -21,6 +21,7 @@ from fastapi import (
 from . import assessment_emails, auth, workspace_cleanup
 from .access_token_services import access_token_store
 from .backup_routes import backup_router
+from .behaviour_settings import BehaviourSetting, ticket_required_states
 from .rescore_rule_services import rescore_editor_catalog
 from .settings_files import write_settings_file as default_write_settings_file
 from .team_config import (
@@ -348,6 +349,35 @@ def _register_role_routes(
             await asyncio.to_thread(deps.write_settings_file, "assessment_emails", payload=payload)
         response.headers["ETag"] = revision(payload)
         return payload
+
+    def register_behaviour_setting(setting: BehaviourSetting):
+        path = "/settings/" + setting.name.replace("_", "-")
+
+        @router.get(path, name=setting.name)
+        def read_setting(response: Response, user: Annotated[str, Depends(auth.get_session_user)]):
+            _require_sysadmin(deps, user, "Only system administrators can view this setting")
+            values = setting.settings()
+            response.headers["ETag"] = revision(values)
+            return values
+
+        @router.put(path, name="save_" + setting.name)
+        async def save_setting(
+            payload: dict, response: Response, user: Annotated[str, Depends(auth.get_session_user)],
+            if_match: Annotated[str | None, Header()] = None,
+        ):
+            _require_sysadmin(deps, user, "Only system administrators can modify this setting")
+            errors = setting.settings_errors(payload)
+            if errors:
+                raise HTTPException(422, errors[0])
+            async with edit_lock:
+                current = await asyncio.to_thread(setting.settings)
+                if if_match is not None and revision(current) != if_match:
+                    raise HTTPException(412, "Setting changed. Reload before saving.")
+                await asyncio.to_thread(deps.write_settings_file, setting.name, payload=payload)
+            response.headers["ETag"] = revision(payload)
+            return payload
+
+    register_behaviour_setting(ticket_required_states)
 
     @router.get("/settings/roles", responses=forbidden_response)
     async def get_roles(user: CurrentUser, response: Response):

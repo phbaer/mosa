@@ -128,6 +128,11 @@ read of a project builds the same grouped snapshot the web UI uses and may take
 a while on a large project; the tool reports progress and asks the client to
 retry if it exceeds two minutes.
 
+Read `ticket_required_states` in `mosa://assessment-rules`. Each listed
+decision needs a nonblank `ticket` on the target team.
+Both preview and save accept `ticket`. Omit it to preserve the stored reference.
+An empty string clears an optional reference. Read it back in `blocks[].ticket`.
+
 `preview_assessment` and `save_assessment` accept an optional `justification`
 for the target team's `NOT_AFFECTED` assessment, such as `CODE_NOT_REACHABLE`.
 Values are trimmed and uppercased; unknown values and nonempty reasons with

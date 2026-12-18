@@ -25,6 +25,7 @@ import {
 } from '../lib/api'
 import type { TeamGroupConfig, UserDirectory, UserProfile, SignInIdentity } from '../lib/api'
 import AssessmentEmailSettingsPanel from '../components/AssessmentEmailSettingsPanel.vue'
+import BehaviourSettingPanel from '../components/BehaviourSettingPanel.vue'
 import InstanceBackupsPanel from '../components/InstanceBackupsPanel.vue'
 import WorkspaceCleanupPanel from '../components/WorkspaceCleanupPanel.vue'
 import MembershipPicker from '../components/MembershipPicker.vue'
@@ -720,6 +721,12 @@ watch(() => activeTab.value, (newTab) => {
         >
             {{ t('settings.userRoles') }}
         </button>
+        <button type="button" role="tab" v-if="isAdmin"
+            :aria-selected="activeTab === 'behaviour'"
+            @click="selectTab('behaviour')"
+            :class="settingsTabClass(activeTab === 'behaviour')">
+            {{ t('settings.behaviour') }}
+        </button>
         <button 
             type="button"
             role="tab"
@@ -782,6 +789,10 @@ watch(() => activeTab.value, (newTab) => {
 
     <InstanceBackupsPanel v-if="activeTab === 'backups' && isAdmin" />
     <WorkspaceCleanupPanel v-if="activeTab === 'cleanup' && isAdmin" />
+    <!-- Settings that change how the application behaves for everyone. -->
+    <div v-if="activeTab === 'behaviour' && isAdmin" class="space-y-6" data-testid="behaviour-settings">
+        <BehaviourSettingPanel />
+    </div>
     <ExportQueuePanel v-if="activeTab === 'export' && user?.role === 'REVIEWER'" />
 
     <AccessTokensPanel
