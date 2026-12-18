@@ -47,6 +47,21 @@ In **Vulnerable Project** version **1.0.0**, select the **All** quick view and *
 | `MOSA-DEMO-MCP-READY` | InventoryTeam submitted through MCP and PaymentTeam assessed manually. | Yes | Yes |
 | `MOSA-DEMO-MCP-APPROVED` | Rita independently approved both teams’ decisions. | No | No |
 
+## Code evidence example
+
+From the repository root, add a synthetic InventoryTeam call path to the
+local mock stack's evidence database (`data/code_analysis_results.sqlite`).
+
+```bash
+uv run python -m test_setup.seed_code_evidence
+```
+
+Open **Vulnerable Project → All**, search for `MOSA-DEMO-MCP-PARTIAL`, and
+open **Code Evidence**. The report covers `log4j-core` in version **1.0.0**
+and explains why the inventory import bypasses the parser. The payment path
+remains unexamined. Repeating the command keeps a single report. Seeding
+does not apply the suggestion or change the assessment.
+
 ## Direct Startup
 
 To run an individual mock without `pm2`, use `uv` from the repository root:

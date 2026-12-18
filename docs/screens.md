@@ -189,8 +189,10 @@ assessment agree. Different coverage and decisions remain separate.
 ### Assessment Tab
 
 Resizing the review workspace preserves the selected team and unsaved fields.
-The assessment reference shows reported component and product versions for
-the selected team, or for all teams when Global is selected.
+**Components** groups [reported components](assessment-model.md) by product version.
+Each marker shows the selected team's saved decision or **Not assessed**.
+Global shows all teams' findings. Open **Context** for the saved Global decision
+and rationale.
 
 ![Assessment tab of a team](screenshots/vuln-card-team-assessment.png)
 
@@ -252,7 +254,7 @@ The expanded assessment form supports assigning users with known-user suggestion
 
 ### Decision and ticket reference
 
-![Exploitable decision with a ticket reference](screenshots/vuln-card-review-context.png)
+![Global decision with a team ticket and an additional reference](screenshots/vuln-card-review-context.png)
 
 Analysts and reviewers see **Ticket reference** for every decision. **Not Affected** places **Justification** beside the decision when space permits. The fields stack on small screens. The [ticket setting](configuration.md#assessment-tickets) controls which decisions require a reference.
 

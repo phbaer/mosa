@@ -147,6 +147,7 @@ Open `/login`, choose **Sign in with SSO**, then **Continue as reviewer** on the
 mock Dependency-Track page. Inspect services with `pm2 list` or `pm2 logs`.
 In **Vulnerable Project**, search for `MOSA-DEMO` with lifecycle filters cleared to
 see [three completed approval examples](test_setup/README.md#approval-examples) and [three MCP assessment examples](test_setup/README.md#mcp-assessment-examples).
+Add [sample code evidence](test_setup/README.md#code-evidence-example) to inspect an InventoryTeam call path in **Code Evidence**.
 Stop the stack with:
 
 ```bash
@@ -235,14 +236,12 @@ constraints, and CI conventions.
 1. Search for a project on the dashboard and open it to review vulnerabilities
    across its versions. Enter a CVE to open it directly in the selected project.
 2. Filter by lifecycle, team, component, version, or evidence; open a finding
-   for context and assessment details. Each team's assessment shows its own
-   reported component names and versions, their product versions, and that
-   team's saved decisions. Global explicitly shows all teams' findings. Equivalent release/component versions are comma-grouped;
-   different release coverage or decisions remain separate. Long team-mapping
-   lists show a compact preview with expandable details.
+   for context and assessment details. The assessment sidebar groups reported
+   components by product version. Each row shows the team's saved decision or
+   **Not assessed**. Global shows the saved finding decisions across all teams.
+   Long team-mapping lists show a compact preview with expandable details.
    Resizing the screen keeps the selected team and unsaved assessment fields.
-   The advisory uses labelled icons
-   and hover explanations; component coverage stays in the reported-components table.
+   The advisory uses labelled icons and hover explanations.
    Combined decisions use the [shared assessment order](docs/assessment-model.md#the-global-decision),
    with False positive the least concerning completed outcome.
    The project toolbar’s **History** reopens recently viewed or changed vulnerabilities, including

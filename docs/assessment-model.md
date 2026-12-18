@@ -267,16 +267,13 @@ versions, paired with their product versions. It uses each finding's resolved
 team ownership, including aliases and inherited dependency ownership, rather
 than selecting every version of a matching component name. Selecting another
 team through **Show all teams** changes this scope independently of the outer
-list filter. The reported-components table is the single detailed component/version summary;
-Global explicitly shows all teams' findings. Repeated product versions are
-comma-separated. Component versions combine only when they have identical
-release coverage and assessment state; grouping never invents a component/
-release association or hides a different decision.
+list filter. The sidebar groups components by product version. Within a release,
+versions of the same component share a row only when their saved decisions
+match. Global shows the saved finding state across teams.
 
-The team table shows that team's own current assessment blocks, resolving
-aliases and keeping conflicting states separate. A General block or the
-finding's combined state is not presented as an explicit team decision;
-without its own block the table says **Not assessed by this team**. A scanner
+The team view shows the team's own current decision for each product version.
+It resolves aliases and keeps conflicting decisions separate. **Not assessed** means the
+team has no saved decision for that finding, even if Global has one. A scanner
 report alone does not establish affectedness, and an absent finding does not
 establish that a release is unaffected. Missing ownership is shown explicitly
 instead of falling back to the global component list. Unknown product and

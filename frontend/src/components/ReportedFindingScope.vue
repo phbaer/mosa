@@ -6,85 +6,81 @@ import { parseAssessmentBlocks } from '../lib/assessment-helpers'
 
 const props = defineProps<{
     instances: Partial<Pick<Instance,
-        'project_version' | 'component_name' | 'component_group' | 'component_version' | 'analysis_state' | 'analysis_details' | 'analysisDetails'
+        'project_uuid' | 'project_version' | 'component_name' | 'component_group' | 'component_version' | 'analysis_state' | 'analysis_details' | 'analysisDetails'
     >>[]
     team?: string
     teamAliases?: string[]
 }>()
 
-// Preserve the release/component/version/state association. Different saved
-// states stay separate rather than presenting a combined state as a fact.
-const rows = computed(() => {
-    const unique = new Map<string, { key: string; product: string; component: string; version: string; state: string }>()
+interface ComponentRow {
+    key: string
+    component: string
+    versions: Set<string>
+    state: string
+}
+
+const compare = (left: string, right: string) => left.localeCompare(right, undefined, { numeric: true })
+const releases = computed(() => {
+    const products = new Map<string, Map<string, ComponentRow>>()
     const names = new Set([props.team || '', ...(props.teamAliases || [])].map(name => name.trim().toLowerCase()))
     for (const instance of props.instances) {
         const product = instance.project_version || 'Unknown product version'
         const component = [instance.component_group, instance.component_name].filter(Boolean).join('/') || 'Unknown component'
         const version = instance.component_version || 'Unknown component version'
-        const ownStates = props.team
-            ? parseAssessmentBlocks(instance.analysis_details || instance.analysisDetails || '')
-                .filter(block => !block.historical && names.has(block.team.trim().toLowerCase()))
+        const rows = products.get(product) ?? new Map<string, ComponentRow>()
+        products.set(product, rows)
+
+        // Global and other teams' decisions never count as a team's own work.
+        const states = props.team
+            ? parseAssessmentBlocks(instance.analysis_details || instance.analysisDetails || '').filter(block => !block.historical && names.has(block.team.trim().toLowerCase()))
                 .map(block => block.state || 'NOT_SET')
             : [instance.analysis_state || 'NOT_SET']
-        // A team's missing block is not an explicit decision by that team,
-        // even when a Global assessment or another team decides the finding.
-        for (const state of new Set(ownStates.length ? ownStates : ['NOT_SET'])) {
-            const key = JSON.stringify([product, component, version, state])
-            unique.set(key, { key, product, component, version, state })
+        for (const state of states.length ? states : ['NOT_SET']) {
+            const key = JSON.stringify([component, state])
+            if (!rows.has(key)) rows.set(key, { key, component, versions: new Set(), state })
+            rows.get(key)!.versions.add(version)
         }
     }
-    const compare = (left: string, right: string) => left.localeCompare(right, undefined, { numeric: true })
-    const releases = new Map<string, { component: string; version: string; state: string; products: Set<string> }>()
-    for (const row of unique.values()) {
-        const key = JSON.stringify([row.component, row.version, row.state])
-        if (!releases.has(key)) releases.set(key, { ...row, products: new Set() })
-        releases.get(key)!.products.add(row.product)
-    }
-    // Combine component versions only when their release coverage and decision
-    // are identical. Independent lists would invent version/release matches.
-    const grouped = new Map<string, { key: string; component: string; versions: string[]; products: string[]; state: string }>()
-    for (const row of releases.values()) {
-        const products = [...row.products].sort(compare)
-        const key = JSON.stringify([row.component, products, row.state])
-        if (!grouped.has(key)) grouped.set(key, { key, component: row.component, products, versions: [], state: row.state })
-        grouped.get(key)!.versions.push(row.version)
-    }
-    for (const row of grouped.values()) row.versions.sort(compare)
-    return [...grouped.values()].sort((left, right) =>
-        compare(left.products[0]!, right.products[0]!)
-        || left.component.localeCompare(right.component)
-        || compare(left.versions[0]!, right.versions[0]!)
-        || left.state.localeCompare(right.state),
-    )
+    return [...products].sort(([a], [b]) => compare(a, b)).map(([product, rows]) => ({
+        product,
+        rows: [...rows.values()]
+            .sort((a, b) => compare(a.component, b.component) || compare(a.state, b.state))
+            .map(row => ({ ...row, versions: [...row.versions].sort(compare).join(', ') })),
+    }))
 })
+
+const marker: Record<string, string> = {
+    EXPLOITABLE: 'bg-red-400',
+    IN_TRIAGE: 'bg-amber-400',
+    NOT_AFFECTED: 'bg-emerald-400',
+    RESOLVED: 'bg-emerald-400',
+    FALSE_POSITIVE: 'bg-emerald-400',
+}
 </script>
 
 <template>
-    <section data-testid="reported-finding-scope" class="min-w-0 max-w-full rounded-lg border border-gray-700/70 bg-gray-900/45 p-3 text-xs">
-        <h4 class="font-semibold text-gray-200">{{ team ? `Reported components for ${team}` : 'Reported components — all teams' }}</h4>
-        <p class="mt-1 text-gray-400">{{ team ? `Only findings owned by ${team}, including components inherited through its dependencies. The last column shows this team's own saved assessment.` : 'All findings of this vulnerability, across teams. The last column shows each saved finding assessment.' }}</p>
-        <div v-if="rows.length" class="mt-2 max-h-64 overflow-auto">
-            <table class="w-full text-left">
-                <caption class="sr-only">{{ team ? `Component versions reported for ${team} in each product version and its own saved assessments` : 'Reported component versions in each product version and their saved finding assessments' }}</caption>
-                <thead class="text-gray-400">
-                    <tr>
-                        <th scope="col" class="px-2 py-1">Product versions</th>
-                        <th scope="col" class="px-2 py-1">Component</th>
-                        <th scope="col" class="px-2 py-1">Component versions</th>
-                        <th scope="col" class="px-2 py-1">{{ team ? `${team} assessment` : 'Saved finding assessment' }}</th>
-                    </tr>
-                </thead>
-                <tbody class="text-gray-200">
-                    <tr v-for="row in rows" :key="row.key" class="border-t border-gray-700/60">
-                        <td class="break-words px-2 py-1 font-mono">{{ row.products.join(', ') }}</td>
-                        <td class="break-all px-2 py-1 font-mono">{{ row.component }}</td>
-                        <td class="break-words px-2 py-1 font-mono">{{ row.versions.join(', ') }}</td>
-                        <td class="px-2 py-1">{{ row.state === 'NOT_SET' ? (team ? 'Not assessed by this team' : 'Not assessed') : stateLabel(row.state) }}</td>
-                    </tr>
-                </tbody>
-            </table>
+    <section data-testid="reported-finding-scope" class="min-w-0 pb-2 [overflow-wrap:anywhere]">
+        <h4 class="flex flex-wrap items-baseline justify-between gap-x-2 font-semibold">
+            Components <span class="text-xs font-medium text-gray-400">{{ team || 'All teams' }}</span>
+        </h4>
+        <div v-if="releases.length" class="mt-2 max-h-80 space-y-3 overflow-y-auto text-xs">
+            <div v-for="release in releases" :key="release.product">
+                <h5 class="border-b border-gray-700/60 pb-1 font-semibold text-gray-300">
+                    {{ release.product === 'Unknown product version' ? release.product : 'Product ' + release.product }}
+                </h5>
+                <dl>
+                    <div v-for="row in release.rows" :key="row.key" class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-1.5">
+                        <dt class="min-w-0 font-medium text-gray-200">
+                            {{ row.component }} <span class="font-mono text-gray-400">{{ row.versions }}</span>
+                        </dt>
+                        <dd class="flex items-center gap-1.5 text-gray-300">
+                            <span aria-hidden="true" class="size-1.5 shrink-0 rounded-full" :class="marker[row.state] || 'bg-gray-500'"></span>
+                            {{ row.state === 'NOT_SET' ? 'Not assessed' : stateLabel(row.state) }}
+                        </dd>
+                    </div>
+                </dl>
+            </div>
         </div>
-        <p v-else class="mt-2 text-amber-200">{{ team ? `No reported components have confirmed ownership by ${team}.` : 'No reported findings in this scope.' }}</p>
-        <p class="mt-2 text-gray-400">Reported presence does not establish affectedness. Missing findings do not prove a product version is unaffected.</p>
+        <p v-else class="mt-2 text-xs text-gray-400">{{ team ? 'No confirmed component ownership.' : 'No reported components.' }}</p>
     </section>
 </template>

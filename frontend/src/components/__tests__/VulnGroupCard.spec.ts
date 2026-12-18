@@ -160,19 +160,14 @@ describe('VulnGroupCard', () => {
         await wrapper.findAll('[data-testid="review-team-tab"]').find(tab => tab.text().trim() === 'Runtime')!.trigger('click')
         await flushPromises()
         const scope = wrapper.get('[data-testid="reported-finding-scope"]')
-        expect(scope.get('h4').text()).toBe('Reported components for Runtime')
-        expect(scope.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
-            ['10.0', 'lib', '2.0', 'False positive'],
-            ['20.0', 'lib', '3.0', 'Not affected'],
-        ])
-        expect(wrapper.find('[data-testid="assessment-team-components"]').exists()).toBe(false)
-        expect(wrapper.find('[data-testid="vuln-about-affects"]').exists()).toBe(false)
+        const decisions = () => scope.findAll('dl').map(list => [list.get('dt').text(), list.get('dd').text()])
+        expect(scope.get('h4').text()).toContain('Runtime')
+        expect(scope.findAll('h5').map(item => item.text())).toEqual(['Product 10.0', 'Product 20.0'])
+        expect(decisions()).toEqual([['lib 2.0', 'False positive'], ['lib 3.0', 'Not affected']])
+        expect(wrapper.get('aside[aria-label="Assessment reference"]').text()).not.toContain('Saved Global decision')
         await wrapper.findAll('button').find(button => button.text().trim() === 'Global')!.trigger('click')
-        expect(scope.get('h4').text()).toBe('Reported components — all teams')
-        expect(scope.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
-            ['10.0', 'lib', '1.0, 2.0', 'Exploitable'],
-            ['20.0', 'lib', '3.0', 'Exploitable'],
-        ])
+        expect(scope.get('h4').text()).toContain('All teams')
+        expect(decisions()).toEqual([['lib 1.0, 2.0', 'Exploitable'], ['lib 3.0', 'Exploitable']])
         wrapper.unmount()
     })
 
@@ -188,8 +183,8 @@ describe('VulnGroupCard', () => {
         await wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('Assessment'))!.trigger('click')
         await wrapper.findAll('[data-testid="review-team-tab"]').find(tab => tab.text().trim() === 'Security')!.trigger('click')
         const scope = wrapper.get('[data-testid="reported-finding-scope"]')
-        expect(scope.find('table').exists()).toBe(false)
-        expect(scope.text()).toContain('No reported components have confirmed ownership by Security.')
+        expect(scope.find('dl').exists()).toBe(false)
+        expect(scope.text()).toContain('No confirmed component ownership.')
         expect(wrapper.find('[data-testid="vuln-about-affects"]').exists()).toBe(false)
         wrapper.unmount()
     })

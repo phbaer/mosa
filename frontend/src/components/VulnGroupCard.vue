@@ -3417,12 +3417,6 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                             <TeamAssessmentOverview v-if="isReviewer && !selectedTeam && teamOverview.rows.length"
                                 :overview="teamOverview" :globalDecision="groupGlobalDecision" inline
                                 @open="openTeamFromOverview" @use-as-global="row => handleAdoptTeamBlock(row, false)" @show-former="showFormerTeamAssessments" />
-                            <template v-else>
-                                <h4 class="reading-heading">Saved Global decision</h4>
-                                <SavedAssessmentDecisions v-if="savedGlobalRows.length" :rows="savedGlobalRows" />
-                                <p v-else class="mt-2 text-gray-400">{{ groupGlobalDecision.source === 'derived' ? 'Derived from ' + groupGlobalDecision.teams.join(', ') + ' · ' + stateLabelOf(groupGlobalDecision.state) : 'No Global decision recorded.' }}</p>
-                            </template>
-                            <button type="button" class="review-link text-cyan-300" @click="setDetailTab('analysis')">Inspect code evidence</button>
                         </aside>
                         <section
                             v-if="isReviewer && !selectedTeam"
