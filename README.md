@@ -118,7 +118,7 @@ Dependency diagrams use consistently sized components in a bounded, scrollable v
 
 ## Quick Start
 
-Renovate opens dependency update PRs and merges them after CI passes. The dependency rules preserve the Vue type-checker and Forgejo artifact-upload compatibility ranges.
+Renovate opens dependency update PRs and delegates automatic merges to Forgejo. Enable required CI status checks on `main` before deploying this configuration. The dependency rules preserve the Vue type-checker and Forgejo artifact-upload compatibility ranges.
 
 Requirements: Python 3.14+, `uv`, `npm`, `pm2`, and Node.js 26 LTS or a newer
 supported Node.js release (24.15+ still works).
