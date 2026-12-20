@@ -31,6 +31,7 @@ means the integration or override is disabled.
 | `MOSA_DT_CACHE_REFRESH_SECONDS` | How often the sync scheduler reads the project list, in whole seconds, at least 1; an unusable value falls back to the default. See [Sync scheduler](runtime.md#sync-scheduler) | `60` |
 | `MOSA_SSVC_ENRICHMENT_ENABLED` | Fetch exploitation evidence for SSVC from the sources listed in `mosa/resources/ssvc-sources.json` over the network. Off with anything but `true`, `1`, or `yes` | `true` |
 | `MOSA_SSVC_CACHE_PATH` | Cache of that evidence | `<MOSA_DT_CACHE_PATH>/ssvc_enrichment.sqlite3` |
+| `MOSA_DT_ALLOW_HTTP` | Allow plaintext Dependency-Track API URLs in packaged deployments | `false` |
 | `MOSA_DT_MEMORY_CACHE_MAX_ENTRIES` | Process-local LRU of decoded documents; the database remains the persistent copy | `256` |
 | `MOSA_DT_PROJECT_QUERY_CACHE_MAX_ENTRIES` | Process-local named-project query LRU entries | `128` |
 | `MOSA_ASSESSMENT_OUTBOX_PATH` | Separate file for local assessments and the export queue. Leave unset to keep them in the database; a former `<MOSA_DT_CACHE_PATH>/assessment_outbox.sqlite` is copied in once | `MOSA_DATABASE_PATH` |
@@ -107,6 +108,24 @@ See [Backup and restore](backup-and-restore.md).
 
 | Variable | Purpose | Default |
 | :--- | :--- | :--- |
+### Dependency-Track transport
+
+Use the API base URL, for example `https://dt.example.com:8443/track`.
+mosa appends API paths. Configure the key separately in `MOSA_DT_API_KEY`.
+
+For private CAs, install them in the mosa runtime or provide a PEM bundle
+through `REQUESTS_CA_BUNDLE`. With Compose, mount the bundle read-only and set
+the variable in `.env` to its path inside the container. Dependency-Track HTTPS
+uses the system and HTTPX CA stores plus this optional bundle. Explicit HTTPX
+settings override that lookup. `SSL_CERT_FILE` takes precedence over
+`SSL_CERT_DIR`, which requires an OpenSSL-hashed certificate directory.
+Restart mosa after changing trust settings.
+
+Packaged mosa requires HTTPS by default. For an HTTP-only Dependency-Track
+listener on an isolated trusted network, set `MOSA_DT_ALLOW_HTTP=true` and
+`MOSA_DT_API_URL=http://dependency-track:8080`. The API key and assessments
+travel in plaintext over that connection.
+
 | `MOSA_BACKUP_PATH` | Directory for new instance dumps (`python -m mosa.backup export` without `--out`, and scheduled dumps); preferably on another disk | `data/backups` |
 | `MOSA_BACKUP_INTERVAL_SECONDS` | Scheduled dumps in the backend: seconds between dumps; `0` turns them off, positive values below `3600` are raised to `3600` | `86400` packaged, `0` from source |
 | `MOSA_BACKUP_RETENTION_COUNT` | Scheduled dumps of the label to keep (at least 1) | `7` |

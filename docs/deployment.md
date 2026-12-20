@@ -31,7 +31,7 @@ MOSA_HTTP_PORT=8083
 MOSA_FRONTEND_URL=https://reviews.example.org
 ```
 
-The gateway binds to loopback. Terminate TLS in a host reverse proxy, forward the configured context path to that listener, and keep the backend port unpublished. Packaged images require HTTPS frontend, OIDC and Dependency-Track URLs and reject development sign-in. Source-based local development can still use localhost. Keep the data directory private (0700), outside public shares and web roots. Apply the same isolation to configured external storage paths. Encrypt portable dumps before off-host transfer as described in [Backup and restore](backup-and-restore.md).
+The gateway binds to loopback. Terminate TLS in a host reverse proxy, forward the configured context path to that listener, and keep the backend port unpublished. Packaged images require HTTPS frontend and OIDC URLs and reject development sign-in. See [Dependency-Track transport](configuration.md#dependency-track-transport) for upstream TLS and the HTTP opt-in. Source-based local development can still use localhost. Keep the data directory private (0700), outside public shares and web roots. Apply the same isolation to configured external storage paths. Encrypt portable dumps before off-host transfer as described in [Backup and restore](backup-and-restore.md).
 
 Deployment rules:
 
@@ -69,7 +69,7 @@ Deployment rules:
   records the paths it resolved in `data/dt_cache/.mosa-instance.json`.
   While a restore journal (`data/dt_cache/.mosa-restore-*.json`) exists, the
   backend refuses to start until the restore is completed or undone.
-- If the Dependency-Track API uses a different origin from the frontend or requires a path prefix, set `MOSA_DT_API_URL` to its HTTPS base URL reachable from the mosa container. Previous demo deployments can retain their PostgreSQL volume for migration.
+- If the Dependency-Track API uses a different origin from the frontend or requires a path prefix, set `MOSA_DT_API_URL` to its base URL reachable from the mosa container. Previous demo deployments can retain their PostgreSQL volume for migration.
 - If proxies are configured, list exact internal hostnames/IPs in `NO_PROXY`;
   do not rely only on CIDR entries.
 - mosa delegates OIDC discovery, state and nonce handling, the authorization-

@@ -6,11 +6,13 @@ import httpx
 import pytest
 import respx
 
+from mosa import production_security
 from mosa.dt_client import (
     DTClient,
     DTSettings,
     close_shared_dt_client,
     get_client,
+    get_shared_client,
 )
 from mosa.source_write_policy import SourceWritesDisabled
 
@@ -486,6 +488,7 @@ async def test_get_client():
         mock_instance = mock_settings_cls.return_value
         mock_instance.api_url = "http://mock"
         mock_instance.api_key = "mock_key"
+        mock_instance.MOSA_DT_ALLOW_HTTP = False
 
         mock_request = MagicMock()
         mock_request.headers = {}
@@ -509,6 +512,7 @@ async def test_get_client_does_not_forward_request_credentials():
         mock_instance = mock_settings_cls.return_value
         mock_instance.api_url = "http://mock"
         mock_instance.api_key = "mock_key"
+        mock_instance.MOSA_DT_ALLOW_HTTP = False
 
         mock_request = MagicMock()
         mock_request.headers = {"Authorization": "Bearer test_token"}
@@ -532,6 +536,7 @@ async def test_get_client_reuses_api_key_connection_pool():
         mock_instance = mock_settings_cls.return_value
         mock_instance.api_url = "http://mock"
         mock_instance.api_key = "mock_key"
+        mock_instance.MOSA_DT_ALLOW_HTTP = False
         mock_request = MagicMock()
 
         clients = []
@@ -544,6 +549,46 @@ async def test_get_client_reuses_api_key_connection_pool():
             await close_shared_dt_client()
 
     assert clients[0] is clients[1]
+
+
+async def test_packaged_http_opt_in_exports_to_configured_port(monkeypatch, respx_mock):
+    monkeypatch.setattr(production_security, "PACKAGED", True)
+    monkeypatch.setenv("MOSA_DT_API_URL", "http://dt.example.test:8081/track")
+    monkeypatch.setenv("MOSA_DT_ALLOW_HTTP", "true")
+    monkeypatch.setenv("MOSA_DT_API_KEY", "test-key")
+    monkeypatch.setenv("MOSA_EXPORT_MODE", "manual")
+    endpoint = respx_mock.put("http://dt.example.test:8081/track/api/v1/analysis").respond(200, json={})
+    try:
+        client = await get_shared_client()
+        await client.update_analysis("p1", "c1", "v1", "NOT_AFFECTED", "Reviewed")
+        request = endpoint.calls.last.request
+        assert request.headers["X-Api-Key"] == "test-key"
+        assert json.loads(request.content)["analysisDetails"] == "Reviewed"
+    finally:
+        await close_shared_dt_client()
+
+
+@pytest.mark.parametrize("override", [None, "SSL_CERT_FILE", "SSL_CERT_DIR"])
+async def test_dt_tls_trust_sources(monkeypatch, tmp_path, override):
+    for variable in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+        monkeypatch.delenv(variable, raising=False)
+    bundle = str(tmp_path / "ca-bundle.pem")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", bundle)
+    if override:
+        monkeypatch.setenv(override, "explicit-trust")
+    with patch("mosa.dt_client.httpx.create_ssl_context") as create_context, patch(
+        "mosa.dt_client.httpx.AsyncClient"
+    ) as async_client:
+        DTClient("https://dt.example.test:8443")
+        context = create_context.return_value
+        async_client.assert_called_once()
+        assert async_client.call_args.kwargs["verify"] is context
+        if override:
+            context.load_default_certs.assert_not_called()
+            context.load_verify_locations.assert_not_called()
+        else:
+            context.load_default_certs.assert_called_once()
+            context.load_verify_locations.assert_called_once_with(cafile=bundle)
 
 
 @respx.mock

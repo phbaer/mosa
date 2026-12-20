@@ -782,7 +782,10 @@ async def run_project_archive_snapshot_loop() -> None:
         if project_archive_snapshots_enabled():
             try:
                 settings = DTSettings()
-                async with DTClient(settings.api_url, api_key=settings.api_key) as client:
+                async with DTClient(
+                    settings.api_url, api_key=settings.api_key,
+                    allow_http=settings.MOSA_DT_ALLOW_HTTP,
+                ) as client:
                     results = await run_project_archive_snapshot_once(
                         project_archive_service_deps,
                         client,
