@@ -56,6 +56,7 @@ export interface BackendPerformanceStatus {
 }
 
 export interface MOSAVersionInfo {
+    ticket_required_states?: string[];
     export_mode?: 'auto' | 'manual' | 'disabled';
     version: string;
     build: string;

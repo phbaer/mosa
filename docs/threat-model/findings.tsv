@@ -39,11 +39,13 @@ AC05	Medium	Queue sysadmin restore in private supervisor control database	Conten
 AC05	Medium	Reach directly published API and MCP listener	Content Spoofing
 AC05	Medium	Reach public proxy	Content Spoofing
 AC05	Medium	Read archive for reviewer preview or import	Content Spoofing
+AC05	Medium	Read assessment ticket settings for server-side enforcement	Content Spoofing
 AC05	Medium	Read assessment, identity and configuration data	Content Spoofing
 AC05	Medium	Read documentation bundle and dependency lock	Content Spoofing
 AC05	Medium	Read dump for offline validation	Content Spoofing
 AC05	Medium	Read expanded archive tree	Content Spoofing
 AC05	Medium	Read findings or export assessments with optional participant email and MCP agent labels using API key	Content Spoofing
+AC05	Medium	Read or change assessment ticket settings in a sysadmin session	Content Spoofing
 AC05	Medium	Reject unauthenticated access to protected routes	Content Spoofing
 AC05	Medium	Restore verified instance records	Content Spoofing
 AC05	Medium	Retrieve KEV catalog or CVE enrichment	Content Spoofing
@@ -133,12 +135,14 @@ CR06	High	Queue sysadmin restore in private supervisor control database	Communic
 CR06	High	Reach directly published API and MCP listener	Communication Channel Manipulation
 CR06	High	Reach public proxy	Communication Channel Manipulation
 CR06	High	Read archive for reviewer preview or import	Communication Channel Manipulation
+CR06	High	Read assessment ticket settings for server-side enforcement	Communication Channel Manipulation
 CR06	High	Read assessment, identity and configuration data	Communication Channel Manipulation
 CR06	High	Read documentation bundle and dependency lock	Communication Channel Manipulation
 CR06	High	Read dump for offline validation	Communication Channel Manipulation
 CR06	High	Read encrypted archive snapshots from public Git repository	Communication Channel Manipulation
 CR06	High	Read expanded archive tree	Communication Channel Manipulation
 CR06	High	Read findings or export assessments with optional participant email and MCP agent labels using API key	Communication Channel Manipulation
+CR06	High	Read or change assessment ticket settings in a sysadmin session	Communication Channel Manipulation
 CR06	High	Redirect with authorization code and state	Communication Channel Manipulation
 CR06	High	Reject unauthenticated access to protected routes	Communication Channel Manipulation
 CR06	High	Restore verified instance records	Communication Channel Manipulation
@@ -173,6 +177,7 @@ CR08	Medium	Queue sysadmin restore in private supervisor control database	Client
 CR08	Medium	Reach directly published API and MCP listener	Client-Server Protocol Manipulation
 CR08	Medium	Reach public proxy	Client-Server Protocol Manipulation
 CR08	Medium	Read archive for reviewer preview or import	Client-Server Protocol Manipulation
+CR08	Medium	Read assessment ticket settings for server-side enforcement	Client-Server Protocol Manipulation
 CR08	Medium	Read assessment, identity and configuration data	Client-Server Protocol Manipulation
 CR08	Medium	Read documentation bundle and dependency lock	Client-Server Protocol Manipulation
 CR08	Medium	Read dump for offline validation	Client-Server Protocol Manipulation
@@ -206,11 +211,13 @@ DE01	Medium	Queue sysadmin restore in private supervisor control database	Interc
 DE01	Medium	Reach directly published API and MCP listener	Interception
 DE01	Medium	Reach public proxy	Interception
 DE01	Medium	Read archive for reviewer preview or import	Interception
+DE01	Medium	Read assessment ticket settings for server-side enforcement	Interception
 DE01	Medium	Read assessment, identity and configuration data	Interception
 DE01	Medium	Read documentation bundle and dependency lock	Interception
 DE01	Medium	Read dump for offline validation	Interception
 DE01	Medium	Read expanded archive tree	Interception
 DE01	Medium	Read findings or export assessments with optional participant email and MCP agent labels using API key	Interception
+DE01	Medium	Read or change assessment ticket settings in a sysadmin session	Interception
 DE01	Medium	Reject unauthenticated access to protected routes	Interception
 DE01	Medium	Restore verified instance records	Interception
 DE01	Medium	Retrieve KEV catalog or CVE enrichment	Interception
@@ -249,12 +256,14 @@ DE03	Medium	Queue sysadmin restore in private supervisor control database	Sniffi
 DE03	Medium	Reach directly published API and MCP listener	Sniffing Attacks
 DE03	Medium	Reach public proxy	Sniffing Attacks
 DE03	Medium	Read archive for reviewer preview or import	Sniffing Attacks
+DE03	Medium	Read assessment ticket settings for server-side enforcement	Sniffing Attacks
 DE03	Medium	Read assessment, identity and configuration data	Sniffing Attacks
 DE03	Medium	Read documentation bundle and dependency lock	Sniffing Attacks
 DE03	Medium	Read dump for offline validation	Sniffing Attacks
 DE03	Medium	Read encrypted archive snapshots from public Git repository	Sniffing Attacks
 DE03	Medium	Read expanded archive tree	Sniffing Attacks
 DE03	Medium	Read findings or export assessments with optional participant email and MCP agent labels using API key	Sniffing Attacks
+DE03	Medium	Read or change assessment ticket settings in a sysadmin session	Sniffing Attacks
 DE03	Medium	Redirect with authorization code and state	Sniffing Attacks
 DE03	Medium	Reject unauthenticated access to protected routes	Sniffing Attacks
 DE03	Medium	Restore verified instance records	Sniffing Attacks

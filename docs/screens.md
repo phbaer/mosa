@@ -189,8 +189,10 @@ assessment agree. Different coverage and decisions remain separate.
 ### Assessment Tab
 
 Resizing the review workspace preserves the selected team and unsaved fields.
-The assessment reference shows reported component and product versions for
-the selected team, or for all teams when Global is selected.
+**Components** groups [reported components](assessment-model.md) by product version.
+Each marker shows the selected team's saved decision or **Not assessed**.
+Global shows all teams' findings. Open **Context** for the saved Global decision
+and rationale.
 
 ![Assessment tab of a team](screenshots/vuln-card-team-assessment.png)
 
@@ -205,7 +207,7 @@ For a saved decision, the clear button in the selected editor and the
 
 ![Team overview on the Global assessment](screenshots/team-overview.png)
 
-The Global editor shows team decisions with their rationale, author and approval status. Teams without a separate decision share a coverage line. The overview identifies unsaved team edits. **Open** selects the team and preserves the Global draft. **Copy to Global draft** copies the team state and justification. The reviewer can edit the Global rationale before saving or approving.
+**Team decisions** shows each team’s decision and review status. Select a row to see justification, rationale and components on the team tab. Your Global draft is preserved. **Copy to Global draft** copies the decision and justification while preserving the reviewer’s rationale. Unsaved edits and disagreements are marked. The former team count opens **Stored assessments**.
 
 ### Assessment Workspace
 
@@ -250,11 +252,22 @@ The `assignee:` search token (URL parameter `assignee`) narrows the project view
 
 The expanded assessment form supports assigning users with known-user suggestions.
 
-### Review Context
+### Decision and ticket reference
 
-![Review context](screenshots/vuln-card-review-context.png)
+![Global decision with a team ticket and an additional reference](screenshots/vuln-card-review-context.png)
 
-The assessment editor groups review checks below the rationale. Decision fields, checks and rescoring use headings and spacing within one section. The submission dialog lists decisions by team, with rationale available on demand. With a Team filter, analysts see only that team's subview ("Other teams are hidden by the team filter"); reviewers start focused on it and can explicitly reveal Global and all-team controls with **Show all teams**. The reviewer-only Global subview shows the team overview with the worst effective state across team decisions, and also contains CVSS and rescoring, after the decision fields, so the score and assessment can be evaluated together. Ticket references are marked required only when the current rescored severity is High or Critical.
+Analysts and reviewers see **Ticket reference** for every decision. The ticket field stays beside the decision, or immediately below it on small screens. **Not Affected** shows **Justification** on the next row. In Global, **Response** sits to its right or stacks below it on narrow screens. The [ticket setting](configuration.md#assessment-tickets) controls which decisions require a reference.
+
+Press **Enter**, type a comma or leave the field to turn a ticket into a tag.
+Pasting a comma-separated list adds multiple tags. Select **×** to remove a
+ticket, or press **Backspace** in an empty input to remove the last editable tag.
+
+Global shows each team ticket once as a locked tag. Hover over the tag to
+see its owners. Edit the ticket on the owning team’s tab. Use **+ Add**
+to enter a separate Global reference. Team tickets can satisfy the
+[Global requirement](configuration.md#assessment-tickets).
+
+The submission dialog lists decisions and ticket references by team, with rationale available on demand. With a Team filter, analysts see only that team's subview ("Other teams are hidden by the team filter"); reviewers start focused on it and can explicitly reveal Global and all-team controls with **Show all teams**. The reviewer-only Global subview shows the team overview with the worst effective state across team decisions, and also contains CVSS and rescoring, after the decision fields, so the score and assessment can be evaluated together.
 
 ### Conflicting Assessment
 
@@ -373,6 +386,10 @@ Nothing is saved until **Save team mapping**. With unsaved changes a bar stays a
 ![Settings access tokens](screenshots/settings-access-tokens.png)
 
 The tab shows the MCP endpoint URL, the form for a new token, the user's tokens with their access level and last use, and recent changes made with tokens.
+
+### Settings Behaviour
+
+System administrators choose [which decisions require tickets](configuration.md#assessment-tickets).
 
 ### Settings Archives
 

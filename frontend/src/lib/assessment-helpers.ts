@@ -199,6 +199,15 @@ export const setAssessmentResponse = (fullText: string, response: string | undef
     return [head, blocks.trim()].filter(Boolean).join('\n\n');
 };
 
+export const ANALYSIS_STATES = [
+    { value: 'NOT_SET', label: 'Not Set', description: 'No decision for this assessment.' },
+    { value: 'EXPLOITABLE', label: 'Exploitable', description: 'The vulnerability is exploitable in this component.' },
+    { value: 'IN_TRIAGE', label: 'In Triage', description: 'The vulnerability is currently being investigated.' },
+    { value: 'RESOLVED', label: 'Resolved', description: 'The vulnerability has been resolved or mitigated.' },
+    { value: 'NOT_AFFECTED', label: 'Not Affected', description: 'The component is not affected by this vulnerability.' },
+    { value: 'FALSE_POSITIVE', label: 'False Positive', description: 'This finding is a false positive.' },
+]
+
 export const STATE_PRIORITY: Record<string, number> = {
     "EXPLOITABLE": 0,
     "IN_TRIAGE": 1,
@@ -228,6 +237,9 @@ const formatAssessmentHeaderValue = (value: string): string =>
 const cloneAssessmentBlocks = (blocks: readonly AssessmentBlock[]): AssessmentBlock[] => {
     return blocks.map(cloneAssessmentBlock);
 };
+
+export const ticketKeys = (ticket?: string | null): string[] =>
+    [...new Set((ticket || '').split(',').map(key => key.trim()).filter(Boolean))];
 
 export const assessmentTeamKey = (team: string | undefined | null): string =>
     String(team || '').trim().toLocaleLowerCase();
@@ -398,7 +410,7 @@ export const assessmentBlockKey = (block: AssessmentBlock): string => {
     if (!block.historical) return `active\u0000${team}`;
     const collapse = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
     const user = collapse(block.user);
-    const tickets = [...new Set(String(block.ticket || '').split(',').map(key => key.trim()).filter(Boolean))];
+    const tickets = ticketKeys(block.ticket);
     return [
         'historical',
         team,

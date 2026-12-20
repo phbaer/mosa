@@ -11,6 +11,7 @@ export interface SavedDecisionRow {
     state: string
     rationale: string
     justification: string
+    ticket?: string
     author: string
     reviewer?: string
     reviewedAt?: number
@@ -35,13 +36,13 @@ export function savedDecisionRows(instances: Instance[], aliases: Record<string,
             const global = block.team.toLowerCase() === 'general'
             const owner = global ? 'Global' : resolveTeamAlias(block.team, aliases)
             const rationale = cleanStructuredAssessmentDetails(stripSsvcDocumentation(block.details || ''))
-            if (block.state === 'NOT_SET' && !rationale && !block.reviewer) continue
+            if (block.state === 'NOT_SET' && !rationale && !block.ticket && !block.reviewer) continue
             const author = block.user && block.user.toLowerCase() !== 'unknown' ? block.user : ''
-            const key = JSON.stringify([owner.toLowerCase(), global, block.state, rationale, block.justification, author, block.reviewer, block.reviewedAt])
+            const key = JSON.stringify([owner.toLowerCase(), global, block.state, rationale, block.justification, block.ticket, author, block.reviewer, block.reviewedAt])
             let row = rows.get(key)
             if (!row) {
                 row = {
-                    decision: { key, owner, global, state: block.state, rationale, justification: block.justification,
+                    decision: { key, owner, global, state: block.state, rationale, justification: block.justification, ticket: block.ticket,
                         author, reviewer: block.reviewer, reviewedAt: block.reviewedAt },
                     locations: new Set(), findings: new Set(),
                 }

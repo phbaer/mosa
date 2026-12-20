@@ -252,3 +252,21 @@ async def test_client_reads_all_mock_project_findings(monkeypatch, major):
         assert await client.finding_exists(project, "104", finding["vulnerability"]["uuid"])
         portfolio = await client.portfolio_findings(page_size=100)
         assert len(portfolio[project]) == len(rows)
+
+
+def test_demo_code_evidence_matches_the_inventory_finding_and_is_repeatable(tmp_path):
+    from mosa.code_evidence_services import CodeEvidenceStore
+    from test_setup.seed_code_evidence import DEMO_ID, seed
+
+    store = CodeEvidenceStore(path_provider=lambda: str(tmp_path / "evidence.sqlite"))
+    first, created = seed(store)
+    assert created
+    replay, created = seed(store)
+    assert not created and replay["evidence_id"] == first["evidence_id"]
+    [record] = store.list_for_vulnerability("Vulnerable Project", [DEMO_ID], ["log4j-core"])
+    [target] = record["targets"]
+    finding = next(item for item in mock_dt.get_findings(mock_dt.PROJECT_UUID)
+                   if item["vulnerability"]["vulnId"] == DEMO_ID)
+    assert target["finding_uuid"] == finding["matrix"]
+    assert record["suggested_state"] == "NOT_AFFECTED"
+    assert store.list_applications([record["evidence_id"]]) == []

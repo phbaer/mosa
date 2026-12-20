@@ -3,7 +3,7 @@ import { useAssessmentDrafts } from '../useAssessmentDrafts'
 
 const saved = {
     state: 'NOT_SET', details: 'saved', justification: 'NOT_SET', assigned: ['Ann'],
-    evidenceReviewed: false, versionCoverageChecked: false, ticket: '',
+    ticket: '',
 }
 
 it('keeps global edits separate from saved team data and drops them on group reset', () => {

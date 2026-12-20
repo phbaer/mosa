@@ -10,7 +10,7 @@ export default defineConfig({
     workers: 1,
     webServer: {
         ...frontendServer,
-        env: { MOSA_E2E_MOCK_API: '0' },
+        env: { MOSA_E2E_MOCK_API: process.env.MOSA_E2E_MOCK_API ?? '0' },
         reuseExistingServer: !process.env.CI,
     },
 })

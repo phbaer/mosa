@@ -1,4 +1,4 @@
-import { assessmentBlockKey, assessmentTeamKey, assessmentTextToFields, constructAssessmentDetails, markAssessmentBlocksHistorical, mergeTeamAssessment, parseAssessmentBlocks, parseAssessmentResponse, sanitizeAssessmentDetails, setAssessmentResponse, withoutHistoricalBlocks, type AssessmentBlock } from './assessment-helpers'
+import { ticketKeys, assessmentBlockKey, assessmentTeamKey, assessmentTextToFields, constructAssessmentDetails, markAssessmentBlocksHistorical, mergeTeamAssessment, parseAssessmentBlocks, parseAssessmentResponse, sanitizeAssessmentDetails, setAssessmentResponse, withoutHistoricalBlocks, type AssessmentBlock } from './assessment-helpers'
 import { stripSsvcDetails } from './ssvc'
 import { cleanStructuredAssessmentDetails } from './assessmentFormState'
 import type { AssessmentPayload, Instance } from '../types'
@@ -13,8 +13,6 @@ export interface AssessmentDraft {
     details: string
     justification: string
     assigned: string[]
-    evidenceReviewed: boolean
-    versionCoverageChecked: boolean
     ticket: string
 }
 
@@ -26,8 +24,6 @@ interface PrepareAssessmentSubmissionInput {
     details: string
     justification: string
     currentAssigned: string[]
-    evidenceReviewed: boolean
-    versionCoverageChecked: boolean
     ticket: string
     /**
      * The response chosen in the Global form ("NOT_SET" for none), given
@@ -259,7 +255,7 @@ const changesOtherTeam = (
     const state = draft.state || 'NOT_SET'
     const justification = draft.justification || 'NOT_SET'
     const details = cleanStructuredAssessmentDetails(draft.details)
-    if (state === 'NOT_SET' && !details.trim() && justification === 'NOT_SET') return false
+    if (state === 'NOT_SET' && !details.trim() && !draft.ticket.trim() && justification === 'NOT_SET') return false
     if (takeoverSources?.has(teamName)) return true
     const existing = parseAssessmentBlocks(currentText)
         .find(block => !block.historical && assessmentTeamKey(block.team) === assessmentTeamKey(teamName))
@@ -269,11 +265,33 @@ const changesOtherTeam = (
         && (existing.justification || 'NOT_SET') === justification
         && sameText(existing.details, details)
         && sameText(existing.ticket, draft.ticket)
-        && Boolean(existing.evidenceReviewed) === Boolean(draft.evidenceReviewed)
-        && Boolean(existing.versionCoverageChecked) === Boolean(draft.versionCoverageChecked)
         && [...(existing.assigned || [])].sort().join(',') === [...(draft.assigned || [])].sort().join(',')
     )
 }
+
+/** Current drafts replace the saved tickets for their team. */
+export function globalTeamTickets(blocks: AssessmentBlock[], drafts: Map<string, AssessmentDraft>) {
+    const current = new Map<string, { team: string; ticket?: string }>()
+    for (const block of blocks) {
+        if (!block.historical) current.set(assessmentTeamKey(block.team), block)
+    }
+    for (const [team, draft] of drafts) {
+        current.set(assessmentTeamKey(team), { team, ticket: draft.ticket })
+    }
+    const owners = new Map<string, Set<string>>()
+    for (const [key, block] of current) {
+        if (!key || key === 'general') continue
+        for (const ticket of ticketKeys(block.ticket)) {
+            if (!owners.has(ticket)) owners.set(ticket, new Set())
+            owners.get(ticket)!.add(block.team)
+        }
+    }
+    return {
+        references: [...owners].map(([ticket, teams]) => ({ ticket, teams: [...teams] })),
+        coversAll: owners.size > 0,
+    }
+}
+
 
 export const prepareAssessmentSubmission = (
     input: PrepareAssessmentSubmissionInput,
@@ -297,8 +315,6 @@ export const prepareAssessmentSubmission = (
         details: input.details,
         justification: input.justification,
         assigned: [...input.currentAssigned],
-        evidenceReviewed: input.evidenceReviewed,
-        versionCoverageChecked: input.versionCoverageChecked,
         ticket: input.ticket.trim(),
     })
 
@@ -335,8 +351,6 @@ export const prepareAssessmentSubmission = (
             !input.isApprove,
             draft.assigned,
             {
-                evidenceReviewed: draft.evidenceReviewed,
-                versionCoverageChecked: draft.versionCoverageChecked,
                 ticket: draft.ticket,
                 copiedFrom: input.takeoverSources?.get(teamName),
             },

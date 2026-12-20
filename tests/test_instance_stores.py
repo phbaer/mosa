@@ -57,6 +57,7 @@ def test_defaults_resolve_against_the_working_directory(clean_env):
         ("user_roles", os.path.join(work, "data", "user_roles.json")),
         ("rescore_rules", os.path.join(work, "data", "rescore_rules.json")),
         ("assessment_emails", os.path.join(work, "data", "assessment_emails.json")),
+        ("ticket_required_states", os.path.join(work, "data", "ticket_required_states.json")),
     ]
     assert {item.name: item.path for item in stores.caches} == {
         "grouped_vuln_summary_index": os.path.join(

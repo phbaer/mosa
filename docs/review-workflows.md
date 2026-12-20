@@ -683,8 +683,8 @@ pending and makes the vulnerability Ready for approval), then approve it.
 A reviewer opens a pending finding in Context. **Review Global decision**
 selects the Global editor. Team rationale and any saved Global decision are
 visible during review. **Copy to Global draft** takes a team’s decision and
-justification while keeping the reviewer’s rationale. **Open** selects a team
-and keeps the Global draft. The reviewer adjusts the
+justification while keeping the reviewer’s rationale. Selecting a team’s decision
+opens that team’s assessment and keeps the Global draft. The reviewer adjusts the
 decision or the CVSS vector where needed. On a collapsed card, the header
 button opens the form for review. **Approve** opens a preview of the
 decision, scope, CVSS and suppression. After a short pause, **Confirm approval**

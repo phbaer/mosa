@@ -174,6 +174,7 @@ def test_update_assessment_analyst_cannot_rescore(override_deps, mock_client):
             }
         ],
         "state": "EXPLOITABLE",
+        "ticket": "SEC-42",
         "details": "Analyst details [Rescored: 9.9] [Rescored Vector: CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:L/SI:L/SA:L]",
     }
 
@@ -234,7 +235,7 @@ def test_update_assessment_replaces_duplicate_pending_update(
 def test_the_response_is_saved_validated_and_returned_as_a_field(override_deps, mock_client):
     client = TestClient(main.app)
     instance = {"project_uuid": "p1", "component_uuid": "c1", "vulnerability_uuid": "v1", "finding_uuid": "f1"}
-    general = {"team": "General", "state": "EXPLOITABLE", "assessed_by": "testuser", "details": "Reachable."}
+    general = {"team": "General", "state": "EXPLOITABLE", "ticket": "SEC-42", "assessed_by": "testuser", "details": "Reachable."}
     payload = {"instances": [instance], "state": "EXPLOITABLE",
                "fields": {"response": "UPDATE", "teams": [general]}}
     query = {key: instance[key] for key in ("project_uuid", "component_uuid", "vulnerability_uuid")}
@@ -256,7 +257,7 @@ def test_the_response_is_saved_validated_and_returned_as_a_field(override_deps, 
 
     with patch("mosa.main.get_user_role", return_value="ANALYST"):
         # A team save cannot change it, and cannot name one beside a text.
-        team = {"team": "Team A", "state": "EXPLOITABLE", "details": "Confirmed."}
+        team = {"team": "Team A", "state": "EXPLOITABLE", "ticket": "SEC-43", "details": "Confirmed."}
         kept = client.post("/api/assessment", json={
             **payload, "team": "Team A",
             "fields": {"response": None, "pending_review": True, "teams": [general, team]},
@@ -304,6 +305,7 @@ def test_a_stale_save_of_a_dependency_track_shaped_finding_is_rejected(
     first = {
         "instances": [instance],
         "state": "IN_TRIAGE",
+        "ticket": "SEC-42",
         "details": "First update",
         "original_analysis": {
             instance["finding_uuid"]: {

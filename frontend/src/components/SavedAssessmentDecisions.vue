@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TicketTags from './TicketTags.vue'
 import type { SavedDecisionRow } from '../lib/savedDecisionRows'
 import { stateLabel } from '../lib/teamOverview'
 
@@ -15,6 +16,7 @@ defineProps<{ rows: SavedDecisionRow[] }>()
             <dd class="min-w-0">
                 <p v-if="row.justification && row.justification !== 'NOT_SET'" class="mb-1 text-sm font-semibold text-gray-300">{{ stateLabel(row.justification) }}</p>
                 <p class="whitespace-pre-wrap break-words leading-relaxed text-gray-200">{{ row.rationale || 'No rationale recorded.' }}</p>
+                <TicketTags v-if="row.ticket" :model-value="row.ticket" class="mt-1" />
                 <p v-if="row.partial && row.locations.length" class="mt-1 text-sm text-gray-400">{{ row.locations.join(', ') }}</p>
             </dd>
         </div>

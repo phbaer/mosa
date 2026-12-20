@@ -42,8 +42,10 @@ from .assessment_use_cases import (
     AssessmentRequest,
     AssessmentUseCaseError,
     save_assessment,
+    validate_assessment_tickets,
     validate_code_evidence,
 )
+from .behaviour_settings import ticket_required_states
 from .code_evidence_services import (
     CodeEvidenceError,
     normalize_evidence_input,
@@ -249,6 +251,7 @@ class McpToolService:
                     "team": block.get("team"),
                     "state": block.get("state"),
                     "justification": block.get("justification") or "NOT_SET",
+                    "ticket": block.get("ticket"),
                     "assessed_by": block.get("user"),
                     "reviewed_by": block.get("reviewer"),
                     "assessed_at_ms": int(block["timestamp"]) if block.get("timestamp") else None,
@@ -624,6 +627,7 @@ class McpToolService:
         state: str,
         details: str,
         justification: str | None = None,
+        ticket: str | None = None,
         code_evidence_ids: list[str] | None = None,
     ) -> tuple[AssessmentRequest, dict[str, bool]]:
         """The save request and each finding's existing suppression, which a
@@ -639,6 +643,7 @@ class McpToolService:
                 raise McpToolError("justification requires state NOT_AFFECTED")
         request = AssessmentRequest(
             justification=justification,
+            ticket=ticket,
             **({"code_evidence_ids": code_evidence_ids} if code_evidence_ids is not None else {}),
             instances=[
                 {
@@ -687,6 +692,7 @@ class McpToolService:
         state: str,
         details: str,
         justification: str | None = None,
+        ticket: str | None = None,
         code_evidence_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         self._require_scope(token, SCOPE_READ)
@@ -706,6 +712,7 @@ class McpToolService:
             state=normalized_state,
             details=text,
             justification=justification,
+            ticket=ticket,
             code_evidence_ids=code_evidence_ids,
         )
         try:
@@ -715,6 +722,10 @@ class McpToolService:
         payloads = self.deps.route_deps.build_assessment_payloads(
             request, author, AGENT_ROLE
         )
+        try:
+            validate_assessment_tickets(request, payloads, [current["details"] for _, current in targets])
+        except AssessmentUseCaseError as exc:
+            raise McpToolError(str(exc)) from exc
         current_by_uuid = {
             component["finding_uuid"]: current for component, current in targets
         }
@@ -772,6 +783,7 @@ class McpToolService:
         details: str,
         expected_revisions: dict[str, int],
         justification: str | None = None,
+        ticket: str | None = None,
         code_evidence_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         self._require_scope(token, SCOPE_WRITE)
@@ -829,6 +841,7 @@ class McpToolService:
             state=normalized_state,
             details=text,
             justification=justification,
+            ticket=ticket,
             code_evidence_ids=code_evidence_ids,
         )
         try:
@@ -1281,18 +1294,21 @@ def build_mcp_server(service: McpToolService) -> Any:
         state: str,
         details: str,
         justification: str | None = None,
+        ticket: str | None = None,
         code_evidence_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Show what save_assessment would store, without saving. Returns the
         resulting assessment per finding and the expected_revisions to pass
         to save_assessment. Optional justification is a NOT_AFFECTED reason
         from mosa://assessment-rules; omit/null keeps it, NOT_SET clears it.
+        Supply ticket for states listed in ticket_required_states in mosa://assessment-rules.
         code_evidence_ids selects supporting evidence; omit/null preserves
         selections, [] removes them. The same scope checks apply as on save."""
         return await call(
             ctx,
             service.preview_assessment,
             justification=justification,
+            ticket=ticket,
             code_evidence_ids=code_evidence_ids,
             project=project,
             vulnerability_id=vulnerability_id,
@@ -1311,6 +1327,7 @@ def build_mcp_server(service: McpToolService) -> Any:
         details: str,
         expected_revisions: dict[str, int],
         justification: str | None = None,
+        ticket: str | None = None,
         code_evidence_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Record one team's assessment for every finding of a vulnerability.
@@ -1321,6 +1338,7 @@ def build_mcp_server(service: McpToolService) -> Any:
         the save is rejected if any finding changed since. Needs a token
         with the write scope. Optional justification is a NOT_AFFECTED
         reason from mosa://assessment-rules; omit/null keeps it, NOT_SET clears it.
+        Supply ticket for states listed in ticket_required_states in mosa://assessment-rules.
         code_evidence_ids selects supporting evidence for this team only;
         omit/null preserves selections, [] removes them. Rationale is required.
         """
@@ -1328,6 +1346,7 @@ def build_mcp_server(service: McpToolService) -> Any:
             ctx,
             service.save_assessment,
             justification=justification,
+            ticket=ticket,
             code_evidence_ids=code_evidence_ids,
             project=project,
             vulnerability_id=vulnerability_id,
@@ -1453,6 +1472,7 @@ def build_mcp_server(service: McpToolService) -> Any:
         return json.dumps(
             {
                 "analysis_states": list(ANALYSIS_STATES),
+                "ticket_required_states": ticket_required_states.states(),
                 "analysis_justifications": [*ANALYSIS_JUSTIFICATIONS, "NOT_SET"],
                 "team_mapping": route_deps.load_team_mapping(),
                 "rescore_rules": route_deps.load_rescore_rules() or {},

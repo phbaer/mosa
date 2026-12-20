@@ -286,7 +286,21 @@ def global_decision(blocks: list[dict[str, Any]]) -> dict[str, Any]:
     return {"source": "none", "state": "NOT_SET", "justification": "NOT_SET", "teams": [], "derived": None}
 
 
-def with_derived_global_block(details: str, user: str, now_ms: int) -> str:
+def _team_tickets(
+    blocks: list[dict[str, Any]], state: str | None = None,
+) -> list[str]:
+    """Distinct references from current team records."""
+    return list(dict.fromkeys(
+        ticket for block in blocks
+        if not block.get("historical") and _assessment_team_key(block["team"]) != "general"
+        and (state is None or block["state"] == state)
+        for ticket in _tickets(block.get("ticket"))
+    ))
+
+
+def with_derived_global_block(
+    details: str, user: str, now_ms: int,
+) -> str:
     """``details`` with the derived Global decision recorded as its General
     block, when no General block decides; else unchanged. An approval
     records what it approves (ADR 0014)."""
@@ -295,11 +309,12 @@ def with_derived_global_block(details: str, user: str, now_ms: int) -> str:
     if decision["source"] != "derived":
         return details
     teams = ", ".join(decision["teams"])
-    header = (
-        f"--- [Team: General] [State: {decision['state']}] [Assessed By: {user}] "
-        f"[Date: {now_ms}] [Justification: {decision['justification']}] ---\n"
-        f"Worst of the team assessments: {teams}."
-    )
+    tickets = _team_tickets(parsed, decision["state"])
+    header = render_team_block({
+        "team": "General", "state": decision["state"], "user": user, "timestamp": now_ms,
+        "justification": decision["justification"], "ticket": ", ".join(tickets),
+        "details": f"Worst of the team assessments: {teams}.",
+    })
     found = re.search(r"---\s*\[Team:", details)
     if found is None:
         return f"{details.rstrip()}\n\n{header}" if details.strip() else header
@@ -2036,17 +2051,35 @@ def _same_assessment(stored: dict[str, Any], new: dict[str, Any]) -> bool:
     )
 
 
+def missing_required_ticket(
+    details: str, stored: str, team: str | None, required: list[str],
+) -> str | None:
+    """Check the saved scope and any other changed decisions in the same submission."""
+    target = _assessment_team_key(team or "General")
+    previous = None
+    blocks = _parse_assessment_blocks(details)[1]
+    for block in blocks:
+        if block.get("historical") or block["state"] not in required or _tickets(block.get("ticket")):
+            continue
+        key = _assessment_team_key(block["team"])
+        if key == "general" and _team_tickets(blocks):
+            continue
+        if key != target:
+            # An unrelated save need not repair legacy decisions on other teams.
+            if previous is None:
+                previous = {_block_key(b): b for b in _parse_assessment_blocks(stored)[1] if not b.get("historical")}
+            old = previous.get(_block_key(block))
+            if old and not _tickets(old.get("ticket")) and _same_assessment(old, block):
+                continue
+        return block["team"]
+    return None
+
+
 def _metadata_differs(stored: dict[str, Any], new: dict[str, Any]) -> bool:
     """Whether ticket, evidence, coverage or assignment differ."""
 
-    def tickets(value: Any) -> list[str]:
-        # As ``_ticket_keys`` in the repair reads a ``Ticket`` tag.
-        return list(dict.fromkeys(
-            key for key in (part.strip() for part in str(value or "").split(",")) if key
-        ))
-
     return (
-        tickets(stored.get("ticket")) != tickets(new.get("ticket"))
+        _tickets(stored.get("ticket")) != _tickets(new.get("ticket"))
         or (stored.get("evidence_reviewed") or None) != (new.get("evidence_reviewed") or None)
         or (stored.get("version_coverage") or None) != (new.get("version_coverage") or None)
         or sorted(stored.get("assigned") or []) != sorted(new.get("assigned") or [])
@@ -2373,6 +2406,7 @@ def process_assessment_details(
     existing_details: str = "",
     assigned: list[str] | None = None,
     justification: str | None = None,
+    ticket: str | None = None,
 ) -> tuple[str, str]:
     """
     Parses and merges assessment details, preserving multi-team blocks.
@@ -2511,6 +2545,8 @@ def process_assessment_details(
     }
     if justification is not None:
         changed["justification"] = justification
+    if ticket is not None:
+        changed["ticket"] = ticket.strip()
     if target_block:
         target_block.update(changed)
     else:

@@ -247,6 +247,7 @@ def build_assessment_payloads(
                 existing_details,
                 assigned=req.assigned,
                 justification=req.justification,
+                ticket=req.ticket,
             )
 
         # Whatever a client left out of its text (a block it did not see, a

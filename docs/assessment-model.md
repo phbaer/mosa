@@ -68,6 +68,14 @@ aggregate state follows these rules:
 - Assessment details use structured blocks such as `[Team: ...]`,
   `[State: ...]`, `[Assessed By: ...]`, `[Reviewed By: ...]`,
   `[Rescored Vector: ...]`, and `[Assigned: ...]`.
+- A ticket belongs to its team. Send `ticket` on a plain
+  merge or on each decision in `fields.teams`. The Global editor lists distinct
+  team tickets and stores only reviewer-entered references on General.
+  A server-side approval without a supplied Global decision still records
+  the tickets of the teams supplying the derived decision.
+  The [ticket rule](configuration.md#assessment-tickets) applies before saving.
+  The editor preserves historical evidence and coverage tags but no longer
+  asks for review confirmations.
 - The [response](#response) is a tag of its own ahead of the blocks:
   `[Response: UPDATE]`.
 - A transferred former-team block remains readable with `[Historical: yes]`;
@@ -261,16 +269,13 @@ versions, paired with their product versions. It uses each finding's resolved
 team ownership, including aliases and inherited dependency ownership, rather
 than selecting every version of a matching component name. Selecting another
 team through **Show all teams** changes this scope independently of the outer
-list filter. The reported-components table is the single detailed component/version summary;
-Global explicitly shows all teams' findings. Repeated product versions are
-comma-separated. Component versions combine only when they have identical
-release coverage and assessment state; grouping never invents a component/
-release association or hides a different decision.
+list filter. The sidebar groups components by product version. Within a release,
+versions of the same component share a row only when their saved decisions
+match. Global shows the saved finding state across teams.
 
-The team table shows that team's own current assessment blocks, resolving
-aliases and keeping conflicting states separate. A General block or the
-finding's combined state is not presented as an explicit team decision;
-without its own block the table says **Not assessed by this team**. A scanner
+The team view shows the team's own current decision for each product version.
+It resolves aliases and keeps conflicting decisions separate. **Not assessed** means the
+team has no saved decision for that finding, even if Global has one. A scanner
 report alone does not establish affectedness, and an absent finding does not
 establish that a release is unaffected. Missing ownership is shown explicitly
 instead of falling back to the global component list. Unknown product and
@@ -286,12 +291,10 @@ component versions are labelled explicitly.
   `derived_global_state` and `derived_global_teams` (the worst team decision
   in every case, to compare a manual one with). MCP `get_vulnerability`
   returns the same as `global_decision`.
-- **UI.** The team overview on the Global assessment says "Global: derived,
-  worst of team assessments: Exploitable (H-Core)", or "Global: set by
-  reviewer: Not affected" with "differs from the worst team assessment
-  (Exploitable, H-Core)" and **Use worst** when they differ. The card's state
-  chip carries "· derived" and says so in its tooltip. The editable Global
-  state stays **Not Set** when the decision comes from the teams.
+- **UI.** The Global editor shows the reviewer’s decision. The
+  [team overview](screens.md#team-overview) marks disagreements and links to
+  each team’s rationale. The card marks a derived decision, and the approval
+  preview explains which teams supplied it.
 - **Approval** records the effective decision. Without a General block,
   **Review & approve** prepares a draft of the derived worst. Approval stores it
   as the General block unless the reviewer changed it. The server does the

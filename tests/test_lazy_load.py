@@ -235,6 +235,7 @@ def test_update_assessment_ignores_timestamp_differences(api_client, mock_client
                 }
             ],
             "state": "EXPLOITABLE",
+            "ticket": "SEC-42",
             "details": "My local change",
             "original_analysis": {
                 "f1": {
@@ -277,6 +278,7 @@ def test_update_assessment_no_conflict_with_same_analysis_details_key(
                 }
             ],
             "state": "EXPLOITABLE",
+            "ticket": "SEC-42",
             "details": "My local change",
             "original_analysis": {
                 "f1": {

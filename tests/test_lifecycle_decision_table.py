@@ -108,6 +108,16 @@ def test_completed_assessment_priority_in_derived_and_exported_decisions(left, r
         ) == "FALSE_POSITIVE"
 
 
+def test_derived_approval_records_only_the_deciding_team_ticket():
+    text = (
+        "--- [Team: Other] [State: NOT_AFFECTED] [Ticket: DEFAULT-1] ---\nDefault.\n\n"
+        "--- [Team: Core] [State: EXPLOITABLE] [Ticket: SPECIFIC-2] ---\nDedicated."
+    )
+    approved = with_derived_global_block(text, "rita", 1794000000000)
+    general = next(block for block in parse_assessment_blocks(approved)[1] if block["team"] == "General")
+    assert general["ticket"] == "SPECIFIC-2"
+
+
 def test_an_approval_records_the_derived_decision_as_the_general_block():
     text = (
         "--- [Team: TeamB] [State: NOT_AFFECTED] [Assessed By: bob] [Justification: CODE_NOT_PRESENT] ---\nNot shipped.\n\n"

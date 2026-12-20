@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import assessment_emails, logic
+from .behaviour_settings import ticket_required_states
 from .file_io_services import atomic_write_bytes, json_document_bytes
 from .rescore_rule_services import validate_rescore_rule_config
 from .team_config import is_team_format, team_config_errors
@@ -119,6 +120,7 @@ SETTINGS_FILES: tuple[SettingsFile, ...] = (
         _rescore_rules,
     ),
     SettingsFile("assessment_emails", assessment_emails.settings_path, assessment_emails.settings_errors),
+    SettingsFile(ticket_required_states.name, ticket_required_states.settings_path, ticket_required_states.settings_errors),
 )
 
 SETTINGS_FILE_NAMES = tuple(item.name for item in SETTINGS_FILES)

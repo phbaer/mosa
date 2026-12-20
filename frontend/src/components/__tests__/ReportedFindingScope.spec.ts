@@ -3,41 +3,33 @@ import { describe, expect, it } from 'vitest'
 import ReportedFindingScope from '../ReportedFindingScope.vue'
 
 describe('reported component versions', () => {
-    it.each([undefined, 'Security'])('comma-groups equivalent coverage without inventing release/version associations for %s', team => {
+    it.each([undefined, 'Security'])('groups matching components and separates conflicting decisions per product version for %s', team => {
         const finding = (product: string, version: string, state = 'NOT_AFFECTED') => ({
             project_version: product, component_name: 'lib', component_version: version,
             analysis_state: state, analysis_details: `--- [Team: Security] [State: ${state}] ---\nReviewed.`,
         })
-        const instances = ['1.0', '2.0'].flatMap(product => ['3.0', '4.0'].map(version => finding(product, version)))
-        const wrapper = mount(ReportedFindingScope, { props: { team, instances } })
-        const rows = () => wrapper.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))
-        expect(rows()).toEqual([['1.0, 2.0', 'lib', '3.0, 4.0', 'Not affected']])
-        wrapper.unmount()
-        const differing = mount(ReportedFindingScope, { props: { team, instances: [
-            ...instances, finding('5.0', '4.0'), finding('2.0', '3.0', 'EXPLOITABLE'),
+        const wrapper = mount(ReportedFindingScope, { props: { team, instances: [
+            finding('10.0', '3.0'), finding('2.0', '4.0'), finding('2.0', '3.0'),
+            finding('2.0', '3.0'), finding('2.0', '3.0', 'EXPLOITABLE'), { component_name: 'other' },
         ] } })
-        const cells = differing.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))
-        expect(cells).toContainEqual(['1.0, 2.0', 'lib', '3.0', 'Not affected'])
-        expect(cells).toContainEqual(['1.0, 2.0, 5.0', 'lib', '4.0', 'Not affected'])
-        expect(cells).toContainEqual(['2.0', 'lib', '3.0', 'Exploitable'])
-        expect(cells).toHaveLength(3)
+        expect(wrapper.findAll('h5').map(item => item.text())).toEqual(['Product 2.0', 'Product 10.0', 'Unknown product version'])
+        expect(wrapper.findAll('dl').map(list => list.findAll('div').map(row =>
+            [row.get('dt').text(), row.get('dd').text()]))).toEqual([
+            [['lib 3.0', 'Exploitable'], ['lib 3.0, 4.0', 'Not affected']],
+            [['lib 3.0', 'Not affected']],
+            [['other Unknown component version', 'Not assessed']],
+        ])
     })
 
-    it('keeps release, component version and saved state associated, including conflicting states', () => {
-        const finding = { project_version: '2.0', component_name: 'lib', component_version: '1.7', analysis_state: 'NOT_AFFECTED' }
-        const wrapper = mount(ReportedFindingScope, { props: { instances: [
-            finding, { ...finding },
-            { ...finding, project_version: '1.0', component_version: '1.2', analysis_state: 'EXPLOITABLE' },
-            { ...finding, analysis_state: 'FALSE_POSITIVE' },
-            { component_name: 'other' },
-        ] } })
-        const rows = wrapper.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))
-        expect(rows).toEqual([
-            ['1.0', 'lib', '1.2', 'Exploitable'],
-            ['2.0', 'lib', '1.7', 'False positive'],
-            ['2.0', 'lib', '1.7', 'Not affected'],
-            ['Unknown product version', 'other', 'Unknown component version', 'Not assessed'],
-        ])
+    it('uses the decision stored on each product version', () => {
+        const decisions = [
+            '--- [Team: Core] [State: RESOLVED] ---',
+            '--- [Team: Core] [State: IN_TRIAGE] ---',
+        ]
+        const wrapper = mount(ReportedFindingScope, { props: { team: 'Core', instances: ['1', '2'].map((version, index) => ({
+            project_uuid: 'p' + version, project_version: version, analysis_details: decisions[index],
+        })) } })
+        expect(wrapper.findAll('dd').map(row => row.text())).toEqual(['Resolved', 'In triage'])
     })
 
     it('updates with the team-filtered input and distinguishes no findings from unaffected', async () => {
@@ -45,9 +37,8 @@ describe('reported component versions', () => {
             { component_name: 'only-this-team' },
         ] } })
         await wrapper.setProps({ instances: [] })
-        expect(wrapper.find('table').exists()).toBe(false)
-        expect(wrapper.text()).toContain('No reported findings in this scope.')
-        expect(wrapper.text()).toContain('Missing findings do not prove a product version is unaffected.')
+        expect(wrapper.find('dl').exists()).toBe(false)
+        expect(wrapper.text()).toContain('No reported components.')
         expect(wrapper.text()).not.toContain('only-this-team')
     })
 
@@ -65,12 +56,8 @@ describe('reported component versions', () => {
                 ].join('\n\n'),
             }],
         } })
-        expect(wrapper.get('h4').text()).toBe('Reported components for Runtime')
-        expect(wrapper.findAll('thead th').at(-1)?.text()).toBe('Runtime assessment')
-        expect(wrapper.findAll('tbody tr').map(row => row.findAll('td').at(-1)?.text()))
-            .toEqual(['False positive', 'Not affected'])
-        expect(wrapper.find('tbody')!.text()).not.toContain('Exploitable')
-        expect(wrapper.find('tbody')!.text()).not.toContain('Resolved')
+        expect(wrapper.get('h4').text()).toContain('Runtime')
+        expect(wrapper.findAll('dd').map(row => row.text())).toEqual(['False positive', 'Not affected'])
     })
 
     it('does not present a Global decision as an explicit team decision', () => {
@@ -80,7 +67,7 @@ describe('reported component versions', () => {
                 analysis_details: '--- [Team: General] [State: EXPLOITABLE] ---\nGlobal decision.',
             }],
         } })
-        expect(wrapper.get('tbody').text()).toContain('Not assessed by this team')
-        expect(wrapper.get('tbody').text()).not.toContain('Exploitable')
+        expect(wrapper.get('dl').text()).toContain('Not assessed')
+        expect(wrapper.get('dl').text()).not.toContain('Exploitable')
     })
 })

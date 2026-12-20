@@ -283,20 +283,20 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         await mockShell(page, group);
         const inspector = await openAssessment(page, group, 'Assessment', '/project/TestProject?awaiting_review=false&teams=Core');
         await inspector.getByRole('button', { name: 'Core', exact: true }).click();
-        await expect(inspector.getByTestId('reported-finding-scope').locator('tbody tr')).toHaveCount(2);
+        await expect(inspector.getByTestId('reported-finding-scope').locator('dt')).toHaveCount(2);
         await inspector.getByTestId('toggle-assessment-team-scope').click();
         await inspector.getByRole('button', { name: 'Global', exact: true }).click();
-        await expect(inspector.getByTestId('reported-finding-scope').locator('tbody tr')).toHaveCount(3);
+        await expect(inspector.getByTestId('reported-finding-scope').locator('dt')).toHaveCount(3);
         await inspector.getByTestId('review-team-tab').filter({ hasText: 'K-Core' }).click();
         const scope = inspector.getByTestId('reported-finding-scope');
-        await expect(scope.getByRole('heading')).toHaveText('Reported components for K-Core');
-        await expect(scope.locator('tbody tr')).toHaveCount(1);
-        await expect(scope.locator('tbody td')).toHaveText(['2.0', 'node-lib', '1.7.0', 'Not affected']);
+        await expect(scope.locator('h4')).toContainText('K-Core');
+        await expect(scope.locator('dt')).toHaveCount(1);
+        await expect(scope.locator('h5, dt, dd')).toHaveText(['Product 2.0', 'node-lib 1.7.0', 'Not affected']);
         await expect(inspector.getByTestId('assessment-team-components')).toHaveCount(0);
         await expect(inspector.getByTestId('vuln-about-affects')).toHaveCount(0);
         await inspector.getByRole('button', { name: 'Global', exact: true }).click();
-        await expect(scope.getByRole('heading')).toHaveText('Reported components — all teams');
-        await expect(scope.locator('tbody tr')).toHaveCount(3);
+        await expect(scope.locator('h4')).toContainText('All teams');
+        await expect(scope.locator('dt')).toHaveCount(3);
     });
 
     test('filters Changes requested independently of Awaiting review and survives reload', async ({ page }) => {
@@ -435,9 +435,10 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
             await mockShell(page, group);
             const inspector = await openAssessment(page, group);
             const reported = inspector.getByTestId('reported-finding-scope');
-            await expect(reported.locator('tbody tr')).toHaveCount(1);
-            await expect(reported.locator('tbody td').first()).toContainText('1.0, 2.0, 3.0');
-            await expect(reported.locator('tbody td').first()).toContainText('30.0');
+            await expect(reported.locator('h5')).toHaveCount(30);
+            await expect(reported.locator('h5').first()).toHaveText('Product 1.0');
+            await expect(reported.locator('h5').last()).toHaveText('Product 30.0');
+            expect(await reported.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
             await inspector.getByRole('tab', { name: /Context/ }).click();
             await inspector.getByRole('button', { name: 'Inspect finding locations' }).click();
             const checkMatrix = async () => {
@@ -501,10 +502,12 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
         const inspector = await openAssessment(page, group);
         const assertScope = async (scope: ReturnType<Page['getByTestId']>, team = false) => {
             await expect(scope).toBeVisible();
-            const rows = scope.locator('tbody tr');
-            await expect(rows).toHaveCount(2);
-            await expect(rows.nth(0).locator('td')).toHaveText(['1.0', 'node-lib', '1.2.0', team ? 'Not affected' : 'In triage']);
-            await expect(rows.nth(1).locator('td')).toHaveText(['2.0', 'node-lib', '1.7.0', 'Not affected']);
+            await expect(scope.locator('h5, dt, dd')).toHaveText([
+                'Product 1.0', 'node-lib 1.2.0', team ? 'Not affected' : 'In triage',
+                'Product 2.0', 'node-lib 1.7.0', 'Not affected',
+            ]);
+            await expect(inspector.getByRole('heading', { name: 'Saved Global decision', exact: true })).toHaveCount(0);
+            await expect(inspector.getByRole('button', { name: 'Inspect code evidence' })).toHaveCount(0);
         };
         await assertScope(inspector.getByTestId('reported-finding-scope'));
         await inspector.getByTestId('review-team-tab').filter({ hasText: 'K-Core' }).click();

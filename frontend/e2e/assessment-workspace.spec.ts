@@ -149,6 +149,63 @@ test.describe('Assessment workspace', () => {
         await mockShell(page);
     });
 
+    test('analysts see the ticket with the decision and need it for configured decisions', async ({ page }) => {
+        await page.setViewportSize({ width: 1680, height: 1000 });
+        await page.route('**/auth/me', route => route.fulfill({ json: { username: 'ana', role: 'ANALYST', teams: ['Security'] } }));
+        await page.route('**/api/version', route => route.fulfill({ json: { version: '1.0.0', ticket_required_states: ['EXPLOITABLE', 'RESOLVED', 'IN_TRIAGE'] } }));
+        const pane = await selectVulnerability(page);
+        await pane.getByRole('tab', { name: /Assessment/ }).click();
+        await pane.getByTestId('review-team-tab').filter({ hasText: 'Security' }).click();
+        const decision = pane.locator('#analysis-state-select');
+        const ticket = pane.getByLabel('Ticket reference', { exact: true });
+        const submit = pane.getByTestId('assessment-submit-button');
+        const choose = async (label: string) => {
+            await decision.click();
+            await page.locator('.select-option').filter({ hasText: label }).first().click();
+        };
+        const field = pane.getByTestId('ticket-field');
+        const ticketPosition = () => field.evaluate(el => {
+            const grid = el.closest('.decision-fields')!.getBoundingClientRect();
+            const rect = el.getBoundingClientRect();
+            return [rect.x - grid.x, rect.y - grid.y, rect.width];
+        });
+        await expect(ticket).toBeVisible();
+        const fieldStyle = (el: Element) => {
+            const style = getComputedStyle(el);
+            return [style.height, style.borderRadius, style.fontSize, style.paddingLeft, style.backgroundColor];
+        };
+        expect(await pane.getByTestId('ticket-field').evaluate(fieldStyle)).toEqual(await decision.evaluate(fieldStyle));
+        await expect(pane.getByText('Review checks')).toHaveCount(0);
+        await pane.locator('#analysis-details-textarea').fill('Checked the parser.');
+        await choose('Exploitable');
+        await expect(ticket).toHaveAttribute('aria-required', 'true');
+        await expect(submit).toBeDisabled();
+        await ticket.fill('SEC-123');
+        await expect(submit).toBeEnabled();
+        await ticket.press('Enter');
+        await expect(ticket).toHaveValue('');
+        await expect(pane.getByRole('button', { name: 'Remove ticket SEC-123' })).toBeVisible();
+        await ticket.fill('SEC-123, SEC-124');
+        await expect(pane.getByRole('button', { name: 'Remove ticket SEC-123' })).toHaveCount(1);
+        await pane.getByRole('button', { name: 'Remove ticket SEC-124' }).click();
+        await submit.click();
+        const review = page.getByRole('dialog', { name: 'Review Assessment Before Submitting' });
+        await expect(review.getByText('SEC-123', { exact: true })).toBeVisible();
+        await review.getByRole('button', { name: 'Close assessment review' }).click();
+        const desktop = await ticketPosition();
+        await choose('Not Affected');
+        expect(await ticketPosition()).toEqual(desktop);
+        await expect(pane.getByRole('button', { name: 'Remove ticket SEC-123' })).toBeVisible();
+        await expect(ticket).toHaveAttribute('aria-required', 'false');
+        await expect(pane.locator('#justification-select')).toBeVisible();
+        await page.setViewportSize({ width: 390, height: 900 });
+        await expect(ticket).toBeVisible();
+        const phone = await ticketPosition();
+        await choose('Exploitable');
+        expect(await ticketPosition()).toEqual(phone);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    });
+
     test('keeps component scope in the backlog with a card fallback on phones', async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
         const group = {

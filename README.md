@@ -12,6 +12,15 @@ a clearer, more approachable way to handle software vulnerability reviews.
 
 By default, mosa connects to Dependency-Track at `/api/v1` on the configured frontend HTTPS origin. Set `MOSA_DT_API_URL` for a separate API host or path prefix.
 
+Analysts and reviewers can add ticket tags in a fixed position beside the decision,
+or immediately below it on narrow screens.
+For **Not Affected**, Global places **Response** beside **Justification** when space permits.
+**Exploitable**, **Resolved** and **In Triage** require tickets by default.
+System administrators can choose the required decisions under [Settings → Behaviour → Assessment tickets](docs/configuration.md#assessment-tickets).
+Unchecked decisions accept a blank ticket. Global shows inherited team tickets as locked tags.
+Reviewers can add a separate reference, and need one only if a required
+Global decision has no current team ticket.
+
 Under **Settings → User roles → Assessment emails**, sysadmins can enable email display in mosa and email export to Dependency-Track independently. Both default to off. MCP assessments use the token owner’s email. Exports can replace the agent name with a generic MCP marker. The User roles page also lists users with an open live-update connection.
 
 **Upgrading an existing installation?** The packaged container keeps seven daily backups and takes a separate backup before starting a new image. Follow the [migration guide for packaged deployments](docs/migration.md).
@@ -142,6 +151,7 @@ Open `/login`, choose **Sign in with SSO**, then **Continue as reviewer** on the
 mock Dependency-Track page. Inspect services with `pm2 list` or `pm2 logs`.
 In **Vulnerable Project**, search for `MOSA-DEMO` with lifecycle filters cleared to
 see [three completed approval examples](test_setup/README.md#approval-examples) and [three MCP assessment examples](test_setup/README.md#mcp-assessment-examples).
+Add [sample code evidence](test_setup/README.md#code-evidence-example) to inspect an InventoryTeam call path in **Code Evidence**.
 Stop the stack with:
 
 ```bash
@@ -230,14 +240,12 @@ constraints, and CI conventions.
 1. Search for a project on the dashboard and open it to review vulnerabilities
    across its versions. Enter a CVE to open it directly in the selected project.
 2. Filter by lifecycle, team, component, version, or evidence; open a finding
-   for context and assessment details. Each team's assessment shows its own
-   reported component names and versions, their product versions, and that
-   team's saved decisions. Global explicitly shows all teams' findings. Equivalent release/component versions are comma-grouped;
-   different release coverage or decisions remain separate. Long team-mapping
-   lists show a compact preview with expandable details.
+   for context and assessment details. The assessment sidebar groups reported
+   components by product version. Each row shows the team's saved decision or
+   **Not assessed**. Global shows the saved finding decisions across all teams.
+   Long team-mapping lists show a compact preview with expandable details.
    Resizing the screen keeps the selected team and unsaved assessment fields.
-   The advisory uses labelled icons
-   and hover explanations; component coverage stays in the reported-components table.
+   The advisory uses labelled icons and hover explanations.
    Combined decisions use the [shared assessment order](docs/assessment-model.md#the-global-decision),
    with False positive the least concerning completed outcome.
    The project toolbar’s **History** reopens recently viewed or changed vulnerabilities, including
@@ -252,7 +260,7 @@ constraints, and CI conventions.
    **Clear Global assessment…** clears Global fields and Awaiting review
    while keeping all team assessments, even without a saved General block;
    a [team overview](docs/screens.md#team-overview)
-   beside the Global decision shows team coverage and rationale. Teams
+   beside the Global decision shows coverage, decisions and review status. Select a team for its rationale. Teams
    without their own assessment are identified as using Global when it covers
    them. A team summary can fill the Global draft when it differs. A save never drops another team's assessment; a
    block it leaves out is kept as historical, and a team's historical block

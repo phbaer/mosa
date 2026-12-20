@@ -161,8 +161,10 @@ def check_manifest(
                 },
             },
         }
-    if "assessment_emails" not in manifest["config"]:
-        manifest = {**manifest, "config": {**manifest["config"], "assessment_emails": {"absent": True}}}
+    # Settings added after a dump was written are absent from it.
+    for name in ("assessment_emails", "ticket_required_states"):
+        if name not in manifest["config"]:
+            manifest = {**manifest, "config": {**manifest["config"], name: {"absent": True}}}
     checked.manifest = manifest
 
     for name in schemas.ENTITY_ORDER:

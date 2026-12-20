@@ -84,11 +84,12 @@ async def test_preview_save_and_read_build_the_snapshot_once(service, caplog):
 async def test_several_saves_in_a_row_keep_the_snapshot(service):
     token = _token()
     await _save(service, token)
-    await _save(service, token, state="EXPLOITABLE", details="Reachable after all.")
+    await _save(service, token, state="EXPLOITABLE", ticket="SEC-42", details="Reachable after all.")
     after = await service.get_vulnerability(token, **READ)
 
     assert _builds() == 1
     assert _team_a(after)["state"] == "EXPLOITABLE"
+    assert _team_a(after)["ticket"] == "SEC-42"
     assert _snapshot_states()[F1] == "EXPLOITABLE"
 
 

@@ -8,8 +8,6 @@ export function useAssessmentDrafts() {
         details: '',
         justification: 'NOT_SET',
         assigned: [],
-        evidenceReviewed: false,
-        versionCoverageChecked: false,
         ticket: '',
     })
     const formTouched = ref(false)
