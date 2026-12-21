@@ -55,10 +55,14 @@ in the same change. The regular and real-stack suites run Chromium, Firefox, and
 WebKit. CI runs all three engines on Linux. The real-stack check runs independently,
 with a disposable instance, the production frontend, and local Dependency-Track/SSO mocks. All browser checks gate the image build and upload
 separate reports and traces. The documentation command captures each image once in Chromium.
+The `build-frontend` job type-checks and builds the frontend once; all browser
+jobs serve that artifact. Chromium runs in one job, Firefox in two
+shards and WebKit in four. Chromium and Firefox use two workers, WebKit a single worker and a
+90-second limit per journey. Set `PLAYWRIGHT_WORKERS` to tune overall concurrency.
 With `CI` set, the regular configuration builds the frontend and serves it
-with `vite preview` to keep server memory use bounded. E2E tests run with two
-workers for Chromium and Firefox. WebKit runs in two shards, each with a single
-worker and a 90-second limit per journey. Set `PLAYWRIGHT_WORKERS` to tune overall concurrency. The
+with `vite preview` to keep server memory use bounded. `MOSA_E2E_PREBUILT=1`
+serves the existing `frontend/dist` instead; run `npm run build` first, as an
+outdated build is not detected. The
 regular suite starts a Vite server that keeps `/api/events` open so ordinary
 review flows see a stable connection. Tests can override the stream to exercise
 reconnects. Other API requests without a Playwright mock return 404.

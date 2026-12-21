@@ -6,10 +6,15 @@ const port = Number(process.env.MOSA_E2E_PORT || 5173);
 const baseURL = `http://localhost:${port}`;
 
 // CI serves a production build to keep the server's memory use bounded.
+// MOSA_E2E_PREBUILT=1 serves the existing dist/ without building it again.
+const preview = `npm run preview -- --port ${port} --strictPort`;
+const serverCommand = () => {
+    if (process.env.MOSA_E2E_PREBUILT === '1') return preview;
+    return process.env.CI ? `npm run build && ${preview}` : `npm run dev -- --port ${port} --strictPort`;
+};
+
 export const frontendServer = {
-    command: process.env.CI
-        ? `npm run build && npm run preview -- --port ${port} --strictPort`
-        : `npm run dev -- --port ${port} --strictPort`,
+    command: serverCommand(),
     url: baseURL,
     timeout: 180000,
 };
