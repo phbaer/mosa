@@ -119,8 +119,13 @@ argument to a versioned tag or digest when a reproducible external build needs
 an explicit override. Pull-request runs cancel superseded workflow executions,
 and image publication waits for mosa Python, frontend, and
 browser tests. Frontend jobs select Node.js 26 and reuse npm's download cache.
-The single-platform image builds reuse inline cache metadata from the `dev`
-images and exclude CI virtual environments from their build contexts. SBOM
+The backend and browser test jobs also reuse uv's cache, keyed on `uv.lock`;
+`setup-uv` caches by default only on GitHub-hosted runners, so the workflow
+enables it. The image and release jobs do not restore uv's cache: uv does not
+hash already unpacked packages again, and pull-request code can write to a
+cache. npm checks cached downloads against the lockfile. Both caches need the
+runner's Actions cache server. The single-platform image builds use no layer
+cache and exclude CI virtual environments from their build contexts. SBOM
 generation is reproducible and consumes frozen dependency state without
 rewriting project manifests or lockfiles in CI.
 The committed frontend lockfile resolves packages only from the default
