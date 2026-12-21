@@ -6,7 +6,7 @@
   "anchor": "2026-01-01T00:00:00Z",
   "vulnerabilities": {
     "count": 40000,
-    "sources": {"NVD": 6, "GITHUB": 3, "OSV": 2, "INTERNAL": 1},
+    "sources": {"NVD": 7, "GITHUB": 3, "OSV": 2},
     "severities": {"CRITICAL": 1, "HIGH": 3, "MEDIUM": 4, "LOW": 3, "INFO": 1, "UNASSIGNED": 1},
     "cvss_v3_ratio": 0.8,
     "description_ratio": 0.8,

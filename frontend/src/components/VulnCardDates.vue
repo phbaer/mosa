@@ -15,9 +15,10 @@ const findingDates = computed(() => {
   ]
   const now = new Date()
   return entries.flatMap(({ kind, label, timestamp }) => {
-    if (timestamp == null || !Number.isFinite(timestamp) || timestamp <= 0) return []
-    const when = new Date(timestamp)
-    if (!Number.isFinite(when.getTime())) return []
+    const when = new Date(timestamp ?? Number.NaN)
+    const known = timestamp != null && Number.isFinite(timestamp) && timestamp > 0 && Number.isFinite(when.getTime())
+    // The published date always has its place in the card, even when it is unknown.
+    if (!known) return kind === 'publication' ? [{ kind, label, date: '', age: 'unknown' }] : []
     const date = when.toISOString().slice(0, 10)
     const days = Math.floor(now.getTime() / 86_400_000) - Math.floor(timestamp / 86_400_000)
     const months = (now.getUTCFullYear() - when.getUTCFullYear()) * 12
@@ -31,19 +32,21 @@ const findingDates = computed(() => {
 </script>
 
 <template>
-  <span v-if="findingDates.length" data-testid="vulnerability-dates" class="tabular-nums" :class="compact ? 'inline-flex flex-wrap gap-x-2' : 'col-span-2 grid grid-cols-subgrid'">
+  <span data-testid="vulnerability-dates" class="tabular-nums" :class="compact ? 'inline-flex flex-wrap gap-x-2' : 'flex flex-col items-start gap-0.5'">
     <time
       v-for="entry in findingDates"
       :key="entry.kind"
-      :datetime="entry.date"
+      :datetime="entry.date || undefined"
       :aria-label="`${entry.label} ${entry.age}`"
-      :title="`${entry.label} ${entry.date}`"
-      class="inline-flex items-center gap-1 whitespace-nowrap"
-      :class="{ 'col-start-2': !compact && entry.kind === 'attribution' }"
+      :title="entry.date ? `${entry.label} ${entry.date}` : `${entry.label} date not known`"
+      class="inline-flex items-center gap-2 whitespace-nowrap"
     >
-      <CalendarDays v-if="entry.kind === 'publication'" :size="14" class="text-gray-400" aria-hidden="true" />
-      <Box v-else :size="14" class="text-gray-400" aria-hidden="true" />
-      <span class="text-gray-400">{{ entry.label }}</span>
+      <!-- The label group has a fixed width, so the values line up across the published and discovered rows. -->
+      <span class="inline-flex w-[5.5rem] shrink-0 items-center gap-1">
+        <CalendarDays v-if="entry.kind === 'publication'" :size="14" class="text-gray-400" aria-hidden="true" />
+        <Box v-else :size="14" class="text-gray-400" aria-hidden="true" />
+        <span class="text-gray-400">{{ entry.label }}</span>
+      </span>
       <span>{{ entry.age }}</span>
     </time>
   </span>

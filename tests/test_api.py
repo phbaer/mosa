@@ -1296,7 +1296,7 @@ async def test_get_grouped_vulns_task_flow(client, mock_dt_client):
             },
         },
         {
-            "vulnerability": {"vulnId": "CVE-2026-TEAM-PARTIAL", "severity": "MEDIUM"},
+            "vulnerability": {"vulnId": "CVE-2019-0676", "severity": "MEDIUM"},
             "component": {"name": "c3", "uuid": "comp3", "version": "1.0"},
             "analysis": {
                 "state": "IN_TRIAGE",
@@ -1341,7 +1341,7 @@ async def test_get_grouped_vulns_task_flow(client, mock_dt_client):
     ids = {item["id"] for item in data}
     assert "CVE-1" in ids
     assert "CVE-OPEN" in ids
-    assert "CVE-2026-TEAM-PARTIAL" in ids
+    assert "CVE-2019-0676" in ids
 
     open_group = next(item for item in data if item["id"] == "CVE-OPEN")
     assert len(open_group["affected_versions"]) == 1
@@ -1349,7 +1349,7 @@ async def test_get_grouped_vulns_task_flow(client, mock_dt_client):
     assert open_comp["analysis_state"] == "IN_TRIAGE"
     assert "[Status: Pending Review]" in open_comp["analysis_details"]
 
-    partial_group = next(item for item in data if item["id"] == "CVE-2026-TEAM-PARTIAL")
+    partial_group = next(item for item in data if item["id"] == "CVE-2019-0676")
     assert len(partial_group["affected_versions"]) == 1
     partial_comp = partial_group["affected_versions"][0]["components"][0]
     assert partial_comp["analysis_state"] == "IN_TRIAGE"

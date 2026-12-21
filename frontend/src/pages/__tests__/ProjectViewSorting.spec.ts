@@ -65,7 +65,7 @@ describe('ProjectView.vue Sorting', () => {
         },
     ]
 
-    it('sorts by rescored severity (default desc)', async () => {
+    it('sorts by exploitation, then rescored severity (default desc)', async () => {
         vi.mocked(getGroupedVulns).mockResolvedValue(mockGroups as any)
 
         const wrapper = await mountProjectView({ routeName: 'TestProject' })
@@ -158,7 +158,7 @@ describe('ProjectView.vue Sorting', () => {
         await updateProjectViewState(wrapper, { statusFilters: ['NOT_SET', 'INCOMPLETE', 'INCONSISTENT', 'ASSESSED'] })
 
         let cards = wrapper.findAll('.vuln-group-card')
-        // Default sort is rescored-severity desc (HIGH vs HIGH) -> fall back to ID asc
+        // Default sort is exploitation desc: no KEV or EPSS data, rescored tie (HIGH vs HIGH) -> ID asc
         expect(cards[0]!.attributes('data-id')).toBe('CVE-2023-AAA')
         expect(cards[1]!.attributes('data-id')).toBe('CVE-2023-BBB')
 

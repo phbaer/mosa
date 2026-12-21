@@ -37,3 +37,5 @@ The product began as DTVP, transitioned to River under ADR 0013, and now uses mo
 | [0021: Independent administration and assessment review permissions](0021-user-management.md) | Accepted | Implemented on feature branch |
 | [0022: Recover evidence links from the saved revision](0022-evidence-recovery.md) | Proposed | Implemented on working branch |
 | [0023: Dependency-Track transport](0023-dependency-track-transport.md) | Proposed | Implemented in working tree |
+| [0036: Order vulnerabilities by exploitation evidence and EPSS](0036-exploitation-order.md) | Accepted | Implemented on feature branch |
+| [0037: System statistics, configurable timers and scheduled database rebuilds](0037-system-statistics-and-maintenance.md) | Accepted | Implemented on feature branch |

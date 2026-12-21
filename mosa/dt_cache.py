@@ -15,6 +15,7 @@ from typing import Any
 
 import httpx
 
+from . import system_timers
 from .assessment_model import (
     canonical_assessment_text,
     parse_assessment,
@@ -199,7 +200,7 @@ def export_retry_delay_seconds(attempts: int) -> int:
     return min(900, 60 * 2 ** min(attempts - 10, 4))
 
 
-def _refresh_seconds_from_env() -> int:
+def refresh_seconds_from_env() -> int:
     """The background refresh interval; an unusable value falls back to the
     default instead of stopping the start."""
     try:
@@ -473,6 +474,17 @@ ARCHIVE_READS_PER_FINDINGS_READ = 3
 
 
 class CacheManager:
+    @property
+    def refresh_interval_seconds(self) -> int:
+        """The background refresh interval; the system settings can change it while the process runs."""
+        if self._refresh_interval_override is not None:
+            return self._refresh_interval_override
+        return system_timers.seconds("dt_cache_refresh")
+
+    @refresh_interval_seconds.setter
+    def refresh_interval_seconds(self, value: int | None) -> None:
+        self._refresh_interval_override = value
+
     def __init__(
         self,
         base_path: str = None,
@@ -485,11 +497,7 @@ class CacheManager:
         self.base_path = base_path or get_dt_cache_path()
         # Per project: analyses read one by one at its last findings read.
         self.last_analysis_reads: dict[str, int] = {}
-        self.refresh_interval_seconds = (
-            _refresh_seconds_from_env()
-            if refresh_interval_seconds is None
-            else refresh_interval_seconds
-        )
+        self._refresh_interval_override = refresh_interval_seconds
         self.memory_cache_max_entries = (
             _positive_int_env("MOSA_DT_MEMORY_CACHE_MAX_ENTRIES", 256)
             if memory_cache_max_entries is None

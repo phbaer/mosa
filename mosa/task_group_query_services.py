@@ -9,6 +9,9 @@ from concurrent.futures import Future
 from functools import cache
 from typing import Any
 
+from .epss_services import get_service as get_epss_service
+from .epss_services import group_epss as epss_group_score
+from .epss_services import group_epss_rank as epss_group_rank
 from .evidence_services import evidence_counts, evidence_sources
 from .first_seen import (
     BASIS_ATTRIBUTED,
@@ -639,9 +642,49 @@ def _matches_task_group_fields(
     return True
 
 
-def _task_group_sort_key(row: dict[str, Any], sort_by: str) -> tuple[Any, str]:
+# Without an EPSS score a finding sorts at 0.05, the same as mCVAF DEC-03.
+EPSS_WITHOUT_SCORE = 0.05
+
+
+def _exploitation_context() -> dict[str, Any]:
+    """KEV and EPSS as they are now. The revision keys cached sort orders."""
+    evidence = get_ssvc_enrichment_service().filter_snapshot()
+    epss = get_epss_service().snapshot()
+    return {
+        "evidence": evidence,
+        "epss": epss["scores"],
+        "epss_percentiles": epss["percentiles"],
+        "revision": (evidence["revision"], epss["revision"]),
+    }
+
+
+def group_epss(fields: dict[str, Any], scores: dict[str, float]) -> float | None:
+    """The highest EPSS of the group's CVE identifiers, or None when none has a score."""
+    return epss_group_score([fields["id"], *fields["aliases"]], scores)
+
+
+def group_epss_percentile(
+    fields: dict[str, Any], scores: dict[str, float], percentiles: dict[str, float]
+) -> float | None:
+    """The percentile of the CVE that sets the group's EPSS, or None when unscored."""
+    rank = epss_group_rank([fields["id"], *fields["aliases"]], scores, percentiles)
+    return rank[1] if rank else None
+
+
+def _exploitation_primary(fields: dict[str, Any], exploitation: dict[str, Any]) -> tuple[int, float, float]:
+    """KEV listed first, then the highest EPSS of the group's CVEs, then rescored CVSS."""
+    kev = 1 if "KEV" in evidence_sources(fields, exploitation["evidence"]) else 0
+    epss = group_epss(fields, exploitation["epss"])
+    return kev, EPSS_WITHOUT_SCORE if epss is None else epss, fields["rescored_score"]
+
+
+def _task_group_sort_key(
+    row: dict[str, Any], sort_by: str, exploitation: dict[str, Any] | None = None,
+) -> tuple[Any, str]:
     fields = row["fields"]
-    if sort_by == "analysis":
+    if sort_by == "exploitation":
+        primary: Any = _exploitation_primary(fields, exploitation or _exploitation_context())
+    elif sort_by == "analysis":
         primary: Any = ANALYSIS_STATE_ORDER.get(fields["technical_state"], 99)
     elif sort_by == "component":
         primary = min(fields["component_names_lower"], default="")
@@ -1379,8 +1422,11 @@ def _sorted_row_indices(
     index: dict[str, Any],
     sort_by: str,
     sort_order: str,
+    exploitation: dict[str, Any] | None = None,
 ) -> array:
-    key = (sort_by, sort_order)
+    # KEV and EPSS change without changing the index, so their order is keyed by
+    # revision; only the current revision is kept.
+    key = (sort_by, sort_order, exploitation["revision"]) if sort_by == "exploitation" else (sort_by, sort_order)
     lock = _get_cache_lock(index)
     with lock:
         sort_cache = index.setdefault("sort_cache", {})
@@ -1403,11 +1449,14 @@ def _sorted_row_indices(
             "I",
             sorted(
                 range(len(rows)),
-                key=lambda row_index: _task_group_sort_key(rows[row_index], sort_by),
+                key=lambda row_index: _task_group_sort_key(rows[row_index], sort_by, exploitation),
                 reverse=sort_order != "asc",
             ),
         )
         with lock:
+            if sort_by == "exploitation":
+                for stale in [k for k in sort_cache if k[0] == "exploitation" and k != key]:
+                    del sort_cache[stale]
             existing = sort_cache.setdefault(key, sorted_indices)
             sort_inflight.pop(key, None)
             pending.set_result(existing)
@@ -1558,6 +1607,7 @@ def query_task_groups(
         index = build_task_group_query_index(groups)
     rows = index["rows"]
     evidence_snapshot = get_ssvc_enrichment_service().filter_snapshot()
+    exploitation = _exploitation_context()
     evidence_set = _normalized_upper_set(evidence or [])
     flag_set = _normalized_upper_set(flags or [])
 
@@ -1605,7 +1655,7 @@ def query_task_groups(
     team_assessment = str(team_assessment or "ANY").upper() if selected_teams else "ANY"
     cache_key += (tuple(sorted(flag_set)),)
     cache_key += (tuple(sorted(set(ranges))),)
-    cache_key += (tuple(sorted(evidence_set)), evidence_snapshot["revision"], team_assessment, tuple(sorted(selected_teams)))
+    cache_key += (tuple(sorted(evidence_set)), evidence_snapshot["revision"], exploitation["revision"], team_assessment, tuple(sorted(selected_teams)))
     while True:
         reservation = _reserve_query_cache_entry(
             index,
@@ -1741,6 +1791,7 @@ def query_task_groups(
                     key=lambda row_index: _task_group_sort_key(
                         rows[row_index],
                         sort_by,
+                        exploitation,
                     ),
                     reverse=sort_order != "asc",
                 )
@@ -1750,6 +1801,7 @@ def query_task_groups(
                     index,
                     sort_by,
                     sort_order,
+                    exploitation,
                 )
             counts = None
             if include_counts:
@@ -1903,7 +1955,18 @@ def query_task_groups(
         else None
     )
     response = {
-        "items": [{**row["group"], "evidence_sources": evidence_sources(row["fields"], evidence_snapshot)} for row in window],
+        "items": [
+            {
+                **row["group"],
+                "evidence_sources": evidence_sources(row["fields"], evidence_snapshot),
+                # The highest EPSS of the group's CVEs; null when none is scored.
+                "epss": group_epss(row["fields"], exploitation["epss"]),
+                "epss_percentile": group_epss_percentile(
+                    row["fields"], exploitation["epss"], exploitation["epss_percentiles"]
+                ),
+            }
+            for row in window
+        ],
         "total": index["total"],
         "filtered": filtered_count,
         "offset": effective_offset,

@@ -460,7 +460,9 @@ test.describe('Vulnerability View and Rescoring', () => {
                 await expect(header).toBeInViewport({ ratio: 0.9999 });
                 await expect(tabs).toBeInViewport({ ratio: 0.9999 });
 
-                await content.focus();
+                // Focus only the advisory: a plain focus() would also scroll a
+                // clipping ancestor by a few pixels and move the fixed header.
+                await content.evaluate(el => (el as HTMLElement).focus({ preventScroll: true }));
                 await page.keyboard.press('End');
                 await expect.poll(() => content.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
                 await expect.poll(() => content.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);

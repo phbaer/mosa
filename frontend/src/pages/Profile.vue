@@ -5,6 +5,7 @@ import { BadgeCheck, Camera, Check, Copy, RotateCcw, ShieldUser, Trash2, UserRou
 import AccountAvatar from '../components/AccountAvatar.vue'
 import MembershipPicker from '../components/MembershipPicker.vue'
 import { deleteAccountPicture, getAccountProfile, setAccountPicture, setBacklogTeams, type AccountProfile } from '../lib/api'
+import { BUILT_IN_SORT, SORT_OPTIONS, clearDefaultSort, loadDefaultSort, saveDefaultSort, type SortOrder, type SortPreference } from '../lib/projectVulnSort'
 
 const { t } = useI18n()
 const reloadAccount = inject<() => Promise<void>>('reloadCurrentUser')
@@ -22,8 +23,32 @@ async function load() {
     try {
         profile.value = await getAccountProfile()
         teams.value = [...(profile.value.backlog_teams ?? profile.value.teams ?? [])]
+        const saved = loadDefaultSort(profile.value.username)
+        sortSaved.value = saved
+        sortDraft.value = { ...saved }
     } catch { error.value = 'profile.loadError' }
 }
+// The default project sort is kept in this browser, per username.
+const sortSaved = ref<SortPreference>({ ...BUILT_IN_SORT })
+const sortDraft = ref<SortPreference>({ ...BUILT_IN_SORT })
+const sortChanged = computed(() => sortDraft.value.sortBy !== sortSaved.value.sortBy
+    || sortDraft.value.sortOrder !== sortSaved.value.sortOrder)
+const sortIsBuiltIn = computed(() => sortSaved.value.sortBy === BUILT_IN_SORT.sortBy
+    && sortSaved.value.sortOrder === BUILT_IN_SORT.sortOrder)
+function saveSortDefault() {
+    if (!profile.value) return
+    saveDefaultSort(profile.value.username, { ...sortDraft.value })
+    sortSaved.value = { ...sortDraft.value }
+    message.value = t('profile.sortSaved')
+}
+function resetSortDefault() {
+    if (!profile.value) return
+    clearDefaultSort(profile.value.username)
+    sortSaved.value = { ...BUILT_IN_SORT }
+    sortDraft.value = { ...BUILT_IN_SORT }
+    message.value = t('profile.sortResetDone')
+}
+const sortOrders: SortOrder[] = ['desc', 'asc']
 onMounted(load)
 
 async function save(change: () => Promise<void>) {
@@ -138,6 +163,32 @@ async function copySubject() {
                     </button>
                     <button class="secondary-action" type="button" :disabled="busy || (profile.backlog_teams == null && !teamDraftChanged)" @click="saveTeams(null)">
                         <RotateCcw :size="14" />{{ t('profile.reset') }}
+                    </button>
+                </div>
+            </section>
+            <section class="profile-panel p-4 sm:p-5" data-testid="profile-sort-default">
+                <h2 class="text-lg font-bold">{{ t('profile.sortTitle') }}</h2>
+                <p class="mt-1 text-sm text-gray-300">{{ t('profile.sortHelp') }}</p>
+                <div class="my-4 grid gap-3 sm:grid-cols-2">
+                    <label class="min-w-0">
+                        <span class="field-label">{{ t('profile.sortField') }}</span>
+                        <select v-model="sortDraft.sortBy" :disabled="busy" data-testid="sort-default-field" class="mt-1 w-full">
+                            <option v-for="option in SORT_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+                        </select>
+                    </label>
+                    <label class="min-w-0">
+                        <span class="field-label">{{ t('profile.sortDirection') }}</span>
+                        <select v-model="sortDraft.sortOrder" :disabled="busy" data-testid="sort-default-order" class="mt-1 w-full">
+                            <option v-for="order in sortOrders" :key="order" :value="order">{{ order === 'desc' ? t('profile.sortDescending') : t('profile.sortAscending') }}</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 border-t border-gray-700 pt-3">
+                    <button class="primary-action" type="button" :disabled="busy || !sortChanged" data-testid="sort-default-save" @click="saveSortDefault">
+                        <Check :size="15" />{{ t('profile.sortSave') }}
+                    </button>
+                    <button class="secondary-action" type="button" :disabled="busy || (sortIsBuiltIn && !sortChanged)" data-testid="sort-default-reset" @click="resetSortDefault">
+                        <RotateCcw :size="14" />{{ t('profile.sortReset') }}
                     </button>
                 </div>
             </section>

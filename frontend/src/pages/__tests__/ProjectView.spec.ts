@@ -17,7 +17,7 @@ vi.mock('../../lib/api', () => ({
         filtered: 0,
         offset: 0,
         limit: 250,
-        sort: 'rescored-severity',
+        sort: 'exploitation',
         order: 'desc',
     })),
     getStatistics: vi.fn(() => Promise.resolve({
@@ -574,7 +574,7 @@ describe('ProjectView.vue', () => {
             },
             offset: 0,
             limit: 250,
-            sort: 'rescored-severity',
+            sort: 'exploitation',
             order: 'desc',
         } as any)
 
@@ -595,7 +595,7 @@ describe('ProjectView.vue', () => {
         expect(getTaskVulnGroups).toHaveBeenCalledWith('task-windowed-list', expect.objectContaining({
             offset: 0,
             limit: 250,
-            sort: 'rescored-severity',
+            sort: 'exploitation',
             order: 'desc',
         }), {
             signal: expect.any(AbortSignal),
@@ -671,7 +671,7 @@ describe('ProjectView.vue', () => {
             },
             offset: 0,
             limit: 250,
-            sort: 'rescored-severity',
+            sort: 'exploitation',
             order: 'desc',
         } as any)
 
@@ -740,7 +740,7 @@ describe('ProjectView.vue', () => {
                 counts: { all: counts, filtered: counts },
                 offset: 0,
                 limit: 250,
-                sort: 'rescored-severity',
+                sort: 'exploitation',
                 order: 'desc',
                 partial,
                 partial_versions_completed: completed,
@@ -821,7 +821,7 @@ describe('ProjectView.vue', () => {
             counts: { all: counts, filtered: counts },
             offset: 0,
             limit: 250,
-            sort: 'rescored-severity',
+            sort: 'exploitation',
             order: 'desc',
             partial: true,
             partial_versions_completed: 29,
@@ -890,7 +890,7 @@ describe('ProjectView.vue', () => {
             },
             offset: 0,
             limit: 250,
-            sort: 'rescored-severity',
+            sort: 'exploitation',
             order: 'desc',
         } as any)
 
@@ -956,7 +956,7 @@ describe('ProjectView.vue', () => {
             },
             offset: 0,
             limit: 250,
-            sort: 'rescored-severity',
+            sort: 'exploitation',
             order: 'desc',
         } as any)
         const wrapper = await mountProjectView({ routeName: 'TestProject' })

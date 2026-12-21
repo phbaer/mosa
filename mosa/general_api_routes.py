@@ -68,6 +68,7 @@ from .dt_client import DTClient
 from .dt_text import export_text
 from .event_routes import progress_stream
 from .evidence_services import evidence_sources
+from .exploitation_statistics import exploitation_statistics
 from .finding_lifecycle_services import (
     ORIGIN_CARRIED_OVER_BY_ALIAS,
     ORIGIN_CARRIED_OVER_BY_SAME_ISSUE,
@@ -1208,7 +1209,7 @@ GROUP_QUERY_DEFAULTS: dict[str, Any] = {
     "cutoff_end": "",
     "attributed_before_days": None,
     "attribution_mode": "older",
-    "sort_by": "rescored-severity",
+    "sort_by": "exploitation",
     "sort_order": "desc",
     "offset": 0,
     "limit": 100,
@@ -1406,7 +1407,7 @@ def _register_task_routes(
         cutoff_end: str = "",
         attributed_before_days: int | None = Query(default=None, ge=1),
         attribution_mode: str = Query("older", pattern="^(older|younger)$"),
-        sort: str = Query("rescored-severity"),
+        sort: str = Query("exploitation"),
         order: str = Query("desc", pattern="^(asc|desc)$"),
         offset: int = Query(0, ge=0),
         cursor: str = "",
@@ -1553,7 +1554,7 @@ def _register_task_routes(
         cutoff_end: str = "",
         attributed_before_days: int | None = Query(default=None, ge=1),
         attribution_mode: str = Query("older", pattern="^(older|younger)$"),
-        sort: str = Query("rescored-severity"),
+        sort: str = Query("exploitation"),
         order: str = Query("desc", pattern="^(asc|desc)$"),
         offset: int = Query(0, ge=0),
         cursor: str = "",
@@ -1689,6 +1690,7 @@ def _register_task_routes(
             grouped = task.get("result") if isinstance(task.get("result"), list) else []
 
         stats = await asyncio.to_thread(deps.calculate_statistics, grouped)
+        stats["exploitation"] = await asyncio.to_thread(exploitation_statistics, grouped)
         stats.update(task.get("_statistics_rollup") or {})
         return stats
 
@@ -1758,6 +1760,7 @@ def _register_statistics_route(
                 combined_data, project_boms={}, processed_boms=bom_cache_map, include_dependency_paths=False
             )
             stats = deps.calculate_statistics(grouped)
+            stats["exploitation"] = exploitation_statistics(grouped)
             stats.update(
                 build_grouped_vuln_statistics_rollup(
                     versions,

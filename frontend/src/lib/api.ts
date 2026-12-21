@@ -2089,3 +2089,82 @@ export const previewInstanceRestore = async (filename: string) =>
     (await api.post<RestorePreview>(backupPath + '/preview', { filename })).data
 export const confirmInstanceRestore = async ({ filename, revision }: RestorePreview) =>
     (await api.post(backupPath + '/restore', { filename, revision })).data
+
+export interface SystemTimer {
+    name: string
+    label: string
+    description: string
+    owner: string
+    minimum_seconds: number
+    maximum_seconds: number
+    default_seconds: number
+    override_seconds: number | null
+    effective_seconds: number
+    configurable: boolean
+    runs: number
+    failures: number
+    last_status: 'never' | 'ok' | 'error' | 'cancelled'
+    last_error: string | null
+    last_started_at: string | null
+    last_finished_at: string | null
+    last_duration_ms: number | null
+    next_due_at: string | null
+}
+export interface VacuumPolicy {
+    enabled: boolean
+    interval_hours: number
+    min_free_ratio: number
+    max_size_mb: number
+}
+export interface RebuildResult {
+    key: string
+    status: 'ok' | 'busy' | 'failed' | 'skipped' | 'missing'
+    reason: string
+    error: string | null
+    started_at: string
+    finished_at?: string
+    duration_ms?: number
+    bytes_before?: number
+    bytes_after?: number
+}
+export interface ManagedDatabaseStats {
+    key: string
+    label: string
+    file: string
+    exists: boolean
+    size_bytes: number
+    wal_bytes: number
+    shm_bytes: number
+    page_size?: number
+    page_count?: number
+    free_pages?: number
+    reclaimable_bytes?: number
+    free_ratio?: number
+    journal_mode?: string
+    auto_vacuum?: string
+    tables: { name: string; rows: number }[]
+    entries?: number
+    error: string | null
+    state: RebuildResult | null
+}
+export interface SystemOverview {
+    process: {
+        version: string
+        python: string
+        pid: number
+        started_at: string
+        uptime_seconds: number
+    }
+    timers: SystemTimer[]
+    databases: ManagedDatabaseStats[]
+    unmanaged_files: { path: string; size_bytes: number; modified_at: string }[]
+    vacuum_policy: VacuumPolicy
+}
+const systemPath = '/settings/system'
+export const getSystemOverview = async () => (await api.get<SystemOverview>(systemPath)).data
+export const setTimerInterval = async (name: string, seconds: number | null) =>
+    (await api.put<SystemTimer>(`${systemPath}/timers/${encodeURIComponent(name)}`, { seconds })).data
+export const saveVacuumPolicy = async (policy: VacuumPolicy) =>
+    (await api.put<VacuumPolicy>(`${systemPath}/vacuum-policy`, policy)).data
+export const vacuumDatabase = async (key: string) =>
+    (await api.post<RebuildResult>(`${systemPath}/databases/${encodeURIComponent(key)}/vacuum`)).data

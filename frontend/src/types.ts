@@ -229,6 +229,10 @@ export interface GroupedVuln {
     original_severity?: string;
     ssvc_summary?: import('./lib/ssvc').SsvcSummary;
     evidence_sources?: string[];
+    /** Highest EPSS of the group's CVEs; null when none is scored. */
+    epss?: number | null;
+    /** Percentile of the CVE that sets epss, among all scored CVEs; null when unscored. */
+    epss_percentile?: number | null;
     id: string; // CVE/VulnID
     title?: string;
     description?: string;
@@ -291,6 +295,34 @@ export interface Statistics {
     major_version_details?: Record<string, Record<string, number>>;
     major_version_severity_counts?: Record<string, Record<string, number>>;
     version_severity_counts?: Record<string, Record<string, number>>;
+    exploitation?: ExploitationStatistics;
+}
+
+/** Counts per vulnerability group. Each source reports its own status. */
+export interface ExploitationStatistics {
+    groups: number;
+    kev: {
+        listed_groups: number;
+        listed_findings: number;
+        listed_with_epss_0_1_plus: number;
+        status: 'ok' | 'stale' | 'not_loaded' | 'unavailable';
+        checked_at: string | null;
+    };
+    epss: {
+        scored_groups: number;
+        high_groups: number;
+        bands: Record<string, number>;
+        status: 'ok' | 'stale' | 'not_loaded';
+        model_version: string | null;
+        score_date: string | null;
+        checked_at: string | null;
+    };
+    /** Groups by the EPSS percentile of their most likely CVE; KEV-listed groups counted apart. */
+    prediction?: {
+        bands: Record<string, { groups: number; kev_groups: number }>;
+        /** The same counts crossed with CVSS score band, then EPSS band: matrix[cvssRow][band]. */
+        matrix?: Record<string, Record<string, { groups: number; kev_groups: number }>>;
+    };
 }
 
 export interface CacheStatus {

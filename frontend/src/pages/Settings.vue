@@ -27,6 +27,7 @@ import type { TeamGroupConfig, UserDirectory, UserProfile, SignInIdentity } from
 import AssessmentEmailSettingsPanel from '../components/AssessmentEmailSettingsPanel.vue'
 import BehaviourSettingPanel from '../components/BehaviourSettingPanel.vue'
 import InstanceBackupsPanel from '../components/InstanceBackupsPanel.vue'
+import SystemPanel from '../components/SystemPanel.vue'
 import WorkspaceCleanupPanel from '../components/WorkspaceCleanupPanel.vue'
 import MembershipPicker from '../components/MembershipPicker.vue'
 import RescoreRuleEditor from '../components/RescoreRuleEditor.vue'
@@ -785,6 +786,10 @@ watch(() => activeTab.value, (newTab) => {
             :class="settingsTabClass(activeTab === 'cleanup')" @click="selectTab('cleanup')">
             {{ t('settings.cleanup.title') }}
         </button>
+        <button v-if="isAdmin" type="button" role="tab" :aria-selected="activeTab === 'system'"
+            :class="settingsTabClass(activeTab === 'system')" @click="selectTab('system')">
+            {{ t('settings.system.title') }}
+        </button>
     </div>
 
     <InstanceBackupsPanel v-if="activeTab === 'backups' && isAdmin" />
@@ -793,6 +798,7 @@ watch(() => activeTab.value, (newTab) => {
     <div v-if="activeTab === 'behaviour' && isAdmin" class="space-y-6" data-testid="behaviour-settings">
         <BehaviourSettingPanel />
     </div>
+    <SystemPanel v-if="activeTab === 'system' && isAdmin" />
     <ExportQueuePanel v-if="activeTab === 'export' && user?.role === 'REVIEWER'" />
 
     <AccessTokensPanel

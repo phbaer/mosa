@@ -49,11 +49,13 @@ def test_interval_defaults_overrides_and_floor(monkeypatch):
     assert schedule.get_backup_retention_count() == 1
 
 
-async def test_the_loop_does_nothing_when_off(monkeypatch):
+async def test_the_loop_stays_idle_while_off_and_keeps_checking(monkeypatch):
     monkeypatch.setenv("MOSA_BACKUP_INTERVAL_SECONDS", "0")
     calls = []
     monkeypatch.setattr(schedule, "run_scheduled_backup_once", lambda: calls.append(1))
-    await asyncio.wait_for(schedule.run_backup_loop(), timeout=1)
+    # Off means the loop keeps running and looks again later; it never backs up.
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(schedule.run_backup_loop(), timeout=0.2)
     assert calls == []
     assert schedule.get_backup_status()["enabled"] is False
 

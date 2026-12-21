@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.routing import Route
 
-from . import production_security
+from . import production_security, system_timers
 from .access_token_routes import create_access_token_router
 from .access_token_services import access_token_store
 from .app_bootstrap import build_cors_origins, normalize_context_path
@@ -61,6 +61,7 @@ from .backup.maintenance import report_startup
 from .backup.schedule import get_backup_status, run_backup_loop
 from .code_evidence_routes import create_code_evidence_router
 from .code_evidence_services import CodeEvidenceStore
+from .database_maintenance import run_maintenance_loop
 from .dt_cache import cache_manager
 from .dt_client import (
     DTClient,
@@ -69,6 +70,7 @@ from .dt_client import (
     get_client,
     get_shared_client,
 )
+from .epss_services import run_epss_refresh_loop
 from .event_hub import EventHub
 from .event_producers import (
     AssessmentEventProducer,
@@ -117,7 +119,6 @@ from .mcp_server import McpEndpoint, McpServerDeps
 from .product_interest import ProductInterest
 from .project_archive_routes import create_project_archive_router, prune_archive_tasks
 from .project_archive_services import (
-    get_project_archive_interval_seconds,
     get_project_archive_path,
     project_archive_snapshots_enabled,
     run_project_archive_snapshot_once,
@@ -303,12 +304,18 @@ async def _initialize_application_runtime() -> None:
         kev_refresh_task = asyncio.create_task(run_kev_refresh_loop())
         background_tasks.add(kev_refresh_task)
         kev_refresh_task.add_done_callback(background_tasks.discard)
+        epss_refresh_task = asyncio.create_task(run_epss_refresh_loop())
+        background_tasks.add(epss_refresh_task)
+        epss_refresh_task.add_done_callback(background_tasks.discard)
         snapshot_task = asyncio.create_task(run_project_archive_snapshot_loop())
         background_tasks.add(snapshot_task)
         snapshot_task.add_done_callback(background_tasks.discard)
         backup_task = asyncio.create_task(run_backup_loop())
         background_tasks.add(backup_task)
         backup_task.add_done_callback(background_tasks.discard)
+        maintenance_task = asyncio.create_task(run_maintenance_loop())
+        background_tasks.add(maintenance_task)
+        maintenance_task.add_done_callback(background_tasks.discard)
         grouped_task_cleanup = asyncio.create_task(
             run_grouped_vuln_task_cleanup_loop()
         )
@@ -754,54 +761,58 @@ api_router.include_router(
 
 async def run_grouped_vuln_task_cleanup_loop() -> None:
     while True:
-        await asyncio.sleep(60)
-        await prune_archive_tasks(
-            project_archive_tasks,
-            ttl_seconds=_get_grouped_vuln_task_ttl_seconds(),
-            max_retained=_get_grouped_vuln_task_max_retained(),
-            logger=logger,
-        )
-        removed = prune_grouped_vuln_tasks_impl(
-            tasks,
-            ttl_seconds=_get_grouped_vuln_task_ttl_seconds(),
-            max_terminal_tasks=_get_grouped_vuln_task_max_retained(),
-            max_rows=_snapshot_row_limit(),
-        )
-        for task_id in removed:
-            task_event_hub.forget(task_id)
-        if removed:
-            logger.info(
-                "Removed %d expired or evicted grouped-vulnerability task(s)",
-                len(removed),
+        await asyncio.sleep(system_timers.seconds("grouped_task_cleanup"))
+        with system_timers.tick("grouped_task_cleanup"):
+            await prune_archive_tasks(
+                project_archive_tasks,
+                ttl_seconds=_get_grouped_vuln_task_ttl_seconds(),
+                max_retained=_get_grouped_vuln_task_max_retained(),
+                logger=logger,
             )
+            removed = prune_grouped_vuln_tasks_impl(
+                tasks,
+                ttl_seconds=_get_grouped_vuln_task_ttl_seconds(),
+                max_terminal_tasks=_get_grouped_vuln_task_max_retained(),
+                max_rows=_snapshot_row_limit(),
+            )
+            for task_id in removed:
+                task_event_hub.forget(task_id)
+            if removed:
+                logger.info(
+                    "Removed %d expired or evicted grouped-vulnerability task(s)",
+                    len(removed),
+                )
 
 
 async def run_project_archive_snapshot_loop() -> None:
     while True:
-        interval_seconds = get_project_archive_interval_seconds()
+        interval_seconds = system_timers.seconds("project_archive_snapshot")
         if project_archive_snapshots_enabled():
             try:
-                settings = DTSettings()
-                async with DTClient(
-                    settings.api_url, api_key=settings.api_key,
-                    allow_http=settings.MOSA_DT_ALLOW_HTTP,
-                ) as client:
-                    results = await run_project_archive_snapshot_once(
-                        project_archive_service_deps,
-                        client,
+                with system_timers.tick("project_archive_snapshot"):
+                    settings = DTSettings()
+                    async with DTClient(
+                        settings.api_url, api_key=settings.api_key,
+                        allow_http=settings.MOSA_DT_ALLOW_HTTP,
+                    ) as client:
+                        results = await run_project_archive_snapshot_once(
+                            project_archive_service_deps,
+                            client,
+                        )
+                    success_count = sum(
+                        1 for result in results if result.get("status") == "success"
                     )
-                success_count = sum(
-                    1 for result in results if result.get("status") == "success"
-                )
-                if success_count:
-                    logger.info(
-                        "Project archive snapshot created %d archive(s)",
-                        success_count,
-                    )
+                    if success_count:
+                        logger.info(
+                            "Project archive snapshot created %d archive(s)",
+                            success_count,
+                        )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.warning("Project archive snapshot loop failed: %s", type(exc).__name__)
+                logger.warning(
+                    "Project archive snapshot loop failed: %s", type(exc).__name__
+                )
         await asyncio.sleep(interval_seconds)
 
 

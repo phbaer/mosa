@@ -6,8 +6,14 @@ This directory contains the mock service implementations used by the local pm2 d
   with S256 PKCE and JWKS-signed ID tokens. Its role-selection page uses the
   mosa warm-gray and blue-gray palette and follows the browser's light/dark
   preference. `vuln_definitions.json` includes published dates for the
-  Log4Shell and `CVE-2025-NEW-03` demo findings so their cards show publication
+  Log4Shell and `CVE-2022-46476` demo findings so their cards show publication
   ages.
+
+The demo findings use real CVE identifiers with CISA KEV and FIRST EPSS data, so the
+default **Exploitation (KEV, EPSS)** order shows its effect: KEV-listed findings come
+first, then by EPSS. The CVSS scores, vectors and publication dates come from the CVE
+records. The `MOSA-DEMO-*` scenarios use real CVEs too, so the walkthrough below searches
+for their identifiers.
 
 ## Run the Local Mock Stack
 
@@ -29,23 +35,23 @@ pm2 delete mock-dt mosa-backend mosa-frontend
 ## Approval examples
 
 Open **Vulnerable Project** (version **1.0.0**), select the **All** quick view and search
-for `MOSA-DEMO`. The three findings below have a final Not Affected decision.
+for `CVE-2021-25395`, `CVE-2021-1879` or `CVE-2023-24709`. The three findings below have a final Not Affected decision.
 
 | Finding | Final approval by Rita | Default corner badge |
 | --- | --- | --- |
-| `MOSA-DEMO-INDEPENDENT` | Alex assessed InventoryTeam and Sam assessed PaymentTeam. Rita recorded Global and approved. | Green check |
-| `MOSA-DEMO-TEAM-SELF` | Rita assessed InventoryTeam and approved. Sam assessed PaymentTeam. | Yellow flag on the card and InventoryTeam badge |
-| `MOSA-DEMO-GLOBAL-SELF` | Rita assessed Global and approved. There are no team decisions. | Yellow flag on the card, Global tab marked non-compliant |
+| `CVE-2021-25395` | Alex assessed InventoryTeam and Sam assessed PaymentTeam. Rita recorded Global and approved. | Green check |
+| `CVE-2021-1879` | Rita assessed InventoryTeam and approved. Sam assessed PaymentTeam. | Yellow flag on the card and InventoryTeam badge |
+| `CVE-2023-24709` | Rita assessed Global and approved. There are no team decisions. | Yellow flag on the card, Global tab marked non-compliant |
 
 ## MCP assessment examples
 
-In **Vulnerable Project** version **1.0.0**, select the **All** quick view and **Flags → MCP assessments**, then search for `MOSA-DEMO-MCP`.
+In **Vulnerable Project** version **1.0.0**, select the **All** quick view and **Flags → MCP assessments**, then search for `CVE-2024-45306`, `CVE-2025-31055` or `CVE-2019-1069`.
 
 | Finding | Team assessments | Awaiting review | Ready for approval |
 | --- | --- | --- | --- |
-| `MOSA-DEMO-MCP-PARTIAL` | InventoryTeam submitted through MCP. PaymentTeam is still open. | Yes | No |
-| `MOSA-DEMO-MCP-READY` | InventoryTeam submitted through MCP and PaymentTeam assessed manually. | Yes | Yes |
-| `MOSA-DEMO-MCP-APPROVED` | Rita independently approved both teams’ decisions. | No | No |
+| `CVE-2024-45306` | InventoryTeam submitted through MCP. PaymentTeam is still open. | Yes | No |
+| `CVE-2025-31055` | InventoryTeam submitted through MCP and PaymentTeam assessed manually. | Yes | Yes |
+| `CVE-2019-1069` | Rita independently approved both teams’ decisions. | No | No |
 
 ## Code evidence example
 
@@ -56,7 +62,7 @@ local mock stack's evidence database (`data/code_analysis_results.sqlite`).
 uv run python -m test_setup.seed_code_evidence
 ```
 
-Open **Vulnerable Project → All**, search for `MOSA-DEMO-MCP-PARTIAL`, and
+Open **Vulnerable Project → All**, search for `CVE-2024-45306`, and
 open **Code Evidence**. The report covers `log4j-core` in version **1.0.0**
 and explains why the inventory import bypasses the parser. The payment path
 remains unexamined. Repeating the command keeps a single report. Seeding
@@ -89,6 +95,29 @@ In VS Code, **mosa: Mock Dependency-Track (workload)** asks for the bundle
 directory (default: `test_setup/workloads/heavy`). **mosa: Play locally
 (workload)** starts that mock with the backend and frontend. Both serve
 Dependency-Track 5.x (`MOSA_MOCK_DT_MAJOR=5`); see the limits below for 4.x.
+
+Every entry in a bundle carries a real identifier from a pool, so KEV, EPSS and the
+advisory sources apply to it as they do in production. NVD entries are CVEs from
+`cve_pool.txt`; GITHUB entries are GHSA ids and OSV entries are OSV ids from
+`advisory_pool.txt`. The heavy bundle has 1,753 KEV-listed catalogue entries, and every
+NVD entry has an EPSS score. Bundles have no invented sources or titles. The mock does not
+serve KEV or EPSS data; the backend downloads both from CISA and FIRST.
+
+To rebuild the CVE pool from newer feeds, run
+
+```bash
+uv run python test_setup/mock_workload.py cve-pool --epss epss_scores-current.csv.gz \
+  --kev known_exploited_vulnerabilities.json --count 25000
+```
+
+To rebuild the advisory pool from the local advisory index (`data/dt_cache/advisory_index.sqlite3`),
+run
+
+```bash
+uv run python test_setup/mock_workload.py advisory-pool --index data/dt_cache/advisory_index.sqlite3 --count 12000
+```
+
+A bundle whose share for a source needs more identifiers than its pool holds is refused with a message that says so.
 
 Bundles can live anywhere. Keep them outside the repository if they are large or
 private. The repository ships `workloads/heavy/workload.json`, which expands to
@@ -156,5 +185,7 @@ uv run python test_setup/mock_workload.py summarize test_setup/workloads/heavy
 ## Files
 
 - `mock_dt.py`: In-memory Dependency-Track and OIDC mock.
-- `mock_workload.py`: Loads and expands synthetic workload bundles for `mock_dt.py`; `summarize` prints a bundle's coverage.
+- `mock_workload.py`: Loads and expands synthetic workload bundles for `mock_dt.py`; `summarize` prints a bundle's coverage; `cve-pool` rebuilds `cve_pool.txt` from the public KEV and EPSS feeds; `advisory-pool` rebuilds `advisory_pool.txt` from the local advisory index.
+- `cve_pool.txt`: 25,000 real CVE identifiers, KEV-listed ones first, then the highest EPSS scores. Workload NVD entries are drawn from it.
+- `advisory_pool.txt`: 12,000 real GHSA ids and 12,000 real OSV ids (non-withdrawn, no MAL- records). Workload GITHUB and OSV entries are drawn from it.
 - `workloads/heavy/workload.json`: Example heavy workload manifest.

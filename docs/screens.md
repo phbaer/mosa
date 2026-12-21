@@ -342,7 +342,7 @@ The conflict dialog appears when Dependency-Track changed the underlying analysi
 
 ![Statistics page](screenshots/statistics.png)
 
-The statistics page summarizes severity and state trends across project versions.
+The statistics page summarizes severity and state trends across project versions. Its exploitation section counts the groups CISA KEV lists (with their findings and those that also have an EPSS score of 0.1 or more), shows the EPSS distribution, an exploit prediction grid that crosses each group's CVSS base score (rows, in whole-point bands) with its EPSS probability (columns: below 1%, 1–10%, 10–50%, 50% and above, unscored), counts the groups in each cell, and marks the KEV-listed ones; the top-right corner holds the groups that are both severe and likely to be exploited, and reports whether each source is current, stale, not loaded or unavailable.
 
 ### Statistics Sidebar
 
@@ -390,6 +390,10 @@ The tab shows the MCP endpoint URL, the form for a new token, the user's tokens 
 ### Settings Behaviour
 
 System administrators choose [which decisions require tickets](configuration.md#assessment-tickets).
+
+### Settings System
+
+System administrators see the **System** tab: the process, every background timer with its last run and an editable interval within fixed bounds, the local databases with their size, free pages and rows, the scheduled rebuild policy with **Rebuild now** per database, and the SQLite files no store uses. See [System statistics](configuration.md#system-statistics-and-maintenance).
 
 ### Settings Archives
 

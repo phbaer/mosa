@@ -138,11 +138,11 @@ test.describe('Project filters', () => {
         const teamBox = (await sidebar.getByTestId('team-filter-select').boundingBox())!;
         expect(fieldBox.width).toBeCloseTo(teamBox.width, 0);
         const option = menu.getByRole('button', { name: 'Affected component name' });
-        const selected = menu.getByRole('button', { name: 'Rescored Criticality' });
+        const selected = menu.getByRole('button', { name: 'Exploitation (KEV, EPSS)' });
         const check = selected.locator('svg');
         await expect(check).toBeVisible();
         const checkBox = (await check.boundingBox())!;
-        const labelBox = (await selected.getByText('Rescored Criticality').boundingBox())!;
+        const labelBox = (await selected.getByText('Exploitation (KEV, EPSS)', { exact: true }).boundingBox())!;
         expect(checkBox.x + checkBox.width).toBeLessThan(labelBox.x);
         expect((await option.getByText('Affected component name').boundingBox())!.x).toBeCloseTo(labelBox.x, 0);
         await option.click();
@@ -192,7 +192,7 @@ test.describe('Project filters', () => {
                 }
             }, true);
         });
-        const sortChip = page.getByText('Rescored Criticality · DESC', { exact: true });
+        const sortChip = page.getByText('Exploitation (KEV, EPSS) · DESC', { exact: true });
         const sortHeight = (await sortChip.boundingBox())!.height;
         const initialOffset = await rowOffset();
         const retainedCard = await list.locator('[data-group-id="CVE-2026-0001"]').elementHandle();

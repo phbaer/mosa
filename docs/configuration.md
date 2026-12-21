@@ -32,6 +32,10 @@ means the integration or override is disabled.
 | `MOSA_SSVC_ENRICHMENT_ENABLED` | Fetch exploitation evidence for SSVC from the sources listed in `mosa/resources/ssvc-sources.json` over the network. Off with anything but `true`, `1`, or `yes` | `true` |
 | `MOSA_SSVC_CACHE_PATH` | Cache of that evidence | `<MOSA_DT_CACHE_PATH>/ssvc_enrichment.sqlite3` |
 | `MOSA_DT_ALLOW_HTTP` | Allow plaintext Dependency-Track API URLs in packaged deployments | `false` |
+| `MOSA_EPSS_ENABLED` | Download the FIRST EPSS bulk feed once a day for the default exploitation order and the statistics. Off with anything but `true`, `1`, or `yes` | `true` |
+| `MOSA_EPSS_CACHE_PATH` | Cache of the EPSS scores | `<MOSA_DT_CACHE_PATH>/epss.sqlite3` |
+| `MOSA_SYSTEM_SETTINGS_PATH` | Timer overrides and the scheduled rebuild policy set in **Settings → System**; not part of dumps. See [System statistics](#system-statistics-and-maintenance) | `<MOSA_DT_CACHE_PATH>/system_settings.json` |
+| `MOSA_MAINTENANCE_STATE_PATH` | Result of the last rebuild of each database, shown in **Settings → System** | `<MOSA_DT_CACHE_PATH>/database_maintenance.json` |
 | `MOSA_DT_MEMORY_CACHE_MAX_ENTRIES` | Process-local LRU of decoded documents; the database remains the persistent copy | `256` |
 | `MOSA_DT_PROJECT_QUERY_CACHE_MAX_ENTRIES` | Process-local named-project query LRU entries | `128` |
 | `MOSA_ASSESSMENT_OUTBOX_PATH` | Separate file for local assessments and the export queue. Leave unset to keep them in the database; a former `<MOSA_DT_CACHE_PATH>/assessment_outbox.sqlite` is copied in once | `MOSA_DATABASE_PATH` |
@@ -256,3 +260,13 @@ System administrators can open **Settings → Workspace cleanup** to list files 
 Directories, symbolic links and hard-linked files are not listed, and subdirectories such as `data/dt_cache`, `data/backups` and the project archives are not inspected. Refresh after an external file change; removal refuses a file that changed since the list was loaded.
 
 Cleanup moves the reviewed file into a private, same-filesystem directory before verifying its identity and deleting it. A mismatch or interrupted cleanup can leave a file under `data/.mosa-cleanup/`. Inspect it offline and recover its contents before removing it.
+
+### System statistics and maintenance
+
+System administrators can open **Settings → System** to see how this instance runs: the process, each background timer with its last run, status and next run, the local SQLite databases with their sizes, free pages and row counts, and the SQLite files that no store of this version uses. The list is informational; nothing is opened or removed.
+
+Each timer's interval can be changed there within fixed bounds. The change is stored in `MOSA_SYSTEM_SETTINGS_PATH` and applies at the next cycle without a restart. **Use default** removes the change and returns to the environment value, shown as the default. Timers that are off by default (scheduled backups unless `MOSA_BACKUP_INTERVAL_SECONDS` enables them) cannot be turned on from the page.
+
+Databases are rebuilt with `VACUUM` to return free pages to the file system. A scheduled rebuild runs when the policy is enabled, the file is at most the size limit, the last rebuild is older than the interval, and at least the minimum share of its pages is free. **Rebuild now** runs one database immediately. Only one rebuild runs at a time; a second request is refused until it finishes. The result, with the size before and after, is kept in `MOSA_MAINTENANCE_STATE_PATH`.
+
+The timer settings and the rebuild policy are not part of instance dumps or restores, so restoring a backup on another host keeps that host's values. See [Backup and restore](backup-and-restore.md#what-is-not-in-a-dump) and [ADR 0037](adr/0037-system-statistics-and-maintenance.md).

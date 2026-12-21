@@ -70,6 +70,10 @@ export interface VulnListItem {
     rescoredScore: number
     baseSeverityRank: number
     rescoredSeverityRank: number
+    /** CISA KEV lists one of the group's CVEs. */
+    kev: boolean
+    /** Highest EPSS of the group's CVEs; null when none is scored. */
+    epss: number | null
     baseScoreDisplay: string
     rescoredScoreDisplay: string
     currentDisplayScore: number | string
@@ -770,6 +774,8 @@ export function buildVulnListItem(
         rescoredScore,
         baseSeverityRank: scoreSeverityRank(baseScore),
         rescoredSeverityRank: scoreSeverityRank(rescoredScore),
+        kev: evidenceSources(group).includes('KEV'),
+        epss: typeof group.epss === 'number' ? group.epss : null,
         baseScoreDisplay: baseScoreValue == null ? '—' : String(baseScoreValue),
         rescoredScoreDisplay: currentDisplayScore === undefined
             || currentDisplayScore === null

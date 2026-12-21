@@ -66,7 +66,7 @@ shadows. Nested panels have darker translucent fills and lighter shadows; see th
 a browser-persisted, off-by-default toggle for the ecosystem
 background image. The interface supports English (UK), German, French and Spanish;
 it starts with a supported browser language and saves manual choices in the browser.
-System administrators can inspect and remove retired integration files under [Settings → Workspace cleanup](docs/configuration.md#workspace-cleanup).
+System administrators can inspect and remove retired integration files under [Settings → Workspace cleanup](docs/configuration.md#workspace-cleanup). **Settings → System** shows the background timers and local databases, lets sysadmins change timer intervals, and schedules `VACUUM` rebuilds; see [System statistics](docs/configuration.md#system-statistics-and-maintenance).
 **My profile** shows your SSO identity and roles, lets you upload a picture, and lets you choose personal backlog team defaults.
 The menu contains user controls, application navigation, and
 **About mosa**. Its two tabs show release notes and the product overview,
@@ -149,7 +149,7 @@ pm2 start ecosystem.config.js --update-env
 In the local mock stack, choose **Continue as system administrator** to manage users in Settings.
 Open `/login`, choose **Sign in with SSO**, then **Continue as reviewer** on the
 mock Dependency-Track page. Inspect services with `pm2 list` or `pm2 logs`.
-In **Vulnerable Project**, search for `MOSA-DEMO` with lifecycle filters cleared to
+In **Vulnerable Project**, search for `CVE-2021-25395 CVE-2021-1879 CVE-2023-24709 CVE-2024-45306 CVE-2025-31055 CVE-2019-1069` with lifecycle filters cleared to
 see [three completed approval examples](test_setup/README.md#approval-examples) and [three MCP assessment examples](test_setup/README.md#mcp-assessment-examples).
 Add [sample code evidence](test_setup/README.md#code-evidence-example) to inspect an InventoryTeam call path in **Code Evidence**.
 Stop the stack with:
@@ -358,6 +358,8 @@ Plain search still matches team names, without selecting teams. `team:` tokens
 resolve to visible team selections; ambiguous matches require a choice.
 The sort menu uses the full filter-panel width. Use the direction button above it to switch between ascending and descending order.
 **Sort by → Affected component name** orders vulnerabilities by their alphabetically first affected library, ignoring case.
+
+**Sort by → Exploitation (KEV, EPSS)** is the default. It lists groups that CISA KEV lists first, then by the highest FIRST EPSS score of the group's CVEs (a group without a score counts as 0.05), then by rescored CVSS. Each card and row shows the EPSS percentile of the group's highest-scoring CVE as "top N%" (its rank among all scored CVEs), with the 30-day probability after it. Both sources are downloaded and cached by the backend; see [assessment model](docs/assessment-model.md) and [ADR 0036](docs/adr/0036-exploitation-order.md). Each user can choose their own default in **Profile → Default project sort**; it is kept in that browser, and a sort in a saved view or in a link still wins.
 Status, Flags and Analysis state each have a collapsible multi-select with option counts and colour markers matching the vulnerability card labels.
 Filters combine with AND across categories and OR within a category. Option
 counts exclude their own category; result totals and bulk actions include all
@@ -402,7 +404,7 @@ and that team's recorded assessments. Older summary caches are rebuilt when
 assessment metadata changes.
 Statistics include donut charts with counts and percentages for severity,
 analysis states, and selectable team/group coverage. Project-review charts
-follow the current filters; the standalone Statistics page uses its project/ID scope.
+follow the current filters; the standalone Statistics page uses its project/ID scope. The exploitation section counts KEV-listed groups and EPSS scores, with the status of each source.
 
 The team mapping is organised by team: each team lists its aliases, the
 Dependency-Track projects it owns and component selectors (`name`,

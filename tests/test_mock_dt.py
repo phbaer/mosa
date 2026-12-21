@@ -23,7 +23,7 @@ def test_local_mock_includes_published_dates_for_card_age_demo():
     }
 
     assert published["CVE-2021-44228"] == "2021-12-10T00:00:00Z"
-    assert published["CVE-2025-NEW-03"] == "2026-11-01T00:00:00Z"
+    assert published["CVE-2022-46476"] == "2023-01-19T00:00:00.000Z"
 
 
 @pytest.fixture

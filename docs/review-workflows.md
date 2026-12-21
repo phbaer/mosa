@@ -44,7 +44,7 @@ counts leave out their own category. The sidebar is described in the
 | Analysis state | Sidebar | `analysis` (all) |
 | [Project versions](#project-version-ranges) | Sidebar | `versions`, repeated `version_ranges` (all) |
 | [Cutoff](#cutoff) | Sidebar | `cutoff` (`YYYY-MM-DD` or `<N>d`) with `cutoff_mode` (`before`, `after`), or inclusive `cutoff_start` + `cutoff_end` with `cutoff_mode=between`; `cutoff_basis` (`published`; or `attributed`); old links: `attributed_before_days`, `attribution_mode`, `age_days`, `attribution_age_days` |
-| Sort | Sidebar | `sort`, `order` (defaults: `rescored-severity`, `desc`). Use `sort=component` for the alphabetically first affected component name. |
+| Sort | Sidebar | `sort`, `order` (defaults: your own default from **Profile → Default project sort**, else `exploitation`, `desc`). `exploitation` lists KEV-listed groups first, then the highest EPSS of the group's CVEs, then rescored CVSS ([ADR 0036](adr/0036-exploitation-order.md)). Use `sort=rescored-severity` for rescored severity, and `sort=component` for the alphabetically first affected component name. |
 | Conflict reason | More filters | `inconsistency_reason` (none) |
 | Reopened after approval, reopening reason | More filters | `reopened` (off), `reopen_reason` (any) |
 | New findings, not rescored, CVSS version mismatch | More filters | `new_findings`, `not_rescored`, `cvss_mismatch` (off) |

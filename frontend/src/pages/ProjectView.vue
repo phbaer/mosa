@@ -76,6 +76,7 @@ import { Archive, BarChart3, ChevronDown, Download, Loader2, Plus, Search, Slide
 import CycloneDxExportMenu from '../components/CycloneDxExportMenu.vue'
 import SourceSyncMenu from '../components/SourceSyncMenu.vue'
 import GoneFindingsPanel from '../components/GoneFindingsPanel.vue'
+import { SORT_OPTIONS, loadDefaultSort } from '../lib/projectVulnSort'
 import GoneFindingsStatistics from '../components/GoneFindingsStatistics.vue'
 
 const TASK_LIST_WINDOW_LIMIT = 250
@@ -186,6 +187,8 @@ const closeSelectedGroupWithDraftGuard = async () => {
     target?.focus({ preventScroll: true })
 }
 const user = inject<any>('user', { role: 'ANALYST' })
+// The sort a user opens projects with: their own default, else the built-in one.
+const defaultSort = computed(() => loadDefaultSort((user?.value ?? user)?.username ?? ''))
 const activity = useProjectActivityHistory(
     computed(routeProjectName), computed(() => (user?.value ?? user)?.username || ''),
 )
@@ -507,16 +510,6 @@ onUnmounted(() => {
 // Expansion tracking removed: a VulnRowCompact click selects the vulnerability
 // into the detail inspector (side panel or overlay, by viewport width).
 
-const SORT_OPTIONS = [
-    { value: 'severity', label: 'Original Criticality' },
-    { value: 'rescored-severity', label: 'Rescored Criticality' },
-    { value: 'score', label: 'Score' },
-    { value: 'rescored', label: 'Rescored Score' },
-    { value: 'analysis', label: 'Analysis' },
-    { value: 'component', label: 'Affected component name' },
-    { value: 'tags', label: 'Tags' },
-    { value: 'id', label: 'CVE ID' },
-] as const
 const DEPENDENCY_OPTIONS = [
     { value: 'DIRECT', label: 'Direct' },
     { value: 'TRANSITIVE', label: 'Transitive' },
@@ -582,6 +575,7 @@ const {
     route,
     router,
     currentUserRole,
+    defaultSort,
     // ADR 0015: a project opened without filters shows the effective default view.
     resolveDefaultQuery: async () => {
         const name = routeProjectName()
@@ -1292,6 +1286,8 @@ const navigateFinding = async (direction: -1 | 1) => {
 
 const isAnalysisViewActive = computed(() => viewMode.value === 'analysis' && !error.value)
 const isAnalysisWorkspaceActive = isAnalysisViewActive
+// Statistics scroll inside the page like the analysis list does; the app shell clips the rest.
+const isStatisticsViewActive = computed(() => viewMode.value === 'statistics' && !error.value)
 const {
     visibleItems: visibleListItems,
     visibleEndIndex,
@@ -1691,8 +1687,8 @@ const hasCustomFilterState = computed(() => hasCustomProjectVulnFilterState(cust
 // not count), and what they are, for its scope.
 const bulkListFiltersCustom = computed(() => hasCustomProjectVulnFilterState({
     ...customFilterArgs.value,
-    sortBy: 'rescored-severity',
-    sortOrder: 'desc',
+    sortBy: defaultSort.value.sortBy,
+    sortOrder: defaultSort.value.sortOrder,
 }))
 const bulkScopeLabels = computed(() => [...smartSearchChips.value, ...activeFilterChips.value]
     .map(chip => String(chip.label || '')).filter(Boolean))
@@ -1815,7 +1811,7 @@ watch(currentUserRole, (role) => {
           'project-view relative overflow-x-visible min-h-0',
           showReviewBacklog && 'with-review-backlog',
           showStatisticsRail && 'with-statistics-rail',
-          isAnalysisWorkspaceActive
+          isAnalysisWorkspaceActive || isStatisticsViewActive
               ? 'h-full overflow-visible'
               : ''
       ]"
@@ -2107,7 +2103,9 @@ watch(currentUserRole, (role) => {
             'project-findings grid w-full gap-y-4',
             isAnalysisWorkspaceActive
                 ? 'h-full min-h-0 overflow-visible pt-0 pb-0'
-                : 'pt-2.5 lg:pt-0 pb-8',
+                : isStatisticsViewActive
+                    ? 'h-full min-h-0 overflow-y-auto overscroll-contain pt-2.5 pb-8'
+                    : 'pt-2.5 lg:pt-0 pb-8',
             viewMode === 'analysis' && isFilterRailVisible
                 ? 'lg:grid-cols-[var(--project-sidebar-width)_minmax(0,1fr)] lg:items-start lg:gap-x-4'
                 : 'lg:grid-cols-[minmax(0,1fr)]',

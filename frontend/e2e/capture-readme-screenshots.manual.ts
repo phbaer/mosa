@@ -824,7 +824,7 @@ async function mockCommonShell(page: Page) {
             cursor: null,
             next_cursor: null,
             has_more: false,
-            sort: url.searchParams.get('sort') || 'rescored-severity',
+            sort: url.searchParams.get('sort') || 'exploitation',
             order: url.searchParams.get('order') === 'asc' ? 'asc' : 'desc',
             result_mode: 'summary',
             source_result_mode: 'summary',

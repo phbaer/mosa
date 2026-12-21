@@ -24,6 +24,7 @@ from .backup_routes import backup_router
 from .behaviour_settings import BehaviourSetting, ticket_required_states
 from .rescore_rule_services import rescore_editor_catalog
 from .settings_files import write_settings_file as default_write_settings_file
+from .system_routes import system_router
 from .team_config import (
     is_team_format,
     selector_mapping,
@@ -500,6 +501,7 @@ def create_settings_router(
 ) -> APIRouter:
     router = APIRouter()
     router.include_router(backup_router(deps.is_sysadmin))
+    router.include_router(system_router(deps.is_sysadmin))
 
     _register_mapping_routes(router, deps, forbidden_response, current_user_dependency)
     _register_team_group_routes(

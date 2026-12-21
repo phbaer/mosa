@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { parseAttributionTimestamp } from '../lib/vulnListIndex'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue'
-import { ArrowDown, ArrowRight, ArrowUp, Boxes, Bug, Check, CheckCircle, ChevronDown, ChevronUp, CircleHelp, CircleSlash2, Clock3, Flag, Info, Layers, Package, PencilLine, RotateCcw, ShieldCheck, Siren, Tag } from '@lucide/vue'
+import { ArrowDown, ArrowRight, ArrowUp, Boxes, Bug, Check, CheckCircle, ChevronDown, ChevronUp, CircleHelp, CircleSlash2, Clock3, Flag, Gauge, Info, Layers, Package, PencilLine, RotateCcw, ShieldCheck, Siren, Tag } from '@lucide/vue'
 import type { GroupedVuln } from '../types'
 import { getGroupGlobalDecision, getGroupMcpAssessmentTeams, getGroupInconsistencyReasons } from '../lib/assessment-helpers'
 import { inconsistencyReasonLabel } from '../lib/inconsistency'
 import { getGroupAssessmentSyncIssues } from '../lib/assessmentSyncIssues'
-import { evidenceLabel, evidenceSources } from '../lib/evidence'
-import { severityTextColour } from '../lib/vulnCardSeverity'
+import { evidenceLabel, evidenceSources, formatEpss, formatEpssRank } from '../lib/evidence'
+import { epssRankTextColour, severityTextColour } from '../lib/vulnCardSeverity'
 import { analysisStateColour, workflowFlagClass, lifecycleLabel as cardLifecycleLabel, lifecycleClass as cardLifecycleClass } from '../lib/vulnCardPresentation'
 import VulnCardDates from './VulnCardDates.vue'
 import MosaDialogHeading from './MosaDialogHeading.vue'
@@ -99,6 +99,12 @@ const advisoryTitle = computed(() => {
   return title && title !== group.value.id ? title : ''
 })
 const kev = computed(() => evidenceSources(group.value).includes('KEV'))
+const epssLabel = computed(() => formatEpssRank(group.value.epss_percentile))
+const epssProbability = computed(() => formatEpss(group.value.epss))
+// The bar runs from the bottom of the ranking to its top, on one scale for every card.
+const epssFill = computed(() => `${Math.round((group.value.epss_percentile ?? 0) * 100)}%`)
+const epssValueClass = computed(() => epssRankTextColour(group.value.epss_percentile))
+const epssTooltip = 'EPSS: FIRST estimate. "top N%" ranks this vulnerability among all scored CVEs (N = share at or above it). The percentage after it is the estimated probability of exploitation in the next 30 days. It orders the list and is not an assessment.'
 const showReviewFlag = computed(() => !props.compact && props.displayState !== 'NEEDS_APPROVAL' && (props.isPendingReview || (props.displayState === 'INCOMPLETE' && props.technicalState !== 'NOT_SET')))
 const showAnalysisFlag = computed(() => !props.compact
   && !['ASSESSED', 'ASSESSED_LEGACY', 'NEEDS_APPROVAL'].includes(props.displayState)
@@ -305,7 +311,6 @@ const publishedOnMs = computed(() => {
   return known.length ? Math.min(...known) : null
 })
 
-const showCompactDates = computed(() => props.compact && (publishedOnMs.value != null || props.oldestAttributedOnMsOverride != null))
 const versionTotal = computed(() => props.versionCount ?? group.value.affected_versions?.length ?? 0)
 const workflowTooltip = (label: string) => {
   switch (label) {
@@ -486,6 +491,16 @@ const componentSummary = computed(() => {
         <span ref="teamSummaryMeasureEl" class="whitespace-nowrap rounded bg-gray-700/70 px-1.5 py-0.5 text-gray-300">+{{ normalizedTags.length }} teams</span>
       </div>
       <div class="vuln-header-finding-meta ml-auto">
+        <div class="vuln-header-epss" data-testid="epss-slot">
+          <template v-if="epssLabel">
+            <span data-testid="epss-badge" class="inline-flex min-w-0 items-center gap-1 whitespace-nowrap tabular-nums" :class="epssValueClass" :title="epssTooltip">
+              <Gauge :size="14" class="shrink-0" aria-hidden="true" />
+              <span>EPSS {{ epssLabel }}<template v-if="epssProbability"> · {{ epssProbability }}</template></span>
+            </span>
+            <span class="vuln-header-epss-bar" :class="epssValueClass" aria-hidden="true"><span class="vuln-header-epss-fill" :style="{ width: epssFill }"></span></span>
+          </template>
+          <span v-else data-testid="epss-empty" class="whitespace-nowrap tabular-nums text-gray-500" :title="epssTooltip">EPSS —</span>
+        </div>
         <div class="vuln-header-finding-totals">
           <span data-testid="instance-count" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums" :title="scopeTitle || undefined">
           <Layers :size="14" class="shrink-0 text-gray-400" aria-hidden="true" />
@@ -496,9 +511,8 @@ const componentSummary = computed(() => {
             <span>{{ versionTotal }} {{ versionTotal === 1 ? 'version' : 'versions' }}</span>
           </span>
         </div>
-        <div v-if="showCompactDates || (!compact && (publishedOnMs != null || oldestAttributedOnMsOverride != null))" class="vuln-header-finding-context">
+        <div class="vuln-header-finding-context">
           <VulnCardDates
-            v-if="!compact || showCompactDates"
             :publishedOnMs="publishedOnMs"
             :attributedOnMs="oldestAttributedOnMsOverride"
             :compact="compact"
@@ -524,11 +538,15 @@ const componentSummary = computed(() => {
 .vuln-header-metrics dd { margin: 0; min-width: 0; }
 .vuln-header-metrics dd, .vuln-header-metrics dd span { font-size: var(--text-sm); line-height: 1.25; }
 .vuln-header-status-values { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
-.vuln-header-footer { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 4px 8px; margin-top: 7px; }
-.vuln-header-finding-meta, .vuln-header-finding-totals, .vuln-header-finding-context { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; }
-.vuln-header-finding-meta { max-width: 100%; margin-left: auto; }
-.vuln-header-finding-context { order: 1; }
-.vuln-header-finding-totals { order: 2; }
+.vuln-header-footer { display: grid; grid-template-columns: minmax(0, 1fr) 32rem; align-items: center; gap: 4px 8px; margin-top: 7px; }
+.vuln-header-finding-totals, .vuln-header-finding-context { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; }
+/* Fixed columns keep each block at the same x on every card: published and discovered | findings and versions | EPSS. */
+.vuln-header-finding-meta { --vuln-epss-width: 12rem; --vuln-dates-width: 8.5rem; --vuln-totals-width: 7rem; display: grid; grid-template-columns: var(--vuln-dates-width) var(--vuln-totals-width) var(--vuln-epss-width); align-items: start; row-gap: 4px; column-gap: 2.25rem; width: 32rem; max-width: 100%; margin-left: auto; }
+.vuln-header-epss { grid-column: 3; grid-row: 1; align-self: start; display: flex; flex-direction: column; gap: 3px; min-width: 0; width: 100%; }
+.vuln-header-epss-bar { display: block; height: 4px; overflow: hidden; border-radius: 2px; background: rgb(255 255 255 / .08); }
+.vuln-header-epss-fill { display: block; height: 100%; background: currentColor; }
+.vuln-header-finding-context { order: 1; grid-column: 1; grid-row: 1; justify-self: start; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.vuln-header-finding-totals { order: 2; grid-column: 2; grid-row: 1; justify-self: start; min-width: 0; flex-direction: column; align-items: flex-start; gap: 2px; }
 .vuln-header-footer :deep([data-testid="vulnerability-dates"]) { display: inline-flex; flex-wrap: wrap; column-gap: 8px; }
 .vuln-team-measure { position: absolute; top: 0; left: -10000px; display: flex; width: max-content; gap: 3px; font-size: var(--text-card-meta); line-height: 1.25; visibility: hidden; pointer-events: none; }
 .vuln-header--compact { position: relative; }
@@ -544,12 +562,12 @@ const componentSummary = computed(() => {
 /* Align with the dialog title after its 2.5rem icon and 0.75rem gap. */
 .vuln-header-component--dialog { margin-left: 3.25rem; }
 .vuln-header--compact .vuln-header-summary { margin-top: 2px; }
-.vuln-header--compact .vuln-header-footer { grid-template-columns: minmax(0, 1fr) max-content; gap: 5px 10px; margin-top: 9px; }
+.vuln-header--compact .vuln-header-footer { grid-template-columns: minmax(0, 1fr) minmax(0, 32rem); gap: 5px 10px; margin-top: 9px; }
 .vuln-header--compact .vuln-header-teams { width: auto; min-width: 0; gap: 3px; }
 .vuln-header--compact .vuln-header-teams > span { padding-block: 1px; }
-.vuln-header--compact .vuln-header-finding-meta { width: 100%; margin-left: 0; justify-content: flex-end; flex-wrap: wrap; gap: 3px 10px; white-space: normal; }
+.vuln-header--compact .vuln-header-finding-meta { width: 32rem; margin-left: 0; justify-content: flex-end; flex-wrap: wrap; gap: 3px 10px; white-space: normal; }
 .vuln-header--compact .vuln-header-finding-context,
-.vuln-header--compact .vuln-header-finding-totals { justify-content: flex-end; }
+.vuln-header--compact .vuln-header-finding-totals { justify-content: flex-start; }
 .vuln-header--compact .vuln-header-finding-context { order: 0; }
 .vuln-header--compact .vuln-header-finding-totals { order: 1; }
 .vuln-header--compact .vuln-header-metrics { width: 100%; }
@@ -595,8 +613,9 @@ const componentSummary = computed(() => {
   .vuln-header--expanded .vuln-header-metrics dd[data-testid="analysis-state-badge"] { white-space: normal; }
 }
 @container (max-width: 30rem) {
-  .vuln-header:not(.vuln-header--compact) .vuln-header-footer { grid-template-columns: minmax(0, 1fr); }
-  .vuln-header:not(.vuln-header--compact) .vuln-header-finding-meta { justify-content: flex-end; margin-left: 0; }
+  .vuln-header .vuln-header-footer { grid-template-columns: minmax(0, 1fr); }
+  .vuln-header .vuln-header-finding-meta { grid-template-columns: minmax(0, 1fr); margin-left: 0; width: 100%; }
+  .vuln-header .vuln-header-epss, .vuln-header .vuln-header-finding-context, .vuln-header .vuln-header-finding-totals { grid-column: 1; grid-row: auto; }
 }
 @container (max-width: 22rem) {
   .vuln-header-metrics { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'status' 'verdict' 'original' 'flags' 'current'; }

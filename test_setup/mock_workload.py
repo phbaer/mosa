@@ -19,10 +19,13 @@ print how a bundle expands, run:
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import logging
 import os
 import random
+import re
+import sqlite3
 import time
 import uuid
 from collections import Counter
@@ -68,7 +71,7 @@ JUSTIFICATIONS = (
 )
 RESPONSES = ("CAN_NOT_FIX", "WILL_NOT_FIX", "UPDATE", "ROLLBACK", "WORKAROUND_AVAILABLE")
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "UNASSIGNED")
-SOURCES = ("NVD", "GITHUB", "OSV", "INTERNAL")
+SOURCES = ("NVD", "GITHUB", "OSV")
 ECOSYSTEMS = ("maven", "npm", "pypi", "golang", "nuget", "cargo", "generic")
 COMPONENT_TYPES = ("library", "framework", "application", "container", "file")
 CVSS_VECTORS = (
@@ -197,7 +200,7 @@ def build_workload(root: Path, manifest: Any) -> Workload:
     catalogue = _settings(manifest.get("vulnerabilities", {}), _CATALOGUE_DEFAULTS, "vulnerabilities")
     started = time.perf_counter()
     log.info("loading workload %r from %s (seed %d, %d vulnerabilities)", name, root, seed, catalogue["count"])
-    vulnerabilities = _generate_vulnerabilities(name, seed, catalogue)
+    vulnerabilities = _generate_vulnerabilities(name, seed, catalogue, load_vulnerability_pools())
     log.info("catalogue ready in %.2f s", time.perf_counter() - started)
     vulnerability_list = list(vulnerabilities.values())
 
@@ -309,20 +312,110 @@ def summarize(workload: Workload) -> dict[str, Any]:
 # --- Vulnerabilities -------------------------------------------------------
 
 
-def _generate_vulnerabilities(name: str, seed: int, cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
+CVE_POOL = Path(__file__).with_name("cve_pool.txt")
+CVE_ID = re.compile(r"CVE-\d{4}-\d{4,}\Z")
+
+
+def load_cve_pool(path: Path = CVE_POOL) -> list[str]:
+    """Real CVE identifiers for NVD entries: unique, well formed, and in a fixed order."""
+    try:
+        ids = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError as error:
+        raise WorkloadError(f"cannot read the CVE pool {path}: {error}") from error
+    if len(set(ids)) != len(ids) or not all(CVE_ID.fullmatch(cve) for cve in ids):
+        raise WorkloadError(f"the CVE pool {path} must hold unique CVE identifiers, one per line")
+    return ids
+
+
+ADVISORY_POOL = Path(__file__).with_name("advisory_pool.txt")
+GHSA_ID = re.compile(r"GHSA-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}\Z")
+OSV_ID = re.compile(r"(?!GHSA-|MAL-|CVE-|EUVD-)[A-Z][A-Z0-9]*-[A-Za-z0-9._-]+\Z")
+POOL_SEED = 20261213
+
+
+def load_vulnerability_pools(
+    cve_path: Path = CVE_POOL, advisory_path: Path = ADVISORY_POOL
+) -> dict[str, list[str]]:
+    """Real identifiers per source: CVEs for NVD, GHSA ids for GITHUB, OSV ids for OSV."""
+    pools = {"NVD": load_cve_pool(cve_path)}
+    try:
+        ids = [line.strip() for line in advisory_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError as error:
+        raise WorkloadError(f"cannot read the advisory pool {advisory_path}: {error}") from error
+    if len(set(ids)) != len(ids):
+        raise WorkloadError(f"the advisory pool {advisory_path} must hold unique identifiers")
+    pools["GITHUB"] = [advisory for advisory in ids if GHSA_ID.fullmatch(advisory)]
+    pools["OSV"] = [advisory for advisory in ids if not GHSA_ID.fullmatch(advisory) and OSV_ID.fullmatch(advisory)]
+    return pools
+
+
+def build_advisory_pool(index: Path, count: int) -> list[str]:
+    """Sample of GHSA and OSV identifiers from the local advisory index, up to count of each kind.
+
+    Only osv:* records are used; withdrawn and malware (MAL-) records are left out. The sample is seeded, so
+    rebuilding from the same index gives the same file.
+    """
+    uri = f"file:{index}?mode=ro"
+    try:
+        with sqlite3.connect(uri, uri=True) as db:
+            rows = db.execute(
+                "SELECT DISTINCT advisory_id FROM advisories WHERE source LIKE 'osv:%' "
+                "AND withdrawn IS NULL ORDER BY advisory_id"
+            ).fetchall()
+    except sqlite3.Error as error:
+        raise WorkloadError(f"cannot read the advisory index {index}: {error}") from error
+    ids = [row[0] for row in rows]
+    ghsa = [advisory for advisory in ids if GHSA_ID.fullmatch(advisory)]
+    osv = [advisory for advisory in ids if not GHSA_ID.fullmatch(advisory) and OSV_ID.fullmatch(advisory)]
+    rng = random.Random(POOL_SEED)
+    return sorted(rng.sample(ghsa, min(count, len(ghsa)))) + sorted(rng.sample(osv, min(count, len(osv))))
+
+
+def build_cve_pool(epss_gz: Path, kev_json: Path, count: int) -> list[str]:
+    """KEV-listed CVEs first, then the highest EPSS scores among the rest, up to count."""
+    catalogue = json.loads(kev_json.read_text(encoding="utf-8"))
+    kev = sorted({entry["cveID"] for entry in catalogue["vulnerabilities"]})
+    kev_set = set(kev)
+    scores: dict[str, float] = {}
+    with gzip.open(epss_gz, "rt", encoding="utf-8") as lines:
+        for line in lines:
+            if line.startswith("CVE-"):
+                cve, epss, _ = line.split(",", 2)
+                scores[cve] = float(epss)
+    rest = sorted((cve for cve in scores if cve not in kev_set), key=lambda cve: (-scores[cve], cve))
+    return (kev + rest)[:count]
+
+
+def _generate_vulnerabilities(
+    name: str, seed: int, cfg: dict[str, Any], pools: dict[str, list[str]]
+) -> dict[str, dict[str, Any]]:
     rng = random.Random(f"{seed}:vulnerabilities")
+    sources = [_weighted(rng, cfg["sources"]) for _ in range(cfg["count"])]
+    # Every entry carries a real identifier from its source's pool, so KEV, EPSS
+    # and the advisory sources apply to it as they would in production.
+    picked: dict[int, str] = {}
+    for source in SOURCES:
+        indices = [index for index, value in enumerate(sources) if value == source]
+        if not indices:
+            continue
+        pool = pools.get(source, [])
+        if len(indices) > len(pool):
+            raise WorkloadError(
+                f"the {source} pool has {len(pool)} identifiers but the catalogue needs {len(indices)} {source} entries; "
+                f"lower the {source} share or rebuild the pool"
+            )
+        picked.update(zip(indices, random.Random(f"{seed}:{source}-pool").sample(pool, len(indices))))
     first = date.fromisoformat(cfg["published_from"])
     span = (date.fromisoformat(cfg["published_to"]) - first).days
     vulnerabilities: dict[str, dict[str, Any]] = {}
     for index in range(cfg["count"]):
-        source = _weighted(rng, cfg["sources"])
+        source = sources[index]
         published = first + timedelta(days=rng.randint(0, span))
         vulnerability: dict[str, Any] = {
             "uuid": str(_uuid(name, "vulnerability", str(index))),
-            "vulnId": _vulnerability_id(source, index, published.year),
+            "vulnId": picked[index],
             "source": source,
             "severity": _weighted(rng, cfg["severities"]),
-            "title": f"Synthetic {source} finding {index}",
         }
         if rng.random() < cfg["published_ratio"]:
             vulnerability["published"] = f"{published.isoformat()}T00:00:00Z"
@@ -341,16 +434,6 @@ def _generate_vulnerabilities(name: str, seed: int, cfg: dict[str, Any]) -> dict
             ]
         vulnerabilities[vulnerability["uuid"]] = vulnerability
     return vulnerabilities
-
-
-def _vulnerability_id(source: str, index: int, year: int) -> str:
-    if source == "NVD":
-        return f"CVE-{year}-{index:06d}"
-    if source == "GITHUB":
-        return f"GHSA-{index // 0x10000:04x}-{index % 0x10000:04x}-mosa"
-    if source == "OSV":
-        return f"OSV-WL-{index:06d}"
-    return f"MOSA-WL-{index:06d}"
 
 
 # --- Components and dependency graph ---------------------------------------
@@ -647,7 +730,29 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     summary = commands.add_parser("summarize", help="print what a bundle expands to, as JSON")
     summary.add_argument("directory", help="bundle directory containing workload.json")
+    pool = commands.add_parser("cve-pool", help="rebuild test_setup/cve_pool.txt from the public feeds")
+    pool.add_argument("--epss", type=Path, required=True, help="FIRST EPSS bulk file, epss_scores-current.csv.gz")
+    pool.add_argument("--kev", type=Path, required=True, help="CISA KEV catalogue, known_exploited_vulnerabilities.json")
+    pool.add_argument("--count", type=int, default=25000, help="identifiers to keep (default 25000)")
+    pool.add_argument("--out", type=Path, default=CVE_POOL, help="output file (default test_setup/cve_pool.txt)")
+    advisories = commands.add_parser("advisory-pool", help="rebuild test_setup/advisory_pool.txt from the local advisory index")
+    advisories.add_argument("--index", type=Path, required=True, help="advisory index, e.g. data/dt_cache/advisory_index.sqlite3")
+    advisories.add_argument("--count", type=int, default=12000, help="GHSA and OSV identifiers to keep, each (default 12000)")
+    advisories.add_argument("--out", type=Path, default=ADVISORY_POOL, help="output file (default test_setup/advisory_pool.txt)")
     args = parser.parse_args(argv)
+    if args.command == "advisory-pool":
+        try:
+            ids = build_advisory_pool(args.index, args.count)
+        except WorkloadError as error:
+            parser.exit(1, f"error: {error}\n")
+        args.out.write_text("".join(f"{advisory}\n" for advisory in ids), encoding="utf-8")
+        print(f"wrote {len(ids)} identifiers to {args.out}")
+        return 0
+    if args.command == "cve-pool":
+        ids = build_cve_pool(args.epss, args.kev, args.count)
+        args.out.write_text("".join(f"{cve}\n" for cve in ids), encoding="utf-8")
+        print(f"wrote {len(ids)} identifiers to {args.out}")
+        return 0
     try:
         workload = load_workload(args.directory)
     except WorkloadError as error:

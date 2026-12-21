@@ -695,3 +695,18 @@ it.each([true, false])('filters MCP assessments independently of pending approva
     expect(deriveVulnListFacetCounts(items, baseFilters({ mcpAssessmentsOnly: true }), deriveVulnListStaticStats(items)).mcp_assessments).toBe(1)
     expect(deriveVulnListFilterModel(items, baseFilters({ mcpAssessmentsOnly: true, awaitingReviewOnly: true })).matchingItems).toEqual([])
 })
+
+it('orders by exploitation: KEV first, then EPSS (unscored at 0.05), then rescored CVSS', () => {
+    const items = buildVulnListItems([
+        makeGroup({ id: 'CVE-2026-0003', rescored_cvss: 9.8 }),
+        makeGroup({ id: 'CVE-2026-0001', rescored_cvss: 4.0, evidence_sources: ['KEV'], epss: 0.01 }),
+        makeGroup({ id: 'CVE-2026-0002', rescored_cvss: 5.0, epss: 0.5 }),
+        makeGroup({ id: 'CVE-2026-0004', rescored_cvss: 6.0, epss: 0.9 }),
+    ], {})
+    expect(sortVulnListItems(items, 'exploitation', 'desc').map(item => item.id)).toEqual([
+        'CVE-2026-0001', 'CVE-2026-0004', 'CVE-2026-0002', 'CVE-2026-0003',
+    ])
+    expect(sortVulnListItems(items, 'exploitation', 'asc').map(item => item.id)).toEqual([
+        'CVE-2026-0003', 'CVE-2026-0002', 'CVE-2026-0004', 'CVE-2026-0001',
+    ])
+})

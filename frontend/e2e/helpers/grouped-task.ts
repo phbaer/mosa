@@ -230,7 +230,7 @@ export async function mockGroupedVulnTask(
                 cursor: url.searchParams.get('cursor') || null,
                 next_cursor: hasMore ? String(nextOffset) : null,
                 has_more: hasMore,
-                sort: url.searchParams.get('sort') || 'rescored-severity',
+                sort: url.searchParams.get('sort') || 'exploitation',
                 order: url.searchParams.get('order') || 'desc',
                 cutoff_basis: cutoffBasis,
                 result_mode: 'summary',

@@ -14,3 +14,15 @@ const severityColours: Record<string, string> = {
 
 export const severityTextColour = (severity: string | null) =>
     severityColours[severity || ''] || 'text-gray-400'
+
+/**
+ * EPSS on the severity palette, by percentile: the nearer the top of the ranking, the warmer
+ * the colour. Bands are top 1%, 5%, 20% and the rest.
+ */
+export const epssRankTextColour = (percentile: number | null | undefined) => {
+    if (typeof percentile !== 'number' || Number.isNaN(percentile)) return 'text-gray-500'
+    if (percentile >= 0.99) return 'text-red-300'
+    if (percentile >= 0.95) return 'text-orange-300'
+    if (percentile >= 0.8) return 'text-amber-300'
+    return 'text-blue-300'
+}

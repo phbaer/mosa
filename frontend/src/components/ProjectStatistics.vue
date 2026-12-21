@@ -5,6 +5,7 @@ import type { Statistics } from '../types'
 import { ShieldAlert, CheckCircle2, Info } from '@lucide/vue'
 import { sortVersions } from '../lib/version'
 import DonutChart from './DonutChart.vue'
+import ExploitationStatistics from './ExploitationStatistics.vue'
 import type { TaskVulnGroupListCounts } from '../lib/api'
 import { distributionSegments, SEVERITY_CHART_COLORS, ANALYSIS_CHART_COLORS } from '../lib/statisticsCharts'
 
@@ -204,6 +205,8 @@ function stackedSeverityValue(seriesKey: string, index: number): number {
             </div>
         </div>
     </div>
+
+    <ExploitationStatistics v-if="stats.exploitation" :stats="stats" />
 
     <p v-if="distributionCounts" class="text-sm text-gray-400">
         {{ t('statistics.distributionsForFilters') }} · {{ distributionsUpdating ? t('statistics.updating') : t('statistics.vulnerabilityCount', { count: distributionCounts.total }) }}

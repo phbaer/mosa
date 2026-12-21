@@ -10,19 +10,26 @@
     "description": "Log4j JNDI remote code execution vulnerability.",
     "recommendation": "Upgrade to Log4j 2.17.1 or later.",
     "cwes": [
-      { "cweId": 917, "name": "Improper Neutralization of Special Elements used in an Expression Language Statement ('Expression Language Injection')" },
-      { "cweId": 502, "name": "Deserialization of Untrusted Data" }
+      {
+        "cweId": 917,
+        "name": "Improper Neutralization of Special Elements used in an Expression Language Statement ('Expression Language Injection')"
+      },
+      {
+        "cweId": 502,
+        "name": "Deserialization of Untrusted Data"
+      }
     ]
   },
   {
     "uuid": "e5781a7b-0346-4927-991c-7033580539f5",
-    "vulnId": "CVE-2023-12345",
+    "vulnId": "CVE-2021-25371",
     "source": "NVD",
     "severity": "MEDIUM",
-    "cvssV3BaseScore": 5.4,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N",
-    "description": "Generic medium severity vulnerability for dependencies.",
-    "recommendation": "Apply vendor patch."
+    "cvssV3BaseScore": 6.1,
+    "cvssV3Vector": "CVSS:3.1/AV:P/AC:H/PR:H/UI:N/S:U/C:H/I:H/A:H",
+    "description": "A vulnerability in DSP driver prior to SMR Mar-2021 Release 1 allows attackers load arbitrary ELF libraries inside DSP.",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE.",
+    "published": "2021-03-26T18:24:15.000Z"
   },
   {
     "uuid": "f6781a7b-0346-4927-991c-7033580539f6",
@@ -33,7 +40,12 @@
     "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
     "description": "Jackson-databind deserialization vulnerability.",
     "recommendation": "Upgrade jackson-databind to 2.9.9.1 or later.",
-    "cwes": [{ "cweId": 502, "name": "Deserialization of Untrusted Data" }]
+    "cwes": [
+      {
+        "cweId": 502,
+        "name": "Deserialization of Untrusted Data"
+      }
+    ]
   },
   {
     "uuid": "a7781a7b-0346-4927-991c-7033580539f7",
@@ -47,104 +59,113 @@
   },
   {
     "uuid": "f6781a7b-0346-4927-991c-7033580539f8",
-    "vulnId": "CVE-2024-TEAM",
+    "vulnId": "CVE-2022-1178",
     "source": "NVD",
-    "severity": "LOW",
-    "cvssV3BaseScore": 3.3,
-    "cvssV3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:U/C:L/I:L/A:N",
-    "description": "Team mapping placeholder vulnerability.",
-    "recommendation": "Validate team association mapping rules."
+    "severity": "HIGH",
+    "cvssV3BaseScore": 7.3,
+    "cvssV3Vector": "CVSS:3.0/AV:N/AC:L/PR:L/UI:R/S:U/C:H/I:H/A:N",
+    "description": "Stored Cross Site Scripting in GitHub repository openemr/openemr prior to 6.0.0.4.",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE.",
+    "published": "2022-03-30T11:00:20.000Z"
   },
   {
     "uuid": "d1111a7b-0346-4927-991c-7033580539f0",
-    "vulnId": "CVE-2026-PLAINTEXT-NS",
+    "vulnId": "CVE-2025-55116",
     "source": "NVD",
-    "severity": "LOW",
-    "cvssV3BaseScore": 3.3,
-    "cvssV3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:U/C:L/I:L/A:N",
-    "description": "Plaintext NOT_SET assessment test case.",
-    "recommendation": "Verify assessment parsing."
+    "severity": "HIGH",
+    "cvssV3BaseScore": 8.8,
+    "cvssV3Vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H",
+    "description": "A buffer overflow in the Control-M/Agent can lead to a local privilege escalation when an attacker has access to the system running the Agent.\n\nThis vulnerability impacts the out-of-support Control-M/Agent versions 9.0.18 to 9.0.20 and potentially earlier unsupported versions.",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE.",
+    "published": "2025-09-16T12:22:23.865Z"
   },
   {
     "uuid": "d2222a7b-0346-4927-991c-7033580539f1",
-    "vulnId": "CVE-2026-PLAINTEXT-NA",
+    "vulnId": "CVE-2021-44168",
     "source": "NVD",
     "severity": "LOW",
     "cvssV3BaseScore": 3.3,
-    "cvssV3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:U/C:L/I:L/A:N",
-    "description": "Plaintext NOT_AFFECTED assessment test case.",
-    "recommendation": "Verify assessment parsing."
+    "cvssV3Vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N/E:P/RL:U/RC:C",
+    "description": "A download of code without integrity check vulnerability in the \"execute restore src-vis\" command of FortiOS before 7.0.3 may allow a local authenticated attacker to download arbitrary files on the device via specially crafted update packages.",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE.",
+    "published": "2022-01-04T12:38:04.000Z"
   },
   {
     "uuid": "b8881a7b-0346-4927-991c-7033580539f8",
-    "vulnId": "CVE-2025-INCOMPLETE",
+    "vulnId": "CVE-2024-39545",
     "source": "NVD",
     "severity": "HIGH",
     "cvssV3BaseScore": 7.5,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-    "description": "Incomplete assessment test case.",
-    "recommendation": "Review root cause and confirm status."
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+    "description": "An Improper Check for Unusual or Exceptional Conditions vulnerability in the the IKE daemon (iked) of Juniper Networks Junos OS on SRX Series, MX Series with SPC3 and NFX350 allows allows an unauthenticated, network-based attacker sending specific mismatching parameters as part of the IPsec negotiation to trigger an iked crash leading to Denial of Service (DoS).\n\nThis issue is applicable to all platforms that run iked. This issue affects Junos OS on SRX Series, MX Series with SPC3 and NFX350: \n\n\n\n  *  All versions before 21.2R3-S8, \n  *  from 21.4 before 21.4R3-S7, \n  *  from 22.1 before 22.1R3-S2, \n  *  from 22.2 before 22.2R3-S1, \n  *  from 22.3 before 22.3R2-S1, 22.3R3, \n  *  from 22.4 before 22.4R1-S2, 22.4R2, 22.4R3.",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE.",
+    "published": "2024-07-11T16:22:13.915Z"
   },
   {
     "uuid": "c9991a7b-0346-4927-991c-7033580539f9",
-    "vulnId": "CVE-2025-INCONSISTENT",
+    "vulnId": "CVE-2022-22587",
     "source": "NVD",
     "severity": "CRITICAL",
     "cvssV3BaseScore": 9.8,
     "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
-    "description": "Inconsistent assessment test case.",
-    "recommendation": "Resolve assessment conflicts across teams."
+    "description": "A memory corruption issue was addressed with improved input validation. This issue is fixed in iOS 15.3 and iPadOS 15.3, macOS Big Sur 11.6.3, macOS Monterey 12.2. A malicious application may be able to execute arbitrary code with kernel privileges. Apple is aware of a report that this issue may have been actively exploited..",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE.",
+    "published": "2022-03-18T17:59:15.000Z"
   },
   {
     "uuid": "d3331a7b-0346-4927-991c-7033580539f2",
-    "vulnId": "CVE-2025-NEW-01",
+    "vulnId": "CVE-2023-4211",
     "source": "NVD",
     "severity": "MEDIUM",
-    "cvssV3BaseScore": 5.4,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
-    "description": "Newly discovered low risk dependency issue.",
-    "recommendation": "Monitor and apply vendor updates when available."
+    "cvssV3BaseScore": 5.5,
+    "cvssV3Vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+    "description": "A local non-privileged user can make improper GPU memory processing operations  to gain access to already freed memory.",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE.",
+    "published": "2023-10-01T17:00:27.113Z"
   },
   {
     "uuid": "d4441a7b-0346-4927-991c-7033580539f3",
-    "vulnId": "CVE-2025-NEW-02",
+    "vulnId": "CVE-2024-43363",
     "source": "NVD",
-    "severity": "MEDIUM",
-    "cvssV3BaseScore": 6.5,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
-    "description": "Missing input validation issue in subsystem.",
-    "recommendation": "Add boundary checks and fuzz testing."
+    "severity": "HIGH",
+    "cvssV3BaseScore": 7.2,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H",
+    "description": "Cacti is an open source performance and fault management framework. An admin user can create a device with a malicious hostname containing php code and repeat the installation process (completing only step 5 of the installation process is enough, no need to complete the steps before or after it) to use a php file as the cacti log file. After having the malicious hostname end up in the logs (log poisoning), one can simply go to the log file url to execute commands to achieve RCE. This issue has been addressed in version 1.2.28 and all users are advised to upgrade. There are no known workarounds for this vulnerability.",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE.",
+    "published": "2024-10-07T20:40:39.173Z"
   },
   {
     "uuid": "d5551a7b-0346-4927-991c-7033580539f4",
-    "vulnId": "CVE-2025-NEW-03",
+    "vulnId": "CVE-2022-46476",
     "source": "NVD",
-    "published": "2026-11-01T00:00:00Z",
+    "published": "2023-01-19T00:00:00.000Z",
     "severity": "CRITICAL",
-    "cvssV3BaseScore": 9.1,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-    "description": "Authentication bypass vulnerability in auth module.",
-    "recommendation": "Enforce proper session validation."
+    "cvssV3BaseScore": 9.8,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "description": "D-Link DIR-859 A1 1.05 was discovered to contain a command injection vulnerability via the service= variable in the soapcgi_main function.",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE."
   },
   {
     "uuid": "d7777a7b-0346-4927-991c-7033580539fa",
-    "vulnId": "CVE-2026-OPEN-PENDING",
+    "vulnId": "CVE-2025-29425",
     "source": "NVD",
     "severity": "MEDIUM",
-    "cvssV3BaseScore": 6.5,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
-    "description": "Pending review open team assessment test case.",
-    "recommendation": "Review team assessment and approve if verified."
+    "cvssV3BaseScore": 5.5,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:U/C:L/I:L/A:L",
+    "description": "Code-projects Online Class and Exam Scheduling System 1.0 is vulnerable to SQL Injection in exam_save.php via the parameters member and first.",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE.",
+    "published": "2025-03-17T00:00:00.000Z"
   },
   {
     "uuid": "d8888a7b-0346-4927-991c-7033580539fb",
-    "vulnId": "CVE-2026-TEAM-PARTIAL",
+    "vulnId": "CVE-2019-0676",
     "source": "NVD",
     "severity": "MEDIUM",
     "cvssV3BaseScore": 6.5,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
-    "description": "One team assessed, another open team assessment test case.",
-    "recommendation": "Ensure second team completes assessment." 
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N",
+    "description": "An information disclosure vulnerability exists when Internet Explorer improperly handles objects in memory.An attacker who successfully exploited this vulnerability could test for the presence of files on disk, aka 'Internet Explorer Information Disclosure Vulnerability'.",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE.",
+    "published": "2019-03-06T00:00:00.000Z"
   },
   {
     "uuid": "e1111a7b-0346-4927-991c-7033580539fc",
@@ -158,62 +179,126 @@
   },
   {
     "uuid": "e103ca71-0381-41b8-8ee3-8d173a706001",
-    "vulnId": "MOSA-DEMO-INDEPENDENT",
-    "source": "INTERNAL",
+    "vulnId": "CVE-2021-25395",
+    "source": "NVD",
     "title": "Independent review of both team decisions",
     "severity": "MEDIUM",
-    "cvssV3BaseScore": 5.3,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
-    "description": "Synthetic approval example for the local review workspace. Independent review of both team decisions."
+    "cvssV3BaseScore": 6.4,
+    "cvssV3Vector": "CVSS:3.1/AV:L/AC:H/PR:H/UI:N/S:U/C:H/I:H/A:H",
+    "description": "A race condition in MFC charger driver prior to SMR MAY-2021 Release 1 allows local attackers to bypass signature check given a radio privilege is compromised.",
+    "published": "2021-06-11T14:45:22.000Z",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE."
   },
   {
     "uuid": "e103ca71-0381-41b8-8ee3-8d173a706002",
-    "vulnId": "MOSA-DEMO-TEAM-SELF",
-    "source": "INTERNAL",
+    "vulnId": "CVE-2021-1879",
+    "source": "NVD",
     "title": "Final reviewer also assessed InventoryTeam",
     "severity": "MEDIUM",
-    "cvssV3BaseScore": 5.3,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
-    "description": "Synthetic approval example for the local review workspace. Final reviewer also assessed InventoryTeam."
+    "cvssV3BaseScore": 6.1,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+    "description": "This issue was addressed by improved management of object lifetimes. This issue is fixed in iOS 12.5.2, iOS 14.4.2 and iPadOS 14.4.2, watchOS 7.3.3. Processing maliciously crafted web content may lead to universal cross site scripting. Apple is aware of a report that this issue may have been actively exploited..",
+    "published": "2021-04-02T18:07:52.000Z",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE."
   },
   {
     "uuid": "e103ca71-0381-41b8-8ee3-8d173a706003",
-    "vulnId": "MOSA-DEMO-GLOBAL-SELF",
-    "source": "INTERNAL",
+    "vulnId": "CVE-2023-24709",
+    "source": "NVD",
     "title": "Final reviewer authored the sole Global assessment",
-    "severity": "MEDIUM",
-    "cvssV3BaseScore": 5.3,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
-    "description": "Synthetic approval example for the local review workspace. Final reviewer authored the sole Global assessment."
+    "severity": "HIGH",
+    "cvssV3BaseScore": 7.5,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+    "description": "An issue found in Paradox Security Systems IPR512 allows attackers to cause a denial of service via the login.html and login.xml parameters.",
+    "published": "2023-03-21T00:00:00.000Z",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE."
   },
   {
     "uuid": "e103ca71-0381-41b8-8ee3-8d173a706004",
-    "vulnId": "MOSA-DEMO-MCP-PARTIAL",
-    "source": "INTERNAL",
+    "vulnId": "CVE-2024-45306",
+    "source": "NVD",
     "title": "Inventory MCP assessment submitted; payment assessment outstanding",
     "severity": "MEDIUM",
-    "cvssV3BaseScore": 5.3,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
-    "description": "Local MCP assessment example. Inventory MCP assessment submitted; payment assessment outstanding."
+    "cvssV3BaseScore": 4.5,
+    "cvssV3Vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:L",
+    "description": "Vim is an open source, command line text editor. Patch v9.1.0038 optimized how the cursor position is calculated and removed a loop, that verified that the cursor position always points inside a line and does not become invalid by pointing beyond the end of\na line. Back then we assumed this loop is unnecessary. However, this change made it possible that the cursor position stays invalid and points beyond the end of a line, which would eventually cause a heap-buffer-overflow when trying to access the line pointer at\nthe specified cursor position. It's not quite clear yet, what can lead to this situation that the cursor points to an invalid position. That's why patch v9.1.0707 does not include a test case. The only observed impact has been a program crash. This issue has been addressed in with the patch v9.1.0707. All users are advised to upgrade.",
+    "published": "2024-09-02T16:35:17.444Z",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE."
   },
   {
     "uuid": "e103ca71-0381-41b8-8ee3-8d173a706005",
-    "vulnId": "MOSA-DEMO-MCP-READY",
-    "source": "INTERNAL",
+    "vulnId": "CVE-2025-31055",
+    "source": "NVD",
     "title": "Both teams assessed; MCP submission ready for approval",
-    "severity": "MEDIUM",
-    "cvssV3BaseScore": 5.3,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
-    "description": "Local MCP assessment example. Both teams assessed; MCP submission ready for approval."
+    "severity": "HIGH",
+    "cvssV3BaseScore": 7.1,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:L",
+    "description": "Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting') vulnerability in vergatheme Electrician - Electrical Service WordPress electrician allows Reflected XSS.This issue affects Electrician - Electrical Service WordPress: from n/a through <= 1.0.",
+    "published": "2025-07-16T11:28:07.238Z",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE."
   },
   {
     "uuid": "e103ca71-0381-41b8-8ee3-8d173a706006",
-    "vulnId": "MOSA-DEMO-MCP-APPROVED",
-    "source": "INTERNAL",
+    "vulnId": "CVE-2019-1069",
+    "source": "NVD",
     "title": "MCP team assessment independently approved",
-    "severity": "MEDIUM",
-    "cvssV3BaseScore": 5.3,
-    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
-    "description": "Local MCP assessment example. MCP team assessment independently approved."
+    "severity": "HIGH",
+    "cvssV3BaseScore": 7.8,
+    "cvssV3Vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H/E:P/RL:O/RC:C",
+    "description": "An elevation of privilege vulnerability exists in the way the Task Scheduler Service validates certain file operations. An attacker who successfully exploited the vulnerability could gain elevated privileges on a victim system.\nTo exploit the vulnerability, an attacker would require unprivileged code execution on a victim system.\nThe security update addresses the vulnerability by correctly validating file operations.",
+    "published": "2019-06-12T13:49:41.000Z",
+    "recommendation": "Apply the fix named in the vendor advisory for this CVE."
+  },
+  {
+    "uuid": "4fffae38-c5a7-544c-91f8-084f157ac88a",
+    "vulnId": "CVE-2024-3400",
+    "source": "NVD",
+    "published": "2024-04-12T08:15:06.230Z",
+    "severity": "CRITICAL",
+    "cvssV3BaseScore": 10.0,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+    "description": "A command injection as a result of arbitrary file creation vulnerability in the GlobalProtect feature of Palo Alto Networks PAN-OS software for specific PAN-OS versions and distinct feature configurations may enable an unauthenticated attacker to execute arbitrary code with root privileges on the firewall.\n\nCloud NGFW, Panorama appliances, and Prisma Access are not impacted by this vulnerability.",
+    "recommendation": "Apply mitigations per vendor instructions as they become available. Otherwise, users with vulnerable versions of affected devices should enable Threat Prevention IDs available from the vendor. See the vendor bulletin for more details and a patch release schedule."
+  },
+  {
+    "uuid": "ad39a3f1-21e8-5f56-bf57-b3f2970f455a",
+    "vulnId": "CVE-2021-26855",
+    "source": "NVD",
+    "published": "2021-03-03T00:15:12.103Z",
+    "description": "Microsoft Exchange Server Remote Code Execution Vulnerability",
+    "recommendation": "Apply updates per vendor instructions."
+  },
+  {
+    "uuid": "7b387074-3874-57f7-bb02-42cd28209bf2",
+    "vulnId": "CVE-2023-34362",
+    "source": "NVD",
+    "published": "2023-06-02T14:15:09.487Z",
+    "severity": "CRITICAL",
+    "cvssV3BaseScore": 9.8,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "description": "In Progress MOVEit Transfer before 2021.0.6 (13.0.6), 2021.1.4 (13.1.4), 2022.0.4 (14.0.4), 2022.1.5 (14.1.5), and 2023.0.1 (15.0.1), a SQL injection vulnerability has been found in the MOVEit Transfer web application that could allow an unauthenticated attacker to gain access to MOVEit Transfer's database. Depending on the database engine being used (MySQL, Microsoft SQL Server, or Azure SQL), an attacker may be able to infer information about the structure and contents of the database, and execute SQL statements that alter or delete database elements. NOTE: this is exploited in the wild in May and June 2023; exploitation of unpatched systems can occur via HTTP or HTTPS. All versions (e.g., 2020.0 and 2019x) before the five explicitly mentioned versions are affected, including older unsupported versions.",
+    "recommendation": "Apply updates per vendor instructions."
+  },
+  {
+    "uuid": "3cd29a0d-07d9-590b-a0a0-136009c27027",
+    "vulnId": "CVE-2017-5638",
+    "source": "NVD",
+    "published": "2017-03-11T02:59:00.150Z",
+    "severity": "CRITICAL",
+    "cvssV3BaseScore": 9.8,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "description": "The Jakarta Multipart parser in Apache Struts 2 2.3.x before 2.3.32 and 2.5.x before 2.5.10.1 has incorrect exception handling and error-message generation during file-upload attempts, which allows remote attackers to execute arbitrary commands via a crafted Content-Type, Content-Disposition, or Content-Length HTTP header, as exploited in the wild in March 2017 with a Content-Type header containing a #cmd= string.",
+    "recommendation": "Apply updates per vendor instructions."
+  },
+  {
+    "uuid": "c3875389-c82f-51c1-92e7-09b1be7527ff",
+    "vulnId": "CVE-2014-6271",
+    "source": "NVD",
+    "published": "2014-09-24T18:48:04.477Z",
+    "severity": "CRITICAL",
+    "cvssV3BaseScore": 9.8,
+    "cvssV3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "description": "GNU Bash through 4.3 processes trailing strings after function definitions in the values of environment variables, which allows remote attackers to execute arbitrary code via a crafted environment, as demonstrated by vectors involving the ForceCommand feature in OpenSSH sshd, the mod_cgi and mod_cgid modules in the Apache HTTP Server, scripts executed by unspecified DHCP clients, and other situations in which setting the environment occurs across a privilege boundary from Bash execution, aka \"ShellShock.\"  NOTE: the original fix for this issue was incorrect; CVE-2014-7169 has been assigned to cover the vulnerability that is still present after the incorrect fix.",
+    "recommendation": "Apply updates per vendor instructions."
   }
 ]

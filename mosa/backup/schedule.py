@@ -15,7 +15,7 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
-from .. import production_security
+from .. import production_security, system_timers
 from .container import DumpReader
 from .errors import DumpError
 from .export import dump_name_pattern, export_dump, get_backup_path
@@ -187,11 +187,15 @@ def _failed(exc: BaseException) -> None:
 
 
 async def run_backup_loop() -> None:
-    """Dump every MOSA_BACKUP_INTERVAL_SECONDS; returns at once when off."""
-    interval = get_backup_interval_seconds()
-    if interval <= 0:
-        return
+    """Back up every interval set by the timer registry; while off, check again each minute."""
     while True:
+        interval = system_timers.seconds("backup")
+        if interval <= 0:
+            await asyncio.sleep(60)
+            continue
         await asyncio.sleep(interval)
-        await asyncio.to_thread(run_scheduled_backup_once)
-        interval = get_backup_interval_seconds() or interval
+        try:
+            with system_timers.tick("backup"):
+                await asyncio.to_thread(run_scheduled_backup_once)
+        except Exception:
+            logger.exception("Scheduled backup failed")

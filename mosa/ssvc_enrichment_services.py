@@ -17,6 +17,8 @@ from pathlib import Path
 import httpx
 from jose import JWTError, jwt
 
+from . import system_timers
+
 logger = logging.getLogger(__name__)
 CVE = re.compile(r"CVE-\d{4}-\d{4,19}\Z")
 SOURCES = json.loads((Path(__file__).parent / "resources/ssvc-sources.json").read_text())
@@ -142,7 +144,7 @@ class SsvcEnrichmentService:
                     entries = {}
                     unavailable = True
                     logger.warning("SSVC evidence cache unavailable for filtering")
-            expiries = [entry["checked"] + SOURCES["kev" if key == "kev" else "vulnrichment"]["ttl_seconds"]
+            expiries = [entry["checked"] + _ttl_seconds("kev" if key == "kev" else "vulnrichment")
                         for key, entry in entries.items() if "checked" in entry]
             expires = min([expiry for expiry in expiries if expiry > now] + [now + 60 if unavailable else float("inf")])
             self.snapshot_cache = {
@@ -173,7 +175,7 @@ class SsvcEnrichmentService:
             now = self.clock()
             if "attempted" in entry and now - entry["attempted"] < COOLDOWN:
                 return entry
-            if not force and "checked" in entry and not entry.get("error") and now - entry["checked"] < SOURCES[source]["ttl_seconds"]:
+            if not force and "checked" in entry and not entry.get("error") and now - entry["checked"] < _ttl_seconds(source):
                 return entry
             entry = {**entry, "attempted": now}
             try:
@@ -224,7 +226,7 @@ class SsvcEnrichmentService:
                 ("kev", kev, (kev.get("data") or {}).get(cve), SOURCES["kev"]["reference"] + cve),
                 ("vulnrichment", entry, entry.get("data"), url),
             ):
-                stale = bool(cache.get("error")) or self.clock() - cache.get("checked", 0) >= SOURCES[source]["ttl_seconds"]
+                stale = bool(cache.get("error")) or self.clock() - cache.get("checked", 0) >= _ttl_seconds(source)
                 status = "unavailable" if "data" not in cache else "stale" if stale else "ok" if result else "not_found"
                 info = {"source": SOURCES[source]["name"], "cve": cve, "url": reference, "status": status,
                         "checked_at": timestamp(cache["checked"]) if cache.get("checked") else None,
@@ -258,6 +260,13 @@ def _service(path: str) -> SsvcEnrichmentService:
 
 def get_ssvc_cache_path() -> str:
     return os.getenv("MOSA_SSVC_CACHE_PATH") or str(Path(os.getenv("MOSA_DT_CACHE_PATH", "data/dt_cache")) / "ssvc_enrichment.sqlite3")
+
+
+def _ttl_seconds(source: str) -> int:
+    """Cache lifetime of a source; the KEV lifetime can be changed in the system settings."""
+    if source == "kev":
+        return system_timers.seconds("kev_refresh")
+    return int(SOURCES[source]["ttl_seconds"])
 
 
 def get_service() -> SsvcEnrichmentService:

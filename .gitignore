@@ -7,6 +7,8 @@ wheels/
 *.egg-info
 .env
 *.txt
+!test_setup/cve_pool.txt
+!test_setup/advisory_pool.txt
 test-results/
 htmlcov/
 .pytest_cache/

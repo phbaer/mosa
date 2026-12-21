@@ -23,3 +23,5 @@
 - [ADR 0020: Completed assessment priority](0020-completed-assessment-priority.md) - Ordering completed outcomes with false positive as the least concerning.
 - [ADR 0021: Independent administration and review permissions](0021-user-management.md) - Separating system administration from assessment review and recording team defaults.
 - [ADR 0022: Evidence link recovery](0022-evidence-recovery.md) - Recovering incomplete evidence links from the saved assessment revision.
+- [ADR 0036: Order vulnerabilities by exploitation evidence and EPSS](0036-exploitation-order.md) - Ordering by KEV listing, then EPSS, then CVSS by default.
+- [ADR 0037: System statistics, configurable timers and scheduled database rebuilds](0037-system-statistics-and-maintenance.md) - Showing the instance's timers and databases, editable timer intervals and a scheduled VACUUM.

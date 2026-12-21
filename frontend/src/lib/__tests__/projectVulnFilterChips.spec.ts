@@ -116,7 +116,7 @@ describe('projectVulnFilterChips', () => {
             versionFilters: [],
             cvssVersionMismatchOnly: false,
             cutoff: '',
-            sortBy: 'rescored-severity',
+            sortBy: 'exploitation',
             sortOrder: 'desc' as const,
             lifecycleFilters: DEFAULT_REVIEWER_LIFECYCLE_FILTERS,
             inconsistencyReasonFilters: [],

@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import type { GroupedVuln } from '../types'
 import { scoreSeverity, type VulnListItem } from '../lib/vulnListIndex'
 import { savedRescoredScore } from '../lib/vulnCardSeverity'
+import { formatEpss, formatEpssRank } from '../lib/evidence'
 import VulnGroupCardHeader from './VulnGroupCardHeader.vue'
 import { lifecycleLabel, lifecycleClass } from '../lib/vulnCardPresentation'
 import VulnSeverityRail from './VulnSeverityRail.vue'
@@ -36,6 +37,8 @@ const technicalState = computed(() => listItem.value.technicalState)
 const isPendingReview = computed(() => listItem.value.isPending)
 const rescore = computed(() => savedRescoredScore(group.value))
 const rescoredSeverity = computed(() => rescore.value == null ? null : scoreSeverity(rescore.value))
+const epssText = computed(() => formatEpssRank(group.value.epss_percentile))
+const epssProbability = computed(() => formatEpss(group.value.epss))
 const suppressedCount = computed(() => (group.value.affected_versions || []).reduce((count, version) =>
     count + (version.components || []).filter(component => component.is_suppressed).length, 0))
 const syncFailed = computed(() => (group.value.affected_versions || []).some(version =>
@@ -80,6 +83,7 @@ const workflowFlags = computed(() => {
                 <span :class="lifecycleClass(displayState)">{{ lifecycleLabel(displayState) }}</span>
                 <span v-if="nonCompliant" class="text-amber-300">Non-compliant</span>
                 <span class="text-gray-400">{{ rescoredSeverity || listItem.originalSeverity }}</span>
+                <span v-if="epssText" class="text-sky-300 tabular-nums" data-testid="row-epss" title="EPSS (FIRST): top N% ranks this vulnerability among all scored CVEs; the percentage is the estimated probability of exploitation in the next 30 days">EPSS {{ epssText }}<template v-if="epssProbability"> · {{ epssProbability }}</template></span>
             </span>
         </button>
         <template v-else>

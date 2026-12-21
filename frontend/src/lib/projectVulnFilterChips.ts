@@ -303,7 +303,7 @@ export function hasCustomProjectVulnFilterState({
         || reopenedOnly
         || !!awaitingReviewOnly !== defaultAwaitingReviewOnly
         || !!cutoff || !!cutoffStart || !!cutoffEnd
-        || sortBy !== 'rescored-severity'
+        || sortBy !== 'exploitation'
         || sortOrder !== 'desc'
         || !sameStringSet(lifecycleFilters, defaultLifecycleFilters)
         || teamAssessmentFilter !== defaultTeamAssessmentFilter

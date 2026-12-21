@@ -482,6 +482,7 @@ these files.
 | Migration bookkeeping | `schema_migrations` (listed in the manifest), `store_metadata.legacy_json_import`, `assessment_outbox_metadata`, `finding_lifecycle_metadata` (the one-time presence backfill), `sqlite_sequence` (in `cut_point`) | A restore builds the schema with the target's own migrations and writes "done" markers |
 | Files | Project archives and uploads, the expanded archive tree, the legacy JSON and SQLite inputs, the backup directory | Not records of this instance |
 | Process state | In-memory task registries; the live-update event stream of ADR 0004 (its events live only in memory) | Clients resynchronise after a restart; only the reserved high-water mark is kept |
+| Instance settings | `system_settings.json` (timer overrides and the rebuild policy) and `database_maintenance.json` (last rebuild per database) in the data cache directory | Describe this host, not the records; see [ADR 0037](adr/0037-system-statistics-and-maintenance.md) |
 | Secrets | The Dependency-Track API key, `MOSA_SESSION_SECRET_KEY`, the OIDC client secret, SSH keys | They belong to the deployment definition |
 
 `tests/test_backup_coverage.py` fails when a table or column is neither in

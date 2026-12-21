@@ -10,6 +10,7 @@ import type { DependencyRelationship } from './vulnListIndex'
 import type { InconsistencyReason } from '../types'
 import { normalizeInconsistencyReasons } from './inconsistency'
 import { useDebouncedValue } from './useDebouncedValue'
+import { BUILT_IN_SORT, type SortOrder, type SortPreference } from './projectVulnSort'
 import { ANALYST_WORK_FILTERS, VISIBLE_LIFECYCLE_FILTERS } from './projectLifecycleFilters'
 
 const normalizeTeamAssessment = (value: string) => ['MISSING', 'DOCUMENTED'].includes(value.toUpperCase()) ? value.toUpperCase() : 'ANY'
@@ -53,6 +54,8 @@ interface UseProjectVulnFiltersOptions {
     route: ProjectVulnFilterRoute
     router: ProjectVulnFilterRouter
     currentUserRole: ComputedRef<string>
+    /** The user's own default sort; the built-in one when absent. */
+    defaultSort?: ComputedRef<SortPreference>
     /**
      * The query string of the effective default view (ADR 0015) for a
      * project opened without filter parameters; null for the built-in
@@ -149,6 +152,7 @@ export function useProjectVulnFilters({
     route,
     router,
     currentUserRole,
+    defaultSort,
     resolveDefaultQuery,
 }: UseProjectVulnFiltersOptions) {
     const smartSearchInput = ref('')
@@ -197,8 +201,9 @@ export function useProjectVulnFilters({
     const evidenceFilters = ref<string[]>([])
     const flagFilters = ref<string[]>([])
     const filtersReady = ref(false)
-    const sortBy = ref('rescored-severity')
-    const sortOrder = ref<'asc' | 'desc'>('desc')
+    const builtInSort = () => defaultSort?.value ?? BUILT_IN_SORT
+    const sortBy = ref(builtInSort().sortBy)
+    const sortOrder = ref<SortOrder>(builtInSort().sortOrder)
     const versionFilterInput = ref('')
     const versionRanges = ref<string[]>([])
     const copiedUrl = ref(false)
@@ -263,8 +268,8 @@ export function useProjectVulnFilters({
         cutoffBasis.value = 'published'
         cutoffStart.value = ''
         cutoffEnd.value = ''
-        sortBy.value = 'rescored-severity'
-        sortOrder.value = 'desc'
+        sortBy.value = builtInSort().sortBy
+        sortOrder.value = builtInSort().sortOrder
     }
 
     const hasFilterQueryParams = (query: Record<string, unknown>) => {
@@ -636,8 +641,8 @@ export function useProjectVulnFilters({
         const unrestricted: Record<string, readonly string[]> = {
             analysis: DEFAULT_ANALYSIS_FILTERS,
             dependency: ['DIRECT', 'TRANSITIVE', 'UNKNOWN'],
-            sort: ['rescored-severity'],
-            order: ['desc'],
+            sort: [builtInSort().sortBy],
+            order: [builtInSort().sortOrder],
         }
         for (const [key, values] of Object.entries(unrestricted)) {
             if (sameSelection(queryStringList(query[key]), values)) delete query[key]

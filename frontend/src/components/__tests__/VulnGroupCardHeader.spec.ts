@@ -229,3 +229,33 @@ describe('product modules', () => {
         wrapper.unmount()
     })
 })
+
+describe('EPSS in the finding totals', () => {
+    it('shows the percentile headline and probability in the fixed EPSS column, first in the footer', () => {
+        const wrapper = mountHeader('OPEN', [], {}, { group: { id: 'CVE-TEST', tags: [], affected_versions: [], list_metadata: {}, epss: 0.94, epss_percentile: 0.995 } })
+        const badge = wrapper.get('[data-testid="epss-badge"]')
+        expect(badge.text()).toBe('EPSS top 0.5% · 94%')
+        expect(badge.classes()).toContain('text-red-300')
+        const slot = wrapper.get('[data-testid="epss-slot"]').element
+        expect(slot.parentElement!.firstElementChild).toBe(slot)
+        expect(slot.contains(badge.element)).toBe(true)
+        expect(wrapper.find('.vuln-header-finding-context [data-testid="epss-badge"]').exists()).toBe(false)
+        wrapper.unmount()
+    })
+
+    it('keeps the EPSS column with a placeholder when there is no score', () => {
+        const wrapper = mountHeader('OPEN', [], {}, { group: { id: 'CVE-TEST', tags: [], affected_versions: [], list_metadata: {}, epss: null, epss_percentile: null } })
+        expect(wrapper.find('[data-testid="epss-badge"]').exists()).toBe(false)
+        expect(wrapper.get('[data-testid="epss-slot"]').text()).toBe('EPSS —')
+        wrapper.unmount()
+    })
+})
+
+describe('published date in the footer', () => {
+    it('shows Published unknown when no publication date is known', () => {
+        const wrapper = mountHeader('OPEN', [], {}, { group: { id: 'CVE-TEST', tags: [], affected_versions: [], list_metadata: {}, epss: null, epss_percentile: null } })
+        expect(wrapper.get('[data-testid="vulnerability-dates"]').text()).toContain('Published')
+        expect(wrapper.get('[data-testid="vulnerability-dates"]').text()).toContain('unknown')
+        wrapper.unmount()
+    })
+})

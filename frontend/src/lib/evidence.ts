@@ -55,3 +55,21 @@ export const evidenceSourcesFromLookup = (sources: readonly EvidenceLookupSource
     if (!flags.size) flags.add('NO_DATA')
     return EVIDENCE_OPTIONS.map(option => option.value).filter(value => flags.has(value))
 }
+
+/**
+ * The EPSS percentile as "top N%": the share of scored CVEs that score at least as high.
+ * Null when the group has no score.
+ */
+export const formatEpssRank = (percentile: number | null | undefined): string | null => {
+    if (typeof percentile !== 'number' || Number.isNaN(percentile)) return null
+    const top = (1 - percentile) * 100
+    if (top < 0.1) return 'top <0.1%'
+    return top < 1 ? `top ${top.toFixed(1)}%` : `top ${Math.round(top)}%`
+}
+
+/** Percentage of an EPSS probability, for display; null when the group has no score. */
+export const formatEpss = (epss: number | null | undefined): string | null => {
+    if (typeof epss !== 'number' || Number.isNaN(epss)) return null
+    const percent = epss * 100
+    return percent < 0.1 ? '<0.1%' : `${percent.toFixed(percent < 10 ? 1 : 0)}%`
+}

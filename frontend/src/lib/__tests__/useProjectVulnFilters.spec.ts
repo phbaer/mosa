@@ -401,7 +401,7 @@ describe('useProjectVulnFilters', () => {
         expect(query.id).toBe('CVE-2')
         expect(query.lifecycle).toBeUndefined()
         expect(query.analysis).toEqual(DEFAULT_ANALYSIS_FILTERS)
-        expect(query.sort).toBe('rescored-severity')
+        expect(query.sort).toBe('exploitation')
         expect(query.order).toBe('desc')
 
         wrapper.unmount()

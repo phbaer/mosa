@@ -83,7 +83,7 @@ test.describe('Project navigation with mocked backend', () => {
                 ],
             },
             {
-                id: 'CVE-2025-INCOMPLETE',
+                id: 'CVE-2024-39545',
                 list_metadata: { lifecycle: 'INCOMPLETE', is_pending: false },
                 title: 'Incomplete Analysis',
                 description: 'One version is assessed, another is missing.',
@@ -129,7 +129,7 @@ test.describe('Project navigation with mocked backend', () => {
                 ],
             },
             {
-                id: 'CVE-2025-INCONSISTENT',
+                id: 'CVE-2022-22587',
                 list_metadata: { lifecycle: 'INCONSISTENT', is_pending: false },
                 title: 'Inconsistent Analysis',
                 description: 'Different states across versions.',
@@ -267,12 +267,12 @@ test.describe('Project navigation with mocked backend', () => {
         await page.getByTestId('filter-preset-all').click();
         releaseInitialWindow();
         await expect(page.getByText('CVE-2021-44228')).toBeVisible({ timeout: 30000 });
-        await expect(page.getByText('CVE-2025-INCOMPLETE')).toBeVisible();
-        await expect(page.locator('.vuln-card').filter({ hasText: 'CVE-2025-INCOMPLETE' }).getByTestId('lifecycle-badge')).toHaveText('Incomplete');
+        await expect(page.getByText('CVE-2024-39545')).toBeVisible();
+        await expect(page.locator('.vuln-card').filter({ hasText: 'CVE-2024-39545' }).getByTestId('lifecycle-badge')).toHaveText('Incomplete');
 
         // Verify INCONSISTENT mock vulnerability
-        await expect(page.getByText('CVE-2025-INCONSISTENT')).toBeVisible();
-        await expect(page.locator('.vuln-card').filter({ hasText: 'CVE-2025-INCONSISTENT' }).getByTestId('lifecycle-badge')).toHaveText('Conflicting');
+        await expect(page.getByText('CVE-2022-22587')).toBeVisible();
+        await expect(page.locator('.vuln-card').filter({ hasText: 'CVE-2022-22587' }).getByTestId('lifecycle-badge')).toHaveText('Conflicting');
 
         // 5. Verify core row metadata for the main CVE
         const vulnCard = page.locator('.vuln-card').filter({ hasText: 'CVE-2021-44228' }).first();
@@ -280,16 +280,16 @@ test.describe('Project navigation with mocked backend', () => {
         await expect(vulnCard.getByTestId('lifecycle-badge')).toBeVisible();
         await expect(vulnCard.getByTestId('instance-count')).toBeVisible();
         await page.getByTestId('filter-preset-needs-assessment').click();
-        await expect(page.getByText('CVE-2025-INCOMPLETE')).toBeVisible();
-        await expect(page.getByText('CVE-2025-INCONSISTENT')).toBeVisible();
-        await expect(page.locator('.vuln-card').filter({ hasText: 'CVE-2025-INCONSISTENT' }).getByTestId('lifecycle-badge')).toHaveText('Conflicting');
+        await expect(page.getByText('CVE-2024-39545')).toBeVisible();
+        await expect(page.getByText('CVE-2022-22587')).toBeVisible();
+        await expect(page.locator('.vuln-card').filter({ hasText: 'CVE-2022-22587' }).getByTestId('lifecycle-badge')).toHaveText('Conflicting');
         // Only Ready for approval.
         const sidebar = page.getByTestId('stats-sidebar');
         await page.getByTestId('facet-status').click();
         await sidebar.getByRole('button', { name: /^Ready for approval\s/i }).click();
         await sidebar.getByRole('button', { name: /^Open\s/ }).click();
         await sidebar.getByRole('button', { name: /^Incomplete\s/ }).click();
-        await expect(page.getByText('CVE-2025-INCONSISTENT')).toHaveCount(0);
+        await expect(page.getByText('CVE-2022-22587')).toHaveCount(0);
     });
 
 });

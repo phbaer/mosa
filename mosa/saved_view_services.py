@@ -64,7 +64,7 @@ _TEXT = "text"
 _FLAG = "flag"
 _TRUE_FALSE = "true_false"
 
-SORT_KEYS = ("rescored-severity", "severity", "score", "rescored", "analysis", "component", "tags", "id")
+SORT_KEYS = ("exploitation", "rescored-severity", "severity", "score", "rescored", "analysis", "component", "tags", "id")
 
 # The parameters of the project filters (docs/review-workflows.md), and how
 # each is checked. Anything else is refused.

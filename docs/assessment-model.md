@@ -647,6 +647,16 @@ SSVC calculator. Filtering never triggers external requests or a project-wide
 crawl. Cache updates and freshness expiry invalidate query results/counts without
 rebuilding the vulnerability task; calculator lookups refresh the visible window.
 
+**Exploitation order and EPSS.** The default project order (`sort=exploitation`)
+lists KEV-listed groups first, then by the highest FIRST EPSS score of their CVE
+identifiers and aliases, then by rescored CVSS. A group without an EPSS score
+sorts at 0.05, as in the mCVAF order. The backend downloads the daily bulk feed
+(`https://epss.empiricalsecurity.com/epss_scores-current.csv.gz`, which redirects once to the current day's file on the same host) once a day into
+`MOSA_EPSS_CACHE_PATH`. A failed or invalid download keeps the last good table and
+marks it stale; the statistics show each source's status. EPSS only orders the
+list. It is not exploitation evidence and never fills an SSVC answer. Set
+`MOSA_EPSS_ENABLED=false` to stop the download; the order then uses KEV and CVSS.
+
 Set `MOSA_SSVC_ENRICHMENT_ENABLED=false` to disable background and on-demand
 external requests. Default is enabled: whole-catalogue requests go to `www.cisa.gov`,
 and on-demand CVE-specific requests go to `raw.githubusercontent.com`; no local

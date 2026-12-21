@@ -329,14 +329,14 @@ def test_unfiltered_queries_reuse_the_same_sort_order(monkeypatch):
     call_count = 0
     count_lock = threading.Lock()
 
-    def counting_sort_key(row, sort_by):
+    def counting_sort_key(row, sort_by, exploitation=None):
         nonlocal call_count
         with count_lock:
             call_count += 1
             first_call = call_count == 1
         if first_call:
             time.sleep(0.05)
-        return original_sort_key(row, sort_by)
+        return original_sort_key(row, sort_by, exploitation)
 
     monkeypatch.setattr(
         query_services,
@@ -1084,3 +1084,73 @@ def test_product_component_and_library_filters_combine_and_cache_separately():
     )
     assert [group["id"] for group in bulk] == [groups[0]["id"]]
     assert _query(index)["filtered"] == 3
+
+
+class _FakeEvidence:
+    def __init__(self, kev_ids):
+        self.kev_ids = set(kev_ids)
+
+    def filter_snapshot(self):
+        return {
+            "unavailable": False,
+            "now": 0,
+            "entries": {"kev": {"data": {cve: {"value": "A"} for cve in self.kev_ids}, "checked": 0}},
+            "revision": ("kev", tuple(sorted(self.kev_ids))),
+        }
+
+
+class _FakeEpss:
+    def __init__(self, scores):
+        self.scores = scores
+        self.generation = 0
+
+    def snapshot(self):
+        return {"scores": self.scores, "percentiles": getattr(self, "percentiles", {}), "revision": ("epss", self.generation)}
+
+
+def _exploitation_groups():
+    groups = [_group(i) for i in range(4)]
+    groups[0]["id"], groups[1]["id"], groups[2]["id"], groups[3]["id"] = (
+        "CVE-2026-0000", "CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0003",
+    )
+    # An advisory whose CVE alias carries the EPSS score.
+    groups[2]["id"] = "GHSA-alias-only"
+    groups[2]["aliases"] = ["CVE-2026-0002"]
+    return groups
+
+
+def _install_exploitation(monkeypatch, kev_ids, scores):
+    epss = _FakeEpss(scores)
+    monkeypatch.setattr(query_services, "get_ssvc_enrichment_service", lambda: _FakeEvidence(kev_ids))
+    monkeypatch.setattr(query_services, "get_epss_service", lambda: epss)
+    return epss
+
+
+def test_exploitation_order_puts_kev_first_then_epss_then_missing_default(monkeypatch):
+    groups = _exploitation_groups()
+    _install_exploitation(
+        monkeypatch,
+        kev_ids={"CVE-2026-0001"},
+        scores={"CVE-2026-0000": 0.9, "CVE-2026-0002": 0.5},
+    )
+    index = query_services.build_task_group_query_index(groups)
+    desc = [item["id"] for item in _query(index, sort_by="exploitation", sort_order="desc")["items"]]
+    # KEV (even with a low EPSS) first; then EPSS 0.9, 0.5 (alias), then the unscored 0.05.
+    assert desc == ["CVE-2026-0001", "CVE-2026-0000", "GHSA-alias-only", "CVE-2026-0003"]
+    asc = [item["id"] for item in _query(index, sort_by="exploitation", sort_order="asc")["items"]]
+    assert asc == list(reversed(desc))
+
+
+def test_exploitation_order_follows_a_new_epss_snapshot_without_rebuilding_the_index(monkeypatch):
+    groups = _exploitation_groups()
+    epss = _install_exploitation(monkeypatch, kev_ids=set(), scores={"CVE-2026-0000": 0.1})
+    index = query_services.build_task_group_query_index(groups)
+    first = [item["id"] for item in _query(index, q="", sort_by="exploitation", sort_order="desc")["items"]]
+    assert first[0] == "CVE-2026-0000"
+    epss.scores = {"CVE-2026-0002": 0.8}
+    epss.generation += 1
+    second = [item["id"] for item in _query(index, q="", sort_by="exploitation", sort_order="desc")["items"]]
+    assert second[0] == "GHSA-alias-only"
+    # Only the current revision's order is kept for this sort.
+    kept = [key for key in index["sort_cache"] if key[0] == "exploitation"]
+    assert len(kept) == 1

@@ -10,7 +10,7 @@ from mosa.code_evidence_services import (
 from mosa.logic import group_vulnerabilities
 from test_setup import mock_dt
 
-DEMO_ID = "MOSA-DEMO-MCP-PARTIAL"
+DEMO_ID = "CVE-2024-45306"
 
 
 def seed(store: CodeEvidenceStore) -> tuple[dict, bool]:

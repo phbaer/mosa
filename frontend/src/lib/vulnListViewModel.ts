@@ -331,6 +331,9 @@ const updateTeamCounts = (
     addTeamCounts(counts, item.normalizedTags, item.assessedTeams, item.coversAllTeams, item.changesRequestedTeams)
 }
 
+// Without an EPSS score a finding sorts at 0.05, the same as mCVAF DEC-03 and the server.
+const EPSS_WITHOUT_SCORE = 0.05
+
 export const sortVulnListItems = (
     items: readonly VulnListItem[],
     sortBy: string,
@@ -358,6 +361,13 @@ export const sortVulnListItems = (
                 break
             case 'severity':
                 comparison = b.baseSeverityRank - a.baseSeverityRank
+                break
+            case 'exploitation':
+                // Same rule as the server: KEV first, then EPSS (unscored 0.05), then rescored CVSS.
+                // Ascending terms; the direction is applied below, as for the other keys.
+                comparison = Number(a.kev) - Number(b.kev)
+                    || (a.epss ?? EPSS_WITHOUT_SCORE) - (b.epss ?? EPSS_WITHOUT_SCORE)
+                    || a.rescoredScore - b.rescoredScore
                 break
             case 'rescored-severity':
                 comparison = b.rescoredSeverityRank - a.rescoredSeverityRank

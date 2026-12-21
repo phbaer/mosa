@@ -192,3 +192,78 @@ def test_default_mock_has_no_workload(monkeypatch):
     monkeypatch.delenv(mock_workload.ENV_VAR, raising=False)
     assert mock_workload.workload_from_environment() is None
     assert mock_dt.WORKLOAD_PROJECT_UUIDS == frozenset()
+
+
+def test_committed_cve_pool_holds_unique_real_identifiers():
+    pool = mock_workload.load_cve_pool()
+    assert len(pool) == 25000
+    assert len(set(pool)) == len(pool)
+    assert all(cve.startswith("CVE-") for cve in pool)
+
+
+def test_nvd_entries_are_unique_real_cves_from_the_pool(tmp_path):
+    (tmp_path / "workload.json").write_text(json.dumps(SMALL_BUNDLE))
+    workload = mock_workload.load_workload(tmp_path)
+    nvd = [item["vulnId"] for item in workload.vulnerabilities.values() if item["source"] == "NVD"]
+    assert nvd
+    assert len(set(nvd)) == len(nvd)
+    assert set(nvd) <= set(mock_workload.load_cve_pool())
+
+
+def test_catalogue_larger_than_the_pool_is_refused(tmp_path, monkeypatch):
+    (tmp_path / "workload.json").write_text(json.dumps(SMALL_BUNDLE))
+    monkeypatch.setattr(
+        mock_workload, "load_vulnerability_pools",
+        lambda *args, **kwargs: {"NVD": ["CVE-2021-44228"], "GITHUB": ["GHSA-aaaa-aaaa-aaaa"], "OSV": ["PYSEC-1"]},
+    )
+    with pytest.raises(mock_workload.WorkloadError, match="NVD pool"):
+        mock_workload.load_workload(tmp_path)
+
+
+def test_committed_advisory_pool_holds_real_ghsa_and_osv_identifiers():
+    pools = mock_workload.load_vulnerability_pools()
+    assert len(pools["GITHUB"]) == 12000 and len(pools["OSV"]) > 6000
+    assert all(mock_workload.GHSA_ID.fullmatch(advisory) for advisory in pools["GITHUB"])
+    assert all(mock_workload.OSV_ID.fullmatch(advisory) for advisory in pools["OSV"])
+    assert not any(advisory.startswith(("CVE-", "EUVD-", "MAL-")) for advisory in pools["OSV"])
+
+
+def test_advisory_pool_is_built_from_osv_records_only(tmp_path):
+    import sqlite3
+
+    index = tmp_path / "advisory_index.sqlite3"
+    with sqlite3.connect(index) as db:
+        db.execute("CREATE TABLE advisories (source TEXT, advisory_id TEXT, withdrawn TEXT)")
+        rows = [
+            ("osv:npm", "GHSA-2234-fmw7-43wr", None),
+            ("osv:npm", "GHSA-2238-xc5r-v9hj", "2026-01-01"),
+            ("osv:PyPI", "PYSEC-2020-1", None),
+            ("osv:PyPI", "MAL-2024-1", None),
+            ("nvd", "CVE-2021-44228", None),
+        ]
+        db.executemany("INSERT INTO advisories VALUES (?, ?, ?)", rows)
+    ids = mock_workload.build_advisory_pool(index, 10)
+    assert ids == ["GHSA-2234-fmw7-43wr", "PYSEC-2020-1"]
+
+
+def test_workload_entries_carry_real_identifiers_and_no_invented_sources(tmp_path):
+    (tmp_path / "workload.json").write_text(json.dumps(SMALL_BUNDLE))
+    workload = mock_workload.load_workload(tmp_path)
+    assert set(mock_workload.SOURCES) == {"NVD", "GITHUB", "OSV"}
+    pools = mock_workload.load_vulnerability_pools()
+    for item in workload.vulnerabilities.values():
+        assert item["vulnId"] in set(pools[item["source"]])
+        assert "title" not in item
+
+
+def test_pool_lists_kev_first_then_the_highest_epss_scores(tmp_path):
+    import gzip
+
+    kev = tmp_path / "kev.json"
+    kev.write_text(json.dumps({"vulnerabilities": [{"cveID": "CVE-2020-0002"}, {"cveID": "CVE-2020-0001"}]}))
+    epss = tmp_path / "epss.csv.gz"
+    with gzip.open(epss, "wt", encoding="utf-8") as handle:
+        handle.write("#model_version:v1,score_date:2026-12-19T00:00:00Z\ncve,epss,percentile\n")
+        handle.write("CVE-2020-0001,0.9,0.9\nCVE-2020-0003,0.2,0.5\nCVE-2020-0004,0.7,0.8\nCVE-2020-0005,0.1,0.1\n")
+    ids = mock_workload.build_cve_pool(epss, kev, 4)
+    assert ids == ["CVE-2020-0001", "CVE-2020-0002", "CVE-2020-0004", "CVE-2020-0003"]
