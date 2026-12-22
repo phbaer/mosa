@@ -52,3 +52,7 @@ The product began as DTVP, transitioned to River under ADR 0013, and now uses mo
 | [0036: Order vulnerabilities by exploitation evidence and EPSS](0036-exploitation-order.md) | Accepted | Implemented on feature branch |
 | [0037: System statistics, configurable timers and scheduled database rebuilds](0037-system-statistics-and-maintenance.md) | Accepted | Implemented on feature branch |
 | [0038: Each project is either remote-managed or assembled directly from uploaded SBOMs](0038-project-sbom-modes.md) | Accepted (2026-12-14) | In progress (see the ADR) |
+| [0039: Public project pages](0039-public-project-pages.md) | Proposed (2026-12-21) | Not started |
+| [0040: Project advisories](0040-project-advisories.md) | Proposed (2026-12-22) | Not started |
+| [0041: Public portal and vulnerability report intake](0041-vulnerability-report-intake.md) | Proposed (2026-12-22) | Not started |
+| [0042: Access to mosa for assigned users only](0042-access-for-assigned-users-only.md) | Proposed (2026-12-22); amends 0021 | Not started |

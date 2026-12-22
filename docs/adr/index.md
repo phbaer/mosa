@@ -25,3 +25,7 @@
 - [ADR 0022: Evidence link recovery](0022-evidence-recovery.md) - Recovering incomplete evidence links from the saved assessment revision.
 - [ADR 0036: Order vulnerabilities by exploitation evidence and EPSS](0036-exploitation-order.md) - Ordering by KEV listing, then EPSS, then CVSS by default.
 - [ADR 0037: System statistics, configurable timers and scheduled database rebuilds](0037-system-statistics-and-maintenance.md) - Showing the instance's timers and databases, editable timer intervals and a scheduled VACUUM.
+- [ADR 0039: Public project pages](0039-public-project-pages.md) - Publishing vulnerability status and finished assessments of selected projects without sign-in.
+- [ADR 0040: Project advisories](0040-project-advisories.md) - Advisories that mosa issues for vulnerabilities in the projects it covers, with mosa's own identifiers.
+- [ADR 0041: Public portal and vulnerability report intake](0041-vulnerability-report-intake.md) - A separate portal serves the public pages and takes vulnerability reports from signed-in reporters; mosa collects and handles them, with optional model-assisted triage.
+- [ADR 0042: Access to mosa for assigned users only](0042-access-for-assigned-users-only.md) - Signing in no longer grants access; sysadmins grant it to users or identity provider groups, and existing users keep theirs.
