@@ -7,7 +7,11 @@ the source returned. A read changes the version (``last_change_at``, a new
 ``generation``) only when a digest changed. A digest that was unknown (NULL,
 as after the upgrade) is stored by the first read without counting a change.
 
-This step records only; nothing is scheduled from it yet.
+A row belongs to the backend whose project list named the version
+(``backend``): the source (Dependency-Track) or a local backend (ADR 0024).
+A row that a read created before any list named its version belongs to
+nobody yet (``UNLISTED``). The scheduler (``source_sync.py``) plans and reads
+from these rows, each version from the backend its row names.
 """
 
 from __future__ import annotations
@@ -37,6 +41,16 @@ STATUS_GONE = "gone"
 
 ORIGIN_DT = "dt"
 ORIGIN_EXPORT_ECHO = "export_echo"
+
+# ``sync_versions.backend`` of a version the source's project list recorded:
+# the key of ``DependencyTrackBackend`` (project_backends.py). Any other
+# value is the key of a local backend (``ProjectBackend.local``, ADR 0024).
+SOURCE_BACKEND = "dependency-track"
+# ``sync_versions.backend`` of a row no project list has named yet: a read
+# that a request asked for created it. Whose the version is, is not known,
+# so nothing is read for it in the background until a list names it. The
+# rule keeps a local backend's version from being read from the source.
+UNLISTED = ""
 
 
 class SourceUnavailable(RuntimeError):
@@ -252,7 +266,7 @@ _COLUMNS = (
     "read_analysis_signal", "staged_kinds", "staged_digests_json",
     "last_request_id", "last_request_by", "last_request_at", "last_request_state",
     "last_request_finished_at", "last_request_error", "portfolio_digest",
-    "queued_reason",
+    "queued_reason", "backend",
 )
 _READ_AT = {KIND_FINDINGS: "findings_read_at", KIND_VULNS: "vulns_read_at", KIND_BOM: "bom_read_at"}
 _DIGEST_COLUMNS = {
@@ -281,17 +295,27 @@ class SyncStateStore:
 
     def _ensure(self, connection: sqlite3.Connection, project_uuid: str, at: str) -> dict:
         connection.execute(
-            "INSERT OR IGNORE INTO sync_versions (project_uuid, first_seen_at) VALUES (?, ?)",
-            (project_uuid, at),
+            "INSERT OR IGNORE INTO sync_versions (project_uuid, first_seen_at, backend) "
+            "VALUES (?, ?, ?)",
+            (project_uuid, at, UNLISTED),
         )
         return self._row(connection, project_uuid)  # type: ignore[return-value]
 
     def record_project_list(
-        self, projects: Any, *, complete: bool = True, at: str | None = None
+        self,
+        projects: Any,
+        *,
+        backend: str = SOURCE_BACKEND,
+        complete: bool = True,
+        at: str | None = None,
     ) -> None:
-        """The source's project list: new versions become ``never_synced``,
-        inactive ones ``gone``, and, from a ``complete`` list, missing ones
-        too; the list signals (``mosaSourceMarks``) are stored."""
+        """The project list of one backend: new versions become
+        ``never_synced``, inactive ones ``gone``, and, from a ``complete``
+        list, the backend's missing ones too; the list signals
+        (``mosaSourceMarks``) are stored. Each backend's list settles only
+        its own rows, so a list of one never marks another's versions gone.
+        The source's list also settles the rows no list has named
+        (``UNLISTED``), as it did before rows had a backend."""
         at = at or _now()
         listed = {}
         for project in projects if isinstance(projects, list) else []:
@@ -316,7 +340,7 @@ class SyncStateStore:
                     """
                     UPDATE sync_versions SET product_name = ?, version = ?,
                         active_in_dt = ?, status = ?, settled_status = ?,
-                        source_bom_hint = ?, source_analysis_hint = ?
+                        source_bom_hint = ?, source_analysis_hint = ?, backend = ?
                     WHERE project_uuid = ?
                     """,
                     (
@@ -327,18 +351,49 @@ class SyncStateStore:
                         status,
                         _signal(marks.get("bom")),
                         _signal(marks.get("analysis")),
+                        backend,
                         project_uuid,
                     ),
                 )
             if not complete:
                 return
             placeholders = ",".join("?" for _ in listed) or "''"
+            settles = (backend, UNLISTED if backend == SOURCE_BACKEND else backend)
             connection.execute(
                 f"""
                 UPDATE sync_versions SET status = ?, settled_status = ?, active_in_dt = 0
                 WHERE project_uuid NOT IN ({placeholders}) AND status != ?
+                    AND backend IN (?, ?)
                 """,
-                (STATUS_GONE, STATUS_GONE, *listed.keys(), STATUS_GONE),
+                (STATUS_GONE, STATUS_GONE, *listed.keys(), STATUS_GONE, *settles),
+            )
+
+    def forget(self, project_uuid: str) -> None:
+        """The version was deleted in its backend: its row is ``gone`` and
+        says nothing of what was read (digests, read times, change hints, a
+        waiting request). A version created again under the same UUID is
+        then imported as new. The row stays and keeps its backend, so mosa
+        still knows whose the version was."""
+        forgotten = (
+            "last_attempt_at", "last_success_at", "next_due_at", "last_error_class",
+            "last_error", "source_bom_hint", "source_analysis_hint", "findings_digest",
+            "analyses_digest", "vulns_digest", "bom_digest", "analyses_index_json",
+            "portfolio_digest", "findings_read_at", "vulns_read_at", "bom_read_at",
+            "read_bom_signal", "read_analysis_signal", "staged_generation",
+            "staged_kinds", "staged_digests_json", "requested_at", "requested_by",
+            "request_id", "queued_reason",
+        )
+        connection = self._connection()
+        with connection:
+            connection.execute(
+                f"""
+                UPDATE sync_versions SET status = ?, settled_status = ?, active_in_dt = 0,
+                    consecutive_failures = 0, analyses_changed_in_dt = 0,
+                    analyses_export_echoes = 0,
+                    {", ".join(f"{column} = NULL" for column in forgotten)}
+                WHERE project_uuid = ?
+                """,
+                (STATUS_GONE, STATUS_GONE, project_uuid),
             )
 
     def record_read(
@@ -500,6 +555,23 @@ class SyncStateStore:
         if row is not None:
             row.pop("analyses_index_json", None)
         return row
+
+    def local_versions(self) -> list[dict[str, Any]]:
+        """The versions local backends listed, gone ones included: UUID,
+        product name, version, backend key and whether the version is gone.
+        Answers whose a version is without asking a backend."""
+        rows = self._connection().execute(
+            "SELECT project_uuid, product_name, version, backend, status "
+            "FROM sync_versions WHERE backend NOT IN (?, ?)",
+            (SOURCE_BACKEND, UNLISTED),
+        ).fetchall()
+        return [
+            {
+                "project_uuid": row[0], "product_name": row[1], "version": row[2],
+                "backend": row[3], "gone": row[4] == STATUS_GONE,
+            }
+            for row in rows
+        ]
 
     def set_status(self, project_uuid: str, status: str) -> None:
         """``queued`` or ``syncing``: transient, the settled status stays."""

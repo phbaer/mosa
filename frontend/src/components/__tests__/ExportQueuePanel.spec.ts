@@ -164,13 +164,13 @@ describe('ExportQueuePanel', () => {
         expect(rows[0]!.text()).toContain('Stuck')
         // The product and version stay known after the project is deleted.
         expect(rows[0]!.text()).toContain('Imaging Suite 4.2 · library-a@2.0')
-        expect(rows[0]!.get('[data-testid="export-project-gone"]').text()).toMatch(/Project deleted in Dependency-Track, last seen .*2026/)
+        expect(rows[0]!.get('[data-testid="export-project-gone"]').text()).toMatch(/Project deleted, last seen .*2026/)
         expect(rows[1]!.find('[data-testid="export-project-gone"]').exists()).toBe(false)
         expect(rows[0]!.text()).toContain('15441 attempts')
         expect(rows[0]!.text()).toMatch(/waiting \d+ days/)
         expect(rows[1]!.text()).toContain('Failed, will retry')
         const failures = wrapper.findAll('[data-testid="export-failure"]')
-        expect(failures[0]!.text()).toContain('no longer in Dependency-Track')
+        expect(failures[0]!.text()).toContain('This project no longer exists')
         expect(failures[0]!.text()).toContain("404 Not Found")
         expect(failures[1]!.text()).toContain('timeout')
         expect(failures[1]!.text()).not.toContain('discard it')
@@ -220,7 +220,7 @@ describe('ExportQueuePanel', () => {
 
         await wrapper.get('[data-testid="export-all"]').trigger('click')
         await flushPromises()
-        expect(wrapper.get('[data-testid="export-notice"]').text()).toBe('0 exported, 1 no longer in Dependency-Track, 1 failed.')
+        expect(wrapper.get('[data-testid="export-notice"]').text()).toBe('0 exported, 1 for findings that are gone, 1 failed.')
         expect(wrapper.get('[role="alert"]').text()).toContain('Dependency-Track answered 503')
 
         vi.mocked(api.getExportQueue).mockRejectedValue({ response: { data: { detail: 'Only reviewers' } } })

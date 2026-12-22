@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .assessment_model import PENDING_REVIEW_MARKER, parse_assessment, version_override
+from .assessment_model import parse_assessment
 from .assessment_review import (
     REQUEST_CHANGES_ORIGIN,
     RESUBMIT_CHANGES_ORIGIN,
@@ -113,9 +113,6 @@ SYNC_SUPERSEDED = "superseded"
 
 ORIGIN_USER = "user"
 ORIGIN_IMPORT = "import"
-# A source value with a version override marker was adopted; the marker
-# says something about the other versions that mosa checks with a review.
-ORIGIN_IMPORT_REVIEW = "import-review"
 ORIGIN_RESOLUTION = "conflict-resolution"
 ORIGIN_DISCARD = "export-discarded"
 
@@ -655,18 +652,15 @@ class AssessmentOutboxStore:
                         project_uuid, component_uuid, vulnerability_uuid,
                         revision, details_digest, state, suppressed,
                         pending_review, rescored_score, rescored_vector,
-                        free_text, form, response,
-                        version_override, version_override_reason
+                        free_text, form, response
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         *key, int(row["revision"]), digest, fields["state"],
                         int(fields["suppressed"]), int(fields["pending_review"]),
                         fields["rescored_score"], fields["rescored_vector"],
                         fields["free_text"], fields["form"], fields["response"],
-                        (fields["version_override"] or {}).get("label"),
-                        (fields["version_override"] or {}).get("reason"),
                     ),
                 )
                 connection.executemany(
@@ -677,10 +671,11 @@ class AssessmentOutboxStore:
                         reviewed_by, assessed_at_ms, rescored_score,
                         rescored_vector, ssvc, ssvc_details, assigned_json,
                         historical, copied_from, details, ticket,
-                        evidence_reviewed, version_coverage, reviewed_at_ms
+                        evidence_reviewed, version_coverage, reviewed_at_ms,
+                        decides_versions
                     )
                     VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                     )
                     """,
                     [
@@ -694,6 +689,7 @@ class AssessmentOutboxStore:
                             int(team["historical"]), team["copied_from"],
                             team["details"], team["ticket"],
                             team["evidence_reviewed"], team["version_coverage"], team["reviewed_at_ms"],
+                            team["decides_versions"],
                         )
                         for position, team in enumerate(fields["teams"])
                     ],
@@ -763,11 +759,6 @@ class AssessmentOutboxStore:
             "rescored_score": row["rescored_score"],
             "rescored_vector": row["rescored_vector"],
             "response": row["response"],
-            "version_override": (
-                {"label": row["version_override"], "reason": row["version_override_reason"]}
-                if row["version_override"]
-                else None
-            ),
             "free_text": row["free_text"],
             "form": row["form"],
             "teams": [
@@ -787,6 +778,7 @@ class AssessmentOutboxStore:
                     "ticket": team["ticket"],
                     "evidence_reviewed": team["evidence_reviewed"],
                     "version_coverage": team["version_coverage"],
+                    "decides_versions": team["decides_versions"],
                     "historical": bool(team["historical"]),
                     "copied_from": team["copied_from"],
                     "details": team["details"],
@@ -797,7 +789,10 @@ class AssessmentOutboxStore:
 
     @staticmethod
     def _pending_record(row: sqlite3.Row) -> dict[str, Any]:
+        payload = _decode_payload(row["payload_json"])
+        destination = payload.pop("_mosa_destination", None)
         return {
+            **({"destination": destination} if destination else {}),
             "id": str(row["update_id"]),
             "created_at": str(row["created_at"]),
             "updated_at": str(row["updated_at"]),
@@ -805,7 +800,7 @@ class AssessmentOutboxStore:
             "attempts": int(row["attempts"]),
             "next_attempt_at": row["next_attempt_at"],
             "last_error": row["last_error"],
-            "payload": _decode_payload(row["payload_json"]),
+            "payload": payload,
         }
 
     def enqueue_many(
@@ -816,13 +811,14 @@ class AssessmentOutboxStore:
         expected_revisions: dict[AssessmentKey, int] | None = None,
         origin: str = ORIGIN_USER,
         author: str | None = None,
+        destinations: dict[AssessmentKey, str] | None = None,
         bases: dict[AssessmentKey, dict[str, Any]] | None = None,
         supersedes: dict[AssessmentKey, list[AssessmentKey]] | None = None,
         expected_records: dict[AssessmentKey, int | None] | None = None,
         skip_changed: bool = False,
         evidence: dict[AssessmentKey, dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Record local assessment values and queue them for export.
+        """Commit assessments with history and queue only revisions requiring delivery.
 
         ``bases`` gives, for findings without a local assessment yet, the
         value the source is believed to hold. It becomes the reference an
@@ -847,6 +843,7 @@ class AssessmentOutboxStore:
         deduplicated: dict[AssessmentKey, dict[str, Any]] = {}
         for payload in payloads:
             normalized = dict(payload)
+            normalized.pop("_mosa_destination", None)
             key = assessment_key(normalized)
             if key is None:
                 raise ValueError("Assessment payload is missing its finding identity")
@@ -970,7 +967,9 @@ class AssessmentOutboxStore:
                             payload.get("details"),
                             payload.get("suppressed", False),
                         )
-                        sync_status = SYNC_PENDING
+                        destination = (destinations or {}).get(key)
+                        local = destination == "local"
+                        sync_status = SYNC_SYNCED if local else SYNC_PENDING
                         if existing_state is None:
                             base = (bases or {}).get(key)
                         else:
@@ -978,6 +977,8 @@ class AssessmentOutboxStore:
                             base = existing["base"]
                             if existing["sync_status"] == SYNC_SYNCED and base is None:
                                 base = self._local_value(existing)
+                        if local:
+                            base = value
                         created_at = (
                             str(existing_pending["created_at"])
                             if existing_pending is not None
@@ -1033,6 +1034,10 @@ class AssessmentOutboxStore:
                                 None if base is None else int(bool(base.get("suppressed"))),
                             ),
                         )
+                        # Keep routing metadata in the same transaction as the revision.
+                        stored_payload = dict(payload)
+                        if destination:
+                            stored_payload["_mosa_destination"] = destination
                         intent = (evidence or {}).get(key)
                         revision_id = self._append_revision(
                             connection,
@@ -1044,44 +1049,57 @@ class AssessmentOutboxStore:
                             now=now,
                             pending_evidence=intent,
                         )
-                        connection.execute(
-                            """
-                            INSERT INTO assessment_outbox (
-                                project_uuid,
-                                component_uuid,
-                                vulnerability_uuid,
-                                revision,
-                                update_id,
-                                payload_json,
-                                attempts,
-                                next_attempt_at,
-                                last_error,
-                                created_at,
-                                updated_at
+                        if local:
+                            if existing_pending is not None:
+                                connection.execute(
+                                    """DELETE FROM assessment_outbox WHERE project_uuid = ?
+                                       AND component_uuid = ? AND vulnerability_uuid = ?""", key,
+                                )
+                            if existing_state is not None:
+                                connection.execute(
+                                    """UPDATE assessment_state SET remote_state = NULL,
+                                       remote_details = NULL, remote_suppressed = NULL WHERE project_uuid = ?
+                                       AND component_uuid = ? AND vulnerability_uuid = ?""", key,
+                                )
+                        else:
+                            connection.execute(
+                                """
+                                INSERT INTO assessment_outbox (
+                                    project_uuid,
+                                    component_uuid,
+                                    vulnerability_uuid,
+                                    revision,
+                                    update_id,
+                                    payload_json,
+                                    attempts,
+                                    next_attempt_at,
+                                    last_error,
+                                    created_at,
+                                    updated_at
+                                )
+                                VALUES (?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?)
+                                ON CONFLICT (
+                                    project_uuid,
+                                    component_uuid,
+                                    vulnerability_uuid
+                                ) DO UPDATE SET
+                                    revision = excluded.revision,
+                                    update_id = excluded.update_id,
+                                    payload_json = excluded.payload_json,
+                                    attempts = 0,
+                                    next_attempt_at = NULL,
+                                    last_error = NULL,
+                                    updated_at = excluded.updated_at
+                                """,
+                                (
+                                    *key,
+                                    revision,
+                                    update_id,
+                                    _payload_json(stored_payload),
+                                    created_at,
+                                    now,
+                                ),
                             )
-                            VALUES (?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?)
-                            ON CONFLICT (
-                                project_uuid,
-                                component_uuid,
-                                vulnerability_uuid
-                            ) DO UPDATE SET
-                                revision = excluded.revision,
-                                update_id = excluded.update_id,
-                                payload_json = excluded.payload_json,
-                                attempts = 0,
-                                next_attempt_at = NULL,
-                                last_error = NULL,
-                                updated_at = excluded.updated_at
-                            """,
-                            (
-                                *key,
-                                revision,
-                                update_id,
-                                _payload_json(payload),
-                                created_at,
-                                now,
-                            ),
-                        )
                         pending = {
                             "id": update_id,
                             "created_at": created_at,
@@ -1092,6 +1110,10 @@ class AssessmentOutboxStore:
                             "last_error": None,
                             "payload": copy.deepcopy(payload),
                         }
+                        if local:
+                            pending["exported"] = True
+                        if destination:
+                            pending["destination"] = destination
                         if intent:
                             pending["evidence_revision_id"] = revision_id
                         records.append((key, pending))
@@ -1293,6 +1315,19 @@ class AssessmentOutboxStore:
         with self._lock:
             return len(self._pending)
 
+    def has_pending_destination(self, destination: str) -> bool:
+        """Check for unfinished local acknowledgements without copying the queue."""
+        self._ensure_initialized()
+        with self._lock:
+            return any(entry.get("destination") == destination for entry in self._pending.values())
+
+    def pending_projects(self) -> set[str]:
+        """The project versions with an assessment waiting for export. Cheap:
+        nothing is copied, unlike ``list_pending``."""
+        self._ensure_initialized()
+        with self._lock:
+            return {key[0] for key in self._pending}
+
     def mark_synced(self, key: AssessmentKey, revision: int) -> bool:
         self._ensure_initialized()
         now = _utc_now_iso()
@@ -1467,69 +1502,7 @@ class AssessmentOutboxStore:
             """,
             (*key, ORIGIN_IMPORT),
         )
-        self._review_adopted_override(connection, key, value, 0, now)
         return True
-
-    def _review_adopted_override(
-        self,
-        connection: sqlite3.Connection,
-        key: AssessmentKey,
-        value: dict[str, Any],
-        revision: int,
-        now: str,
-    ) -> None:
-        """After adopting ``value`` (stored unchanged as ``revision``): when it
-        carries a version override marker, the next revision (origin
-        ``import-review``) marks it pending review and is exported. Nothing
-        else of the value changes (ADR 0010, design section 9)."""
-        details = str(value["details"] or "")
-        if version_override(details) is None or PENDING_REVIEW_MARKER.casefold() in details.casefold():
-            return
-        reviewed = {**value, "details": f"{details.rstrip()}\n\n{PENDING_REVIEW_MARKER}"}
-        revision += 1
-        update_id = str(uuid.uuid4())
-        connection.execute(
-            """
-            UPDATE assessment_state
-            SET revision = ?, analysis_details = ?, update_id = ?
-            WHERE project_uuid = ? AND component_uuid = ?
-              AND vulnerability_uuid = ?
-            """,
-            (revision, reviewed["details"], update_id, *key),
-        )
-        self._set_sync_fields(
-            connection, key, status=SYNC_PENDING, base=value, remote=None, now=now
-        )
-        self._append_revision(
-            connection, key, revision, reviewed,
-            origin=ORIGIN_IMPORT_REVIEW, author=None, now=now,
-        )
-        payload = {
-            "project_uuid": key[0],
-            "component_uuid": key[1],
-            "vulnerability_uuid": key[2],
-            "state": reviewed["state"],
-            "details": reviewed["details"],
-            "suppressed": bool(reviewed["suppressed"]),
-        }
-        connection.execute(
-            """
-            INSERT INTO assessment_outbox (
-                project_uuid, component_uuid, vulnerability_uuid, revision,
-                update_id, payload_json, attempts, next_attempt_at,
-                last_error, created_at, updated_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?)
-            ON CONFLICT (project_uuid, component_uuid, vulnerability_uuid)
-            DO UPDATE SET
-                revision = excluded.revision,
-                update_id = excluded.update_id,
-                payload_json = excluded.payload_json,
-                attempts = 0, next_attempt_at = NULL, last_error = NULL,
-                updated_at = excluded.updated_at
-            """,
-            (*key, revision, update_id, _payload_json(payload), now, now),
-        )
 
     def _set_sync_fields(
         self,
@@ -1609,8 +1582,6 @@ class AssessmentOutboxStore:
         self._append_revision(
             connection, key, revision, value, origin=origin, author=author, now=now
         )
-        if origin == ORIGIN_IMPORT:
-            self._review_adopted_override(connection, key, value, revision, now)
 
     def _queue_export(
         self,

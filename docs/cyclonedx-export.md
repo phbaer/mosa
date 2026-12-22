@@ -16,13 +16,23 @@ description: Exported CycloneDX documents, their assessment fields, and remediat
 
 mosa serves two CycloneDX documents for each project version:
 
-- **Inventory**: the BOM as imported from Dependency-Track.
+- **Inventory**: the BOM of the version as mosa stores it. For a
+  Dependency-Track project that is the BOM as imported from Dependency-Track.
+  For a [direct project](adr/0038-project-sbom-modes.md) it is the SBOM mosa
+  assembled from the version's uploads.
 - **VDR** (vulnerability disclosure report): the BOM plus every finding with
   mosa's assessment in standard CycloneDX fields. A consumer does not have to
   parse mosa's markup out of an analysis text.
 
 The documents come from mosa's own records. An assessment that has not been
 exported to Dependency-Track yet is already in the VDR.
+
+Both documents are served the same way for every project. For a direct
+project the findings of the VDR are those of mosa's own
+[vulnerability check](vulnerability-matching.md) with their recorded
+assessments, and the export never asks Dependency-Track. This was checked
+against `tests/test_direct_project_views.py` on 2026-12-14; no consumer has
+read the VDR of a direct project yet.
 
 - [Getting The Documents](#getting-the-documents)
 - [Two Documents And How They Belong Together](#two-documents-and-how-they-belong-together)
@@ -43,7 +53,7 @@ as `Authorization: Bearer <token>` or as `X-Api-Key: <token>`:
 | Request | Result |
 | :--- | :--- |
 | `GET /api/project/{project_uuid}/cyclonedx?variant=vdr` | By project version UUID |
-| `GET /api/cyclonedx?name=<product>&version=<version>&variant=vdr` | By product name and version |
+| `GET /api/cyclonedx?name=<product>&version=<version>&variant=vdr` | By project and version. `name` is the project's ID: the plain name for a Dependency-Track project, `direct:<name>` for a direct project ([ADR 0027](adr/0027-project-id-label-type.md)) |
 
 Parameters of both:
 
@@ -53,12 +63,15 @@ Parameters of both:
 | `assessment_source` | Name of mosa's own rating source | `MOSA_CYCLONEDX_ASSESSMENT_SOURCE`, else `MOSA` |
 | `property_prefix` | Namespace of the properties; letters, digits, `.`, `_`, `-` | `MOSA_CYCLONEDX_PROPERTY_PREFIX`, else `mosa` |
 | `ticket_prefixes` | Comma-separated project keys of ticket references to recognise in assessment texts (`EXP` for `EXP-123`); each a letter, then letters, digits, `_` | `MOSA_CYCLONEDX_TICKET_PREFIXES`, else none |
-| `download` | `true` adds a file name (`<name>-<version>.<variant>.cdx.json`) | `false` |
+| `download` | `true` adds a file name (`<name>-<version>.<variant>.cdx.json`). Every run of characters other than letters, digits, `.`, `_` and `-` becomes `_`, so `Shop API` version `1` is `Shop_API-1.inventory.cdx.json`. The file is named after the project's name, not its ID: the direct project `direct:shop` gives `shop-1.inventory.cdx.json` | `false` |
 
 The response is `application/vnd.cyclonedx+json`. It answers 404 when the
 project version is unknown or has no BOM, 422 for an invalid property or
 ticket prefix, and 503
 when the project is not stored locally and Dependency-Track cannot be read.
+A version of a direct project without uploads is unknown and answers 404, not
+an empty inventory. The request by name answers 409 when the name is the
+full name of two projects; the request by UUID still works then.
 
 ```bash
 curl -H "Authorization: Bearer $MOSA_TOKEN" \
@@ -126,7 +139,7 @@ separate entries as well.
 | Same issue, confirmed | Property `<prefix>:same_issue_as`, comma-separated ids: on the entry of a finding a reviewer confirmed to be the same issue as another one that no source names as its alias, proposed by the same description (see [Gone findings](review-workflows.md)). mosa's record, not a source's: never in `references`, and absent for an unconfirmed guess |
 | Ticket references | Property `<prefix>:spr`, comma-separated: the tickets recorded with the live and the historical team assessments, then the keys the texts mention (live ones, former team notes and historical ones), if ticket prefixes are configured. A ticket is about the vulnerability in the product, not about who owned the component |
 | Pending review, suppressed | Properties `<prefix>:pending_review`, `<prefix>:suppressed` (`true`; absent otherwise) |
-| Version override ([ADR 0010](adr/0010-version-overrides.md)) | When this project version has its own assessment of the vulnerability: `<prefix>:assessment_scope` `version_override`, `<prefix>:version_override` (the label), `<prefix>:version_override_reason` (when the findings agree on one) and `<prefix>:version_override_status` (`pending` until a reviewer approves the override, then `approved`), on every entry of the vulnerability in this version, inherited unassessed findings included. `assessment_scope` `ambiguous` alone when the version's findings carry two labels. No property means the base assessment. The status is the override's; `pending_review` stays the entry's own. A recommendation next to a NOT_AFFECTED override is intended: it is about the package, not the decision |
+| Dedicated assessment ([ADR 0033](adr/0033-version-scoped-assessment-records.md)) | State, justification, ratings and annotations come from the blocks that decide the exported version. When a dedicated record is among them: `<prefix>:assessment_scope` `dedicated`, and one `<prefix>:dedicated_assessment` per record, a JSON object with `team`, `state`, `versions` (project version ids), `reason` (the first line of its text) and `status` (`pending` while the finding awaits review, else `approved`). No property means the teams' own assessments |
 | State per team | One property `<prefix>:team_state` per team, as `<team>=<STATE>` |
 | State of an assessment without a team | One property `<prefix>:unassigned_state` per such assessment, as `<assessor>=<STATE>` (`-` without an assessor), see [Assessments Without A Team](#assessments-without-a-team) |
 | SSVC decision | Property `<prefix>:ssvc` |

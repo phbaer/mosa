@@ -9,7 +9,8 @@ import {
     type SbomTree,
 } from '../lib/sbom-hierarchy'
 
-const props = defineProps<{ tree: SbomTree; initialQuery?: string }>()
+// bare: no card frame, for embedding in another surface such as a bubble.
+const props = defineProps<{ tree: SbomTree; initialQuery?: string; bare?: boolean }>()
 
 const DEFAULT_LEVELS = 2
 const LEVEL_OPTIONS: Array<number | 'all'> = [1, 2, 3, 'all']
@@ -95,8 +96,11 @@ function isMatch(node: SbomHierarchyNode): boolean {
 </script>
 
 <template>
-    <section class="relative flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-gray-900/50 shadow-2xl backdrop-blur-xl">
-        <div class="flex flex-wrap items-center gap-3 border-b border-white/10 p-4">
+    <section
+        class="relative flex min-h-0 flex-col overflow-hidden"
+        :class="props.bare ? 'h-auto' : 'h-full rounded-2xl border border-white/10 bg-gray-900/50 shadow-2xl backdrop-blur-xl'"
+    >
+        <div class="flex flex-wrap gap-3 border-b border-white/10" :class="props.bare ? 'items-start p-2' : 'items-center p-4'">
             <label class="relative flex min-w-56 flex-1 items-center">
                 <Search :size="16" class="pointer-events-none absolute left-2.5 text-gray-400" aria-hidden="true" />
                 <span class="sr-only">Search components</span>
@@ -142,7 +146,7 @@ function isMatch(node: SbomHierarchyNode): boolean {
             </div>
         </div>
 
-        <div class="min-h-0 flex-1 overflow-auto p-4">
+        <div class="min-h-0 flex-1 overflow-auto" :class="props.bare ? 'p-2' : 'p-4'">
             <p v-if="trimmedQuery && matchCount === 0" class="text-sm text-gray-400">No components match “{{ trimmedQuery }}”.</p>
             <ul v-else class="font-mono text-sm" role="tree" aria-label="Dependency hierarchy" :aria-busy="searching">
                 <li
@@ -169,7 +173,7 @@ function isMatch(node: SbomHierarchyNode): boolean {
                     <span v-else class="inline-block w-4 shrink-0" aria-hidden="true" />
                     <span class="text-gray-100">{{ row.node.name || row.node.ref }}</span>
                     <span v-if="row.node.version" class="text-gray-400">{{ row.node.version }}</span>
-                    <span v-if="row.node.purl" class="truncate text-xs text-gray-500" :title="row.node.purl">{{ row.node.purl }}</span>
+                    <span v-if="row.node.purl" class="text-xs text-gray-500" :class="props.bare ? 'whitespace-nowrap' : 'truncate'" :title="row.node.purl">{{ row.node.purl }}</span>
                     <span v-if="row.childCount > 0" class="text-xs text-gray-500">{{ row.childCount }} direct</span>
                     <span
                         v-if="row.extraParents > 0"

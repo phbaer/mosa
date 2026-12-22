@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mosa:dump:1:direct_project",
+  "title": "mosa.dump.direct_project/1: a project mosa owns, whose SBOMs are uploaded to it (ADR 0038)",
+  "type": "object",
+  "properties": {
+    "name": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "created_at": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/timestamp"
+    },
+    "created_by": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "created_at",
+    "created_by"
+  ],
+  "additionalProperties": false
+}

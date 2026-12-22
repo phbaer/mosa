@@ -568,27 +568,15 @@ async def test_packaged_http_opt_in_exports_to_configured_port(monkeypatch, resp
         await close_shared_dt_client()
 
 
-@pytest.mark.parametrize("override", [None, "SSL_CERT_FILE", "SSL_CERT_DIR"])
-async def test_dt_tls_trust_sources(monkeypatch, tmp_path, override):
-    for variable in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
-        monkeypatch.delenv(variable, raising=False)
-    bundle = str(tmp_path / "ca-bundle.pem")
-    monkeypatch.setenv("REQUESTS_CA_BUNDLE", bundle)
-    if override:
-        monkeypatch.setenv(override, "explicit-trust")
-    with patch("mosa.dt_client.httpx.create_ssl_context") as create_context, patch(
+def test_dt_client_verifies_with_the_shared_outbound_trust():
+    sentinel = object()
+    with patch("mosa.dt_client.ssl_context", return_value=sentinel) as shared, patch(
         "mosa.dt_client.httpx.AsyncClient"
     ) as async_client:
         DTClient("https://dt.example.test:8443")
-        context = create_context.return_value
-        async_client.assert_called_once()
-        assert async_client.call_args.kwargs["verify"] is context
-        if override:
-            context.load_default_certs.assert_not_called()
-            context.load_verify_locations.assert_not_called()
-        else:
-            context.load_default_certs.assert_called_once()
-            context.load_verify_locations.assert_called_once_with(cafile=bundle)
+    shared.assert_called_once_with()
+    async_client.assert_called_once()
+    assert async_client.call_args.kwargs["verify"] is sentinel
 
 
 @respx.mock

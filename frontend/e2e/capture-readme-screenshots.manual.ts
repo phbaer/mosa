@@ -154,7 +154,7 @@ async function openProjectCard(page: Page, groupId: string) {
     const detailCard = inspector.locator('.vuln-card').first()
     await expect(detailCard.getByRole('tab', { name: 'Context' })).toBeVisible({ timeout: 10000 })
     await detailCard.getByRole('tab', { name: 'Context' }).click()
-    await expect(detailCard.getByTestId('vuln-description')).toBeVisible({ timeout: 10000 })
+    await expect(detailCard.getByTestId('finding-context')).toBeVisible({ timeout: 10000 })
     return detailCard
 }
 
@@ -1032,8 +1032,10 @@ test.describe('Capture README screenshots', () => {
         await page.getByRole('button', { name: /Back to findings/ }).click()
         const differing = await openProjectCard(page, 'CVE-2024-9999')
         await differing.getByTestId('card-differences-open').click()
-        await expect(differing.getByTestId('finding-differences')).toBeVisible()
-        await captureWithPadding(differing.getByTestId('where-found'), docsScreenshot('assessment-differences'))
+        // The comparison opens in a dropdown on the page, outside the card.
+        const differences = page.getByTestId('finding-differences')
+        await expect(differences).toBeVisible()
+        await captureWithPadding(differences, docsScreenshot('assessment-differences'))
     })
 
     test('capture global review CVSS and rescoring screenshot', async ({ page }) => {
@@ -1086,9 +1088,9 @@ test.describe('Capture README screenshots', () => {
         await page.goto('/project/TestProject?lifecycle=OPEN&lifecycle=INCOMPLETE&lifecycle=INCONSISTENT&lifecycle=READY_FOR_APPROVAL&lifecycle=ASSESSED')
 
         const card = await openProjectCard(page, 'CVE-2024-9999')
-        // The comparison opens at the finding locations.
+        // The comparison opens in a dropdown on the page, outside the card.
         await card.getByTestId('card-differences-open').click()
-        await expect(card.getByTestId('finding-differences')).toBeVisible({ timeout: 10000 })
+        await expect(page.getByTestId('finding-differences')).toBeVisible({ timeout: 10000 })
 
         await captureWorkspace(card, docsScreenshot('assessment-workspace-differences'))
     })

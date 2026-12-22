@@ -171,7 +171,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
                 const { top, bottom } = el.getBoundingClientRect();
                 return { top, bottom };
             }));
-            expect(bounds).toHaveLength(4);
+            expect(bounds).toHaveLength(5);
             for (const tab of bounds) {
                 expect(tab.top).toBeCloseTo(bounds[0].top, 0);
                 expect(tab.bottom).toBeCloseTo(bounds[0].bottom, 0);
@@ -429,7 +429,7 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
     }
 
     for (const width of [430, 1280, 1600]) {
-        test(`many product versions scroll inside Where it was found at ${width}px`, async ({ page }) => {
+        test(`many product versions stay within Where it was found at ${width}px`, async ({ page }) => {
             await page.setViewportSize({ width, height: 900 });
             const group = groupOf('NEEDS_APPROVAL', Array.from({ length: 30 }, (_, i) => finding(i + 1)));
             await mockShell(page, group);
@@ -440,29 +440,23 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
             await expect(reported.locator('h5').last()).toHaveText('Product 30.0');
             expect(await reported.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
             await inspector.getByRole('tab', { name: /Context/ }).click();
-            await inspector.getByRole('button', { name: 'Inspect finding locations' }).click();
-            const checkMatrix = async () => {
-                const scroll = page.getByTestId('finding-matrix-scroll');
-                await expect(scroll).toBeVisible();
-                const dimensions = await scroll.evaluate(element => ({
-                    width: element.clientWidth, content: element.scrollWidth,
-                    right: element.getBoundingClientRect().right,
-                }));
-                expect(dimensions.content).toBeGreaterThan(dimensions.width);
-                expect(dimensions.right).toBeLessThanOrEqual(width + 1);
-                const label = scroll.getByTestId('finding-matrix-row-toggle').first();
-                const before = await label.boundingBox();
-                await scroll.evaluate(element => { element.scrollLeft = element.scrollWidth });
-                const after = await label.boundingBox();
-                expect(Math.abs(after!.x - before!.x)).toBeLessThan(2);
-                expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
-            };
-            await checkMatrix();
+
+            // The first eight versions are listed; the rest opens on request.
+            const row = inspector.getByTestId('where-found').getByTestId('finding-matrix-row').first();
+            const versions = row.getByTestId('context-project-version');
+            await expect(versions).toHaveCount(8);
+            await row.getByRole('button', { name: 'Show all 30 versions' }).click();
+            await expect(versions).toHaveCount(30);
+            const bounds = (await row.boundingBox())!;
+            expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
+            expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+            await row.getByRole('button', { name: 'Show fewer versions' }).click();
+            await expect(versions).toHaveCount(8);
         });
     }
 
     for (const width of [430, 1600]) {
-        test(`long mapped-component lists stay compact and expandable at ${width}px`, async ({ page }) => {
+        test(`a long list of reported components stays within the page at ${width}px`, async ({ page }) => {
             await page.setViewportSize({ width, height: 900 });
             const group = groupOf('NEEDS_APPROVAL', [
                 ...Array.from({ length: 30 }, (_, index) => finding(index + 1, {
@@ -476,19 +470,13 @@ test.describe('Lifecycle: a pending Global decision and approval', () => {
             await mockShell(page, group);
             const inspector = await openAssessment(page, group);
             await inspector.getByRole('tab', { name: /Context/ }).click();
-            await inspector.getByRole('button', { name: 'Inspect finding locations' }).click();
-            const mapped = inspector.getByTestId('triggering-team-components');
-            await mapped.scrollIntoViewIfNeeded();
-            await expect(mapped.getByTestId('triggering-team-component')).toHaveCount(4);
-            const core = mapped.getByTestId('triggering-team-component').filter({ hasText: 'core-lib' });
-            await expect(core).not.toContainText('30.0.0');
-            await core.getByRole('button', { name: /Show all/ }).click();
-            await expect(core).toContainText('30.0.0');
-            await mapped.getByRole('button', { name: /Show all 11 components/ }).click();
-            await expect(mapped.getByTestId('triggering-team-component')).toHaveCount(11);
-            const bounds = await mapped.boundingBox();
-            expect(bounds!.height).toBeLessThan(350);
-            expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
+
+            // Each reported component is listed once, whatever the number of its versions.
+            const rows = inspector.getByTestId('where-found').getByTestId('finding-matrix-row');
+            await expect(rows).toHaveCount(11);
+            await expect(rows.filter({ hasText: 'core-lib' })).toHaveCount(1);
+            const list = (await inspector.getByTestId('finding-matrix-components').boundingBox())!;
+            expect(list.x + list.width).toBeLessThanOrEqual(width + 1);
             expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
         });
     }

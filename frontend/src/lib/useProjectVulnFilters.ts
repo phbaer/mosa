@@ -1,3 +1,4 @@
+import { normalizeFoundBy, type FoundBySource } from './foundBy'
 import { computed, onActivated, onMounted, onUnmounted, ref, watch, type ComputedRef } from 'vue'
 import type { Router } from 'vue-router'
 import type { FilterState } from './projectVulnFilterPresets'
@@ -83,6 +84,7 @@ const FILTER_QUERY_KEYS = new Set([
     'lifecycle',
     'analysis',
     'inconsistency_reason',
+    'found_by',
     'team_assessment',
     'original_severity',
     'ssvc',
@@ -195,6 +197,7 @@ export function useProjectVulnFilters({
     const defaultTeamAssessmentFilter = computed(() => currentUserRole.value === 'REVIEWER' ? 'ANY' : 'MISSING')
     const teamAssessmentFilter = ref('ANY')
     const inconsistencyReasonFilters = ref<InconsistencyReason[]>([])
+    const foundByFilters = ref<FoundBySource[]>([])
     const analysisFilters = ref<string[]>([])
     const originalSeverityFilters = ref<string[]>([])
     const ssvcFilters = ref<string[]>([])
@@ -245,6 +248,7 @@ export function useProjectVulnFilters({
             : [...DEFAULT_ANALYST_LIFECYCLE_FILTERS]
         teamAssessmentFilter.value = 'ANY'
         inconsistencyReasonFilters.value = []
+        foundByFilters.value = []
         idFilter.value = ''
         tagFilter.value = ''
         smartSearchInput.value = ''
@@ -324,6 +328,7 @@ export function useProjectVulnFilters({
                 queryStringList(q.inconsistency_reason),
             )
         }
+        if (q.found_by) foundByFilters.value = normalizeFoundBy(queryStringList(q.found_by))
 
         teamFilters.value = q.teams ? queryStringList(q.teams) : (q.tag ? [queryString(q.tag)] : [])
         teamAssessmentFilter.value = !teamFilters.value.length ? 'ANY'
@@ -428,6 +433,7 @@ export function useProjectVulnFilters({
         setText('assignee', assigneeFilter.value)
 
         setList('inconsistency_reason', inconsistencyReasonFilters.value)
+        setList('found_by', foundByFilters.value)
         setFlag('new_findings', newFindingsOnly.value)
         setFlag('changes_requested', changesRequestedOnly.value)
         setFlag('mcp_assessments', mcpAssessmentsOnly.value)
@@ -517,6 +523,7 @@ export function useProjectVulnFilters({
         lifecycleFilters: lifecycleFilters.value,
         teamAssessmentFilter: teamAssessmentFilter.value,
         inconsistencyReasonFilters: inconsistencyReasonFilters.value,
+        foundByFilters: foundByFilters.value,
         analysisFilters: analysisFilters.value,
         cvssVersionMismatchOnly: cvssVersionMismatchOnly.value,
         notRescoredOnly: notRescoredOnly.value,
@@ -559,6 +566,7 @@ export function useProjectVulnFilters({
         versionFilterInput.value = newFilters.versionFilterInput
         versionRanges.value = newFilters.versionRanges || []
         inconsistencyReasonFilters.value = newFilters.inconsistencyReasonFilters || []
+        foundByFilters.value = newFilters.foundByFilters || []
         lifecycleFilters.value = [...newFilters.lifecycleFilters]
         teamAssessmentFilter.value = !teamFilters.value.length ? 'ANY'
             : !previousTeams.length ? defaultTeamAssessmentFilter.value
@@ -598,6 +606,7 @@ export function useProjectVulnFilters({
         lifecycleFilters,
         teamAssessmentFilter,
         inconsistencyReasonFilters,
+        foundByFilters,
         analysisFilters,
         tagFilter,
         teamFilters,
@@ -758,6 +767,7 @@ export function useProjectVulnFilters({
         lifecycleFilters,
         teamAssessmentFilter,
         inconsistencyReasonFilters,
+        foundByFilters,
         analysisFilters,
         filtersReady,
         sortBy,

@@ -83,15 +83,23 @@ Important backend components:
 | `mosa/assessment_snapshot_services.py` | Finding identity indexes and related full groups used to include sibling findings in approval checks |
 | `mosa/auth.py` and `session_services.py` | OIDC login, session tokens (expiry, sliding renewal, per-user revocation) and the signing-key check |
 | `mosa/access_token_*` and `mcp_server.py` | Personal access tokens, their audit log, per-user browser session versions, and the MCP endpoint for AI agents |
+| [Finding composition](../mosa/finding_composition.py) | Match package identity and vulnerability aliases, preserve provenance and place feed findings on source components |
+| [Assessment routing](../mosa/assessment_routing.py) | Resolve per-revision delivery using the version’s findings and hold unknown destinations |
+| [Assessment export](../mosa/assessment_export.py) | Coordinate delivery with reads, acknowledge the current revision, reconcile missing findings and retry failed writes |
 | `mosa/assessment_outbox_services.py` | Local assessments with their base value and history, the export queue, the merge with source values, and conflict resolution |
 | `mosa/bulk_workflows/` | Registry-backed bulk-change plug-ins |
-| `mosa/dt_client.py` and `dt_cache.py` | Dependency-Track access, in-memory document cache, overlays, and pending writes |
-| `mosa/local_store.py` | SQLite database for imported source data and the one-time JSON cache import |
+| `mosa/dt_client.py` | Dependency-Track access |
+| [Project repository](../mosa/dt_cache.py) | Commit source documents with their revisions and coordinate review reads |
+| [Finding import](../mosa/finding_import.py) | Resolve missing components, retire findings and carry assessments forward |
+| [Assessment reader](../mosa/assessment_reader.py) | Read history and overlay current assessments and delivery status |
+| [Source assessments](../mosa/source_assessments.py) | Interpret imported analysis fields and detect changed scores |
+| [Match store](../mosa/match_store.py) | Publish report, finding rows, lookup dependencies and ownership together |
+| [Project runtime](../mosa/project_runtime.py) | Connect the repository, advisory mirror and matching service |
+| `mosa/local_store.py` | SQLite database for imported data and one-time legacy imports |
 | `mosa/finding_lifecycle_services.py` | What happened to findings: the analysis gate of a read, gone findings with reasons, carry-over from the record (`finding_lifecycle` migrations, same database file as the assessments) |
-| `mosa/backup/` | The instance dump `mosa.dump/1`: online export from database snapshots, inspect and verify (`python -m mosa.backup`); the published JSON Schemas are in `mosa/resources/dump-schemas/1/` |
 | `mosa/backup/` | The instance dump `mosa.dump/1`: online export from database snapshots, inspect, verify, and the offline restore with staged files and a journaled swap (`python -m mosa.backup`); the published JSON Schemas are in `mosa/resources/dump-schemas/1/` |
 | `mosa/instance_stores.py` | The registry of every file an instance persists (records, settings, caches, legacy inputs) and the instance lock |
-| `mosa/ports.py` | The source and sink interfaces the cache manager is written against; Dependency-Track implements both |
+| `mosa/ports.py` | The source and sink interfaces the project repository uses; Dependency-Track implements both |
 | `mosa/project_archive_*` | Project archive export/import and scheduled snapshots |
 | `mosa/bundle_io.py` | ZIP container helpers shared by the project archive and the instance dump: stable JSON and JSONL encodings, a deterministic streaming writer, a reader that checks names, member count and declared sizes before reading, and atomic output files |
 | `mosa/settings_files.py` and `file_io_services.py` | The settings files with their validation rules; every write validates first and then replaces the file atomically (temporary file, fsync, rename) |
@@ -107,6 +115,47 @@ Important frontend components:
 | `frontend/src/pages/` | Dashboard, project review, statistics, settings and user accounts |
 | `frontend/src/components/` | Vulnerability rows/details, filters, dialogs, queue UI, CVSS, and dependency paths |
 | `frontend/src/lib/` | Filter/task-window models, composables, caching, updates, and project state |
+
+Project check reports are cached by version UUID for the lifetime of the
+project view. Up to four reports load concurrently. A sync event refreshes
+the affected version. Repeated events in one turn share a queued read.
+Removing a version or leaving the project cancels its pending requests.
+
+## Matching capacity
+
+Direct and managed projects share a [matching service](../mosa/matching_service.py).
+Four slots bound concurrent scans. Requests for the same in-flight revision
+share either the result or the failure. SQLite holds one result per version.
+A revision covers the inventory, matcher release, advisory database identity,
+advisory counter and feed statuses. SQLite changes a managed BOM’s token
+with the document. Direct versions use the revision of their uploads.
+Publication checks the revision again and retries once on change. Forgetting
+a version advances its deletion generation together with removing its results
+and ownership keys. A scan started earlier cannot republish them.
+
+A scan records package, identifier and CPE product lookups, including misses.
+The advisory database tracks the latest change to each key, including removed
+keys and changed package-to-product mappings. When only the counter moves,
+synchronization checks dependencies in batches of 250. Unaffected results
+advance to the new revision without decoding the BOM or running the matcher.
+Direct versions keep their original scheduler hint in this case. This still
+visits each version and costs storage per distinct key. A change to coverage,
+database identity or matcher release requires fresh scans.
+
+Managed scans run on BOM import and after startup, settings changes and
+advisory synchronization when comparison or managed findings are enabled.
+Background requests coalesce. A missing or stale match leaves the check
+report unavailable. With managed findings enabled, a review requiring that
+match fails explicitly. HTTP requests propagate 503 with `Retry-After: 5`
+and grouped tasks report the error. Retry after synchronization.
+
+Direct reports read only the report columns. Comparison reads one BOM
+and the current source rows, including severity. Workers decode the rows,
+compose findings and apply assessments. SQLite readers see committed snapshots.
+An export acknowledgement changes the delivery status in the outbox without
+rewriting the finding snapshot.
+The [storage decision](adr/0035-sqlite-project-matches.md) describes recovery
+and assessment routing.
 
 <a id="runtime-behavior"></a>
 
@@ -242,7 +291,7 @@ Important frontend components:
   worker thread after each interval, verifies and prunes, and reports the
   outcome in the `backup` block of `/api/performance-status`. It takes the
   export lock only, so the backend keeps serving requests.
-- The cache manager takes the instance locks (`flock` on
+- The project repository takes the instance locks (`flock` on
   `<MOSA_DT_CACHE_PATH>/.mosa-instance.lock` and on `.mosa-instance.lock`
   in every other directory holding a record database or a cache; settings directories are not locked) before it opens or migrates
   a database, at import time, and holds them until it is closed. Opening
@@ -383,10 +432,14 @@ applies to instance dumps.
 
 ## Sync state
 
-Every read of a project version from Dependency-Track is recorded in
+Every read of a project version is recorded in
 `sync_versions` (local store, migration `0005_source_sync.sql`;
 [ADR 0004](adr/0004-background-sync-and-event-stream.md#sync-state)), by
-`mosa/source_sync_state.py`. The project list adds versions as
+`mosa/source_sync_state.py`. The column `backend` (migration
+`0011_sync_version_backend.sql`) says which backend's project list named
+the version; see [Versions of local backends](#versions-of-local-backends).
+The rest of this section describes a Dependency-Track version.
+The project list adds versions as
 `never_synced` and marks inactive ones, and, from a complete list, missing
 ones, `gone`; it stores the source's change hints (`mosaSourceMarks`, for
 Dependency-Track its last BOM import and vulnerability analysis) in
@@ -564,6 +617,46 @@ changed, findings added and removed, up to 20 new vulnerability ids),
 not, or moves by ten), and `assessments.changed` with origin `dt` (the
 source changed an assessment) or `export_echo` (the source now holds
 mosa's export; open views are not refreshed for it).
+
+### Versions of local backends
+
+Direct version routing uses an indexed, deterministic UUID on each upload.
+Migration 0005 adds the index. The first lookup fills missing values for
+existing uploads. New uploads and instance restores derive the UUID from the
+project and version. Deleting the last upload removes the index entry.
+Assessment batches classify finding destinations once per version and retain
+the sync record for deleted versions when selecting a backend.
+
+
+Status: implemented 2026-12-14 (checked against
+`tests/test_source_sync_local.py`, `tests/test_direct_bom_cache.py` and
+`tests/test_source_sync_state.py`).
+
+The scheduler follows the versions of every project backend
+([ADR 0024](adr/0024-managed-backend-abstraction.md), decisions 11 and 12).
+A local backend is one that mosa reads without asking another system; today
+that is the direct projects. What differs from a Dependency-Track version:
+
+| | Dependency-Track version | Version of a local backend |
+| :--- | :--- | :--- |
+| Row in `sync_versions` | `backend` is `dependency-track` | `backend` is the backend's key (`direct`) |
+| Project list | read every refresh interval, while mosa is in use | recorded at the start, every refresh interval, after an upload, a deletion or a root edit, and after an advisory sync; also without users |
+| Read | through the request budget and the circuit breaker | from the backend object; no budget, no breaker, also while Dependency-Track is down |
+| Read again when | a change hint moved, a request, the safety interval | the same rules; the hints follow uploads, relevant advisory changes, coverage and matcher releases (see [matching capacity](#matching-capacity)). A system administrator requests all versions at once with **Check all projects again** (`POST /api/settings/advisory-feeds/recheck`) |
+| Portfolio pass, version ranges, analysis request | yes | left out; a requested analysis is a plain read |
+| Export of an assessment | as `MOSA_EXPORT_MODE` says | at once with the save, in every mode |
+
+A row that a read created before a project list named its version has an
+empty `backend`. The scheduler does not read such a version in the
+background, because it cannot tell yet whose it is and must not ask
+Dependency-Track about a direct version. This lasts until the next complete
+project list of Dependency-Track: a version the list names becomes a
+Dependency-Track row and is followed, and one it does not name is marked
+`gone`, like every version Dependency-Track stops listing. A `gone` version
+is not read any more; what was stored of it and its assessments stay.
+
+`GET /api/sync/versions` lists the rows of every backend; each carries
+`backend`. A deleted direct version stays as a `gone` row without digests.
 
 ### Manual requests
 
@@ -814,6 +907,34 @@ The session-only sysadmin directory includes the distinct usernames with open li
   Use `assessments.changed` for product-specific assessment changes.
 
 ## Backend performance review
+
+On 2026-12-18 a local comparison against `e31c1b91` used disposable SQLite
+databases, CPython 3.15 and seven warm calls per operation. The fixture
+had 5,000 distinct PyPI components with one source finding each, 300-byte
+descriptions and an empty advisory mirror. Managed matching completed
+before timing. These measurements exclude network and browser work and
+do not estimate the cost of scanning a populated mirror.
+
+| Operation | Previous median | Updated median |
+| --- | ---: | ---: |
+| Review with managed findings off | 43.6 ms | 26.1 ms |
+| Review with managed findings on | 76.7 ms | 31.2 ms |
+| Read vulnerability records | 17.1 ms | 8.6 ms |
+| Generate comparison | 139.5 ms | 100.9 ms |
+| Save 100 assessments with synthetic feed ownership | 35.8 ms | 29.0 ms |
+
+A second isolated fixture matched 1,000 PyPI components with 1,000 advisories.
+Across five warm runs, median synchronization after an unrelated advisory
+write fell from 72.1 to 3.5 ms. A change to a matched package still requires
+a full version scan. Its median rose from 74.0 to 104.8 ms, including
+publication of finding rows and dependencies. Replacing the 1,000 advisory
+records took 30.5 ms, up from 20.2 ms with the previous schema. Both versions
+agreed on all 1,000 findings.
+
+The [matching tests](../tests/test_feed_findings.py) check that unrelated
+changes skip inventory decoding and that report reads skip finding rows.
+The [comparison tests](../tests/test_feed_comparison.py) check BOM reads
+and severity changes.
 
 The December 2026 review checked backend request handling, background execution, cache reads and SQLite query patterns. Saved project summaries now build their filter index in the bounded group-build pool before publishing a usable window. Version BOM preparation also runs there. Standalone project statistics use that pool and skip dependency-path expansion. Explicit dependency-chain requests use the detail pool.
 

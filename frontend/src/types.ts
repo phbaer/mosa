@@ -1,9 +1,26 @@
 export interface Project {
     uuid: string;
+    /** The project's internal ID, never shown as its name. See lib/projectNames.ts. */
     name: string;
+    /** The same ID, under the name a client should read it by. */
+    mosaProjectId?: string;
+    /** The name people see. Two projects of different types may share it. */
+    mosaProjectLabel?: string;
+    /** Who holds the project: another system ("managed") or mosa ("direct"). */
+    mosaProjectType?: import('./lib/projectNames').ProjectType;
     version: string;
     classifier: string;
     active: boolean;
+    /** The namespace of the project: "dt" for Dependency-Track, "direct" for a direct project. */
+    mosaNamespace?: string;
+    /** The name of a direct project in the upload store. The direct project API and its page use it. */
+    mosaLocalName?: string;
+    /** What the version supports; see lib/projectCapabilities.ts. */
+    mosaCapabilities?: import('./lib/projectCapabilities').ProjectCapabilities;
+    /** The external system that holds the project; null when mosa holds it itself. See lib/projectExternalSystem.ts. */
+    mosaExternalSystem?: string | null;
+    /** True when two projects have the same full name, so the name does not say which one is meant. */
+    mosaNameConflict?: boolean;
 }
 
 export interface PythonRuntimeStatus {
@@ -74,7 +91,12 @@ export interface Instance {
     component_name: string;
     component_group?: string | null;
     component_purl?: string | null;
+    /** The version as the SBOM writes it. */
     component_version: string;
+    /** The version the matcher compared: the one of the package URL. Only findings of a direct project have it. */
+    matched_version?: string | null;
+    inventory_fingerprint?: string;
+    inventory_coverage_incomplete?: boolean | null;
     component_uuid: string;
     vulnerability_uuid: string;
     finding_uuid: string;
@@ -132,11 +154,9 @@ export type InconsistencyReason =
     | 'MISSING_RESCORING_VECTOR'
     | 'ANALYSIS_STATE_MISMATCH'
     | 'TEAM_ASSESSMENT_MISMATCH'
-    | 'ASSESSMENT_DETAILS_MISMATCH'
-    | 'VERSION_OVERRIDE_PARTIAL'
-    | 'VERSION_OVERRIDE_LABEL_MISMATCH';
+    | 'ASSESSMENT_DETAILS_MISMATCH';
 
-/** One assessment scope of a vulnerability (ADR 0010), from the server. */
+/** One assessment scope of a vulnerability (ADR 0033), from the server. */
 export interface AssessmentScopeSummary {
     name: string;
     label: string | null;
@@ -147,7 +167,6 @@ export interface AssessmentScopeSummary {
     lifecycle: string;
     required_teams: string[];
     inconsistency_reasons: InconsistencyReason[];
-    override_gaps: string[];
     technical_state: string;
 }
 
@@ -156,9 +175,8 @@ export interface GroupedVulnListMetadata {
     reopen_reasons?: string[];
     lifecycle?: string;
     inconsistency_reasons?: InconsistencyReason[];
-    /** Only for vulnerabilities with a version override. */
+    /** Only for vulnerabilities with a dedicated assessment. */
     assessment_scopes?: AssessmentScopeSummary[];
-    override_gaps?: string[];
     is_pending?: boolean;
     is_approval_ready?: boolean;
     /** A recorded General decision, or a closed vulnerability, stands for every team (docs/assessment-model.md#per-team-status). */
@@ -222,7 +240,23 @@ export interface AssessmentReopening {
     component_name?: string;
 }
 
+/** One severity statement of a source: its CVSS version, vector, score and rating. */
+export interface AdvisorySeverity {
+    source: string;
+    version?: string | null;
+    vector?: string | null;
+    score?: number | null;
+    severity?: string | null;
+    text?: string | null;
+    designated?: boolean;
+    primary?: boolean;
+    /** The rating comes from an advisory record that covers several CVEs, so it may belong to another one of them. */
+    shared?: boolean;
+}
+
 export interface GroupedVuln {
+    // The sources that give the group's findings (ADR 0038, decision 15).
+    mosaFoundBy?: string[]
     non_compliant_lifecycle?: 'OPEN' | 'INCOMPLETE' | null
     non_compliant_assessment_teams?: string[];
     reopening?: AssessmentReopening[];
@@ -240,6 +274,19 @@ export interface GroupedVuln {
     cwes?: Array<{ id: number; name?: string | null }>;
     /** The advisory source's remediation advice, plain text. */
     recommendation?: string | null;
+    /** Advisory facts from the matcher's records (direct projects). Absent for Dependency-Track groups. */
+    descriptions?: Array<{ source: string; text: string }>;
+    severities?: AdvisorySeverity[];
+    cpes?: Array<{ criteria: string; range?: string | null; source?: string }>;
+    products?: string[];
+    links?: Array<{ url: string; source?: string }>;
+    mitigations?: Array<{ kind: string; text?: string | null; url?: string | null; source?: string }>;
+    /** The sources the group's records come from, as Dependency-Track or the matcher names them (NVD, GITHUB, OSV, ...). */
+    advisory_sources?: string[];
+    /** Other CVEs that an advisory record names together with this one. They may be the same issue; they are never merged. */
+    sharedWith?: string[];
+    /** CISA's SSVC exploitation values for the group's CVEs, from the SSVC cache. */
+    ssvc_advisories?: Array<{ source: string; value: string; assessed_at?: string | null }>;
     severity?: string;
     cvss?: number;
     cvss_score?: number;
@@ -269,6 +316,8 @@ export interface AssessmentPayload {
     justification?: string;
     suppressed: boolean;
     team?: string;
+    /** Version ids the team's dedicated block decides (ADR 0033). */
+    decides_versions?: string;
     assigned?: string[];
     original_analysis?: Record<string, any>;
     force?: boolean;
@@ -286,6 +335,8 @@ export interface AssessmentPayload {
 
 export interface Statistics {
     severity_counts: Record<string, number>;
+    // Component findings by the source that gives them (ADR 0038, decision 15).
+    found_by_counts?: Record<string, number>;
     state_counts: Record<string, number>;
     total_unique: number;
     total_findings: number;
@@ -356,6 +407,12 @@ export interface ProjectArchivePreview {
     schema_version: string;
     created_at?: string | null;
     project_name: string;
+    // The backend the archive came from and is applied to.
+    backend?: string;
+    // Applying creates the project first, which needs a sysadmin.
+    creates_project?: boolean;
+    // Applying writes to another system, which export mode `disabled` forbids.
+    writes_to_source?: boolean;
     versions: ProjectArchiveVersionPreview[];
     total_versions: number;
     total_assessments: number;

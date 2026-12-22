@@ -9,11 +9,32 @@ const render = (markdown: string) => {
 }
 
 describe('safe Markdown', () => {
-    it('removes scripts, images, frames and raw HTML handlers', () => {
-        const html = render('Text<script>alert(1)</script><img src=x onerror=alert(1)><iframe src="https://x"></iframe><b onclick="x()">bold</b>')
+    it('shows HTML written in the source as text, never as elements', () => {
+        const source = 'Text<script>alert(1)</script><img src=x onerror=alert(1)><iframe src="https://x"></iframe><b onclick="x()">bold</b>'
+        const html = render(source)
         expect(html.querySelector('script,img,iframe,b')).toBeNull()
         expect(html.querySelector('[onclick],[onerror]')).toBeNull()
-        expect(html.textContent).toContain('Text')
+        expect(html.textContent?.trim()).toBe(source)
+    })
+
+    it('keeps the words around something that only looks like a tag', () => {
+        expect(render('inject a <script> element via the name parameter. Fixed in 2.0.').textContent?.trim())
+            .toBe('inject a <script> element via the name parameter. Fixed in 2.0.')
+        expect(render('The type List<String> is deserialized unsafely.').textContent?.trim())
+            .toBe('The type List<String> is deserialized unsafely.')
+    })
+
+    it('shows a block of HTML as a paragraph of text', () => {
+        const html = render('<div onclick="x()">\nblock\n</div>\n\nafter')
+        expect(html.querySelector('div')).toBeNull()
+        expect([...html.querySelectorAll('p')].map(p => p.textContent)).toEqual(['<div onclick="x()">\nblock\n</div>', 'after'])
+    })
+
+    it('still removes a Markdown image, which is not on the allow-list', () => {
+        const html = render('before ![alt](https://example.org/pixel.png) after')
+        expect(html.querySelector('img')).toBeNull()
+        expect(html.textContent).toContain('before')
+        expect(html.textContent).toContain('after')
     })
 
     it('links only http(s) URLs without credentials', () => {
@@ -48,13 +69,14 @@ describe('safe Markdown', () => {
         const text = markdownToPlainText([
             '# Heading',
             '',
-            'A **crafted** document   makes the [parser](https://example.org) fail.<script>alert(1)</script><img src=x onerror=alert(1)>',
+            'A **crafted** document   makes the [parser](https://example.org) fail.',
             '',
             '- first',
             '- second',
         ].join('\n'))
         expect(text).toBe('Heading\nA crafted document makes the parser fail.\nfirst\nsecond')
-        expect(text).not.toMatch(/[<>]/)
+        // HTML in the source is part of the text; callers interpolate it, so it stays text.
+        expect(markdownToPlainText('Fails on <script>alert(1)</script> input.')).toBe('Fails on <script>alert(1)</script> input.')
         expect(markdownToPlainText('')).toBe('')
         // A single line break inside a paragraph does not start a line.
         expect(markdownToPlainText('one\ntwo\n\nthree')).toBe('one two\nthree')

@@ -107,6 +107,11 @@ def test_the_route_renews_and_ends_the_lease_of_the_signed_in_user():
     assert put({"client_id": "b1", "products": []}).json() == {"products": [], "ttl_seconds": 0}
     assert interest.watched() == set()
 
+    # Products are full names: "dt:" is taken off, a direct project keeps its namespace.
+    named = put({"client_id": "b1", "products": ["dt:App", "direct:App"]})
+    assert named.json()["products"] == ["App", "direct:App"]
+    assert interest.watched() == {"App", "direct:App"}
+
 
 def test_the_route_checks_its_input_and_the_user():
     client = _client(ProductInterest(ttl_seconds=900, clock=Clock()))

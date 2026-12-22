@@ -23,7 +23,6 @@ const props = defineProps<{
 const emit = defineEmits<{
     (e: 'close'): void
     (e: 'reveal-in-list'): void
-    (e: 'update', group?: GroupedVuln): void
     (e: 'update:assessment', data: any): void
 }>()
 
@@ -85,10 +84,14 @@ const isTextEntryTarget = (target: EventTarget | null) => {
     return !!editable && editable.getAttribute('contenteditable') !== 'false'
 }
 
-/** A menu or modal teleported out of the aside is open; keys belong to it. */
+/**
+ * A menu, dropdown or modal teleported out of the aside is open; keys belong
+ * to it. The dropdowns are those of the finding matrix (chains, hierarchy,
+ * differences): Tab must be able to move into them, outside the aside.
+ */
 const hasOpenOverlay = () => Boolean(
     cardRef.value?.hasOpenOverlay?.()
-    || document.querySelector('[data-testid="custom-select-menu"]')
+    || document.querySelector('[data-testid="custom-select-menu"], [data-bubble-root]')
 )
 
 const FOCUSABLE_SELECTOR = [
@@ -187,7 +190,6 @@ defineExpose({
                 <VulnGroupCard
                     ref="cardRef"
                     :group="group"
-                    :inModal="true"
                     :listVisible="listVisible"
                     :componentScopeInBacklog="componentScopeInBacklog && !workspaceActive"
                     :activeTeamFilter="activeTeamFilter"
@@ -196,7 +198,6 @@ defineExpose({
                     :scrollTabsOnly="scrollTabsOnly"
                     @close="emit('close')"
                     @reveal-in-list="emit('reveal-in-list')"
-                    @update="(updatedGroup) => emit('update', updatedGroup)"
                     @update:assessment="(data) => emit('update:assessment', data)"
                     @toggle-workspace="toggleWorkspace"
                 />

@@ -62,10 +62,15 @@ def test_get_assessment_details_mock(api_client, mock_client):
 
 
 def test_get_assessment_details_partial_failure(api_client, mock_client):
-    mock_client.get_analysis.side_effect = [
-        {"analysisState": "NOT_SET"},
-        Exception("DB Error"),
-    ]
+    # The lookups run concurrently, so the answer is chosen by the instance's
+    # component, not by the order of the calls.
+    def analysis_for(*args, **kwargs):
+        component = kwargs.get("component_uuid", args[1] if len(args) > 1 else None)
+        if component == "c2":
+            raise Exception("DB Error")
+        return {"analysisState": "NOT_SET"}
+
+    mock_client.get_analysis.side_effect = analysis_for
 
     response = api_client.post(
         "/api/assessments/details",

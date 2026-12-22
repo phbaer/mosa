@@ -52,6 +52,29 @@ def test_get_version(client):
     assert "build" in response.json()
 
 
+@pytest.mark.parametrize("path", [
+    "/api/version",
+    "/api/metadata",
+    "/api/changelog",
+    "/api/openapi.json",
+    "/api/sbom",
+    "/api/sbom/backend",
+    "/api/sbom/frontend",
+    "/api/sbom/html",
+    "/api/cache-status",
+    "/api/performance-status",
+])
+def test_what_mosa_says_about_itself_needs_a_signed_in_user(client, path):
+    """The version and the dependency list tell an attacker which known
+    weaknesses to try, and the counters how much an installation holds."""
+    main.app.dependency_overrides.pop(main.get_current_user, None)
+
+    response = client.get(path)
+
+    assert response.status_code == 401
+    assert "version" not in response.text.lower()
+
+
 def test_startup_status_endpoint_reports_runtime_state(client):
     original_state = dict(main.app_runtime_state)
     main.app_runtime_state.update(
@@ -147,6 +170,9 @@ def test_main_context_path_reload(tmp_path, monkeypatch):
             assert main.context_path == "/myctx"
 
             client = TestClient(main.app)
+            # The route is there under the context path; it needs a user.
+            assert client.get("/myctx/api/version").status_code == 401
+            main.app.dependency_overrides[main.get_current_user] = lambda: "testuser"
             resp = client.get("/myctx/api/version")
             assert resp.status_code == 200
 

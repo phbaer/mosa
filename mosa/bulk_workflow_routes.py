@@ -26,6 +26,9 @@ from .bulk_workflows.non_compliant_approvals import reopen_non_compliant_workflo
 from .bulk_workflows.team_assessment_restore import (
     create_team_assessment_restore_workflow,
 )
+from .bulk_workflows.version_override_migration import (
+    migrate_version_overrides_workflow,
+)
 from .dt_client import DTClient
 from .first_seen import cutoff_range_start_ms, normalize_cutoff
 from .ports import AssessmentHistorySource
@@ -140,6 +143,7 @@ def _bulk_workflow_registry(
         [
             create_assessment_repair_workflow(load_rescore_rules_or_raise),
             reopen_non_compliant_workflow,
+            migrate_version_overrides_workflow,
             create_team_assessment_restore_workflow(),
         ]
     )
@@ -459,6 +463,10 @@ def register_bulk_workflow_routes(
         source, as the input of a restore; a polled task. The result is the
         same as an upload's."""
         groups = filtered_groups(deps, req.task_id, req.filters, user)
+        # The source keeps the history of its own versions only. A version a
+        # local backend holds (a direct project) has none there, so the
+        # source is not asked about it.
+        local = {version["uuid"] for version in deps.cache_manager.local_project_versions()}
         findings = [
             {**instance, "vuln_id": group.get("id")}
             for group in groups
@@ -466,6 +474,7 @@ def register_bulk_workflow_routes(
             for instance in version.get("components") or []
             if isinstance(instance, dict)
             and all(instance.get(key) for key in ("project_uuid", "component_uuid", "vulnerability_uuid"))
+            and instance["project_uuid"] not in local
         ]
         if len(findings) > HISTORY_SOURCE_MAX_FINDINGS:
             raise HTTPException(

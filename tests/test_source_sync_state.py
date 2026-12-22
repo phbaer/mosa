@@ -112,6 +112,82 @@ def test_the_project_list_adds_versions_and_marks_missing_ones_gone(tmp_path):
     local.close()
 
 
+def test_each_backends_list_settles_only_its_own_versions(tmp_path):
+    """One table holds the versions of every backend (ADR 0024)."""
+    local, store = _store(tmp_path)
+    store.record_project_list([{"uuid": "p1", "name": "App", "version": "1"}])
+    store.record_project_list(
+        [{"uuid": "d1", "name": "shop", "version": "1", "mosaSourceMarks": {"bom": "r1", "analysis": "r1/4"}}],
+        backend="direct",
+    )
+    rows = {row["project_uuid"]: row for row in store.rows()}
+    assert (rows["p1"]["backend"], rows["d1"]["backend"]) == ("dependency-track", "direct")
+    assert (rows["d1"]["source_bom_hint"], rows["d1"]["source_analysis_hint"]) == ("r1", "r1/4")
+    assert store.local_versions() == [
+        {"project_uuid": "d1", "product_name": "shop", "version": "1", "backend": "direct", "gone": False}
+    ]
+    # What ``GET /api/sync/versions`` lists says whose each version is.
+    assert {row["project_uuid"]: row["backend"] for row in store.list_versions()} \
+        == {"p1": "dependency-track", "d1": "direct"}
+
+    # A complete list of one backend says nothing of the other's versions.
+    store.record_project_list([])
+    store.record_project_list([{"uuid": "d1", "name": "shop", "version": "1"}], backend="direct")
+    statuses = {row["project_uuid"]: row["status"] for row in store.rows()}
+    assert statuses == {"p1": "gone", "d1": "never_synced"}
+    store.record_project_list([{"uuid": "p1", "name": "App", "version": "1"}])
+    store.record_project_list([], backend="direct")
+    statuses = {row["project_uuid"]: row["status"] for row in store.rows()}
+    assert statuses == {"p1": "never_synced", "d1": "gone"}
+    # A gone version is still known as the local backend's.
+    assert [(row["project_uuid"], row["gone"]) for row in store.local_versions()] == [("d1", True)]
+    local.close()
+
+
+def test_a_row_that_a_read_created_belongs_to_nobody_until_a_list_names_it(tmp_path):
+    local, store = _store(tmp_path)
+    store.record_read("x1", KIND_BOM, ("a",))
+    store.record_failure("x2", RuntimeError("failed"))
+    assert {row["project_uuid"]: row["backend"] for row in store.rows()} == {"x1": "", "x2": ""}
+    assert store.local_versions() == []
+
+    # A local backend's list names one; it leaves the other alone.
+    store.record_project_list([{"uuid": "x1", "name": "shop", "version": "1"}], backend="direct")
+    rows = {row["project_uuid"]: row for row in store.rows()}
+    assert (rows["x1"]["backend"], rows["x2"]["backend"]) == ("direct", "")
+    assert rows["x2"]["status"] == "failed"
+    # The source's complete list settles the unnamed row, as before backends.
+    store.record_project_list([])
+    rows = {row["project_uuid"]: row for row in store.rows()}
+    assert (rows["x1"]["status"], rows["x2"]["status"]) == ("synced", "gone")
+    local.close()
+
+
+def test_a_forgotten_version_keeps_its_row_and_nothing_that_was_read(tmp_path):
+    local, store = _store(tmp_path)
+    version = {"uuid": "d1", "name": "shop", "version": "1", "mosaSourceMarks": {"bom": "r1"}}
+    store.record_project_list([version], backend="direct")
+    store.record_read("d1", KIND_BOM, ("a",))
+    store.request(["d1"], by="rita")
+    generation = store.row("d1")["generation"]
+
+    store.forget("d1")
+
+    row = store.row("d1")
+    assert (row["status"], row["settled_status"], row["backend"]) == ("gone", "gone", "direct")
+    assert row["generation"] == generation and row["first_seen_at"]
+    for column in ("bom_digest", "bom_read_at", "last_success_at", "source_bom_hint", "requested_at"):
+        assert row[column] is None, column
+
+    # Created again under the same UUID: a version that was never read.
+    store.record_project_list([version], backend="direct")
+    row = store.row("d1")
+    assert (row["status"], row["last_success_at"], row["source_bom_hint"]) == ("never_synced", None, "r1")
+    # Its first read is a first import, not a change of the deleted one.
+    assert store.record_read("d1", KIND_BOM, ("b",)) is False
+    local.close()
+
+
 def test_a_read_changes_the_version_only_when_a_known_digest_changes(tmp_path):
     local, store = _store(tmp_path)
     assert store.record_read("p1", KIND_BOM, ("a",), at="2026-11-21T10:00:00+00:00") is False
@@ -244,6 +320,8 @@ def test_the_routes_report_versions_and_status(tmp_path):
 
     versions = client.get("/api/sync/versions", params={"product": "App"}).json()["versions"]
     assert [v["project_uuid"] for v in versions] == ["p1"]
+    # "dt:" names the same Dependency-Track project (ADR 0026).
+    assert client.get("/api/sync/versions", params={"product": "dt:App"}).json()["versions"] == versions
     assert client.get(
         "/api/sync/versions", params={"changed_since": "2026-11-21T11:00:00+00:00"}
     ).json() == {"versions": []}

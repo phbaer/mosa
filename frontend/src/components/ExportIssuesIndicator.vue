@@ -5,9 +5,9 @@ import { getCacheStatus } from '../lib/api'
 import { eventStream, useServerEvents } from '../lib/eventStream'
 
 /**
- * Header warning for reviewers: assessments that are not reaching
- * Dependency-Track. Without it a failing export is only visible to whoever
- * opens the affected vulnerability or the Export tab.
+ * Header warning for reviewers: assessments whose export is failing, over
+ * all projects, so the text names no system. Without it a failing export is
+ * only visible to whoever opens the affected vulnerability or the Export tab.
  *
  * The numbers follow the `export.state` event; polling runs only while the
  * live-update stream is down. A load skipped while the tab was hidden runs
@@ -34,7 +34,7 @@ const total = computed(() => failed.value)
 const label = computed(() => `${failed.value} failing`)
 const title = computed(() => {
     const since = oldest.value ? ` The oldest change has been waiting since ${new Date(oldest.value).toLocaleString()}.` : ''
-    return `Assessments not reaching Dependency-Track: ${label.value}.${since} Open the export queue.`
+    return `Assessment exports: ${label.value}.${since} Open the export queue.`
 })
 
 const load = async () => {

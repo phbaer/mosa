@@ -8,6 +8,8 @@ const props = defineProps<{
   projectName?: string
   teamMappedNames?: Map<string, string[]>
   teamMapping?: TeamMapping
+  /** No frame or padding, for embedding in another surface such as a bubble. */
+  bare?: boolean
 }>()
 
 type GraphNode = {
@@ -408,12 +410,12 @@ const edgePath = (edge: GraphEdge) => {
 </script>
 
 <template>
-  <div ref="containerRef" class="relative min-w-0 max-w-full text-xs [contain:inline-size]">
+  <div ref="containerRef" :class="['relative min-w-0 max-w-full text-xs', props.bare ? '' : '[contain:inline-size]']">
     <div v-if="graphRows.length === 0" class="text-gray-500 italic">
       No dependency chains found.
     </div>
 
-    <div v-else class="rounded-lg border border-slate-800/80 bg-slate-950/30 p-3 space-y-3">
+    <div v-else :class="props.bare ? 'space-y-3' : 'rounded-lg border border-slate-800/80 bg-slate-950/30 p-3 space-y-3'">
       <div v-if="uniquePathCount > displayedPathCount" class="text-micro text-slate-500">
         Showing {{ displayedPathCount }} representative path{{ displayedPathCount === 1 ? '' : 's' }} from {{ uniquePathCount }} unique chain{{ uniquePathCount === 1 ? '' : 's' }}.
       </div>

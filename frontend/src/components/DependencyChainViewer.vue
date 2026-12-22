@@ -19,7 +19,10 @@ const props = defineProps<{
     componentUuid?: string
     projectName: string
     paths?: string[]
+    /** The paths given are not all of them: the server stopped at its traversal limit. */
+    truncated?: boolean
     sources?: ChainSource[]
+    bare?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -46,7 +49,7 @@ const error = ref('')
 const sources = computed<ChainSource[]>((previous) => {
     const current = props.sources?.length ? props.sources : [{
         projectUuid: props.projectUuid || '', componentUuid: props.componentUuid || '',
-        projectName: props.projectName, paths: props.paths, truncated: false
+        projectName: props.projectName, paths: props.paths, truncated: Boolean(props.truncated)
     }]
     if (previous?.length === current.length && current.every((source, i) => {
         const old = previous[i]!
@@ -111,6 +114,6 @@ watch(sources, async (current, _, onCleanup) => {
         <div v-if="loading" class="text-xs text-gray-500 italic">Loading...</div>
         <div v-else-if="error" class="text-xs text-red-500">{{ error }}</div>
         <div v-else-if="paths.length === 0 && !partial" class="text-xs text-gray-500 italic">No dependency chains found.</div>
-        <DependencyPathList v-else :paths="paths" :project-name="projectName" :team-mapping="teamMapping" />
+        <DependencyPathList v-else :paths="paths" :project-name="projectName" :team-mapping="teamMapping" :bare="bare" />
     </div>
 </template>

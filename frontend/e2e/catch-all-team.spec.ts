@@ -151,28 +151,20 @@ test.describe('Catch-all team', () => {
         await mockShell(page);
     });
 
-    test('shows the catch-all team where the vulnerability was found and what triggered it', async ({ page }) => {
+    test('marks the catch-all team where the vulnerability was found and says why it applies', async ({ page }) => {
         const errors = collectConsoleErrors(page);
         await page.setViewportSize({ width: 1280, height: 900 });
         const inspector = await selectVulnerability(page);
 
-        await inspector.getByRole('button', {name: 'Inspect finding locations'}).click();
+        await inspector.getByRole('tab', { name: /Context/ }).click();
         const whereFound = inspector.getByTestId('where-found');
         const teams = whereFound.getByTestId('finding-matrix-team');
         await expect(teams).toHaveText(['S-Web', 'Unknown · catch-all']);
 
-        const triggering = whereFound.getByTestId('triggering-team-component');
-        const catchAll = triggering.filter({ hasText: 'stats-app' }).first();
-        await expect(catchAll).toContainText('under ViewPoint_Product 6.15.0');
-        await expect(catchAll).toContainText("Unknown; no team mapping, catch-all '*'");
-        await expect(triggering.filter({ hasText: 'tar' }).first()).toHaveAttribute('data-catch-all', 'true');
-
-        // One list of mapped components; the matrix carries each component's team.
-        await expect(whereFound.getByText('Affected components with team tags')).toHaveCount(0);
-
-        // Long names scroll instead of being cut off.
-        const list = whereFound.getByTestId('triggering-team-components').locator('div').first();
-        expect(await list.evaluate(element => getComputedStyle(element).overflowX)).toBe('auto');
+        const catchAll = teams.filter({ hasText: 'Unknown' });
+        await expect(catchAll).toHaveAttribute('data-catch-all', 'true');
+        await expect(catchAll).toHaveAttribute('title', /No team mapping matches this component or its dependency chain; the catch-all '\*' assigns Unknown\./);
+        await expect(teams.filter({ hasText: 'S-Web' })).not.toHaveAttribute('data-catch-all');
         expect(errors).toEqual([]);
     });
 });

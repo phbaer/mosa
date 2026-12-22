@@ -279,6 +279,11 @@ of an undetected false pass. Before using these outputs as evidence:
 
 ## Future SBOM intake and matching
 
+The outlook includes separate proposed acceptance sets for [product-to-package
+mapping](validation/product-package-mapping-cases.md) and [vulnerability
+prioritization](validation/prioritization-cases.md). Use their agreed outcomes
+as independent evidence when those capabilities are ready for validation.
+
 **Proposed, unimplemented and untested.** The current evidence runner does
 not cover F1–F5. [ADR 0009](adr/0009-native-vulnerability-matcher.md) records
 the accepted matching design. Direct intake of device SBOMs and eventual

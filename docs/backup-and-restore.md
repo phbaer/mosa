@@ -13,12 +13,13 @@ description: Create, validate, and restore instance dumps and verify recovery.
 | :--- | :--- |
 | Status | Format, export, inspect, verify, restore and recover: implemented; see [Implementation status](#implementation-status) |
 | Owner | Repository owner |
-| Verified | 2026-11-20 against `mosa/backup/`, `mosa/resources/dump-schemas/1/` and `tests/test_dump_schemas.py`, `tests/test_backup_*.py` |
+| Verified | 2026-11-20 against `mosa/backup/`, `mosa/resources/dump-schemas/1/` and `tests/test_dump_schemas.py`, `tests/test_backup_*.py`; 2026-12-14 the parts on direct projects and upload scopes (format minor 7, `access_token/2`) against the same code and `tests/test_backup_direct_projects.py` |
 
 An instance dump is a logical copy of everything mosa keeps as its record:
 assessments with their history and sync state, the export queue, source
-data, known projects, the access-token audit log (and, on request, the token
-digests) and the settings files.
+data, known projects, direct projects with every uploaded SBOM, the
+access-token audit log (and, on request, the token digests) and the settings
+files.
 It is the backup of an instance and the way to move one to another host,
 version or storage engine. The per-project archive is not a backup.
 
@@ -36,6 +37,12 @@ version or storage engine. The per-project archive is not a backup.
   - [What is not in a dump](#what-is-not-in-a-dump)
   - [Versioning](#versioning)
   - [Validation rules](#validation-rules)
+
+Project matches, ownership keys, lookup dependencies, inventory tokens
+and deletion generations are derived data and excluded
+from the dump. After restore, synchronization rebuilds current matches.
+Legacy queued assessments without a known destination wait for evidence
+before delivery. See [ADR 0035](adr/0035-sqlite-project-matches.md).
 
 ## Automatic backup before an update
 
@@ -139,6 +146,8 @@ retain its digest for the [handoff review](validation.md#w2-and-w5-evidence-hand
 | `export`, `inspect`, `verify`, `audit-evidence` | Implemented |
 | `restore`, `recover`, `verify --deep` | Implemented |
 | Scheduled dumps and `prune` | Implemented |
+| [Direct projects](#direct-projects-and-uploaded-sboms-dump-minor-7) in the format, the reader and the writer | Implemented |
+| Direct projects in the dumps the commands write | Implemented: the instance registry lists the `sbom_uploads` namespace of the main database |
 
 A cold copy of the whole data directory, taken while the backend was
 stopped, remains a fallback for the same mosa version; see
@@ -392,7 +401,7 @@ Schema: `mosa/resources/dump-schemas/1/manifest.schema.json`
 | :--- | :--- |
 | `format` | `"mosa.dump"` |
 | `format_version` | `1`; a reader accepts only its major version |
-| `format_minor` | `6` adds pending evidence links, `5` added assessment email settings, `4` added account profiles, `3` added SSO users, `2` added evidence supporting material, and `1` added saved views |
+| `format_minor` | `7` adds direct projects with their uploaded SBOMs, `6` added pending evidence links, `5` added assessment email settings, `4` added account profiles, `3` added SSO users, `2` added evidence supporting material, and `1` added saved views |
 | `required_features` | Features a reader must know include `credentials`, `evidence-supporting-material` and `pending-evidence-links` |
 | `dump_id` | A UUIDv4 |
 | `created_at` | RFC 3339, UTC |
@@ -448,7 +457,7 @@ Entities are written in this order, each sorted as listed:
 | `source_bom` | `source_boms` | `project_uuid` | `project_uuid, payload or payload_raw, updated_at` |
 | `source_analysis` | `source_analyses` | key | `key, payload or payload_raw, updated_at` |
 | `token_audit` | `access_token_audit` | `audit_id` | `audit_id, occurred_at, username, token_id, agent, action, outcome, target or target_raw, detail` |
-| `access_token` | `access_tokens`; only with the `credentials` feature | `token_id` | `token_id, username, name, token_hash, scopes[]` (`read`, `write`), `created_at, expires_at, last_used_at, revoked_at` |
+| `access_token` | `access_tokens`; only with the `credentials` feature | `token_id` | `token_id, username, name, token_hash, scopes[]` (`read`, `write`, and since schema version 2 `sbom:upload:<project name>`, the upload of SBOMs for one direct project; the name may contain spaces), `created_at, expires_at, last_used_at, revoked_at`. Schema `mosa.dump.access_token/2`; see [Versioning](#versioning) for what that means for an older release |
 | `code_evidence` | `code_evidence` and `code_evidence_vuln_ids` | `evidence_id` | `evidence_id, schema_version, source, project_name, vuln_id, vuln_ids[]` (the lower-case ids and aliases it is found under), `scope` (`vulnerability`, `components`, `findings`), `targets, title, body_markdown, references, suggested_state, suggested_justification, confidence` (`low`, `medium`, `high` or null), `author_username, token_id, agent_label, authority, idempotency_key, created_at, withdrawn_at, withdrawn_by, withdrawn_reason`. Agent code evidence is record data: withdrawn entries are kept |
 | `code_evidence_application` | `code_evidence_applications` | evidence, finding | `evidence_id, finding_uuid, workflow_id, status` (`applied`, `queued`, `failed`), `applied_by, applied_at` |
 | `finding_presence` | `finding_presence` (namespace `finding_lifecycle`, in the assessment records' file) | finding key | `key, vuln_id, component_name, component_version, component_purl, component_identity, first_seen_at, status` (`reported`, `gone`), `gone_at, last_seen_at, gone_reason` (`replaced`, `component_removed`, `no_longer_matched`, `undetermined`, `missing_at_export` or null), `successor_component_uuid, carry_over` (`carried`, `conflict`, `own_assessment`, `undetermined` or null), `returned_at`; optional `acknowledged_by, acknowledged_at`, present only for an acknowledged gone finding; optional `gone_cause` ("CPE changed from … to …"), present only when the stored BOMs told why; optional `predates_tracking` (`true`), present only for a finding followed from an assessment record older than finding tracking, whose `first_seen_at` is then empty. mosa's record of findings the source stopped reporting; it cannot be read from the source again. These optional fields were added within dump version 1 and the schema allows no other fields, so a release from before them refuses to restore a dump that has them: restore such a dump with this release or later |
@@ -458,13 +467,16 @@ Entities are written in this order, each sorted as listed:
 | `sso_user` | `sso_users` | OIDC subject | Contact email and first and last sign-in timestamps |
 | `saved_view` | `saved_views` (namespace `saved_views`, in the main database) | `code` | `code, scope` (`personal`, `global`), `name`, `project` (null for any project), `query` (the canonical filter query), `owner, created_at, updated_at, updated_by`. Saved views; the code is the short link ([ADR 0015](adr/0015-saved-views-cutoff-and-short-links.md)). Added in format minor 1 |
 | `saved_view_default` | `saved_view_defaults` (namespace `saved_views`) | `subject_kind, subject, project` | `subject_kind` (`user`, `role`), `subject` (user name or role), `project` (`""` for all projects), `code, updated_at, updated_by`. Default views of users and roles. Added in format minor 1 |
+| `direct_project` | `direct_projects` (namespace `sbom_uploads`, in the main database) | `name` | `name, created_at, created_by`. A project mosa owns ([ADR 0038](adr/0038-project-sbom-modes.md)); its versions are the versions of its uploads. Added in format minor 7 |
+| `sbom_upload` | `sbom_uploads` (namespace `sbom_uploads`), every row including uploads a later upload of the same root replaced | `seq` | `seq, upload_id, project, version, source, root_key, digest, size_bytes, components, uploaded_at, uploader, token_id, document_base64`. `seq` is kept exactly: the upload with the largest `seq` of a `root_key` is the one in the assembled SBOM. `document_base64` holds the uploaded bytes unchanged; `digest` is their SHA-256 and `size_bytes` their length. Added in format minor 7 |
+| `sbom_root_override` | `sbom_root_overrides` (namespace `sbom_uploads`) | project, version, `root_key` | `project, version, root_key, root_name, root_version, children[]` (the references of the components under the root), `updated_at, updated_by`. The name, version and components a user gave a root that mosa created. Added in format minor 7 |
 | `instance_metadata` | `store_metadata` key `active_projects` | key | `key, value`; zero or one record |
 
 ### Settings Files
 
 `config/` holds the settings files of `mosa/settings_files.py` byte for
 byte: `team_mapping`, `team_groups`, `user_roles`, `rescore_rules`,
-`assessment_emails` and `ticket_required_states`. A file that does not exist is recorded as absent,
+`assessment_emails`, `ticket_required_states` and `managed_feed_findings`. A file that does not exist is recorded as absent,
 and a restore leaves it absent: without `user_roles.json` the default assessment role is
 analyst. Export refuses a file that is not JSON; the semantic rules of each
 file only produce warnings on restore, because the source instance ran with
@@ -479,8 +491,8 @@ these files.
 | Lookup columns | `source_projects.{project_uuid, name, version}`, `source_findings.{component_uuid, vulnerability_uuid, vuln_id, severity, component_name, component_version}`, `source_project_vulnerabilities.{vulnerability_uuid, vuln_id}`, `source_analyses.{analysis_state, analysis_details, suppressed}`, `code_evidence.project_name_lower` | Rebuilt from the payload |
 | Re-read source data | `source_vulnerability_ranges` (the version ranges for the VDR recommendation, ADR 0007); `sync_versions` (the per-version sync state, ADR 0004) | Read from Dependency-Track again in the background after a restore; the next reads rebuild the sync state |
 | Caches | `store_metadata.projects_meta`, the grouped summary index, the SSVC enrichment cache | Rebuilt by the backend; a restore moves the files aside |
-| Migration bookkeeping | `schema_migrations` (listed in the manifest), `store_metadata.legacy_json_import`, `assessment_outbox_metadata`, `finding_lifecycle_metadata` (the one-time presence backfill), `sqlite_sequence` (in `cut_point`) | A restore builds the schema with the target's own migrations and writes "done" markers |
-| Files | Project archives and uploads, the expanded archive tree, the legacy JSON and SQLite inputs, the backup directory | Not records of this instance |
+| Migration bookkeeping | `schema_migrations` (listed in the manifest), `store_metadata.legacy_json_import`, `assessment_outbox_metadata`, `finding_lifecycle_metadata` (the one-time presence backfill), `sqlite_sequence` (in `cut_point`; the counter of `sbom_uploads` is not kept, the next upload is numbered above the largest restored `seq`) | A restore builds the schema with the target's own migrations and writes "done" markers |
+| Files | Project archives and their uploaded files (an SBOM uploaded for a direct project is a record, `sbom_upload`), the expanded archive tree, the legacy JSON and SQLite inputs, the backup directory | Not records of this instance |
 | Process state | In-memory task registries; the live-update event stream of ADR 0004 (its events live only in memory) | Clients resynchronise after a restart; only the reserved high-water mark is kept |
 | Instance settings | `system_settings.json` (timer overrides and the rebuild policy) and `database_maintenance.json` (last rebuild per database) in the data cache directory | Describe this host, not the records; see [ADR 0037](adr/0037-system-statistics-and-maintenance.md) |
 | Secrets | The Dependency-Track API key, `MOSA_SESSION_SECRET_KEY`, the OIDC client secret, SSH keys | They belong to the deployment definition |
@@ -501,7 +513,11 @@ Three axes are versioned separately.
    warning. Minor version 1 added the entities `saved_view` and
    `saved_view_default`: a dump of minor version 0 does not list them and
    restores with none; a release from before them refuses to restore a
-   minor 1 dump unless `--allow-unknown` drops the saved views. The threat-model
+   minor 1 dump unless `--allow-unknown` drops the saved views. Minor version 7
+   added `direct_project`, `sbom_upload` and `sbom_root_override` by the same
+   rule: a dump of an older minor version restores with no direct project.
+   (An older release refuses a dump of this release for another reason, the
+   `access_token` schema version below.) The threat-model
    proposal entity `tmrescore_proposal`, the analysis-result entities
    `code_analysis_result` and `code_analysis_application`, and the `auto_analysis_guidance`
    settings file were removed from minor 1 without a minor bump. The retired
@@ -514,7 +530,13 @@ Three axes are versioned separately.
    `details`) and a new value in a closed enum raise `n` and need an
    upcaster (`mosa/backup/upcasters.py`) with frozen fixtures. The reader
    upcasts first and validates after; it refuses a newer `n` or a gap in
-   the chain.
+   the chain. `access_token` is at version 2: its `scopes` gained
+   `sbom:upload:<project name>`. The upcaster from version 1 changes nothing,
+   because every version 1 record is a valid version 2 record. The manifest
+   names the schema version of every entity, also of one without records, so
+   a release that reads `access_token` up to version 1 refuses every dump
+   this release writes (F7), with or without token digests. For a rollback
+   to such a release, restore the dump taken before the update.
 3. **Database schema and application version** are provenance only. A
    restore builds the target's schema with the target's migrations and
    writes the records through the current code. Every migration that
@@ -522,8 +544,11 @@ Three axes are versioned separately.
    `mosa/backup/migration_effects.py`: applied before dump/1 (`Baseline`),
    no effect on dumped records, or an upcaster. A test enforces it.
    (`assessment_outbox` 0009, the version override columns, only rebuilds
-   the derived fields tables. Its `import-review` revisions are ordinary
-   `origin` values of the `revision` entity.) Raw
+   the derived fields tables; the columns are no longer written. 0012, the
+   decided versions of a team block, rebuilds the same tables. Revisions of
+   origin `import-review`, written by earlier versions, stay ordinary `origin`
+   values of the `revision` entity. `access_tokens` 0005 changes
+   how the `scopes` column stores its list, which the dump never showed.) Raw
    database copies across versions are unsafe because the migration runner
    does not refuse a database newer than the code.
 
@@ -556,11 +581,13 @@ reported.
 | F9 | `contains_credentials` disagrees with `required_features` | Refused |
 | S1 | A record fails its entity schema | Refused |
 | R1 | A duplicate natural key | Refused |
-| R2 | A duplicate outbox `update_id` or token digest | Refused |
+| R2 | A duplicate outbox `update_id`, token digest or SBOM `upload_id` | Refused |
 | R3 | A history entry without an assessment | Refused |
 | R4 | A code-evidence application that names no evidence, or evidence with invalid attachments | Refused |
 | R5 | A list snapshot whose items do not number `item_count`, or items of a raw or missing snapshot | Refused |
 | R6 | A `cut_point` sequence below the largest id | Refused |
+| R7 | An SBOM upload of a project that is not a direct project of the dump | Refused |
+| R8 | An SBOM upload whose document is not base64, or differs from its `size_bytes` or `digest` | Refused |
 | W1 | Outbox `update_id` differs from the assessment's `sync.update_id` | Warning |
 | W2 | A `pending` or `error` assessment without an outbox entry | Warning |
 | W3 | An outbox entry for an assessment that is not `pending` or `error` | Warning |
@@ -622,3 +649,29 @@ Restore preserves the marker. [Recovery](runtime.md#evidence-link-recovery)
 runs when the backend starts, including when a link was already captured
 by the later evidence database snapshot. Keep the pre-upgrade backup before
 updating an existing installation. Use a matching reader for rollback.
+
+### Direct projects and uploaded SBOMs (dump minor 7)
+
+A direct project has no other home than this instance: nothing can read its
+SBOMs again from a source. The dump therefore holds every upload the store
+holds, including uploads that a later upload of the same root replaced, each
+with its bytes. An upload is a record like an evidence attachment: the bytes
+are base64 in `document_base64`, and export, `verify` and `restore` check
+them against `size_bytes` and the SHA-256 in `digest` (R8). A restore writes
+the bytes back unchanged and keeps every `seq`, so each version assembles to
+the same SBOM, with the same created roots and the same edits of them.
+
+Nothing is required of an older dump: it lists none of the three entities and
+restores with no direct project. The other direction does not work: a release
+from before this one refuses the dump because of the `access_token` schema
+version (F7, see [Versioning](#versioning)).
+
+Limits:
+
+- An upload is at most 20 MiB and base64 adds a third. Every upload ever
+  accepted is dumped, so an instance with many uploads reaches the reader
+  limit `MOSA_DUMP_MAX_UNCOMPRESSED_BYTES` (16 GiB by default) sooner; raise
+  it for such a dump. Nothing prunes replaced uploads.
+- Findings of a direct project are not in the dump: mosa matches them again
+  from the restored SBOM and the advisory mirror, which is not part of a
+  dump either.

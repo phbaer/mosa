@@ -390,7 +390,7 @@
     "technical_state": "NOT_AFFECTED"
   },
   {
-    "name": "override: an approved override beside base",
+    "name": "dedicated: an approved record beside the default",
     "tags": [
       "TeamB"
     ],
@@ -409,25 +409,25 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\nold build\nThe old build ships it."
       }
     ],
     "inconsistency_reasons": [],
     "lifecycle": "ASSESSED",
-    "technical_state": "NOT_AFFECTED",
+    "technical_state": "EXPLOITABLE",
     "scopes": [
       {
         "name": "base",
         "lifecycle": "ASSESSED"
       },
       {
-        "name": "legacy",
+        "name": "project-2",
         "lifecycle": "ASSESSED"
       }
     ]
   },
   {
-    "name": "override: a pending override is never assessed",
+    "name": "dedicated: a pending record is never assessed",
     "tags": [
       "TeamB"
     ],
@@ -446,25 +446,25 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it.\n\n[Status: Pending Review]"
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\nold build\nThe old build ships it.\n\n[Status: Pending Review]"
       }
     ],
     "inconsistency_reasons": [],
     "lifecycle": "NEEDS_APPROVAL",
-    "technical_state": "NOT_AFFECTED",
+    "technical_state": "EXPLOITABLE",
     "scopes": [
       {
         "name": "base",
         "lifecycle": "ASSESSED"
       },
       {
-        "name": "legacy",
+        "name": "project-2",
         "lifecycle": "NEEDS_APPROVAL"
       }
     ]
   },
   {
-    "name": "override: two versions share a label",
+    "name": "dedicated: one record for two versions",
     "tags": [
       "TeamB"
     ],
@@ -483,7 +483,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2, project-3] ---\nold build\nThe old build ships it."
       },
       {
         "project_uuid": "project-3",
@@ -491,25 +491,29 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.1",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2, project-3] ---\nold build\nThe old build ships it."
       }
     ],
     "inconsistency_reasons": [],
     "lifecycle": "ASSESSED",
-    "technical_state": "NOT_AFFECTED",
+    "technical_state": "EXPLOITABLE",
     "scopes": [
       {
         "name": "base",
         "lifecycle": "ASSESSED"
       },
       {
-        "name": "legacy",
+        "name": "project-2",
+        "lifecycle": "ASSESSED"
+      },
+      {
+        "name": "project-3",
         "lifecycle": "ASSESSED"
       }
     ]
   },
   {
-    "name": "override: one label with two reasons",
+    "name": "dedicated: versions of one record may differ in their text",
     "tags": [
       "TeamB"
     ],
@@ -528,7 +532,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2, project-3] ---\nold build\nThe old build ships it."
       },
       {
         "project_uuid": "project-3",
@@ -536,27 +540,29 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.1",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: customer fork]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2, project-3] ---\ncustomer fork\nThe old build ships it."
       }
     ],
-    "inconsistency_reasons": [
-      "ASSESSMENT_DETAILS_MISMATCH"
-    ],
-    "lifecycle": "INCONSISTENT",
-    "technical_state": "NOT_AFFECTED",
+    "inconsistency_reasons": [],
+    "lifecycle": "ASSESSED",
+    "technical_state": "EXPLOITABLE",
     "scopes": [
       {
         "name": "base",
         "lifecycle": "ASSESSED"
       },
       {
-        "name": "legacy",
-        "lifecycle": "INCONSISTENT"
+        "name": "project-2",
+        "lifecycle": "ASSESSED"
+      },
+      {
+        "name": "project-3",
+        "lifecycle": "ASSESSED"
       }
     ]
   },
   {
-    "name": "override: an assessed finding without the marker in an overridden version",
+    "name": "dedicated: a finding without the record in a listed version",
     "tags": [
       "TeamB"
     ],
@@ -575,7 +581,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\nold build\nThe old build ships it."
       },
       {
         "project_uuid": "project-2",
@@ -587,23 +593,24 @@
       }
     ],
     "inconsistency_reasons": [
-      "VERSION_OVERRIDE_PARTIAL"
+      "TEAM_ASSESSMENT_MISMATCH",
+      "ASSESSMENT_DETAILS_MISMATCH"
     ],
     "lifecycle": "INCONSISTENT",
-    "technical_state": "NOT_AFFECTED",
+    "technical_state": "EXPLOITABLE",
     "scopes": [
       {
         "name": "base",
         "lifecycle": "ASSESSED"
       },
       {
-        "name": "legacy",
+        "name": "project-2",
         "lifecycle": "INCONSISTENT"
       }
     ]
   },
   {
-    "name": "override: an untouched finding in an overridden version is a gap",
+    "name": "dedicated: an untouched finding in a listed version",
     "tags": [
       "TeamB"
     ],
@@ -622,7 +629,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\nold build\nThe old build ships it."
       },
       {
         "project_uuid": "project-2",
@@ -635,23 +642,20 @@
     ],
     "inconsistency_reasons": [],
     "lifecycle": "INCOMPLETE",
-    "technical_state": "NOT_AFFECTED",
+    "technical_state": "EXPLOITABLE",
     "scopes": [
       {
         "name": "base",
         "lifecycle": "ASSESSED"
       },
       {
-        "name": "legacy",
-        "lifecycle": "INCOMPLETE",
-        "override_gaps": [
-          "project-2:component-2:vulnerability-1"
-        ]
+        "name": "project-2",
+        "lifecycle": "INCOMPLETE"
       }
     ]
   },
   {
-    "name": "override: a saved gap finding with the scope's marker completes the scope",
+    "name": "dedicated: every finding of the version holds the record",
     "tags": [
       "TeamB"
     ],
@@ -670,7 +674,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\nold build\nThe old build ships it."
       },
       {
         "project_uuid": "project-2",
@@ -678,25 +682,25 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\nold build\nThe old build ships it."
       }
     ],
     "inconsistency_reasons": [],
     "lifecycle": "ASSESSED",
-    "technical_state": "NOT_AFFECTED",
+    "technical_state": "EXPLOITABLE",
     "scopes": [
       {
         "name": "base",
         "lifecycle": "ASSESSED"
       },
       {
-        "name": "legacy",
+        "name": "project-2",
         "lifecycle": "ASSESSED"
       }
     ]
   },
   {
-    "name": "override: a new version maps to base",
+    "name": "dedicated: a new version takes the default",
     "tags": [
       "TeamB"
     ],
@@ -715,7 +719,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\nold build\nThe old build ships it."
       },
       {
         "project_uuid": "project-3",
@@ -728,20 +732,20 @@
     ],
     "inconsistency_reasons": [],
     "lifecycle": "INCOMPLETE",
-    "technical_state": "NOT_AFFECTED",
+    "technical_state": "EXPLOITABLE",
     "scopes": [
       {
         "name": "base",
         "lifecycle": "INCOMPLETE"
       },
       {
-        "name": "legacy",
+        "name": "project-2",
         "lifecycle": "ASSESSED"
       }
     ]
   },
   {
-    "name": "override: two labels in one version",
+    "name": "dedicated: two different records in one version",
     "tags": [
       "TeamB"
     ],
@@ -760,7 +764,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\nold build\nThe old build ships it."
       },
       {
         "project_uuid": "project-2",
@@ -768,23 +772,28 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: fork] [Override Reason: customer fork]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\ncustomer fork\nThe old build ships it."
       }
     ],
     "inconsistency_reasons": [
-      "VERSION_OVERRIDE_LABEL_MISMATCH"
+      "TEAM_ASSESSMENT_MISMATCH",
+      "ASSESSMENT_DETAILS_MISMATCH"
     ],
     "lifecycle": "INCONSISTENT",
-    "technical_state": "NOT_AFFECTED",
+    "technical_state": "EXPLOITABLE",
     "scopes": [
       {
         "name": "base",
         "lifecycle": "ASSESSED"
+      },
+      {
+        "name": "project-2",
+        "lifecycle": "INCONSISTENT"
       }
     ]
   },
   {
-    "name": "override: a team owning nothing in the overridden versions is not required there",
+    "name": "dedicated: a team owning nothing in the listed versions is not required there",
     "tags": [
       "TeamB",
       "TeamC"
@@ -807,7 +816,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamC] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it.",
+        "analysis_details": "--- [Team: TeamC] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\nold build\nThe old build ships it.",
         "tags": [
           "TeamC"
         ]
@@ -815,20 +824,20 @@
     ],
     "inconsistency_reasons": [],
     "lifecycle": "ASSESSED",
-    "technical_state": "NOT_AFFECTED",
+    "technical_state": "EXPLOITABLE",
     "scopes": [
       {
         "name": "base",
         "lifecycle": "ASSESSED"
       },
       {
-        "name": "legacy",
+        "name": "project-2",
         "lifecycle": "ASSESSED"
       }
     ]
   },
   {
-    "name": "override: every version overridden, the larger scope is primary",
+    "name": "dedicated: every version listed, the first version is primary",
     "tags": [
       "TeamB"
     ],
@@ -839,7 +848,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "1.0",
         "analysis_state": "NOT_AFFECTED",
-        "analysis_details": "[Version Override: alpha]\n\n--- [Team: TeamB] [State: NOT_AFFECTED] [Assessed By: bob] [Date: 1794000000000] [Justification: CODE_NOT_PRESENT] ---\nNot shipped."
+        "analysis_details": "--- [Team: TeamB] [State: NOT_AFFECTED] [Assessed By: bob] [Date: 1794000000000] [Justification: CODE_NOT_PRESENT] [Decides Versions: project-1] ---\nNot shipped."
       },
       {
         "project_uuid": "project-2",
@@ -847,7 +856,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: beta] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2, project-3] ---\nold build\nThe old build ships it."
       },
       {
         "project_uuid": "project-3",
@@ -855,7 +864,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.1",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: beta] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2, project-3] ---\nold build\nThe old build ships it."
       }
     ],
     "inconsistency_reasons": [],
@@ -863,17 +872,21 @@
     "technical_state": "EXPLOITABLE",
     "scopes": [
       {
-        "name": "alpha",
+        "name": "project-1",
         "lifecycle": "ASSESSED"
       },
       {
-        "name": "beta",
+        "name": "project-2",
+        "lifecycle": "ASSESSED"
+      },
+      {
+        "name": "project-3",
         "lifecycle": "ASSESSED"
       }
     ]
   },
   {
-    "name": "override: base and override differing is not a conflict, a difference inside base is",
+    "name": "dedicated: default and record differing is not a conflict, a difference inside the default is",
     "tags": [
       "TeamB"
     ],
@@ -900,7 +913,7 @@
         "vulnerability_uuid": "vulnerability-1",
         "project_version": "2.0",
         "analysis_state": "EXPLOITABLE",
-        "analysis_details": "[Version Override: legacy] [Override Reason: old build]\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] ---\nThe old build ships it."
+        "analysis_details": "--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\nold build\nThe old build ships it."
       }
     ],
     "inconsistency_reasons": [
@@ -908,14 +921,14 @@
       "ASSESSMENT_DETAILS_MISMATCH"
     ],
     "lifecycle": "INCONSISTENT",
-    "technical_state": "NOT_AFFECTED",
+    "technical_state": "EXPLOITABLE",
     "scopes": [
       {
         "name": "base",
         "lifecycle": "INCONSISTENT"
       },
       {
-        "name": "legacy",
+        "name": "project-2",
         "lifecycle": "ASSESSED"
       }
     ]
@@ -1231,5 +1244,43 @@
     "inconsistency_reasons": [],
     "lifecycle": "INCOMPLETE",
     "technical_state": "NOT_AFFECTED"
+  },
+  {
+    "name": "dedicated: two teams, one with a record for one version",
+    "tags": [
+      "TeamB",
+      "TeamA"
+    ],
+    "instances": [
+      {
+        "project_uuid": "project-1",
+        "component_uuid": "component-1",
+        "vulnerability_uuid": "vulnerability-1",
+        "project_version": "1.0",
+        "analysis_state": "NOT_AFFECTED",
+        "analysis_details": "--- [Team: TeamA] [State: NOT_AFFECTED] [Assessed By: ann] [Date: 1794000000000] [Justification: CODE_NOT_PRESENT] ---\nNot used.\n\n--- [Team: TeamB] [State: NOT_AFFECTED] [Assessed By: bob] [Date: 1794000000000] [Justification: CODE_NOT_PRESENT] ---\nNot shipped."
+      },
+      {
+        "project_uuid": "project-2",
+        "component_uuid": "component-1",
+        "vulnerability_uuid": "vulnerability-1",
+        "project_version": "2.0",
+        "analysis_state": "EXPLOITABLE",
+        "analysis_details": "--- [Team: TeamA] [State: NOT_AFFECTED] [Assessed By: ann] [Date: 1794000000000] [Justification: CODE_NOT_PRESENT] ---\nNot used.\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Date: 1794000000000] [Justification: NOT_SET] [Decides Versions: project-2] ---\nold build\nThe old build ships it."
+      }
+    ],
+    "inconsistency_reasons": [],
+    "lifecycle": "ASSESSED",
+    "technical_state": "EXPLOITABLE",
+    "scopes": [
+      {
+        "name": "base",
+        "lifecycle": "ASSESSED"
+      },
+      {
+        "name": "project-2",
+        "lifecycle": "ASSESSED"
+      }
+    ]
   }
 ]

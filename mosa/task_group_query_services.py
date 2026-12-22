@@ -356,6 +356,8 @@ def _group_list_fields(group: dict[str, Any]) -> dict[str, Any]:
         "inconsistency_reason_set": {
             value.upper() for value in inconsistency_reasons
         },
+        # The sources that give the group's findings (ADR 0038, decision 15).
+        "found_by_set": set(_string_list(group.get("mosaFoundBy"))),
         "is_open": bool(metadata.get("is_open")),
         "reopen_reasons": metadata.get("reopen_reasons") or [],
         "reopened": bool(metadata.get("reopened")),
@@ -429,6 +431,18 @@ def _matches_lifecycle(
         or ("INCONSISTENT" in filters and lifecycle == "INCONSISTENT")
         or ("NEEDS_APPROVAL" in filters and fields["is_pending"])
         or ("READY_FOR_APPROVAL" in filters and fields["is_approval_ready"])
+    )
+
+
+def _matches_found_by(fields: dict[str, Any], filters: set[str]) -> bool:
+    """A group with a finding from each chosen source: ``dependency-track``,
+    ``feeds``, or ``both`` (a finding that both give)."""
+    if not filters:
+        return True
+    sources = fields["found_by_set"]
+    return any(
+        {"dependency-track", "feeds"} <= sources if value == "both" else value in sources
+        for value in filters
     )
 
 
@@ -533,6 +547,7 @@ def _matches_task_group_fields(
     q_terms: tuple[str, ...],
     lifecycle: set[str],
     inconsistency_reason: set[str],
+    found_by: set[str] = frozenset(),
     analysis: set[str],
     original_severity: set[str],
     ssvc: set[str],
@@ -573,6 +588,8 @@ def _matches_task_group_fields(
     if not _matches_lifecycle(fields, lifecycle):
         return False
     if not _matches_inconsistency_reason(fields, inconsistency_reason):
+        return False
+    if not _matches_found_by(fields, found_by):
         return False
     if analysis and fields["technical_state"] not in analysis:
         return False
@@ -1271,6 +1288,7 @@ def _query_cache_key(
     q: str,
     lifecycle: list[str],
     inconsistency_reason: list[str],
+    found_by: list[str],
     analysis: list[str],
     original_severity: list[str],
     ssvc: list[str],
@@ -1316,6 +1334,7 @@ def _query_cache_key(
         _lower(q),
         _normalized_upper_tuple(lifecycle),
         _normalized_upper_tuple(inconsistency_reason),
+        _normalized_lower_tuple(found_by),
         _normalized_upper_tuple(analysis),
         _normalized_upper_tuple(original_severity),
         _normalized_upper_tuple(ssvc),
@@ -1565,6 +1584,7 @@ def query_task_groups(
     team_groups: dict[str, list[str]] | None = None,
     team_group_structure: dict[str, dict[str, list[str]]] | None = None,
     inconsistency_reason: list[str] | None = None,
+    found_by: list[str] | None = None,
     original_severity: list[str] | None = None,
     ssvc: list[str] | None = None,
     evidence: list[str] | None = None,
@@ -1619,6 +1639,7 @@ def query_task_groups(
         q=q,
         lifecycle=lifecycle,
         inconsistency_reason=inconsistency_reason or [],
+        found_by=found_by or [],
         analysis=analysis,
         original_severity=original_severity or [],
         ssvc=ssvc or [],
@@ -1683,6 +1704,7 @@ def query_task_groups(
             inconsistency_reason_set = _normalized_upper_set(
                 inconsistency_reason or []
             )
+            found_by_set = _normalized_lower_set(found_by or [])
             analysis_set = _normalized_upper_set(analysis)
             original_severity_set = _normalized_upper_set(original_severity or [])
             ssvc_set = _normalized_upper_set(ssvc or [])
@@ -1706,6 +1728,7 @@ def query_task_groups(
                 q_terms
                 or lifecycle_set
                 or inconsistency_reason_set
+                or found_by_set
                 or analysis_set
                 or original_severity_set
                 or ssvc_set
@@ -1739,6 +1762,7 @@ def query_task_groups(
                 q_terms=q_terms,
                 lifecycle=lifecycle_set,
                 inconsistency_reason=inconsistency_reason_set,
+                found_by=found_by_set,
                 analysis=analysis_set,
                 original_severity=original_severity_set,
                 ssvc=ssvc_set,

@@ -2,12 +2,13 @@
 import { computed, ref, inject, nextTick, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Archive, BadgeCheck, Clock3, Mail, Pencil, UserRound, FolderTree, UsersRound, Download, LockKeyhole, RefreshCw, ShieldUser, Upload, UserRoundSearch, X } from '@lucide/vue'
+import { Archive, BadgeCheck, Bot, Clock3, Mail, Pencil, UserRound, FolderTree, UsersRound, Download, LockKeyhole, RefreshCw, ShieldUser, Upload, UserRoundSearch, X } from '@lucide/vue'
 import {
     applyProjectArchiveImport,
     getProjectArchiveSnapshotDownloadUrl,
     getProjectArchiveTaskDownloadUrl,
     getPerformanceStatus,
+    getProjects,
     getRoles,
     getSignInDirectory,
     getTeamGroups,
@@ -25,17 +26,23 @@ import {
 } from '../lib/api'
 import type { TeamGroupConfig, UserDirectory, UserProfile, SignInIdentity } from '../lib/api'
 import AssessmentEmailSettingsPanel from '../components/AssessmentEmailSettingsPanel.vue'
+import AdvisoryFeedsPanel from '../components/AdvisoryFeedsPanel.vue'
 import BehaviourSettingPanel from '../components/BehaviourSettingPanel.vue'
+import ManagedFeedFindingsSettingsPanel from '../components/ManagedFeedFindingsSettingsPanel.vue'
 import InstanceBackupsPanel from '../components/InstanceBackupsPanel.vue'
 import SystemPanel from '../components/SystemPanel.vue'
 import WorkspaceCleanupPanel from '../components/WorkspaceCleanupPanel.vue'
 import MembershipPicker from '../components/MembershipPicker.vue'
 import RescoreRuleEditor from '../components/RescoreRuleEditor.vue'
 import AccessTokensPanel from '../components/AccessTokensPanel.vue'
+import AutomationTokensPanel from '../components/AutomationTokensPanel.vue'
 import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
 import ExportQueuePanel from '../components/ExportQueuePanel.vue'
 import TeamMappingEditor from '../components/team-mapping/TeamMappingEditor.vue'
 import { teamRosterFromDocument } from '../lib/team-config'
+import ProjectTypeIcon from '../components/ProjectTypeIcon.vue'
+import { projectLabelOfId, projectTextOfId, projectTypeOfId } from '../lib/projectNames'
+import { editableProfile, setAutomation } from '../lib/userDirectory'
 import type { TeamRosterEntry } from '../lib/team-mapping'
 import type {
     BackendPerformanceStatus,
@@ -251,7 +258,9 @@ const visibleUsers = computed(() => {
     return userRows.value.filter(row => {
         if (roleFilter.value === 'sysadmin') {
             if (!row.profile.sysadmin && row.username !== bootstrapSubject.value) return false
-        } else if (roleFilter.value && row.profile.role !== roleFilter.value) return false
+        } else if (roleFilter.value === 'automation') {
+            if (!row.profile.automation) return false
+        } else if (roleFilter.value && (row.profile.role !== roleFilter.value || row.profile.automation)) return false
         const teams = row.profile.teams || []
         if (teamFilter.value === null && teams.length) return false
         if (teamFilter.value && !teams.includes(teamFilter.value)) return false
@@ -280,6 +289,15 @@ const addUser = () => {
     void editSubject(id)
 }
 const savingRoles = ref(false)
+// Why a user cannot be made an automation user, as a message key, or '' when they can.
+// An automation user cannot sign in, so neither account may lose its access this way.
+// A mark that a file already carries can always be taken off again.
+const automationLock = (row: UserRow) => {
+    if (row.profile.automation) return ''
+    if (row.username === bootstrapSubject.value) return 'automation.lockedBootstrap'
+    if (row.username === (user?.value ?? user)?.username) return 'automation.lockedSelf'
+    return ''
+}
 
 // Rescore Rules state
 const rescoreFileInput = ref<HTMLInputElement | null>(null)
@@ -293,7 +311,19 @@ const savingRescore = ref(false)
 // Config state
 
 // Project archive state
+// The ID of the project to export. It is picked from the project list by
+// label and type; when the list cannot be read, it is typed.
 const archiveProjectName = ref('')
+const archiveProjectIds = ref<string[]>([])
+const loadArchiveProjects = async () => {
+    try {
+        const ids = new Set((await getProjects()).map(project => project.name))
+        archiveProjectIds.value = [...ids].sort((a, b) =>
+            projectLabelOfId(a).localeCompare(projectLabelOfId(b)) || a.localeCompare(b))
+    } catch {
+        archiveProjectIds.value = []
+    }
+}
 const archiveExportTask = ref<ProjectArchiveTask | null>(null)
 const archiveExporting = ref(false)
 const archiveExportError = ref('')
@@ -391,11 +421,8 @@ const loadRoles = async (signal?: AbortSignal) => {
         const subjects = new Set([...Object.keys(assignments || {}), ...identities.keys()])
         userRows.value = [...subjects].sort((a, b) => a.localeCompare(b)).map(username => {
             const entry = assignments && Object.hasOwn(assignments, username) ? assignments[username] : undefined
-            const profile = typeof entry === 'string' ? { role: entry } : entry
-            return { id: nextUserRowId++, username, configured: entry !== undefined, identity: identities.get(username), profile: {
-                role: profile?.role?.toUpperCase() || 'ANALYST',
-                sysadmin: profile?.sysadmin === true, teams: [...(profile?.teams || [])],
-            } }
+            return { id: nextUserRowId++, username, configured: entry !== undefined, identity: identities.get(username),
+                profile: editableProfile(entry) }
         })
         usersLoaded.value = true
     } catch (error: any) {
@@ -501,7 +528,8 @@ const saveRoles = async () => {
                 throw new Error(t('settings.panels.uniqueUser'))
             }
             seen.add(username.trim())
-            if (identity && !configured && profile.role === 'ANALYST' && !profile.sysadmin && !profile.teams?.length) continue
+            const unchangedDefault = profile.role === 'ANALYST' && !profile.sysadmin && !profile.teams?.length && !profile.automation
+            if (identity && !configured && unchangedDefault) continue
             parsed[username.trim()] = profile
         }
 
@@ -586,6 +614,7 @@ const updateArchiveTask = (status: ProjectArchiveTask) => {
 
 const loadArchiveSnapshots = async () => {
     if (realRole?.value !== 'REVIEWER') return
+    void loadArchiveProjects()
     archiveSnapshotsLoading.value = true
     try {
         archiveSnapshots.value = await listProjectArchiveSnapshots()
@@ -639,7 +668,7 @@ const previewProjectArchive = async () => {
 }
 
 const applyArchive = async (mode: 'create_missing' | 'update') => {
-    if (sourceWritesDisabled.value || !archiveImportTask.value?.id) return
+    if (archiveApplyBlocked() || !archiveImportTask.value?.id) return
     archiveApplying.value = true
     archiveApplyError.value = ''
     try {
@@ -654,6 +683,10 @@ const applyArchive = async (mode: 'create_missing' | 'update') => {
 }
 
 const archivePreview = () => archiveImportTask.value?.result as ProjectArchivePreview | null
+// Export mode `disabled` forbids writing to another system. The preview says
+// whether applying the archive does: the archive of a direct project is
+// written inside mosa. A preview that does not say is treated as writing.
+const archiveApplyBlocked = () => sourceWritesDisabled.value && archivePreview()?.writes_to_source !== false
 const archiveApplyResult = () => archiveImportTask.value?.result as ProjectArchiveApplyResult | null
 
 watch(isAdmin, (admin) => {
@@ -722,12 +755,16 @@ watch(() => activeTab.value, (newTab) => {
         >
             {{ t('settings.userRoles') }}
         </button>
-        <button type="button" role="tab" v-if="isAdmin"
-            :aria-selected="activeTab === 'behaviour'"
-            @click="selectTab('behaviour')"
-            :class="settingsTabClass(activeTab === 'behaviour')">
-            {{ t('settings.behaviour') }}
+        <button
+            type="button"
+            role="tab"
+            :aria-selected="showTokens"
+            @click="selectTab('tokens')"
+            :class="settingsTabClass(showTokens)"
+        >
+            {{ t('settings.accessTokens') }}
         </button>
+        <span v-if="isAdmin" role="presentation" aria-hidden="true" data-testid="settings-tab-group" class="mx-2 mb-1.5 h-5 self-center border-l border-gray-600"></span>
         <button 
             type="button"
             role="tab"
@@ -742,17 +779,6 @@ watch(() => activeTab.value, (newTab) => {
             type="button"
             role="tab"
             v-if="user?.role === 'REVIEWER'"
-            :aria-selected="activeTab === 'archives'"
-            @click="selectTab('archives')"
-            :class="settingsTabClass(activeTab === 'archives')"
-        >
-            <Archive :size="14" />
-            {{ t('settings.archives') }}
-        </button>
-        <button
-            type="button"
-            role="tab"
-            v-if="user?.role === 'REVIEWER'"
             :aria-selected="activeTab === 'export'"
             @click="selectTab('export')"
             :class="settingsTabClass(activeTab === 'export')"
@@ -762,11 +788,30 @@ watch(() => activeTab.value, (newTab) => {
         <button
             type="button"
             role="tab"
-            :aria-selected="showTokens"
-            @click="selectTab('tokens')"
-            :class="settingsTabClass(showTokens)"
+            v-if="user?.role === 'REVIEWER'"
+            :aria-selected="activeTab === 'archives'"
+            @click="selectTab('archives')"
+            :class="settingsTabClass(activeTab === 'archives')"
         >
-            {{ t('settings.accessTokens') }}
+            <Archive :size="14" />
+            {{ t('settings.archives') }}
+        </button>
+        <span role="presentation" aria-hidden="true" data-testid="settings-tab-group" class="mx-2 mb-1.5 h-5 self-center border-l border-gray-600"></span>
+        <button v-if="isAdmin" type="button" role="tab" :aria-selected="activeTab === 'feeds'"
+            :class="settingsTabClass(activeTab === 'feeds')" @click="selectTab('feeds')">
+            {{ t('settings.feeds.title') }}
+        </button>
+        <button v-if="isAdmin" type="button" role="tab" :aria-selected="activeTab === 'behaviour'"
+            :class="settingsTabClass(activeTab === 'behaviour')" @click="selectTab('behaviour')">
+            {{ t('settings.behaviour') }}
+        </button>
+        <button v-if="isAdmin" type="button" role="tab" :aria-selected="activeTab === 'backups'"
+            :class="settingsTabClass(activeTab === 'backups')" @click="selectTab('backups')">
+            {{ t('settings.backup.title') }}
+        </button>
+        <button v-if="isAdmin" type="button" role="tab" :aria-selected="activeTab === 'cleanup'"
+            :class="settingsTabClass(activeTab === 'cleanup')" @click="selectTab('cleanup')">
+            {{ t('settings.cleanup.title') }}
         </button>
         <button
             type="button"
@@ -778,14 +823,6 @@ watch(() => activeTab.value, (newTab) => {
         >
             {{ t('settings.runtime') }}
         </button>
-        <button v-if="isAdmin" type="button" role="tab" :aria-selected="activeTab === 'backups'"
-            :class="settingsTabClass(activeTab === 'backups')" @click="selectTab('backups')">
-            {{ t('settings.backup.title') }}
-        </button>
-        <button v-if="isAdmin" type="button" role="tab" :aria-selected="activeTab === 'cleanup'"
-            :class="settingsTabClass(activeTab === 'cleanup')" @click="selectTab('cleanup')">
-            {{ t('settings.cleanup.title') }}
-        </button>
         <button v-if="isAdmin" type="button" role="tab" :aria-selected="activeTab === 'system'"
             :class="settingsTabClass(activeTab === 'system')" @click="selectTab('system')">
             {{ t('settings.system.title') }}
@@ -794,17 +831,23 @@ watch(() => activeTab.value, (newTab) => {
 
     <InstanceBackupsPanel v-if="activeTab === 'backups' && isAdmin" />
     <WorkspaceCleanupPanel v-if="activeTab === 'cleanup' && isAdmin" />
+    <AdvisoryFeedsPanel v-if="activeTab === 'feeds' && isAdmin" />
     <!-- Settings that change how the application behaves for everyone. -->
     <div v-if="activeTab === 'behaviour' && isAdmin" class="space-y-6" data-testid="behaviour-settings">
+        <AssessmentEmailSettingsPanel />
+        <ManagedFeedFindingsSettingsPanel />
         <BehaviourSettingPanel />
     </div>
     <SystemPanel v-if="activeTab === 'system' && isAdmin" />
     <ExportQueuePanel v-if="activeTab === 'export' && user?.role === 'REVIEWER'" />
 
+    <!-- Every token is on this tab: a user's own access tokens, and for a
+         system administrator the upload tokens of the automation users. -->
     <AccessTokensPanel
         v-if="showTokens"
         :is-reviewer="realRole === 'REVIEWER'"
     />
+    <AutomationTokensPanel v-if="showTokens && isAdmin" class="mt-6" @open-user-roles="selectTab('roles')" />
 
     <div
         v-if="activeTab === 'runtime' && user?.role === 'REVIEWER'"
@@ -929,7 +972,6 @@ watch(() => activeTab.value, (newTab) => {
                 <article class="rounded border border-gray-700 bg-gray-900/40 p-4">
                     <h4 class="text-xs font-bold uppercase tracking-wider text-gray-500">{{ t('settings.panels.processCache') }}</h4>
                     <dl class="mt-3 grid grid-cols-2 gap-3 text-xs">
-                        <div><dt class="text-gray-500">{{ t('settings.panels.memoryEntries') }}</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.memory_entries }} / {{ runtimeStatus.cache.memory_entry_limit }}</dd></div>
                         <div><dt class="text-gray-500">{{ t('settings.panels.watchedVersions') }}</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.active_projects }}</dd></div>
                         <div><dt class="text-gray-500">{{ t('settings.panels.namedQueries') }}</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.named_project_queries }} / {{ runtimeStatus.cache.named_project_query_limit }}</dd></div>
                         <div><dt class="text-gray-500">{{ t('settings.panels.dirtyErrors') }}</dt><dd class="font-semibold text-gray-200">{{ runtimeStatus.cache.dirty_entries }} / {{ runtimeStatus.cache.write_errors }}</dd></div>
@@ -1023,8 +1065,10 @@ watch(() => activeTab.value, (newTab) => {
                 <li v-for="name in connectedUsers" :key="name" class="rounded bg-gray-700 px-2 py-1">{{ name }}</li>
             </ul>
         </details>
-        <AssessmentEmailSettingsPanel />
-        <p class="mb-4 text-sm text-gray-400">{{ t('settings.panels.userHelp') }}</p>
+        <p class="mb-2 text-sm text-gray-400">{{ t('settings.panels.userHelp') }}</p>
+        <p class="mb-4 flex items-start gap-2 text-sm text-gray-400" data-testid="automation-user-help">
+            <Bot :size="16" class="mt-0.5 shrink-0" aria-hidden="true" />{{ t('automation.roleHelp') }}
+        </p>
         <form v-if="usersLoaded" class="mb-6 space-y-3" @submit.prevent="saveRoles">
             <div v-if="userRows.length || filteringUsers" class="user-filters">
                 <input type="search" v-model="userSearch" :placeholder="t('settings.panels.searchUsers')" :aria-label="t('settings.panels.searchUsers')" @keydown.enter.prevent />
@@ -1033,6 +1077,7 @@ watch(() => activeTab.value, (newTab) => {
                     <option value="ANALYST">{{ t('nav.analystRole') }}</option>
                     <option value="REVIEWER">{{ t('settings.panels.reviewRole') }}</option>
                     <option value="sysadmin">{{ t('settings.panels.sysadmin') }}</option>
+                    <option value="automation">{{ t('automation.roleLabel') }}</option>
                 </select>
                 <select v-model="teamFilter" :aria-label="t('settings.panels.allTeams')">
                     <option value="">{{ t('settings.panels.allTeams') }}</option>
@@ -1052,20 +1097,29 @@ watch(() => activeTab.value, (newTab) => {
                 <div class="directory-grid">
                     <fieldset v-for="row in section.rows" :key="row.id" class="user-card relative min-w-0 rounded-lg border border-gray-700 bg-gray-900/40 p-3">
                         <div class="user-role-controls" role="group" :aria-label="t('settings.userRoles')">
+                            <!-- An automation user is none of the three: its role buttons are off and locked. -->
                             <button type="button" class="role-icon role-analyst" :aria-label="t('nav.analystRole')" :title="t('nav.analystRole')"
-                                :aria-pressed="row.profile.role !== 'REVIEWER'" @click="row.profile.role = 'ANALYST'">
+                                :disabled="row.profile.automation"
+                                :aria-pressed="row.profile.role !== 'REVIEWER' && !row.profile.automation" @click="row.profile.role = 'ANALYST'">
                                 <UserRoundSearch aria-hidden="true" :size="17" />
                             </button>
                             <button type="button" class="role-icon role-reviewer" :aria-label="t('settings.panels.reviewRole')" :title="t('settings.panels.reviewRole')"
+                                :disabled="row.profile.automation"
                                 :aria-pressed="row.profile.role === 'REVIEWER'" @click="row.profile.role = row.profile.role === 'REVIEWER' ? 'ANALYST' : 'REVIEWER'">
                                 <BadgeCheck aria-hidden="true" :size="17" />
                             </button>
                             <button type="button" class="role-icon role-admin" :aria-label="t('settings.panels.sysadmin')"
                                 :title="row.username === bootstrapSubject ? t('settings.panels.sysadmin') + ' (' + t('settings.panels.operatorGrant') + ')' : t('settings.panels.sysadmin')"
-                                :disabled="row.username === bootstrapSubject" :aria-pressed="row.profile.sysadmin || row.username === bootstrapSubject"
+                                :disabled="row.username === bootstrapSubject || row.profile.automation" :aria-pressed="row.profile.sysadmin || row.username === bootstrapSubject"
                                 @click="row.profile.sysadmin = !row.profile.sysadmin">
                                 <ShieldUser aria-hidden="true" :size="17" />
                                 <LockKeyhole v-if="row.username === bootstrapSubject" class="role-lock" aria-hidden="true" :size="10" />
+                            </button>
+                            <button type="button" class="role-icon role-automation" :aria-label="t('automation.roleLabel')"
+                                :title="t(automationLock(row) || 'automation.roleLabel')"
+                                :disabled="Boolean(automationLock(row))" :aria-pressed="row.profile.automation === true"
+                                @click="setAutomation(row.profile, !row.profile.automation)">
+                                <Bot aria-hidden="true" :size="17" />
                             </button>
                         </div>
                         <div class="user-card-fields">
@@ -1100,7 +1154,12 @@ watch(() => activeTab.value, (newTab) => {
                                 <span :title="t('profile.email')"><Mail :size="15" aria-hidden="true" /></span>
                                 <div class="truncate" :title="row.identity.email"><span class="sr-only">{{ t('profile.email') }} · </span><span>{{ row.identity.email }}</span></div>
                             </div>
-                            <div class="user-card-field row-start-3">
+                            <!-- An automation user has no teams; the row says what the account is instead. -->
+                            <div v-if="row.profile.automation" class="user-card-field row-start-3 text-xs text-gray-400" data-testid="automation-user-note">
+                                <span :title="t('automation.roleLabel')"><Bot :size="16" aria-hidden="true" /></span>
+                                <span><span class="sr-only">{{ t('automation.roleLabel') }} · </span>{{ t('automation.cardNote') }}</span>
+                            </div>
+                            <div v-else class="user-card-field row-start-3">
                                 <span :title="t('settings.panels.assignedTeams')"><UsersRound :size="16" aria-hidden="true" /></span>
                                 <MembershipPicker v-model="row.profile.teams" hide-label :options="canonicalTeams" :label="t('settings.panels.assignedTeams')" />
                             </div>
@@ -1216,9 +1275,21 @@ watch(() => activeTab.value, (newTab) => {
                 <h4 class="text-xs font-bold uppercase text-gray-500">{{ t('settings.panels.exportHeading') }}</h4>
                 <div>
                     <label class="block text-xs font-semibold text-gray-400 mb-2">{{ t('settings.panels.projectName') }}</label>
+                    <select
+                        v-if="archiveProjectIds.length"
+                        v-model="archiveProjectName"
+                        data-testid="archive-project"
+                        :aria-label="t('settings.panels.projectName')"
+                        class="w-full rounded border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
+                    >
+                        <option value=""></option>
+                        <option v-for="id in archiveProjectIds" :key="id" :value="id">{{ projectTextOfId(id) }}</option>
+                    </select>
                     <input
+                        v-else
                         v-model="archiveProjectName"
                         type="text"
+                        data-testid="archive-project"
                         class="w-full rounded border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
                         :placeholder="t('settings.panels.vulnerableProject')"
                     />
@@ -1280,7 +1351,7 @@ watch(() => activeTab.value, (newTab) => {
                         v-if="archiveImportTask?.status === 'completed' && archiveImportTask.kind === 'import_preview'"
                         type="button"
                         @click="applyArchive('create_missing')"
-                        :disabled="archiveApplying || sourceWritesDisabled"
+                        :disabled="archiveApplying || archiveApplyBlocked()"
                         class="rounded bg-green-700 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-green-600 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         {{ t('settings.panels.createMissing') }}
@@ -1289,7 +1360,7 @@ watch(() => activeTab.value, (newTab) => {
                         v-if="archiveImportTask?.status === 'completed' && archiveImportTask.kind === 'import_preview'"
                         type="button"
                         @click="applyArchive('update')"
-                        :disabled="archiveApplying || sourceWritesDisabled"
+                        :disabled="archiveApplying || archiveApplyBlocked()"
                         class="rounded bg-amber-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-amber-500 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         {{ t('settings.panels.updateExisting') }}
@@ -1365,7 +1436,13 @@ watch(() => activeTab.value, (newTab) => {
                     </thead>
                     <tbody class="divide-y divide-gray-700 text-gray-200">
                         <tr v-for="snapshot in archiveSnapshots" :key="snapshot.filename">
-                            <td class="px-3 py-2 font-semibold">{{ snapshot.project_name || snapshot.filename }}</td>
+                            <td class="px-3 py-2 font-semibold">
+                                <span v-if="snapshot.project_name" class="inline-flex items-center gap-1.5">
+                                    <ProjectTypeIcon :type="projectTypeOfId(snapshot.project_name)" :size="12" class="!p-0.5" />
+                                    {{ projectLabelOfId(snapshot.project_name) }}
+                                </span>
+                                <template v-else>{{ snapshot.filename }}</template>
+                            </td>
                             <td class="px-3 py-2">{{ snapshot.created_at || snapshot.modified_at }}</td>
                             <td class="px-3 py-2">{{ snapshot.version_count ?? '-' }}</td>
                             <td class="px-3 py-2">{{ Math.ceil(snapshot.size / 1024) }} {{ t('settings.panels.kilobytes') }}</td>
@@ -1412,6 +1489,7 @@ watch(() => activeTab.value, (newTab) => {
 .role-analyst { --role-color: light-dark(#235985, #93c5fd); }
 .role-reviewer { --role-color: light-dark(#176346, #86dfba); }
 .role-admin { --role-color: light-dark(#71389a, #d8b4fe); }
+.role-automation { --role-color: light-dark(#8a4b08, #fcd34d); }
 .role-icon { position: relative; display: grid; place-items: center; width: 1.8rem; height: 1.8rem; border-radius: .375rem; color: var(--mosa-muted); border: 1px solid transparent; }
 .role-icon:hover, .role-icon:focus-visible { outline: 1px solid currentColor; }
 .role-icon[aria-pressed="true"] { color: var(--role-color); background: color-mix(in srgb, currentColor 14%, transparent); border-color: currentColor; }

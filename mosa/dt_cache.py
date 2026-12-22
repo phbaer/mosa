@@ -4,22 +4,23 @@ import inspect
 import json
 import logging
 import os
-import tempfile
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable
-from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
-
 from . import system_timers
+from .assessment_export import (
+    AssessmentExportService,
+    ExportRun,
+    export_retry_delay_seconds,
+)
 from .assessment_model import (
     canonical_assessment_text,
     parse_assessment,
-    with_analysis_response,
 )
 from .assessment_outbox_services import (
     AssessmentKey,
@@ -31,6 +32,9 @@ from .assessment_outbox_services import (
     get_assessment_outbox_path,
     get_legacy_assessment_outbox_path,
 )
+from .assessment_reader import AssessmentReader, finding_analysis_key
+from .assessment_routing import AssessmentRoutingService, Destination
+from .assessment_scopes import Version, decisive_details
 from .cyclonedx_export import (
     VARIANT_INVENTORY,
     build_inventory,
@@ -38,22 +42,15 @@ from .cyclonedx_export import (
     complete_findings,
 )
 from .dt_client import DTClient, DTSettings
+from .feed_findings import MatchPending
+from .finding_composition import compose
+from .finding_composition import is_direct as _is_direct_finding
+from .finding_import import FindingImportService
 from .finding_lifecycle_services import (
-    AUTOMATIC_ORIGINS,
-    ORIGIN_CARRIED_OVER,
-    ORIGIN_CARRIED_OVER_BY_VULNERABILITY,
-    ORIGIN_CARRIED_OVER_RECREATED,
-    REASON_MISSING_AT_EXPORT,
-    BomIndex,
     FindingLifecycleStore,
     FindingsImport,
-    follow_findings_plan,
     index_bom,
-    own_assessments_to_supersede,
-    plan_recreated_reviews,
     read_summary,
-    record_carry_over,
-    vuln_ids_by_uuid,
 )
 from .finding_lifecycle_services import component_identity as _component_cache_identity
 from .fixed_versions import slim_affected_components
@@ -69,18 +66,29 @@ from .local_store import (
     DocumentRef,
     LocalStore,
     get_database_path,
-    safe_filename,
 )
-from .logic import RE_SCORE, without_historical_blocks
+from .logic import without_active_approval
 from .ports import (
     AffectedVersionSource,
     AssessmentSink,
+    ProjectBackend,
     VulnerabilitySource,
     change_hint,
 )
 from .project_exchange import ExchangeGate
 from .request_diagnostics import trace_operation
-from .same_issue import confirmed_pairs, unknown_component_records
+from .same_issue import confirmed_pairs
+from .source_assessments import (
+    _get_analysis_details,
+    _get_analysis_state,
+    _get_analysis_suppressed,
+    _has_meaningful_assessment,
+    _is_incomplete_source_assessment,
+    _mark_assessment_for_review,
+    _mark_assessment_for_review_with_threadmodel_change,
+    _source_assessment_value,
+    _threadmodel_score_changed,
+)
 from .source_sync_state import (
     FULL_ANALYSIS_DETAILS,
     KIND_VULNS,
@@ -106,12 +114,8 @@ class PendingUpdateExistsError(Exception):
     pass
 
 
-def _is_missing_finding_error(exc: Exception) -> bool:
-    return (
-        isinstance(exc, httpx.HTTPStatusError)
-        and exc.response is not None
-        and exc.response.status_code == 404
-    )
+class AssessmentInventoryChangedError(Exception):
+    """The direct project inventory changed since the findings were read."""
 
 
 def _positive_int_env(name: str, default: int, *, minimum: int = 1) -> int:
@@ -119,29 +123,6 @@ def _positive_int_env(name: str, default: int, *, minimum: int = 1) -> int:
         return max(minimum, int(os.getenv(name, str(default))))
     except (TypeError, ValueError):
         return default
-
-
-def _safe_filename(value: str) -> str:
-    return safe_filename(value)
-
-
-def _atomic_write(path: str, data: Any) -> None:
-    directory = os.path.dirname(path)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    tmp_file = None
-    try:
-        fd, tmp_file = tempfile.mkstemp(dir=directory or ".", prefix=".tmp-", text=True)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-            f.write("\n")
-        os.replace(tmp_file, path)
-    finally:
-        if tmp_file and os.path.exists(tmp_file):
-            try:
-                os.remove(tmp_file)
-            except OSError:
-                pass
 
 
 def _read_json(path: str, default: Any = None) -> Any:
@@ -153,51 +134,6 @@ def _read_json(path: str, default: Any = None) -> Any:
     except Exception as exc:
         logger.warning("Failed to read cache file %s: %s", path, type(exc).__name__)
         return default
-
-
-def _normalize_analysis_details(details: str | None) -> str:
-    if not isinstance(details, str):
-        return ""
-    return details.strip()
-
-
-def _get_analysis_details(analysis: dict[str, Any] | None) -> str:
-    if not analysis:
-        return ""
-    return _normalize_analysis_details(
-        analysis.get("analysisDetails") or analysis.get("analysis_details")
-    )
-
-
-def _get_analysis_state(analysis: dict[str, Any] | None) -> str:
-    if not analysis:
-        return "NOT_SET"
-    return (
-        analysis.get("analysisState")
-        or analysis.get("analysis_state")
-        or "NOT_SET"
-    )
-
-
-def _get_analysis_suppressed(analysis: dict[str, Any] | None) -> bool:
-    if not analysis:
-        return False
-    if "isSuppressed" in analysis:
-        return bool(analysis.get("isSuppressed"))
-    return bool(analysis.get("is_suppressed", False))
-
-
-def export_retry_delay_seconds(attempts: int) -> int:
-    """How long to wait before retrying a failed export.
-
-    Doubles from one second to a minute, as before, to ride out a short
-    outage. An export that keeps failing after that is not going to be
-    fixed by the next minute either: it backs off further, to 15 minutes,
-    instead of asking the source twice a minute indefinitely.
-    """
-    if attempts <= 10:
-        return min(60, 2 ** min(max(attempts, 1) - 1, 6))
-    return min(900, 60 * 2 ** min(attempts - 10, 4))
 
 
 def refresh_seconds_from_env() -> int:
@@ -336,110 +272,6 @@ def fixed_versions_order(
     return (1, "", key)
 
 
-def _is_incomplete_source_assessment(analysis: Any) -> bool:
-    """An assessed finding whose details could not be read.
-
-    The source always sends details for an assessed finding. A state without
-    the details field means the per-finding read failed; treating that as
-    "no details" would look like the source had emptied the assessment.
-    """
-    if not isinstance(analysis, dict):
-        return False
-    state = (
-        analysis.get("analysisState")
-        or analysis.get("analysis_state")
-        or analysis.get("state")
-        or "NOT_SET"
-    )
-    return state != "NOT_SET" and not any(
-        name in analysis for name in ("analysisDetails", "analysis_details", "detail")
-    )
-
-
-def _source_assessment_value(analysis: Any) -> dict[str, Any]:
-    """State, details, and suppression of an assessment as the source sent it."""
-    if not isinstance(analysis, dict):
-        analysis = {}
-    return {
-        "state": str(
-            analysis.get("analysisState")
-            or analysis.get("analysis_state")
-            or analysis.get("state")
-            or "NOT_SET"
-        ),
-        "details": str(
-            analysis.get("analysisDetails") or analysis.get("analysis_details") or ""
-        ),
-        "suppressed": _get_analysis_suppressed(analysis),
-    }
-
-
-def _has_meaningful_assessment(analysis: dict[str, Any] | None) -> bool:
-    return bool(_get_analysis_details(analysis))
-
-
-def _mark_assessment_for_review(analysis: dict[str, Any]) -> dict[str, Any]:
-    details = _get_analysis_details(analysis)
-    if not details:
-        return {
-            "analysisState": _get_analysis_state(analysis),
-            "analysisDetails": "",
-            "isSuppressed": _get_analysis_suppressed(analysis),
-        }
-
-    if "[Status: Pending Review]" not in details:
-        details = f"{details}\n\n[Status: Pending Review]"
-
-    return {
-        "analysisState": _get_analysis_state(analysis),
-        "analysisDetails": details,
-        "isSuppressed": _get_analysis_suppressed(analysis),
-    }
-
-
-def _extract_threadmodel_score(analysis: dict[str, Any] | None) -> float | None:
-    details = _get_analysis_details(analysis)
-    if not details:
-        return None
-
-    match = RE_SCORE.search(without_historical_blocks(details))
-    if not match:
-        return None
-
-    try:
-        return float(match.group(1))
-    except ValueError:
-        return None
-
-
-def _threadmodel_score_changed(
-    previous_analysis: dict[str, Any] | None,
-    current_analysis: dict[str, Any] | None,
-) -> tuple[bool, float | None, float | None]:
-    previous_score = _extract_threadmodel_score(previous_analysis)
-    current_score = _extract_threadmodel_score(current_analysis)
-    if previous_score is None or current_score is None:
-        return False, previous_score, current_score
-    return previous_score != current_score, previous_score, current_score
-
-
-def _mark_assessment_for_review_with_threadmodel_change(
-    analysis: dict[str, Any],
-    previous_score: float | None,
-    current_score: float | None,
-) -> dict[str, Any]:
-    marked = _mark_assessment_for_review(analysis)
-    if previous_score is None or current_score is None or previous_score == current_score:
-        return marked
-
-    details = _get_analysis_details(marked)
-    change_note = f"TM rescoring changed from {previous_score} to {current_score}."
-    if change_note not in details:
-        details = f"{details}\n\n{change_note}"
-    marked["analysisDetails"] = details
-    return marked
-
-
 def _vulnerability_cache_identity(vulnerability: dict[str, Any]) -> tuple[str, ...] | None:
     identifiers: list[str] = []
 
@@ -467,13 +299,12 @@ def _vulnerability_cache_identity(vulnerability: dict[str, Any]) -> tuple[str, .
     return tuple(sorted(identifiers))
 
 
-# Project archives a findings read parses at most to name gone components;
-# parsed archives are kept for every project, so this only bounds the first
-# reads after a start.
-ARCHIVE_READS_PER_FINDINGS_READ = 3
+def _entry_project(entry: dict[str, Any]) -> str:
+    """The project version a queued assessment belongs to."""
+    return str((entry.get("payload") or {}).get("project_uuid") or "")
 
 
-class CacheManager:
+class ProjectRepository:
     @property
     def refresh_interval_seconds(self) -> int:
         """The background refresh interval; the system settings can change it while the process runs."""
@@ -489,20 +320,18 @@ class CacheManager:
         self,
         base_path: str = None,
         refresh_interval_seconds: int = None,
-        memory_cache_max_entries: int = None,
         project_query_cache_max_entries: int = None,
         fixed_versions_refresh_days: int = None,
         fixed_versions_reads_per_cycle: int = None,
+        *,
+        finding_origins: Callable[[str, list[dict]], list[dict]] | None = None,
+        finding_origins_revision: Callable[[], Any] | None = None,
+        feed_findings_on: Callable[[], bool] = lambda: False,
     ):
         self.base_path = base_path or get_dt_cache_path()
         # Per project: analyses read one by one at its last findings read.
         self.last_analysis_reads: dict[str, int] = {}
         self._refresh_interval_override = refresh_interval_seconds
-        self.memory_cache_max_entries = (
-            _positive_int_env("MOSA_DT_MEMORY_CACHE_MAX_ENTRIES", 256)
-            if memory_cache_max_entries is None
-            else max(1, memory_cache_max_entries)
-        )
         self.project_query_cache_max_entries = (
             _positive_int_env("MOSA_DT_PROJECT_QUERY_CACHE_MAX_ENTRIES", 128)
             if project_query_cache_max_entries is None
@@ -529,17 +358,7 @@ class CacheManager:
         )
         self._cache_meta_lock = threading.RLock()
         self.cache_meta: dict[str, Any] = self._empty_cache_meta()
-        self._memory_cache: OrderedDict[str, Any] = OrderedDict()
-        self._memory_cache_lock = threading.RLock()
-        self._dirty_memory_paths: dict[str, int] = {}
         self._inflight_fetches: dict[tuple[str, ...], asyncio.Task[Any]] = {}
-        self._write_state_lock = threading.RLock()
-        self._write_executor = ThreadPoolExecutor(
-            max_workers=1,
-            thread_name_prefix="mosa-cache-writer",
-        )
-        self._last_write_future: Future[Any] | None = None
-        self._write_errors: list[BaseException] = []
         self._cache_status_lock = threading.RLock()
         self._cache_status_snapshot: dict[str, Any] | None = None
         self._cache_status_expires_at = 0.0
@@ -563,7 +382,20 @@ class CacheManager:
             Callable[[bool, BaseException | None], None]
         ] = []
         self._cache_status_listeners: list[Callable[[], None]] = []
+        # Told (on a worker thread) with the UUID of a version whose BOM was
+        # stored, and of a version forgotten; see feed_findings.
+        self._bom_listeners: list[Callable[[str], None]] = []
+        self._forget_listeners: list[Callable[[str], None]] = []
+        self.finding_origins = finding_origins
+        self.finding_origins_revision = finding_origins_revision
+        self.feed_findings_on = feed_findings_on
         self._instance_claim: str | None = None
+        # The backends whose data mosa holds itself (``ProjectBackend.local``;
+        # direct projects, ADR 0038). The application sets them. Their
+        # versions are recorded in the sync state beside Dependency-Track's
+        # (``record_local_versions``). Native assessments commit locally
+        # (``local_owners``).
+        self.local_backends: tuple[ProjectBackend, ...] = ()
         self._open_stores()
 
     def _open_stores(self) -> None:
@@ -571,7 +403,6 @@ class CacheManager:
         # Before any database is opened or migrated: one process per data
         # directory, and none while a restore is unfinished.
         self._instance_claim = claim_instance(self.base_path)
-        self._document_refs: dict[str, DocumentRef] = {}
         self.store = LocalStore(get_database_path(self.base_path), logger=logger)
         imported = self.store.import_legacy_json_cache(self.base_path)
         # This runs at import time, before logging is configured; the result
@@ -588,6 +419,11 @@ class CacheManager:
         # What happened to findings: mosa's record, next to the assessments.
         self.finding_lifecycle = FindingLifecycleStore(
             get_assessment_outbox_path(self.base_path), logger=logger
+        )
+        self.routing = AssessmentRoutingService(self._routing_findings, self.store.matches.matched_keys)
+        self.exporter = AssessmentExportService(
+            self.assessment_outbox, self.finding_lifecycle, routing=self.routing,
+            gate=self._project_exchange, record_delivery=self._record_delivery,
         )
         self.finding_lifecycle.backfill_once(self.store.stored_findings)
         # Records whose findings went before findings were tracked get a
@@ -609,62 +445,38 @@ class CacheManager:
         # Per-version sync state (ADR 0004), in the local store's database.
         self.sync_state = SyncStateStore(self.store._connection)
 
+        self.assessments = AssessmentReader(
+            self.store, self.assessment_outbox, self.finding_lifecycle, self.stored_findings,
+        )
+        self.finding_import = FindingImportService(
+            self.finding_lifecycle, self.assessment_outbox, self.stored_bom,
+            self.stored_findings, self.stored_sources,
+            self._store_bom,
+            lambda *args, **kwargs: self.persist_assessment_updates(*args, **kwargs),
+            self.recreated_review_kept,
+        )
+
     def _ensure_directories(self) -> None:
         os.makedirs(self.base_path, exist_ok=True)
 
-    # Documents keep their former file path as an opaque address. Each
-    # address maps to a typed location in the local database.
-
-    def _address(self, path: str, ref: DocumentRef) -> str:
-        self._document_refs[path] = ref
-        return path
-
-    def _read_document(self, path: str, default: Any = None) -> Any:
-        ref = self._document_refs.get(path)
-        if ref is None:
-            return _read_json(path, default)
-        try:
-            value = self.store.read(ref)
-        except Exception as exc:
-            logger.warning("Failed to read %s from the local database: %s", path, type(exc).__name__)
-            return default
+    def _read_document(self, ref: DocumentRef, default: Any = None) -> Any:
+        value = self.store.read(ref)
         return default if value is MISSING else value
 
-    def _persist_document(self, path: str, data: Any) -> None:
-        ref = self._document_refs.get(path)
-        if ref is None:
-            _atomic_write(path, data)
-        else:
-            self.store.write(ref, data)
+    def _persist_document(self, ref: DocumentRef, data: Any) -> None:
+        self.store.write(ref, data)
 
-    def _document_exists(self, path: str) -> bool:
-        ref = self._document_refs.get(path)
-        if ref is None:
-            return os.path.exists(path)
-        return self.store.exists(ref)
-
-    def _projects_path(self) -> str:
-        return self._address(
-            os.path.join(self.base_path, "projects.json"),
-            DocumentRef(KIND_PROJECTS),
-        )
+    def _projects_ref(self) -> DocumentRef:
+        return DocumentRef(KIND_PROJECTS)
 
     def _pending_path(self) -> str:
         return os.path.join(self.base_path, "pending_updates.json")
 
-    def _findings_path(self, project_uuid: str) -> str:
-        return self._address(
-            os.path.join(
-                self.base_path, "findings", f"{_safe_filename(project_uuid)}.json"
-            ),
-            DocumentRef(KIND_FINDINGS, project_uuid=project_uuid),
-        )
+    def _findings_ref(self, project_uuid: str) -> DocumentRef:
+        return DocumentRef(KIND_FINDINGS, project_uuid)
 
-    def _projects_meta_path(self) -> str:
-        return self._address(
-            os.path.join(self.base_path, "projects_meta.json"),
-            DocumentRef(KIND_METADATA, name="projects_meta"),
-        )
+    def _projects_meta_ref(self) -> DocumentRef:
+        return DocumentRef(KIND_METADATA, name="projects_meta")
 
     @staticmethod
     def _empty_cache_meta() -> dict[str, Any]:
@@ -679,22 +491,14 @@ class CacheManager:
 
     def _read_startup_cache_state(self) -> dict[str, Any]:
         default = self._empty_cache_meta()
-        return self._read_document(self._projects_meta_path(), default) or default
+        return self._read_document(self._projects_meta_ref(), default) or default
 
     def _install_startup_cache_state(self, meta: dict[str, Any]) -> None:
         self.cache_meta = meta
         self._invalidate_cache_status()
-        self._cache_memory_value(self._projects_meta_path(), meta)
 
     def _save_projects_meta(self, meta: dict[str, Any]) -> None:
-        # cache_meta is mutated in place, so an equality-based no-op check cannot
-        # reliably detect its changes. Always persist an explicit metadata save.
-        self._save_cache_file(
-            self._projects_meta_path(),
-            copy.deepcopy(meta),
-            touch_meta=False,
-            force=True,
-        )
+        self._persist_document(self._projects_meta_ref(), meta)
 
     def get_cache_status(self) -> dict[str, Any]:
         with self._cache_status_lock:
@@ -705,7 +509,7 @@ class CacheManager:
             ):
                 return copy.deepcopy(self._cache_status_snapshot)
 
-            projects = self._load_project_cache(self._projects_path(), []) or []
+            projects = self._load_project_cache(self._projects_ref(), []) or []
             active_count = len(self.active_project_uuids)
 
             stored = self.store.counts()
@@ -729,33 +533,33 @@ class CacheManager:
 
     def get_runtime_stats(self) -> dict[str, Any]:
         """Return cheap in-process cache pressure counters for diagnostics."""
-        with self._memory_cache_lock:
-            memory_entries = len(self._memory_cache)
-            dirty_entries = len(self._dirty_memory_paths)
-        with self._write_state_lock:
-            last_write = self._last_write_future
-            write_errors = len(self._write_errors)
         return {
-            "memory_entries": memory_entries,
-            "memory_entry_limit": self.memory_cache_max_entries,
-            "dirty_entries": dirty_entries,
-            "write_pending": bool(last_write and not last_write.done()),
-            "write_errors": write_errors,
+            # Retired document LRU. Keep numeric fields for older clients.
+            "memory_entries": 0,
+            "memory_entry_limit": 0,
+            "dirty_entries": 0,
+            "write_pending": False,
+            "write_errors": 0,
             "named_project_queries": len(self.project_query_cache),
             "named_project_query_limit": self.project_query_cache_max_entries,
             "active_projects": len(self.active_project_uuids),
         }
 
     def get_cached_project_versions(self) -> list[dict[str, Any]]:
-        projects = self._load_project_cache(self._projects_path(), []) or []
+        """The stored Dependency-Track project list, plus the versions mosa
+        holds data of that the list no longer names (known by their UUID
+        only). The versions of local backends are not among them; see
+        ``local_project_versions``."""
+        projects = self._load_project_cache(self._projects_ref(), []) or []
         versions_by_uuid: dict[str, dict[str, Any]] = {
             project.get("uuid"): project
             for project in projects
             if project.get("uuid")
         }
+        local = {row["project_uuid"] for row in self.sync_state.local_versions()}
 
         for project_uuid in self.active_project_uuids:
-            if project_uuid and project_uuid not in versions_by_uuid:
+            if project_uuid and project_uuid not in versions_by_uuid and project_uuid not in local:
                 versions_by_uuid[project_uuid] = {
                     "uuid": project_uuid,
                     "name": project_uuid,
@@ -763,7 +567,7 @@ class CacheManager:
                 }
 
         for project_uuid in self.store.project_uuids_with_findings():
-            if project_uuid and project_uuid not in versions_by_uuid:
+            if project_uuid and project_uuid not in versions_by_uuid and project_uuid not in local:
                 versions_by_uuid[project_uuid] = {
                     "uuid": project_uuid,
                     "name": project_uuid,
@@ -772,11 +576,30 @@ class CacheManager:
 
         return list(versions_by_uuid.values())
 
+    def local_project_versions(self) -> list[dict[str, Any]]:
+        """The versions the local backends listed last, from the sync state,
+        so no backend is asked. Each names its backend under ``mosaSource``."""
+        return [
+            {
+                "uuid": row["project_uuid"],
+                "name": row["product_name"],
+                "version": row["version"] or "",
+                "mosaSource": row["backend"],
+            }
+            for row in self.sync_state.local_versions()
+            if not row["gone"]
+        ]
+
+    def get_followed_project_versions(self) -> list[dict[str, Any]]:
+        """Every project version mosa follows, whichever backend holds it:
+        for code that only needs a version's product name (events)."""
+        return [*self.get_cached_project_versions(), *self.local_project_versions()]
+
     def get_cached_project_snapshot(
         self,
         project_uuid: str,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]] | None:
-        findings = self._load_project_cache(self._findings_path(project_uuid), None)
+        findings = self._load_project_cache(self._findings_ref(project_uuid), None)
         if findings is None:
             return None
 
@@ -785,13 +608,15 @@ class CacheManager:
         # view. Without this, a vulnerability assessed in mosa but whose cached
         # findings file predates that assessment still looks NOT_SET here and
         # would be incorrectly treated as "open" and re-queued for analysis.
+        if self.feed_findings_on():
+            findings = self._with_origins(project_uuid, findings)
         findings = self._overlay_local_analysis(project_uuid, findings)
 
         project_vulnerabilities = self._load_project_cache(
-            self._project_vulns_path(project_uuid),
+            self._project_vulns_ref(project_uuid),
             [],
         ) or []
-        bom = self._load_project_cache(self._bom_path(project_uuid), {}) or {}
+        bom = self._load_project_cache(self._bom_ref(project_uuid), {}) or {}
         return findings, project_vulnerabilities, bom
 
     def _touch_cache_meta(
@@ -812,30 +637,31 @@ class CacheManager:
         """
         self._invalidate_cache_status()
         with self._cache_meta_lock:
-            self.cache_meta["last_refreshed_at"] = datetime.now(
+            meta = self.cache_meta.copy()
+            meta["last_refreshed_at"] = datetime.now(
                 UTC
             ).isoformat()
-            self.cache_meta["revision"] = int(
-                self.cache_meta.get("revision") or 0
+            meta["revision"] = int(
+                meta.get("revision") or 0
             ) + 1
             names = ["project_revisions"]
             if assessment_keys is None:
                 names.append("source_revisions")
             for name in names:
-                revisions = self.cache_meta.setdefault(name, {})
-                if not isinstance(revisions, dict):
-                    revisions = {}
-                    self.cache_meta[name] = revisions
+                previous = meta.get(name)
+                revisions = previous.copy() if isinstance(previous, dict) else {}
+                meta[name] = revisions
                 for project_uuid in project_uuids or set():
                     normalized_uuid = str(project_uuid or "").strip()
                     if normalized_uuid:
                         revisions[normalized_uuid] = (
                             int(revisions.get(normalized_uuid) or 0) + 1
                         )
+            self._save_projects_meta(meta)
+            self.cache_meta = meta
             keys = list(assessment_keys or ())
             if keys:
                 self._note_assessment_writes_locked(keys)
-            self._save_projects_meta(self.cache_meta)
 
     # -- assessment writes that live snapshots still have to show ------------
     #
@@ -927,7 +753,7 @@ class CacheManager:
         """Return a stable revision limited to the grouped project's inputs."""
         selected_versions = versions
         if selected_versions is None:
-            cached_versions = self._load_project_cache(self._projects_path(), []) or []
+            cached_versions = self._load_project_cache(self._projects_ref(), []) or []
             normalized_name = str(name or "").strip().lower()
             selected_versions = [
                 project
@@ -961,7 +787,9 @@ class CacheManager:
                 for project_uuid, *_rest in version_fingerprint
                 if project_uuid
             ]
+        feeds = self.finding_origins_revision() if self.finding_origins_revision else None
         return {
+            "feeds": repr(feeds),
             "versions": version_fingerprint,
             "project_revisions": revisions,
         }
@@ -1021,6 +849,36 @@ class CacheManager:
         """Be told whether a project-list read from the source succeeded."""
         self._source_state_listeners.append(listener)
 
+    def add_bom_listener(self, listener: Callable[[str], None]) -> None:
+        """Be told the UUID of a version whose BOM was stored from the source."""
+        self._bom_listeners.append(listener)
+
+    def add_forget_listener(self, listener: Callable[[str], None]) -> None:
+        """Be told the UUID of a version that was forgotten (its backend deleted it)."""
+        self._forget_listeners.append(listener)
+
+    def matches_changed(self, project_uuid: str) -> None:
+        self._touch_cache_meta(project_uuids={project_uuid})
+
+    def finding_ids(self, project_uuid: str) -> dict[str, str]:
+        return self.store.finding_ids(project_uuid)
+
+    def stored_findings(self, project_uuid: str) -> list[dict] | None:
+        return self._load_project_cache(self._findings_ref(project_uuid), None)
+
+    def stored_sources(self, project_uuid: str) -> tuple[list[dict], list[dict]]:
+        """The imported findings and vulnerability records for a single review."""
+        return (
+            self.stored_findings(project_uuid) or [],
+            self._load_project_cache(self._project_vulns_ref(project_uuid), []) or [],
+        )
+
+    def stored_bom(self, project_uuid: str) -> dict[str, Any] | None:
+        """The BOM stored for a version, as last read; None when none is stored.
+        It reads the store only, never the source."""
+        bom = self._load_project_cache(self._bom_ref(project_uuid), None)
+        return bom
+
     def add_cache_status_listener(self, listener: Callable[[], None]) -> None:
         """Be told that the cache status changed. Called on any thread, at
         times with the cache lock held; the listener must only set a flag."""
@@ -1034,42 +892,16 @@ class CacheManager:
             except Exception:
                 logger.exception("Cache listener failed")
 
-    def _project_vulns_path(self, project_uuid: str) -> str:
-        return self._address(
-            os.path.join(
-                self.base_path,
-                "project_vulnerabilities",
-                f"{_safe_filename(project_uuid)}.json",
-            ),
-            DocumentRef(KIND_PROJECT_VULNERABILITIES, project_uuid=project_uuid),
-        )
+    def _project_vulns_ref(self, project_uuid: str) -> DocumentRef:
+        return DocumentRef(KIND_PROJECT_VULNERABILITIES, project_uuid)
 
-    def _bom_path(self, project_uuid: str) -> str:
-        return self._address(
-            os.path.join(
-                self.base_path, "boms", f"{_safe_filename(project_uuid)}.json"
-            ),
-            DocumentRef(KIND_BOM, project_uuid=project_uuid),
-        )
+    def _bom_ref(self, project_uuid: str) -> DocumentRef:
+        return DocumentRef(KIND_BOM, project_uuid)
 
-    def _analysis_path(
-        self,
-        project_uuid: str,
-        component_uuid: str,
-        vulnerability_uuid: str,
-    ) -> str:
-        key = "__".join(
-            [_safe_filename(project_uuid), _safe_filename(component_uuid), _safe_filename(vulnerability_uuid)]
-        )
-        return self._address(
-            os.path.join(self.base_path, "analysis", f"{key}.json"),
-            DocumentRef(
-                KIND_ANALYSIS,
-                project_uuid=project_uuid,
-                component_uuid=component_uuid,
-                vulnerability_uuid=vulnerability_uuid,
-            ),
-        )
+    def _analysis_ref(
+        self, project_uuid: str, component_uuid: str, vulnerability_uuid: str,
+    ) -> DocumentRef:
+        return DocumentRef(KIND_ANALYSIS, project_uuid, component_uuid, vulnerability_uuid)
 
     def _import_legacy_pending_updates(self) -> None:
         legacy_pending = _read_json(self._pending_path(), []) or []
@@ -1085,7 +917,6 @@ class CacheManager:
         release_instance(claim)
 
     def reset(self, base_path: str = None) -> None:
-        self._write_executor.shutdown(wait=True, cancel_futures=False)
         self.store.close()
         self._release_instance()
         if base_path:
@@ -1105,17 +936,7 @@ class CacheManager:
         self._assessment_write_seq = 0
         self._unapplied_writes_floor = 0
         self._unapplied_assessment_writes = {}
-        self._memory_cache = OrderedDict()
-        self._memory_cache_lock = threading.RLock()
-        self._dirty_memory_paths = {}
         self._inflight_fetches = {}
-        self._write_state_lock = threading.RLock()
-        self._write_executor = ThreadPoolExecutor(
-            max_workers=1,
-            thread_name_prefix="mosa-cache-writer",
-        )
-        self._last_write_future = None
-        self._write_errors = []
         self._cache_status_lock = threading.RLock()
         self._cache_status_snapshot = None
         self._cache_status_expires_at = 0.0
@@ -1145,7 +966,7 @@ class CacheManager:
         finally:
             if task.done():
                 await self._remove_inflight_fetch(key, task)
-        return copy.deepcopy(result)
+        return await asyncio.to_thread(copy.deepcopy, result)
 
     def cancel_inflight_fetches(
         self, project_uuids: Iterable[str] | None = None
@@ -1179,208 +1000,49 @@ class CacheManager:
         self._report_legacy_import()
         self._install_startup_cache_state(self._read_startup_cache_state())
 
-    def _load_cache_file(self, path: str, default: Any = None) -> Any:
-        with self._memory_cache_lock:
-            if path in self._memory_cache:
-                self._memory_cache.move_to_end(path)
-                return self._memory_cache[path]
-
-        data = self._read_document(path, default)
-        self._cache_memory_value(path, data)
-        return data
-
-    def _save_cache_file(
-        self,
-        path: str,
-        data: Any,
-        touch_meta: bool = True,
-        *,
-        force: bool = False,
-    ) -> bool:
-        with self._memory_cache_lock:
-            cached = self._memory_cache.get(path)
-            has_cached = path in self._memory_cache
-            write_pending = self._dirty_memory_paths.get(path, 0) > 0
-            if (
-                not force
-                and has_cached
-                and cached == data
-                and (write_pending or self._document_exists(path))
-            ):
-                self._memory_cache.move_to_end(path)
-                return False
-            self._dirty_memory_paths[path] = self._dirty_memory_paths.get(path, 0) + 1
-        self._cache_memory_value(path, data)
-        write = self._submit_atomic_write(path, data)
-
-        def mark_clean(_completed: Future[Any]) -> None:
-            with self._memory_cache_lock:
-                remaining = self._dirty_memory_paths.get(path, 1) - 1
-                if remaining > 0:
-                    self._dirty_memory_paths[path] = remaining
-                else:
-                    self._dirty_memory_paths.pop(path, None)
-                self._enforce_memory_cache_limit_locked()
-
-        write.add_done_callback(mark_clean)
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            write.result()
-        if touch_meta:
-            self._touch_cache_meta()
-        return True
-
-    def _cache_memory_value(self, path: str, data: Any) -> None:
-        with self._memory_cache_lock:
-            self._memory_cache[path] = data
-            self._memory_cache.move_to_end(path)
-            self._enforce_memory_cache_limit_locked()
-
-    def _enforce_memory_cache_limit_locked(self) -> None:
-        while len(self._memory_cache) > self.memory_cache_max_entries:
-            evicted = False
-            for candidate in tuple(self._memory_cache):
-                if self._dirty_memory_paths.get(candidate, 0) > 0:
-                    continue
-                self._memory_cache.pop(candidate, None)
-                evicted = True
-                break
-            if not evicted:
-                break
-
-    def _submit_atomic_write(self, path: str, data: Any) -> Future[Any]:
-        with self._write_state_lock:
-            future = self._write_executor.submit(self._persist_document, path, data)
-            self._last_write_future = future
-
-        def remember_error(completed: Future[Any]) -> None:
-            try:
-                error = completed.exception()
-            except BaseException as exc:
-                error = exc
-            if error is not None:
-                with self._write_state_lock:
-                    self._write_errors.append(error)
-
-        future.add_done_callback(remember_error)
-        return future
-
     async def flush_cache_writes(self) -> None:
-        with self._write_state_lock:
-            last_write = self._last_write_future
-        write_error: BaseException | None = None
-        if last_write is not None:
-            try:
-                # Do not depend on a cross-thread future callback to wake the
-                # event loop. A short timer-backed poll remains responsive and
-                # is reliable when completion races callback registration.
-                while not last_write.done():
-                    await asyncio.sleep(0.01)
-                last_write.result()
-            except BaseException as exc:
-                write_error = exc
-        with self._write_state_lock:
-            if self._write_errors:
-                write_error = write_error or self._write_errors[0]
-                self._write_errors.clear()
-        if write_error is not None:
-            raise write_error
+        """Compatibility for integrations. All writes have committed on return."""
 
     async def close(self) -> None:
         await self.flush_cache_writes()
-        self._write_executor.shutdown(wait=True, cancel_futures=False)
         self.store.close()
         self._release_instance()
 
+    @contextmanager
+    def _document_transaction(self):
+        """Keep the previous revision visible if SQLite fails at commit."""
+        with self._cache_meta_lock:
+            previous = self.cache_meta
+            try:
+                with self.store.transaction():
+                    yield
+            except BaseException:
+                self.cache_meta = previous
+                raise
+
     def _save_project_cache(
         self,
-        path: str,
+        path: DocumentRef,
         data: Any,
         *,
         project_uuid: str | None = None,
         assessment_keys: Iterable[AssessmentKey] | None = None,
     ) -> bool:
-        changed = self._save_cache_file(path, data, touch_meta=False)
-        if changed:
-            inferred_project_uuid = project_uuid or self._project_uuid_for_cache_path(
-                path
-            )
+        with self._document_transaction():
+            previous = self._read_document(path, MISSING)
+            if (same_findings(previous, data) if path.kind == KIND_FINDINGS else previous == data):
+                if path.kind == KIND_PROJECTS:
+                    self._save_projects_meta(self.cache_meta)
+                return False
+            self._persist_document(path, data)
+            project = project_uuid or path.project_uuid
             self._touch_cache_meta(
-                project_uuids={inferred_project_uuid}
-                if inferred_project_uuid
-                else None,
-                assessment_keys=assessment_keys,
+                project_uuids={project} if project else None, assessment_keys=assessment_keys,
             )
-        elif os.path.abspath(path) == os.path.abspath(self._projects_path()):
-            # A successful no-op project-list refresh still updates its TTL.
-            self._save_projects_meta(self.cache_meta)
-        return changed
+            return True
 
-    def _project_uuid_for_cache_path(self, path: str) -> str | None:
-        ref = self._document_refs.get(path)
-        if ref is not None:
-            return ref.project_uuid or None
-        try:
-            relative_path = os.path.relpath(path, self.base_path)
-        except ValueError:
-            return None
-        parts = relative_path.split(os.sep)
-        if len(parts) != 2 or parts[0] not in {
-            "findings",
-            "project_vulnerabilities",
-            "boms",
-            "analysis",
-        }:
-            return None
-        filename = parts[1]
-        if not filename.endswith(".json"):
-            return None
-        stem = filename[:-5]
-        if parts[0] == "analysis":
-            stem = stem.split("__", 1)[0]
-        return stem or None
-
-    def _load_project_cache(self, path: str, default: Any = None) -> Any:
-        return self._load_cache_file(path, default)
-
-    def _project_analysis_reader(
-        self, project_uuid: str
-    ) -> Callable[..., Any]:
-        """Like ``_load_project_cache`` for the stored assessments of one
-        project, but fetching everything not yet in memory with one query
-        instead of one lookup per finding."""
-        stored: dict[tuple[str, str], Any] | None = None
-
-        def read(
-            component_uuid: str,
-            vulnerability_uuid: str,
-            default: Any = None,
-        ) -> Any:
-            nonlocal stored
-            path = self._analysis_path(
-                project_uuid, component_uuid, vulnerability_uuid
-            )
-            with self._memory_cache_lock:
-                if path in self._memory_cache:
-                    self._memory_cache.move_to_end(path)
-                    return self._memory_cache[path]
-            if stored is None:
-                try:
-                    stored = self.store.read_project_analyses(project_uuid)
-                except Exception as exc:
-                    logger.warning(
-                        "Failed to read stored assessments of %s: %s",
-                        project_uuid,
-                        exc,
-                    )
-                    stored = {}
-            value = stored.get((component_uuid, vulnerability_uuid), MISSING)
-            data = default if value is MISSING else value
-            self._cache_memory_value(path, data)
-            return data
-
-        return read
+    def _load_project_cache(self, ref: DocumentRef, default: Any = None) -> Any:
+        return self._read_document(ref, default)
 
     def _report_legacy_import(self) -> None:
         outbox_report = self.assessment_outbox.legacy_import_report
@@ -1442,9 +1104,9 @@ class CacheManager:
         try:
             projects = await client.get_projects("")
             async with self.lock:
-                previous = self._load_project_cache(self._projects_path(), []) or []
+                previous = await asyncio.to_thread(self._load_project_cache, self._projects_ref(), []) or []
                 self._mark_project_list_refreshed()
-                self._save_project_cache(self._projects_path(), projects)
+                await asyncio.to_thread(self._save_project_cache, self._projects_ref(), projects)
             await self.flush_cache_writes()
             self._record_sync_state(self.sync_state.record_project_list, projects)
             self._notify_sync(self._project_list_listeners, previous, projects)
@@ -1452,6 +1114,72 @@ class CacheManager:
         except Exception as exc:
             self._notify_sync(self._source_state_listeners, False, exc)
             logger.debug("Failed to refresh project list: %s", type(exc).__name__)
+
+    async def record_local_versions(self) -> None:
+        """Record the versions of every local backend in the sync state,
+        beside Dependency-Track's (``_refresh_project_list``): new versions
+        get a row, deleted ones are marked gone, and each row takes the
+        change hints the backend gives now. A backend that cannot be listed
+        keeps its rows as they are; the others are still recorded."""
+        for backend in self.local_backends:
+            try:
+                versions = await backend.get_projects()
+            except Exception as exc:
+                logger.warning(
+                    "Could not list the versions of the %s backend: %s",
+                    backend.key, type(exc).__name__,
+                )
+                continue
+            self._record_sync_state(
+                self.sync_state.record_project_list, versions, backend=backend.key
+            )
+
+    async def local_owners(self, project_uuids: Iterable[str]) -> dict[str, ProjectBackend]:
+        """Of these project versions, the ones a local backend holds, each
+        with its backend. Every other version is Dependency-Track's.
+
+        A version is a local backend's when the backend lists it now, or
+        when the sync state remembers that it did (a version deleted since).
+        So an assessment of a direct version is never sent to
+        Dependency-Track, also not after the version was deleted (ADR 0038,
+        decision 7). A backend that cannot be listed raises: the caller
+        must not guess whose a version is."""
+        wanted = {str(uuid) for uuid in project_uuids if uuid}
+        if not wanted or not self.local_backends:
+            return {}
+        by_key = {backend.key: backend for backend in self.local_backends}
+        owners = {}
+        for project_uuid in wanted:
+            row = self.sync_state.row(project_uuid)
+            if row and row["backend"] in by_key:
+                owners[project_uuid] = by_key[row["backend"]]
+                continue
+            for backend in self.local_backends:
+                if await backend.owns(project_uuid):
+                    owners[project_uuid] = backend
+                    break
+        return owners
+
+    async def forget_project_version(self, project_uuid: str) -> None:
+        """Forget what was read of a project version its backend deleted.
+
+        The stored findings, vulnerability records, BOM and per-finding
+        analyses are removed, and the sync row is marked gone
+        (``SyncStateStore.forget``). Nothing of a deleted SBOM can be read
+        from the store by its UUID after that, and a version created again
+        under the same UUID starts with a first import. The assessment
+        records and the record of what happened to its findings stay: they
+        are mosa's record, not a copy of the backend's data."""
+        reads = self.cancel_inflight_fetches([project_uuid])
+        if reads:
+            await asyncio.wait(reads, timeout=5.0)
+        async with self.lock:
+            await asyncio.to_thread(self.store.delete_project_version, project_uuid)
+        await asyncio.to_thread(self._notify_sync, list(self._forget_listeners), project_uuid)
+        self._record_sync_state(self.sync_state.forget, project_uuid)
+        async with self.lock:
+            self._invalidate_cache_status()
+            await asyncio.to_thread(self._touch_cache_meta, project_uuids={project_uuid})
 
     async def refresh_project(
         self,
@@ -1466,7 +1194,7 @@ class CacheManager:
         are missing or stale, for the VDR's recommendation; its failure does
         not fail the refresh.
         """
-        await self.get_vulnerabilities(client, project_uuid, refresh=True)
+        await self.source_findings(client, project_uuid, refresh=True)
         await self.get_project_vulnerabilities(client, project_uuid, refresh=True)
         await self.get_bom(client, project_uuid, refresh=True)
         try:
@@ -1497,8 +1225,8 @@ class CacheManager:
         if not isinstance(getattr(client, "_source", client), AffectedVersionSource):
             return 0
         async with self.lock:
-            records = self._load_project_cache(
-                self._project_vulns_path(project_uuid), None
+            records = await asyncio.to_thread(self._load_project_cache,
+                self._project_vulns_ref(project_uuid), None
             )
         wanted: dict[tuple[str, str], str] = {}
         for record in records if isinstance(records, list) else []:
@@ -1580,7 +1308,7 @@ class CacheManager:
         self, client: VulnerabilitySource, name: str | None = None
     ) -> list[dict[str, Any]]:
         async with self.lock:
-            projects = await asyncio.to_thread(self._load_project_cache, self._projects_path(), []) or []
+            projects = await asyncio.to_thread(self._load_project_cache, self._projects_ref(), []) or []
             projects_meta = self.cache_meta
             full_list_is_stored = self._project_list_is_stored()
 
@@ -1588,19 +1316,19 @@ class CacheManager:
             # The scheduler re-reads the list every refresh interval; only a
             # list never read is fetched here (ADR 0004: no request-time read).
             if full_list_is_stored:
-                return copy.deepcopy(projects)
+                return projects
             try:
 
                 async def fetch_all_projects() -> list[dict[str, Any]]:
                     fresh_projects = await client.get_projects("")
                     async with self.lock:
                         previous = (
-                            self._load_project_cache(self._projects_path(), [])
+                            await asyncio.to_thread(self._load_project_cache, self._projects_ref(), [])
                             or []
                         )
                         self._mark_project_list_refreshed()
-                        self._save_project_cache(
-                            self._projects_path(), fresh_projects
+                        await asyncio.to_thread(self._save_project_cache,
+                            self._projects_ref(), fresh_projects
                         )
                     self._record_sync_state(
                         self.sync_state.record_project_list, fresh_projects
@@ -1624,21 +1352,18 @@ class CacheManager:
                         "cached project list with %d entries",
                         len(projects),
                     )
-                    return copy.deepcopy(projects)
+                    return projects
                 raise
 
         if projects_meta.get("fully_cached"):
-            return copy.deepcopy(
-                [
-                    project
-                    for project in projects
-                    if name.lower() in (project.get("name", "") or "").lower()
-                ]
-            )
+            return [
+                project for project in projects
+                if name.lower() in (project.get("name", "") or "").lower()
+            ]
 
         if name in self.project_query_cache:
             self.project_query_cache.move_to_end(name)
-            return copy.deepcopy(self.project_query_cache[name])
+            return await asyncio.to_thread(copy.deepcopy, self.project_query_cache[name])
 
         try:
 
@@ -1655,8 +1380,8 @@ class CacheManager:
                     ):
                         self.project_query_cache.popitem(last=False)
                     if fresh_results:
-                        current = self._load_project_cache(
-                            self._projects_path(), []
+                        current = await asyncio.to_thread(self._load_project_cache,
+                            self._projects_ref(), []
                         ) or []
                         previous = list(current)
                         existing_uuids = {
@@ -1668,7 +1393,7 @@ class CacheManager:
                         for project in fresh_results:
                             if project.get("uuid") not in existing_uuids:
                                 merged.append(project)
-                        self._save_project_cache(self._projects_path(), merged)
+                        await asyncio.to_thread(self._save_project_cache, self._projects_ref(), merged)
                 if merged is not None:
                     self._record_sync_state(
                         self.sync_state.record_project_list, merged, complete=False
@@ -1695,23 +1420,19 @@ class CacheManager:
                     name,
                     len(cached_matches),
                 )
-                return copy.deepcopy(cached_matches)
+                return cached_matches
             raise
         return results
 
-    async def get_vulnerabilities(
-        self,
-        client: VulnerabilitySource,
-        project_uuid: str,
-        cve: str | None = None,
-        refresh: bool = False,
+    async def source_findings(
+        self, client: VulnerabilitySource, project_uuid: str, *, refresh: bool = False,
     ) -> list[dict[str, Any]]:
-        path = self._findings_path(project_uuid)
+        """Only findings reported by the backend, before managed feed composition."""
+        path = self._findings_ref(project_uuid)
         findings = None
 
         if not refresh:
-            async with self.lock:
-                findings = self._load_project_cache(path, None)
+            findings = await asyncio.to_thread(self._load_project_cache, path, None)
 
         if findings is None:
 
@@ -1722,9 +1443,20 @@ class CacheManager:
                 ("vulnerabilities", project_uuid),
                 fetch_findings,
             )
-        else:
-            findings = copy.deepcopy(findings)
-            findings = self._overlay_local_analysis(project_uuid, findings)
+        return findings
+
+    async def get_vulnerabilities(
+        self,
+        client: VulnerabilitySource,
+        project_uuid: str,
+        cve: str | None = None,
+        refresh: bool = False,
+    ) -> list[dict[str, Any]]:
+        source = await self.source_findings(client, project_uuid, refresh=refresh)
+        return await asyncio.to_thread(self._review_rows, project_uuid, source, cve)
+
+    def _review_rows(self, project_uuid: str, source: list[dict], cve: str | None) -> list[dict]:
+        findings = self._overlay_local_analysis(project_uuid, self._with_origins(project_uuid, source))
 
         if cve:
             cve_upper = cve.upper()
@@ -1746,6 +1478,35 @@ class CacheManager:
 
         return findings
 
+    def _routing_findings(self, project_uuid: str) -> list[dict[str, Any]] | None:
+        path = self._findings_ref(project_uuid)
+        stored = self._load_project_cache(path, None)
+        if stored is None:
+            return None
+        try:
+            return self._with_origins(project_uuid, stored)
+        except MatchPending:
+            # Positive source evidence remains usable. Unresolved keys stay held.
+            return compose(stored, [], None)
+
+    def _destinations(
+        self, payloads: list[dict[str, Any]], native: set[str],
+    ) -> dict[AssessmentKey, Destination]:
+        keys = [key for payload in payloads if (key := assessment_key(payload))]
+        routes = self.routing.classify(
+            (key for key in keys if key[0] not in native), enabled=self.feed_findings_on(),
+        )
+        routes.update({key: Destination.LOCAL for key in keys if key[0] in native})
+        return routes
+
+    def _with_origins(self, project_uuid: str, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Join backend rows with the current persisted match on a worker thread."""
+        if self.finding_origins is None or not self.feed_findings_on():
+            return compose(findings, [], None)
+        if not findings and (self.sync_state.row(project_uuid) or {}).get("backend") == "direct":
+            return []
+        return self.finding_origins(project_uuid, findings)
+
     async def import_findings(
         self,
         client: VulnerabilitySource,
@@ -1760,7 +1521,7 @@ class CacheManager:
         taken while the source still re-analyses the project heals on the
         next one (``finding_lifecycle_services``).
         """
-        path = self._findings_path(project_uuid)
+        path = self._findings_ref(project_uuid)
         fetch_started_at = datetime.now(UTC)
         # No export of this project's assessments between the read and its
         # classification: an export landing in between would leave the
@@ -1775,32 +1536,38 @@ class CacheManager:
                 self._record_sync_state(self.sync_state.record_failure, project_uuid, exc)
                 raise
             self.last_analysis_reads[project_uuid] = detail_reads
-            # Over the raw response, before anything of mosa's is read into it.
-            findings_identity, analyses, analyses_index = findings_digests(fresh_findings)
-            portfolio = portfolio_digest(fresh_findings)
-            # Which analyses the source changed, and which are mosa's own
-            # export coming back; against the record before this read is
-            # merged into it.
-            try:
-                analysis_origins = classify_analysis_changes(
-                    self.sync_state.previous_analyses_index(project_uuid),
-                    analyses_index,
-                    fresh_findings,
-                    lambda component_uuid, vulnerability_uuid: self._exported_value(
-                        (project_uuid, component_uuid, vulnerability_uuid)
-                    ),
-                )
-            except Exception:
-                logger.exception("Failed to classify the analysis changes")
-                analysis_origins = {}
+
+            def classify():
+                # Over the raw response, before anything of mosa's is read into it.
+                findings_identity, analyses, analyses_index = findings_digests(fresh_findings)
+                portfolio = portfolio_digest(fresh_findings)
+                # Which analyses the source changed, and which are mosa's own
+                # export coming back; against the record before this read is
+                # merged into it.
+                try:
+                    analysis_origins = classify_analysis_changes(
+                        self.sync_state.previous_analyses_index(project_uuid),
+                        analyses_index,
+                        fresh_findings,
+                        lambda component_uuid, vulnerability_uuid: self._exported_value(
+                            (project_uuid, component_uuid, vulnerability_uuid)
+                        ),
+                    )
+                except Exception:
+                    logger.exception("Failed to classify the analysis changes")
+                    analysis_origins = {}
+                return findings_identity, analyses, analyses_index, portfolio, analysis_origins
+
+            findings_identity, analyses, analyses_index, portfolio, analysis_origins = await asyncio.to_thread(classify)
         await self._read_texts_without_state(client, project_uuid, fresh_findings)
         source_analyses = {
             key: finding.get("analysis")
             for finding in fresh_findings or []
             if isinstance(finding, dict)
-            and (key := self._finding_analysis_key(project_uuid, finding))
+            and (key := finding_analysis_key(project_uuid, finding))
         }
         await self._merge_source_assessments(source_analyses, fetch_started_at)
+        await self._reopen_changed_inventory(project_uuid, fresh_findings)
 
         result = FindingsImport(
             findings=fresh_findings,
@@ -1808,7 +1575,7 @@ class CacheManager:
         )
         plan = None
         if isinstance(fresh_findings, list):
-            plan = await self._follow_findings(
+            plan = await self.finding_import.follow(
                 client, project_uuid, fresh_findings, source_analyses,
                 fetch_started_at,
             )
@@ -1822,20 +1589,18 @@ class CacheManager:
                 project_uuid,
                 [plan.presence.rows[key] for key in plan.presence.changed],
             )
-        fresh_findings = self._restore_recreated_finding_assessments(
-            project_uuid, fresh_findings
-        )
-        fresh_findings = self._overlay_local_analysis(project_uuid, fresh_findings)
-        async with self.lock:
-            # An unchanged read writes nothing: the stored findings and the
-            # revisions stay as they are (see same_findings).
-            # Only when the stored document is there too: a database missing
-            # it (replaced without the rest) is written again.
-            unchanged = self._document_exists(path) and same_findings(
-                self._load_project_cache(path, None), fresh_findings
-            )
-            if not unchanged:
-                self._save_project_cache(path, fresh_findings, project_uuid=project_uuid)
+
+        def commit_findings():
+            with self._cache_meta_lock:
+                restored = self._restore_recreated_finding_assessments(project_uuid, fresh_findings)
+                rows = self._overlay_local_analysis(project_uuid, restored)
+                # Delivery changes independently. The outbox supplies its current
+                # status at review time, including a concurrent acknowledgement.
+                snapshot = [self.assessments.snapshot_row(row) for row in rows]
+                self._save_project_cache(path, snapshot, project_uuid=project_uuid)
+                return rows
+
+        fresh_findings = await asyncio.to_thread(commit_findings)
         result.findings = fresh_findings
         self._record_sync_state(
             self.sync_state.record_read,
@@ -1868,9 +1633,59 @@ class CacheManager:
             if changed:
                 async with self.lock:
                     self._invalidate_cache_status()
-                    self._touch_cache_meta(project_uuids={project_uuid})
+                    await asyncio.to_thread(self._touch_cache_meta, project_uuids={project_uuid})
                 await self._notify_assessments_changed(changed)
         return result
+
+    async def _reopen_changed_inventory(self, project_uuid: str, fresh_findings: list[Any]) -> None:
+        """A direct approval is only current for the inventory it reviewed."""
+        direct = [
+            finding for finding in fresh_findings
+            if isinstance(finding, dict) and _is_direct_finding(finding)
+            and finding.get("mosaInventoryFingerprint")
+        ]
+        if not direct:
+            return
+        previous = {
+            finding_analysis_key(project_uuid, finding): finding.get("mosaInventoryFingerprint")
+            for finding in await asyncio.to_thread(self._load_project_cache, self._findings_ref(project_uuid), []) or []
+            if isinstance(finding, dict)
+        }
+        changed = [
+            key for finding in direct
+            if (key := finding_analysis_key(project_uuid, finding)) is not None
+            and previous.get(key) != finding["mosaInventoryFingerprint"]
+        ]
+        if not changed:
+            return
+        identities = [
+            dict(zip(("project_uuid", "component_uuid", "vulnerability_uuid"), key, strict=True))
+            for key in changed
+        ]
+        stored = await asyncio.to_thread(self.get_cached_assessments, identities)
+        from .assessment_scopes import has_pending_review_marker
+
+        payloads = []
+        expected = {}
+        for key, identity, record in zip(changed, identities, stored, strict=True):
+            details = record["details"]
+            if record["state"] == "NOT_SET" and not details:
+                continue
+            if (has_pending_review_marker(details) and without_active_approval(details) == details
+                    and not record["suppressed"]):
+                continue
+            reopened = without_active_approval(details).rstrip()
+            if not has_pending_review_marker(reopened):
+                reopened = f"{reopened}\n\n[Status: Pending Review]".strip()
+            payloads.append({
+                **identity, "state": record["state"], "details": reopened, "suppressed": False,
+            })
+            expected[key] = int(record["revision"])
+        if payloads:
+            await self.persist_assessment_updates(
+                payloads, expected_revisions=expected, origin="assessment-inventory-changed",
+            )
+            await self._notify_assessments_changed(list(expected), origin="assessment-inventory-changed")
 
     def _record_sync_state(self, record: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
         """Record a read in the sync state; never fails the read itself."""
@@ -1898,6 +1713,12 @@ class CacheManager:
             bool(value.get("suppressed")),
         )
 
+    def exported_assessment(
+        self, project_uuid: str, component_uuid: str, vulnerability_uuid: str
+    ) -> tuple[str, str, bool] | None:
+        """The last committed assessment for a direct finding, including suppression."""
+        return self._exported_value((project_uuid, component_uuid, vulnerability_uuid))
+
     def _stored_bom_component(
         self, project_uuid: str, component_uuid: str
     ) -> dict[str, Any] | None:
@@ -1907,309 +1728,12 @@ class CacheManager:
         if project_uuid not in cache:
             try:
                 cache[project_uuid] = index_bom(
-                    self._load_project_cache(self._bom_path(project_uuid), None)
+                    self._load_project_cache(self._bom_ref(project_uuid), None)
                 )
             except Exception:
                 cache[project_uuid] = None
         index = cache[project_uuid]
         return index.components.get(component_uuid) if index is not None else None
-
-    async def _stored_bom_index(self, project_uuid: str) -> BomIndex | None:
-        async with self.lock:
-            bom = self._load_project_cache(self._bom_path(project_uuid), None)
-        return index_bom(bom)
-
-    async def _read_bom_for_lifecycle(
-        self, client: VulnerabilitySource, project_uuid: str
-    ) -> BomIndex | None:
-        try:
-            bom = await client.get_bom(project_uuid)
-        except Exception as exc:
-            logger.warning("Could not read the BOM of %s: %s", project_uuid, type(exc).__name__)
-            return None
-        if not isinstance(bom, dict):
-            return None
-        async with self.lock:
-            self._save_project_cache(
-                self._bom_path(project_uuid), bom, project_uuid=project_uuid
-            )
-        return index_bom(bom)
-
-    async def _follow_findings(
-        self,
-        client: VulnerabilitySource,
-        project_uuid: str,
-        findings: list[Any],
-        source_analyses: dict[AssessmentKey, Any],
-        started_at: datetime,
-    ) -> Any:
-        """Record the findings of a read, mark what went and carry
-        assessments over. See ``finding_lifecycle_services``."""
-        loop = asyncio.get_running_loop()
-        bom_state: dict[str, BomIndex | None] = {}
-
-        def previous_bom() -> BomIndex | None:
-            # The BOM stored before this read, which may still list
-            # components the source no longer has.
-            if "previous" not in bom_state:
-                bom_state["previous"] = asyncio.run_coroutine_threadsafe(
-                    self._stored_bom_index(project_uuid), loop
-                ).result()
-            return bom_state["previous"]
-
-        def read_bom() -> BomIndex | None:
-            # Called from the worker thread; read once, only when needed.
-            if "index" not in bom_state:
-                previous_bom()  # before the read replaces it
-                bom_state["index"] = asyncio.run_coroutine_threadsafe(
-                    self._read_bom_for_lifecycle(client, project_uuid), loop
-                ).result()
-            return bom_state["index"]
-
-        def has_source_value(key: AssessmentKey) -> bool:
-            analysis = source_analyses.get(key)
-            if _is_incomplete_source_assessment(analysis):
-                return True
-            value = _source_assessment_value(analysis)
-            return not (
-                value["state"] == "NOT_SET"
-                and not value["details"].strip()
-                and not value["suppressed"]
-            )
-
-        # Rows made for old records know only the vulnerability's UUID: name
-        # it from what the source said of it (findings and vulnerability
-        # records, stored or just read), so aliases can be matched.
-        reference_of = getattr(type(client), "vulnerability_reference", None) or (
-            DTClient.vulnerability_reference
-        )
-
-        def name_vulnerabilities() -> None:
-            lifecycle = self.finding_lifecycle
-            unnamed = {
-                row["vulnerability_uuid"]
-                for row in lifecycle.presence(project_uuid).values()
-                if not row.get("vuln_id")
-            }
-            if not unnamed:
-                return
-            ids = vuln_ids_by_uuid(
-                reference_of,
-                findings,
-                self._load_project_cache(self._findings_path(project_uuid), []) or [],
-                self._load_project_cache(self._project_vulns_path(project_uuid), []) or [],
-            )
-            lifecycle.fill_vuln_ids(
-                project_uuid, {uuid: ids[uuid] for uuid in unnamed if uuid in ids}
-            )
-
-        await asyncio.to_thread(name_vulnerabilities)
-
-        def name_components() -> None:
-            # Gone rows without a component (made for records from before
-            # tracking) get it from local sources before they are
-            # classified: the stored BOM, then project archives, newest
-            # first, each parsed once per process and only until all are
-            # found; a read parses at most a few new archives, the next read
-            # goes on.
-            # With the identity known, a row whose vulnerability is reported
-            # on the same component under a new ID is classified as replaced
-            # and counted as recreated, not as gone.
-            from .gone_component_names import resolve_gone_component_names
-            from .project_archive_services import get_project_archive_path
-
-            stats: dict[str, Any] = {}
-            try:
-                resolve_gone_component_names(
-                    self.finding_lifecycle,
-                    project_uuid,
-                    stored_bom=lambda: self._load_project_cache(
-                        self._bom_path(project_uuid), None
-                    ),
-                    stored_findings=lambda: self._load_project_cache(
-                        self._findings_path(project_uuid), None
-                    ),
-                    archive_dir=get_project_archive_path(),
-                    max_archive_reads=ARCHIVE_READS_PER_FINDINGS_READ,
-                    stats=stats,
-                )
-            except Exception:
-                logger.exception("Could not look up gone components of %s", project_uuid)
-            if stats.get("looked_up"):
-                found = stats.get("found") or {}
-                logger.info(
-                    "Gone components of %s: %d looked up; found %d in the stored BOM, "
-                    "%d in the stored findings, %d in archived BOMs; %d without identity "
-                    "stay undetermined",
-                    project_uuid, stats["looked_up"], found.get("stored_bom", 0),
-                    found.get("stored_findings", 0), found.get("archived_boms", 0),
-                    stats.get("unknown", 0),
-                )
-
-        await asyncio.to_thread(name_components)
-        plan = await asyncio.to_thread(
-            lambda: follow_findings_plan(
-                project_uuid=project_uuid,
-                findings=findings,
-                has_source_value=has_source_value,
-                started_at=started_at,
-                lifecycle=self.finding_lifecycle,
-                outbox=self.assessment_outbox,
-                bom=read_bom,
-                previous_bom=previous_bom,
-            )
-        )
-        carried = []
-        for origin in (
-            ORIGIN_CARRIED_OVER,
-            ORIGIN_CARRIED_OVER_RECREATED,
-            ORIGIN_CARRIED_OVER_BY_VULNERABILITY,
-        ):
-            group = [carry for carry in plan.carry.carries if carry.origin == origin]
-            if not group:
-                continue
-            payloads = [
-                {
-                    "project_uuid": carry.target[0],
-                    "component_uuid": carry.target[1],
-                    "vulnerability_uuid": carry.target[2],
-                    "state": carry.value["state"],
-                    # A recreated component is the same one: its assessment
-                    # stays as it was (approved stays approved).
-                    "details": carry.value["details"]
-                    if carry.recreated
-                    else _mark_assessment_for_review(
-                        {
-                            "analysisState": carry.value["state"],
-                            "analysisDetails": carry.value["details"],
-                            "isSuppressed": carry.value["suppressed"],
-                        }
-                    )["analysisDetails"],
-                    "suppressed": carry.value["suppressed"],
-                }
-                for carry in group
-            ]
-            # The plan was made from a snapshot of the records. A target
-            # assessed, or a candidate saved again, since then keeps its
-            # value: that carry is left out, for the next read to decide.
-            expected: dict[AssessmentKey, int | None] = {}
-            for carry in group:
-                expected[carry.target] = None
-                for candidate in carry.candidates:
-                    expected[candidate] = int(
-                        (plan.records.get(candidate) or {}).get("revision") or 0
-                    )
-            entries = await self.persist_assessment_updates(
-                payloads,
-                origin=origin,
-                author=None,
-                replace=False,
-                supersedes={carry.target: carry.candidates for carry in group},
-                expected_records=expected,
-                skip_changed=True,
-            )
-            saved = {
-                (
-                    str(entry["payload"]["project_uuid"]),
-                    str(entry["payload"]["component_uuid"]),
-                    str(entry["payload"]["vulnerability_uuid"]),
-                )
-                for entry in entries
-            }
-            skipped = [carry.target for carry in group if carry.target not in saved]
-            if skipped:
-                logger.warning(
-                    "%d assessment(s) of %s not carried over: the finding or "
-                    "the record changed during the read",
-                    len(skipped), project_uuid,
-                )
-            carried.extend(carry for carry in group if carry.target in saved)
-        if carried:
-            logger.info(
-                "Carried %d assessment(s) of %s over to the findings that "
-                "replaced theirs (%d onto a recreated component, unchanged; "
-                "the others pending review)",
-                len(carried), project_uuid,
-                sum(1 for carry in carried if carry.recreated),
-            )
-        record_carry_over(plan, carried, has_source_value=has_source_value)
-        await self._settle_earlier_carries(plan)
-        return plan
-
-    async def _settle_earlier_carries(self, plan: Any) -> None:
-        """Bring carries of earlier reads in line with today's rules; every
-        read, idempotent.
-
-        - A carry onto a recreated component that an earlier build marked
-          for review, untouched since, gets its value back without the
-          marker (origin ``carried-over-recreated``).
-        - The record of a gone finding whose successor has an approved
-          assessment of its own is superseded, so it is no carry candidate
-          at the next recreation.
-        """
-        project_uuid = plan.project_uuid
-        # Either kind of carry: later builds carry a marked value on
-        # unchanged (``carried-over-recreated``).
-        # Still the carried value: every revision since the last carry is a
-        # carry or an automatic write that changed only historical blocks.
-        carried_last = await asyncio.to_thread(
-            self.assessment_outbox.keys_untouched_since_carry,
-            project_uuid,
-            [ORIGIN_CARRIED_OVER, ORIGIN_CARRIED_OVER_RECREATED],
-            list(AUTOMATIC_ORIGINS),
-        )
-        kept: dict[str, int] = {}
-        reviews = plan_recreated_reviews(
-            project_uuid, plan.presence.rows, plan.records, plan.reported, carried_last,
-            kept=kept,
-        )
-        if kept:
-            # Why marked carries keep their marker: a person saved since, or
-            # the chain does not lead back to an approved value.
-            logger.info(
-                "Kept the review marker of carried assessments of %s: %s",
-                project_uuid,
-                ", ".join(f"{reason}={count}" for reason, count in sorted(kept.items())),
-            )
-        self.recreated_review_kept[project_uuid] = dict(sorted(kept.items()))
-        if reviews:
-            entries = await self.persist_assessment_updates(
-                [
-                    {
-                        "project_uuid": key[0],
-                        "component_uuid": key[1],
-                        "vulnerability_uuid": key[2],
-                        "state": value["state"],
-                        "details": value["details"],
-                        "suppressed": value["suppressed"],
-                    }
-                    for key, value, _revision in reviews
-                ],
-                origin=ORIGIN_CARRIED_OVER_RECREATED,
-                author=None,
-                replace=True,
-                expected_records={key: revision for key, _value, revision in reviews},
-                skip_changed=True,
-            )
-            if entries:
-                logger.info(
-                    "Took back the review marker of %d assessment(s) of %s "
-                    "carried onto recreated components",
-                    len(entries), project_uuid,
-                )
-        stale = own_assessments_to_supersede(
-            project_uuid, plan.presence.rows, plan.records
-        )
-        if stale:
-            superseded = await asyncio.to_thread(
-                self.assessment_outbox.supersede_many, stale
-            )
-            if superseded:
-                logger.info(
-                    "Superseded %d record(s) of gone findings of %s whose "
-                    "successor has an approved assessment of its own",
-                    len(superseded), project_uuid,
-                )
 
     async def get_project_vulnerabilities(
         self,
@@ -2217,11 +1741,10 @@ class CacheManager:
         project_uuid: str,
         refresh: bool = False,
     ) -> list[dict[str, Any]]:
-        path = self._project_vulns_path(project_uuid)
+        path = self._project_vulns_ref(project_uuid)
         vulns = None
         if not refresh:
-            async with self.lock:
-                vulns = self._load_project_cache(path, None)
+            vulns = await asyncio.to_thread(self._load_project_cache, path, None)
         if vulns is None:
 
             async def fetch_project_vulnerabilities() -> list[dict[str, Any]]:
@@ -2236,10 +1759,10 @@ class CacheManager:
                     self.sync_state.record_read,
                     project_uuid,
                     KIND_VULNS,
-                    (vulns_digest(fresh_vulns),),
+                    (await asyncio.to_thread(vulns_digest, fresh_vulns),),
                 )
                 async with self.lock:
-                    self._save_project_cache(
+                    await asyncio.to_thread(self._save_project_cache,
                         path,
                         fresh_vulns,
                         project_uuid=project_uuid,
@@ -2250,7 +1773,13 @@ class CacheManager:
                 ("project_vulnerabilities", project_uuid),
                 fetch_project_vulnerabilities,
             )
-        return copy.deepcopy(vulns)
+        return vulns
+
+    def _store_bom(self, project: str, bom: dict | None) -> bool:
+        changed = self._save_project_cache(self._bom_ref(project), bom, project_uuid=project)
+        for listener in self._bom_listeners:
+            listener(project)
+        return changed
 
     async def get_bom(
         self,
@@ -2258,11 +1787,10 @@ class CacheManager:
         project_uuid: str,
         refresh: bool = False,
     ) -> dict[str, Any] | None:
-        path = self._bom_path(project_uuid)
+        path = self._bom_ref(project_uuid)
         bom = None
         if not refresh:
-            async with self.lock:
-                bom = self._load_project_cache(path, None)
+            bom = await asyncio.to_thread(self._load_project_cache, path, None)
         if bom is None:
 
             async def fetch_bom() -> dict[str, Any] | None:
@@ -2277,21 +1805,16 @@ class CacheManager:
                     self.sync_state.record_read,
                     project_uuid,
                     KIND_BOM,
-                    (bom_digest(fresh_bom),),
+                    (await asyncio.to_thread(bom_digest, fresh_bom),),
                 )
-                async with self.lock:
-                    self._save_project_cache(
-                        path,
-                        fresh_bom,
-                        project_uuid=project_uuid,
-                    )
+                await asyncio.to_thread(self._store_bom, project_uuid, fresh_bom)
                 return fresh_bom
 
             return await self._singleflight_fetch(
                 ("bom", project_uuid),
                 fetch_bom,
             )
-        return copy.deepcopy(bom)
+        return bom
 
     async def get_analysis(
         self,
@@ -2301,7 +1824,7 @@ class CacheManager:
         vulnerability_uuid: str,
         refresh: bool = False,
     ) -> dict[str, Any] | None:
-        path = self._analysis_path(project_uuid, component_uuid, vulnerability_uuid)
+        path = self._analysis_ref(project_uuid, component_uuid, vulnerability_uuid)
         analysis = None
         if not refresh:
             overlay = self.get_assessment_overlay(
@@ -2311,13 +1834,11 @@ class CacheManager:
             )
             if overlay is not None:
                 return overlay
-            async with self.lock:
-                analysis = self._load_project_cache(path, None)
+            analysis = await asyncio.to_thread(self._load_project_cache, path, None)
         if analysis is None:
 
             async def fetch_analysis() -> dict[str, Any] | None:
-                async with self.lock:
-                    previous_analysis = self._load_project_cache(path, None)
+                previous_analysis = await asyncio.to_thread(self._load_project_cache, path, None)
                 fetch_started_at = datetime.now(UTC)
                 fresh_analysis = await client.get_analysis(
                     project_uuid=project_uuid,
@@ -2340,7 +1861,7 @@ class CacheManager:
                     fresh_analysis,
                 )
                 async with self.lock:
-                    self._save_project_cache(
+                    await asyncio.to_thread(self._save_project_cache,
                         path,
                         fresh_analysis,
                         project_uuid=project_uuid,
@@ -2367,7 +1888,7 @@ class CacheManager:
                 ),
                 fetch_analysis,
             )
-        return copy.deepcopy(analysis)
+        return analysis
 
     async def export_cyclonedx(
         self,
@@ -2452,7 +1973,11 @@ class CacheManager:
                 value = _source_assessment_value(analysis)
                 assessments.append(
                     parse_assessment(
-                        value["state"], value["details"], value["suppressed"]
+                        value["state"],
+                        # The document is of one project version: the blocks
+                        # that decide it (ADR 0033).
+                        decisive_details(value["details"], Version(project_uuid)),
+                        value["suppressed"],
                     )
                 )
             document = build_vdr(
@@ -2523,7 +2048,7 @@ class CacheManager:
         for finding in findings:
             if not isinstance(finding, dict):
                 continue
-            key = self._finding_analysis_key(project_uuid, finding)
+            key = finding_analysis_key(project_uuid, finding)
             listed = finding.get("analysis")
             listed = listed if isinstance(listed, dict) else {}
             state = str(
@@ -2611,7 +2136,7 @@ class CacheManager:
         for finding in findings:
             if not isinstance(finding, dict):
                 continue
-            key = self._finding_analysis_key(project_uuid, finding)
+            key = finding_analysis_key(project_uuid, finding)
             if key not in wanted:
                 continue
             listed = finding.get("analysis")
@@ -2681,7 +2206,7 @@ class CacheManager:
             return
         async with self.lock:
             self._invalidate_cache_status()
-            self._touch_cache_meta(project_uuids={key[0] for key in changed})
+            await asyncio.to_thread(self._touch_cache_meta, project_uuids={key[0] for key in changed})
         self._assessment_sync_wakeup.set()
         await self._notify_assessments_changed(sorted(changed), origin="dt")
 
@@ -2722,9 +2247,14 @@ class CacheManager:
         entries = self.assessment_outbox.pending_export_rows(include_texts=include_texts)
         if not entries:
             return []
+        # The versions of every backend: an entry of a direct version is not
+        # shown as one of a deleted project.
         projects = {
             project.get("uuid"): project
-            for project in self._load_project_cache(self._projects_path(), []) or []
+            for project in [
+                *(self._load_project_cache(self._projects_ref(), []) or []),
+                *self.local_project_versions(),
+            ]
             if isinstance(project, dict)
         }
         keys = [(row["project_uuid"], row["component_uuid"], row["vulnerability_uuid"]) for row in entries]
@@ -2744,151 +2274,29 @@ class CacheManager:
             )
         return entries
 
-    def get_assessment_history(
-        self,
-        project_uuid: str,
-        component_uuid: str,
-        vulnerability_uuid: str,
-        *,
-        limit: int = 50,
-    ) -> list[dict[str, Any]]:
-        return self.assessment_outbox.list_revisions(
-            (project_uuid, component_uuid, vulnerability_uuid), limit=limit, include_approvals=True
-        )
+    def get_assessment_history(self, project_uuid: str, component_uuid: str, vulnerability_uuid: str, *, limit: int=50) -> list[dict[str, Any]]:
+        return self.assessments.get_assessment_history(project_uuid, component_uuid, vulnerability_uuid, limit=limit)
 
     def unknown_component_records(self, project_uuid: str) -> dict[str, dict[str, Any]]:
-        """Per vulnerability of a project version: the assessed gone findings
-        whose component mosa never knew, and the findings of the same
-        vulnerability reported now (``same_issue.unknown_component_records``)."""
-        rows = self.finding_lifecycle.presence(project_uuid)
-        return unknown_component_records(
-            rows,
-            lambda row: self.assessment_outbox.get_overlay(
-                (project_uuid, row["component_uuid"], row["vulnerability_uuid"])
-            ),
-        )
+        return self.assessments.unknown_component_records(project_uuid)
 
     def get_ticket_histories(self) -> dict[AssessmentKey, list[dict[str, Any]]]:
-        """The versions of every assessment that ever named a ticket."""
-        return self.assessment_outbox.list_ticket_histories()
+        return self.assessments.get_ticket_histories()
 
-    def get_assessment_fields(
-        self,
-        project_uuid: str,
-        component_uuid: str,
-        vulnerability_uuid: str,
-    ) -> dict[str, Any] | None:
-        """The assessment of a finding as atomic fields; ``None`` when the
-        finding has no local record."""
-        return self.assessment_outbox.get_fields(
-            (project_uuid, component_uuid, vulnerability_uuid)
-        )
+    def get_assessment_fields(self, project_uuid: str, component_uuid: str, vulnerability_uuid: str) -> dict[str, Any] | None:
+        return self.assessments.get_assessment_fields(project_uuid, component_uuid, vulnerability_uuid)
 
-    def get_assessment_overlay(
-        self,
-        project_uuid: str,
-        component_uuid: str,
-        vulnerability_uuid: str,
-    ) -> dict[str, Any] | None:
-        key = (project_uuid, component_uuid, vulnerability_uuid)
-        overlay = self.assessment_outbox.get_overlay(key)
-        if overlay is None:
-            return None
-        if (
-            int(overlay.get("revision") or 0) == 0
-            and overlay.get("sync_status") == "synced"
-        ):
-            # Adopted from the source and never changed here: the imported
-            # analysis is the same value and carries the source's other
-            # fields (justification, response, comments) as well.
-            return None
-        fields = self._overlay_fields(overlay)
-        remote = overlay.get("remote")
-        if remote is not None and overlay.get("sync_status") in ("pending", "error"):
-            # What the source holds while the local value waits for export.
-            fields["mosaRemote"] = {
-                "analysisState": remote["state"],
-                "analysisDetails": remote["details"],
-                "isSuppressed": remote["suppressed"],
-            }
-        gone = self.finding_lifecycle.gone_row(key)
-        if gone is not None:
-            # The source no longer reports the finding: why, and where its
-            # assessment went.
-            fields["mosaGoneReason"] = gone.get("gone_reason")
-            fields["mosaSupersededBy"] = gone.get("successor_component_uuid")
-        return fields
+    def get_assessment_overlay(self, project_uuid: str, component_uuid: str, vulnerability_uuid: str) -> dict[str, Any] | None:
+        return self.assessments.get_assessment_overlay(project_uuid, component_uuid, vulnerability_uuid)
 
-    @staticmethod
-    def _overlay_fields(overlay: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "analysisState": overlay.get("analysisState") or "NOT_SET",
-            "analysisDetails": overlay.get("analysisDetails") or "",
-            "isSuppressed": bool(overlay.get("isSuppressed", False)),
-            "mosaRevision": int(overlay.get("revision") or 0),
-            "mosaSyncStatus": overlay.get("sync_status") or "synced",
-            "mosaUpdateId": overlay.get("update_id"),
-            "mosaSyncError": overlay.get("last_error"),
-        }
-
-    def get_cached_assessments(
-        self, instances: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        """The stored assessment of each finding, looked up by its
-        project/component/vulnerability identity only.
-
-        Reads local state without fetching Dependency-Track. Use this, never
-        caller-supplied text, as the base of a write.
-        """
-        finding_analyses: dict[str, dict[tuple[str, str, str], dict]] = {}
-        readers: dict[str, Callable[..., Any]] = {}
-        result = []
-        for instance in instances:
-            key = tuple(instance[name] for name in (
-                "project_uuid", "component_uuid", "vulnerability_uuid"
-            ))
-            analysis = self.get_assessment_overlay(*key)
-            recorded = analysis is not None
-            if analysis is None:
-                if key[0] not in readers:
-                    readers[key[0]] = self._project_analysis_reader(key[0])
-                analysis = readers[key[0]](key[1], key[2], None)
-            if analysis is None:
-                project_uuid = key[0]
-                if project_uuid not in finding_analyses:
-                    findings = self._load_project_cache(self._findings_path(project_uuid), []) or []
-                    finding_analyses[project_uuid] = {
-                        self._finding_analysis_key(project_uuid, finding): finding.get("analysis") or {}
-                        for finding in findings
-                    }
-                analysis = finding_analyses[project_uuid].get(key, {})
-            result.append(
-                {
-                    "state": str(
-                        analysis.get("analysisState")
-                        or analysis.get("analysis_state")
-                        or analysis.get("state")
-                        or "NOT_SET"
-                    ),
-                    "details": analysis.get("analysisDetails")
-                    or analysis.get("analysis_details")
-                    or "",
-                    "suppressed": _get_analysis_suppressed(analysis),
-                    "revision": int(analysis.get("mosaRevision") or 0),
-                    "sync_status": analysis.get("mosaSyncStatus") or "synced",
-                    # Whether mosa holds a record of the finding, as opposed
-                    # to a value read from the source's findings.
-                    "recorded": recorded,
-                }
-            )
-        return result
+    def get_cached_assessments(self, instances: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return self.assessments.get_cached_assessments(instances)
 
     def get_cached_assessment_details(self, instances: list[dict[str, Any]]) -> list[str]:
-        """Read trusted metadata without fetching Dependency-Track on the write path."""
-        return [
-            assessment["details"]
-            for assessment in self.get_cached_assessments(instances)
-        ]
+        return self.assessments.get_cached_assessment_details(instances)
+
+    def _overlay_local_analysis(self, project_uuid: str, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return self.assessments.overlay_local_analysis(project_uuid, findings)
 
     def _finding_cache_identity(
         self, finding: dict[str, Any]
@@ -2902,15 +2310,6 @@ class CacheManager:
             return None
 
         return component_identity, vulnerability_identity
-
-    def _finding_analysis_key(
-        self, project_uuid: str, finding: dict[str, Any]
-    ) -> tuple[str, str, str] | None:
-        component_uuid = (finding.get("component", {}) or {}).get("uuid")
-        vulnerability_uuid = (finding.get("vulnerability", {}) or {}).get("uuid")
-        if not component_uuid or not vulnerability_uuid:
-            return None
-        return project_uuid, component_uuid, vulnerability_uuid
 
     def _merge_blank_source_analysis(
         self,
@@ -2939,14 +2338,14 @@ class CacheManager:
         if not findings:
             return findings
 
-        read_analysis = self._project_analysis_reader(project_uuid)
+        read_analysis = self.assessments.project_analysis_reader(project_uuid)
         for finding in findings:
             source_analysis = finding.get("analysis") or {}
-            analysis_key = self._finding_analysis_key(project_uuid, finding)
+            analysis_key = finding_analysis_key(project_uuid, finding)
             if not analysis_key:
                 continue
 
-            current_path = self._analysis_path(*analysis_key)
+            current_path = self._analysis_ref(*analysis_key)
             current_cached_analysis = read_analysis(
                 analysis_key[1], analysis_key[2], None
             )
@@ -2973,30 +2372,6 @@ class CacheManager:
 
         return findings
 
-    def _overlay_local_analysis(
-        self,
-        project_uuid: str,
-        findings: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        if not findings:
-            return findings
-
-        read_analysis = self._project_analysis_reader(project_uuid)
-        for finding in findings:
-            component = finding.get("component", {})
-            vulnerability = finding.get("vulnerability", {})
-            comp_uuid = component.get("uuid")
-            vuln_uuid = vulnerability.get("uuid")
-            if comp_uuid and vuln_uuid:
-                analysis = self.get_assessment_overlay(project_uuid, comp_uuid, vuln_uuid)
-                if analysis is None:
-                    analysis = read_analysis(comp_uuid, vuln_uuid, None)
-                if analysis is None:
-                    analysis = self.assessment_outbox.pending_analysis((project_uuid, comp_uuid, vuln_uuid))
-                if analysis is not None:
-                    finding["analysis"] = analysis
-        return findings
-
     async def queue_analysis_update(
         self, payload: dict[str, Any], replace: bool = False
     ) -> str:
@@ -3020,7 +2395,7 @@ class CacheManager:
         skip_changed: bool = False,
         evidence: dict[AssessmentKey, dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Record local assessments and queue them for export.
+        """Commit native revisions locally and queue changes that require delivery.
 
         ``seen`` is the value each change was made on top of, where the
         caller knows it. It is the reference for conflict detection on a
@@ -3034,6 +2409,10 @@ class CacheManager:
         """
         if not payloads:
             return []
+        if origin == "assessment-approval":
+            await self._validate_approval_inventory(expected_revisions or {
+                key: 0 for payload in payloads if (key := assessment_key(payload)) is not None
+            })
         for payload in payloads:
             # Every writer's text gets the same layout here, in place, so the
             # caller reports what was stored.
@@ -3041,6 +2420,10 @@ class CacheManager:
                 payload["details"] = canonical_assessment_text(
                     payload.get("state"), payload["details"], payload.get("suppressed")
                 )
+        native = set()
+        if any(getattr(backend, "native_assessments", False) for backend in self.local_backends):
+            owners = await self.local_owners(payload.get("project_uuid") for payload in payloads)
+            native = {project for project, owner in owners.items() if getattr(owner, "native_assessments", False)}
         try:
             with trace_operation(
                 "assessment_save",
@@ -3052,6 +2435,7 @@ class CacheManager:
                     self._enqueue_with_bases,
                     payloads,
                     seen or {},
+                    native=native,
                     replace=replace,
                     expected_revisions=expected_revisions,
                     author=author,
@@ -3083,7 +2467,7 @@ class CacheManager:
             # A local write: the caller patches the live snapshots with it
             # (``confirm_assessment_writes_applied``); until then a snapshot
             # built before it is not reused.
-            self._touch_cache_meta(
+            await asyncio.to_thread(self._touch_cache_meta,
                 project_uuids={
                     str(payload.get("project_uuid") or "").strip()
                     for payload in payloads
@@ -3095,12 +2479,36 @@ class CacheManager:
                 ],
             )
         self._assessment_sync_wakeup.set()
+        if any(not getattr(backend, "native_assessments", False) for backend in self.local_backends):
+            await self._export_local_entries([entry for entry in entries if entry.get("destination") != Destination.LOCAL])
         return entries
+
+    async def _validate_approval_inventory(self, keys: Iterable[AssessmentKey]) -> None:
+        """Check the current inventory for all direct versions being approved."""
+        from .project_backends import DirectProjectBackend
+
+        by_project: dict[str, set[AssessmentKey]] = {}
+        for key in keys:
+            by_project.setdefault(key[0], set()).add(key)
+        for project, backend in (await self.local_owners(by_project)).items():
+            if not isinstance(backend, DirectProjectBackend):
+                continue
+            stored = await asyncio.to_thread(self.stored_findings, project) or []
+            reviewed = {
+                finding_analysis_key(project, finding): finding.get("mosaInventoryFingerprint")
+                for finding in stored if isinstance(finding, dict)
+            }
+            current = await backend.inventory_fingerprint(project)
+            if current is None or any(reviewed.get(key) != current for key in by_project[project]):
+                raise AssessmentInventoryChangedError(
+                    "The direct project inventory changed. Reload the findings after the next check before approving."
+                )
 
     def _enqueue_with_bases(
         self,
         payloads: list[dict[str, Any]],
         seen: dict[AssessmentKey, dict[str, Any]],
+        native: set[str],
         **options: Any,
     ) -> list[dict[str, Any]]:
         """Queue local values, recording for each first-time edit what the
@@ -3122,7 +2530,9 @@ class CacheManager:
             )
         }
         bases.update({key: value for key, value in seen.items() if key in bases})
-        return self.assessment_outbox.enqueue_many(payloads, bases=bases, **options)
+        return self.assessment_outbox.enqueue_many(
+            payloads, bases=bases, destinations=self._destinations(payloads, native), **options
+        )
 
     async def queue_analysis_updates(
         self,
@@ -3154,32 +2564,42 @@ class CacheManager:
             async with self.lock:
                 self._invalidate_cache_status()
                 # The listeners bring the live snapshots in step.
-                self._touch_cache_meta(
+                await asyncio.to_thread(self._touch_cache_meta,
                     project_uuids={key[0] for key in keys}, assessment_keys=keys
                 )
             await self._notify_assessments_changed(keys)
         return keys
 
-    async def export_if_automatic(self, client: AssessmentSink) -> bool:
-        """The background export step. In manual mode local changes wait
-        until someone exports them; importing continues either way."""
-        if get_export_mode() != EXPORT_MODE_AUTO:
-            return False
-        await self.flush_pending_updates(client)
-        return True
+    async def export_if_automatic(self, client: AssessmentSink | None) -> bool:
+        """The background export step. ``client`` is Dependency-Track, or
+        ``None`` while it is unavailable.
+
+        Recover legacy local revisions in every mode. Remote delivery
+        runs only in automatic mode and with an available client."""
+        automatic = client is not None and get_export_mode() == EXPORT_MODE_AUTO
+        await self.flush_pending_updates(client if automatic else None)
+        return automatic
 
     async def flush_pending_updates(
         self,
-        client: AssessmentSink,
+        client: AssessmentSink | None,
         *,
         update_ids: set[str] | None = None,
         manual: bool = False,
     ) -> set[str]:
         """Export due local assessments; ``update_ids`` limits it to a
         chosen subset. Manual requests bypass retry delays. Return only IDs
-        whose source write was attempted; busy projects remain queued."""
-        require_source_writes()
-        attempted: set[str] = set()
+        whose source write was attempted; busy projects remain queued.
+
+        Each assessment goes to the backend of its project version: a local
+        backend's to that backend, every other one to ``client``
+        (Dependency-Track). Without a client only the local backends'
+        assessments are exported."""
+        if client is not None:
+            require_source_writes()
+        run = ExportRun()
+        if client is None and not self._local_exports_waiting():
+            return run.attempted
         async with self._assessment_sync_lock:
             if manual:
                 pending = await asyncio.to_thread(
@@ -3189,142 +2609,59 @@ class CacheManager:
                 pending = await asyncio.to_thread(self.assessment_outbox.list_due)
                 if update_ids is not None:
                     pending = [entry for entry in pending if entry["id"] in update_ids]
-            if not pending:
-                return attempted
+            local = await self.local_owners(_entry_project(entry) for entry in pending)
+            run = await self._dispatch(pending, local, client)
+        return run.attempted
 
-            next_index = 0
-            saved_local = False
-            exported_keys: list[AssessmentKey] = []
-            state_lock = asyncio.Lock()
+    def _local_exports_waiting(self) -> bool:
+        """Whether an assessment of a local backend's version waits for
+        export. Asked every pass of the background loop, so it is cheap: it
+        copies no queue entry and asks no backend, only the sync state. A
+        queue that waits for a manual export costs one small query a pass."""
+        if self.assessment_outbox.has_pending_destination(Destination.LOCAL):
+            return True
+        waiting = self.assessment_outbox.pending_projects()
+        return bool(waiting) and any(
+            row["project_uuid"] in waiting for row in self.sync_state.local_versions()
+        )
 
-            async def worker() -> None:
-                nonlocal next_index, saved_local
-                while True:
-                    async with state_lock:
-                        if next_index >= len(pending):
-                            return
-                        entry = pending[next_index]
-                        next_index += 1
-                    payload = entry.get("payload", {})
-                    key = assessment_key(payload)
-                    revision = int(entry.get("revision") or 0)
-                    if key is None:
-                        continue
-                    if self.assessment_outbox.pending_revision(key) != revision:
-                        # Saved again since this batch was read: the newer
-                        # value is queued and goes out with the next batch.
-                        continue
-                    try:
-                        # The write and its record as exported, together:
-                        # a findings read of the project waits (see
-                        # ``import_findings``).
-                        gate = self._project_exchange(key[0])
-                        if gate.read_pending():
-                            # Its project is being read: it goes with the
-                            # next batch instead of holding this one up.
-                            continue
-                        async with gate.write():
-                            # A save may replace this entry while the gate is
-                            # acquired. Never export the superseded revision.
-                            if self.assessment_outbox.pending_revision(key) != revision:
-                                continue
-                            attempted.add(str(entry["id"]))
-                            with trace_operation("assessment_export", count=1):
-                                await client.update_analysis(**with_analysis_response(payload))
-                            marked = await asyncio.to_thread(
-                                self.assessment_outbox.mark_synced,
-                                key,
-                                revision,
-                            )
-                            if not marked:
-                                # Saved again while the write was in flight:
-                                # the source now holds this older value of
-                                # ours. Recorded before a read may compare.
-                                await asyncio.to_thread(
-                                    self.assessment_outbox.note_exported, key, payload
-                                )
-                        if marked:
-                            async with self.lock:
-                                self._save_local_analysis(payload, exported=True)
-                                saved_local = True
-                                exported_keys.append(key)
-                    except Exception as exc:
-                        failure_message = str(exc)
-                        if _is_missing_finding_error(exc):
-                            try:
-                                finding_exists = await client.finding_exists(
-                                    project_uuid=key[0],
-                                    component_uuid=key[1],
-                                    vulnerability_uuid=key[2],
-                                )
-                            except Exception as verification_exc:
-                                failure_message = (
-                                    f"{exc}; could not verify the exact finding "
-                                    f"through Dependency-Track: {verification_exc}"
-                                )
-                            else:
-                                if not finding_exists:
-                                    dropped = await asyncio.to_thread(
-                                        self.assessment_outbox.drop_missing_finding,
-                                        key,
-                                        revision,
-                                    )
-                                    if dropped:
-                                        logger.info(
-                                            "Dropped pending DT update %s after "
-                                            "confirming its exact finding no "
-                                            "longer exists",
-                                            entry.get("id"),
-                                        )
-                                        await asyncio.to_thread(
-                                            self.finding_lifecycle.mark_gone,
-                                            key,
-                                            reason=REASON_MISSING_AT_EXPORT,
-                                            at=datetime.now(UTC).isoformat(),
-                                        )
-                                    continue
-                                failure_message = (
-                                    f"{exc}; Dependency-Track findings API is "
-                                    "reachable and the exact finding still exists"
-                                )
-                        attempts = int(entry.get("attempts") or 0) + 1
-                        retry_delay = export_retry_delay_seconds(attempts)
-                        next_attempt_at = (
-                            datetime.now(UTC)
-                            + timedelta(seconds=retry_delay)
-                        ).isoformat()
-                        await asyncio.to_thread(
-                            self.assessment_outbox.mark_failed,
-                            key,
-                            revision,
-                            failure_message,
-                            next_attempt_at=next_attempt_at,
-                        )
-                        logger.warning(
-                            "DT export failed (%s), attempt %d, retry in %d seconds",
-                            type(exc).__name__,
-                            attempts,
-                            retry_delay,
-                        )
+    async def _export_local_entries(self, entries: list[dict[str, Any]]) -> None:
+        """Export the entries of local backends right after they were
+        recorded, in every export mode: mosa's record is the only copy of
+        such an assessment, so there is no other system whose state a
+        reviewer would want to check first. Each exported entry gets
+        ``exported`` set.
 
-            concurrency = _positive_int_env(
-                "MOSA_ASSESSMENT_SYNC_CONCURRENCY",
-                4,
-            )
-            workers = [
-                asyncio.create_task(worker())
-                for _ in range(min(concurrency, len(pending)))
-            ]
-            await asyncio.gather(*workers)
-            self._invalidate_cache_status()
-            if saved_local:
-                await self.flush_cache_writes()
-            if exported_keys:
-                # The assessments are the same; their sync status changed.
-                await self._notify_assessments_changed(
-                    exported_keys, value_changed=False
-                )
-        return attempted
+        A failure does not fail the save. The assessment is recorded, its
+        entry stays queued, and the background loop exports it
+        (``export_if_automatic``)."""
+        try:
+            local = await self.local_owners(_entry_project(entry) for entry in entries)
+            mine = [entry for entry in entries if _entry_project(entry) in local]
+            if not mine:
+                return
+            run = await self._dispatch(mine, local, None)
+            for entry in mine:
+                entry["exported"] = assessment_key(entry.get("payload") or {}) in run.exported
+        except Exception:
+            logger.exception("Could not export the assessments of a local backend at once")
+
+    async def _dispatch(
+        self, entries: list[dict[str, Any]], local: dict[str, ProjectBackend], client: AssessmentSink | None,
+    ) -> ExportRun:
+        run = await self.exporter.dispatch(
+            entries, local, client, enabled=self.feed_findings_on(),
+            concurrency=_positive_int_env("MOSA_ASSESSMENT_SYNC_CONCURRENCY", 4),
+        )
+        self._invalidate_cache_status()
+        if run.exported:
+            await self.flush_cache_writes()
+            await self._notify_assessments_changed(run.exported, value_changed=False)
+        return run
+
+    async def _record_delivery(self, payload: dict[str, Any]) -> None:
+        # The store serializes document and revision writes together.
+        await asyncio.to_thread(self._save_local_analysis, payload, exported=True)
 
     def _save_local_analysis(
         self, payload: dict[str, Any], *, exported: bool = False
@@ -3347,7 +2684,7 @@ class CacheManager:
             "isSuppressed": payload.get("suppressed", False),
         }
         self._save_project_cache(
-            self._analysis_path(project_uuid, component_uuid, vulnerability_uuid),
+            self._analysis_ref(project_uuid, component_uuid, vulnerability_uuid),
             analysis_data,
             project_uuid=project_uuid,
             # Not a source change: the value is the one already shown.
@@ -3356,6 +2693,10 @@ class CacheManager:
 
     def _save_local_analyses(self, payloads: list[dict[str, Any]]) -> None:
         """Persist local overlays while updating cache metadata only once."""
+        with self._document_transaction():
+            self._write_analyses(payloads)
+
+    def _write_analyses(self, payloads: list[dict[str, Any]]) -> None:
         changed_projects: set[str] = set()
         for payload in payloads:
             project_uuid = payload.get("project_uuid")
@@ -3368,19 +2709,20 @@ class CacheManager:
                 "analysisDetails": payload.get("details"),
                 "isSuppressed": payload.get("suppressed", False),
             }
-            changed = self._save_cache_file(
-                self._analysis_path(
-                    project_uuid,
-                    component_uuid,
-                    vulnerability_uuid,
-                ),
-                analysis_data,
-                touch_meta=False,
-            )
-            if changed:
+            ref = self._analysis_ref(project_uuid, component_uuid, vulnerability_uuid)
+            if self._read_document(ref, MISSING) != analysis_data:
+                self._persist_document(ref, analysis_data)
                 changed_projects.add(str(project_uuid))
         if changed_projects:
             self._touch_cache_meta(project_uuids=changed_projects)
 
 
-cache_manager = CacheManager()
+# Compatibility for callers importing the original public class.
+CacheManager = ProjectRepository
+
+
+def __getattr__(name: str):
+    if name == "cache_manager":
+        from .project_runtime import repository
+        return repository
+    raise AttributeError(name)

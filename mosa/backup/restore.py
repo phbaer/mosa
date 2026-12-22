@@ -693,7 +693,7 @@ def _scratch_stores(directory: str) -> InstanceStores:
     main = SqliteStore(
         "main",
         os.path.join(real, "mosa.sqlite3"),
-        ("local_store", "assessment_outbox", "finding_lifecycle", "access_tokens", "saved_views"),
+        ("local_store", "assessment_outbox", "finding_lifecycle", "access_tokens", "saved_views", "sbom_uploads"),
     )
     results = SqliteStore(
         "code_analysis_results",

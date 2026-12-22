@@ -44,6 +44,17 @@ describe('DependencyChainViewer', () => {
         expect(wrapper.find('[data-testid="path-list"]').text()).toContain('1 paths')
     })
 
+    it('says that pre-loaded paths are incomplete when the finding says so', async () => {
+        const wrapper = mount(DependencyChainViewer, {
+            props: { ...defaultProps, paths: ['X->Y'], truncated: true }
+        })
+        await flushPromises()
+
+        expect(getDependencyChains).not.toHaveBeenCalled()
+        expect(wrapper.get('[role="status"]').text()).toContain('Dependency paths are incomplete')
+        expect(wrapper.find('[data-testid="path-list"]').text()).toContain('1 paths')
+    })
+
     it('combines embedded paths with bounded requests for the remaining releases', async () => {
         const sources = Array.from({ length: 6 }, (_, index) => ({
             projectUuid: String(index), componentUuid: 'component', projectName: 'Product',

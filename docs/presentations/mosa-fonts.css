@@ -1,0 +1,11 @@
+/* Icon fonts for the About slide: Font Awesome Free, see fonts/Font-Awesome-Free-LICENSE.txt. */
+@font-face {
+  font-family: "Font Awesome 7 Brands";
+  src: url("fonts/fa-brands-400.woff2") format("woff2");
+  font-weight: 400;
+}
+@font-face {
+  font-family: "Font Awesome 7 Free";
+  src: url("fonts/fa-solid-900.woff2") format("woff2");
+  font-weight: 900;
+}

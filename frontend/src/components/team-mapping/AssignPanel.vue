@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { projectTextOfId } from '../../lib/projectNames'
 // "Assign to a team" for the components and projects picked in the
 // coverage browser: each with its entry (suggested, editable) and what the
 // entry matches in plain words, a team picked from the existing ones or
@@ -105,7 +106,7 @@ const heading = computed(() => props.picked.length === 1
       <li v-for="(item, index) in picked" :key="item.id" class="rounded border border-gray-700 bg-gray-900/60 p-2">
         <div class="flex items-center gap-2">
           <span class="font-medium text-gray-100">{{ item.name }}</span>
-          <span v-if="item.project" class="text-gray-400">{{ t('teamMapping.inProject', { project: item.project }) }}</span>
+          <span v-if="item.project" class="text-gray-400">{{ t('teamMapping.inProject', { project: projectTextOfId(item.project) }) }}</span>
           <button
             v-if="picked.length > 1"
             type="button"
@@ -158,7 +159,7 @@ const heading = computed(() => props.picked.length === 1
           </span><span v-if="!preview.moves.length">{{ t('teamMapping.noMoves') }}</span>
         </p>
         <p v-if="preview.projects.length" class="mt-0.5 text-gray-400">
-          {{ t('teamMapping.projectPreview', { projects: preview.projects.map(project => `${project.name} (${project.changed})`).join(', ') }) }}
+          {{ t('teamMapping.projectPreview', { projects: preview.projects.map(project => `${projectTextOfId(project.name)} (${project.changed})`).join(', ') }) }}
         </p>
       </template>
     </div>

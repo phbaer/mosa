@@ -23,7 +23,7 @@ Global decision has no current team ticket.
 
 Under **Settings → User roles → Assessment emails**, sysadmins can enable email display in mosa and email export to Dependency-Track independently. Both default to off. MCP assessments use the token owner’s email. Exports can replace the agent name with a generic MCP marker. The User roles page also lists users with an open live-update connection.
 
-**Upgrading an existing installation?** The packaged container keeps seven daily backups and takes a separate backup before starting a new image. Follow the [migration guide for packaged deployments](docs/migration.md).
+**Upgrading an existing installation?** The packaged container keeps seven daily backups and takes a separate backup before starting a new image. The backend upgrades existing Code Evidence databases during startup. Follow the [migration guide for packaged deployments](docs/migration.md).
 
 ![mosa review with the finding backlog, saved assessment rationale, and filtered statistics](docs/screenshots/project-view.png)
 
@@ -44,7 +44,7 @@ Under load, cached pages can bypass the filtering backlog. Grouped list
 and detail pages use direct JSON serialization. See the [HTTP measurements](docs/runtime.md#container-review-benchmark).
 API requests carry timing and request IDs even during startup. For slow requests,
 assessment saves, reviewer jobs, exports, conflicts and overload, see [container request diagnostics](docs/runtime.md#request-diagnostics).
-The [threat model](docs/threat-model/README.md) covers trust boundaries, verified controls and remaining production risks.
+The [threat model](docs/threat-model/README.md) covers trust boundaries, verified controls and remaining production risks. Session and SSVC evidence tokens use PyJWT with HS256, preserving existing signed tokens. Session validation also rejects issue times in the future.
 
 See the [screen guide](docs/screens.md) for more screenshots and walkthroughs.
 
@@ -79,6 +79,7 @@ dense annotations, labels, card metadata, body text and headings. Its WOFF2
 subsets live in `frontend/src/assets/fonts/` and bundle with the frontend; the
 licence ships at
 `frontend/public/fonts/OFL.txt`.
+Direct [version lookups](docs/runtime.md#versions-of-local-backends) use an indexed UUID, backfilled on first lookup.
 Historical SQL migrations retain their original checksums; see the
 [migration policy](docs/development.md#sqlite-migrations).
 Dependency diagrams use consistently sized components in a bounded, scrollable view
@@ -89,8 +90,10 @@ Dependency diagrams use consistently sized components in a bounded, scrollable v
 
 - [User management](docs/configuration.md#user-management) with automatic SSO registration, a live user directory grouped into OIDC-managed and preconfigured users and filterable by role, team, and sign-in status, independent reviewer and system administrator permissions and optional team defaults for the review backlog. [Settings](docs/screens.md#settings) includes searchable team group cards, compact team and group multi-select dropdowns and a CVSS rule editor with named metrics and values.
 - Team and global assessments, CVSS rescoring, the analysis response, SSVC prioritization, and exploitation evidence.
+- [Direct project review safeguards](docs/adr/0034-direct-project-assessment-integrity.md) tie approval to the scanned inventory, expose SBOM and matching gaps, and limit automated uploads to their assigned root.
+- Project check reports refresh by version with up to four concurrent reads.
 - Only open cards track viewport changes. Reviewer cards check for available repairs when opened.
-- Bulk assessment repair, audit-backed recovery, and [project archive import/export](docs/review-workflows.md#project-archives) with streamed upload storage, incremental ZIP export and version-by-version import. Each successful import preview can be applied once.
+- Bulk assessment repair, audit-backed recovery, and [project archive import/export](docs/review-workflows.md#project-archives) for Dependency-Track and direct projects, with streamed upload storage, incremental ZIP export and version-by-version import. Each successful import preview can be applied once.
 - An assessment cleanup for inconsistent vulnerabilities: keep one version of
   the assessment for selected findings, or clear stray ones and blocks of
   teams that no longer exist, with a preview before saving
@@ -102,6 +105,12 @@ Dependency diagrams use consistently sized components in a bounded, scrollable v
   which is the record for assessments, and exports them back automatically or
   on request. With `MOSA_EXPORT_MODE=disabled`, mosa marks Dependency-Track
   as read-only in the UI and keeps assessment changes queued locally.
+  Synchronization writes versioned [match results](docs/runtime.md#matching-capacity)
+  to SQLite. Advisory changes trigger new scans only for affected inputs
+  when the inventory, matcher and feed coverage remain stable. Managed reviews
+  wait for a current match. Check reports use the latest imported findings. Direct and managed feed-only assessments commit with their history
+  in one transaction. Only changes requiring delivery enter the outbox.
+  [ADR 0035](docs/adr/0035-sqlite-project-matches.md) covers ownership and recovery.
   See [export modes](docs/import-export.md#export).
   Export removes characters Dependency-Track rejects, including invisible word
   joiners, while preserving local assessment text. Conflict checks use that same
@@ -127,7 +136,7 @@ Dependency diagrams use consistently sized components in a bounded, scrollable v
 
 ## Quick Start
 
-Renovate opens dependency update PRs and merges them after CI passes. The dependency rules preserve the Vue type-checker and Forgejo artifact-upload compatibility ranges.
+Renovate opens dependency update PRs and merges them after CI passes. The dependency rules preserve the Vue type-checker and Forgejo artifact-upload compatibility ranges. TypeScript 7 currently fails in vue-tsc. Frontend minimatch and glob overrides use patched releases for the test tooling; reevaluate them when upstream dependencies update.
 
 Requirements: Python 3.14+, `uv`, `npm`, `pm2`, and Node.js 26 LTS or a newer
 supported Node.js release (24.15+ still works).
@@ -143,7 +152,7 @@ pm2 start ecosystem.config.js --update-env
 | Service | URL |
 | :--- | :--- |
 | Frontend | http://localhost:5173 |
-| Backend API | http://localhost:8000/api/version |
+| Backend API | http://localhost:8000/api/startup (readiness; every other `/api` route needs a sign-in) |
 | Mock Dependency-Track | http://localhost:8081 |
 
 In the local mock stack, choose **Continue as system administrator** to manage users in Settings.
@@ -199,6 +208,7 @@ Use `uv` from the repository root for Python/backend work and `npm` from
 
 | Task | Command |
 | :--- | :--- |
+| Render and open the mosa introduction presentation | VS Code **Run and Debug → mosa: Presentation**, or `./scripts/present-mosa.sh` (requires Quarto) |
 | Run mosa Python tests | `uv run pytest` |
 | Run a focused backend test | `uv run pytest -q tests/test_query_execution_services.py` |
 | Generate backend coverage as in CI | `uv run pytest --cov=. --cov-report=term-missing --cov-report=html` |
@@ -206,7 +216,7 @@ Use `uv` from the repository root for Python/backend work and `npm` from
 | Run focused frontend tests | `cd frontend && npm run test:unit -- --run ProjectView` |
 | Build the frontend | `cd frontend && npm run build` |
 | Run [targeted review workflows](docs/validation.md#automated-checks) | `uv run --frozen python scripts/validate_workflows.py` (add `--workflow W3` for review only, `--docker` for the cached browser image) |
-| Run browser tests | `cd frontend && npm run test:ui` |
+| Run browser tests | `cd frontend && npm run test:ui` (CI concurrency and timeouts: [development guide](docs/development.md#toolchain-and-ci)) |
 | Run real-stack browser tests locally | [Start the integration mocks](docs/development.md#split-backend-and-frontend), then `cd frontend && npm run test:ui:real-stack` |
 | Capture documentation screenshots in Chromium | `cd frontend && npm run test:ui:docs` |
 | [Benchmark HTTP review in Docker (add `--mixed` for archive and bulk work or `--profile` for timings)](docs/runtime.md#container-review-benchmark) | `uv run python scripts/benchmark_container.py --users 4` |
@@ -407,7 +417,7 @@ analysis states, and selectable team/group coverage. Project-review charts
 follow the current filters; the standalone Statistics page uses its project/ID scope. The exploitation section counts KEV-listed groups and EPSS scores, with the status of each source.
 
 The team mapping is organised by team: each team lists its aliases, the
-Dependency-Track projects it owns and component selectors (`name`,
+projects it owns (by project ID; a direct project is `direct:<name>`) and component selectors (`name`,
 `group:name`, `purl::…`, `project:<project>::<selector>`); one team owns the
 catch-all `*` ([ADR 0012](docs/adr/0012-team-centric-mapping.md),
 [format](docs/assessment-model.md#team-mapping)). A
@@ -436,13 +446,16 @@ screen appears for slower filter requests. Repeating a filter with identical res
 Cards entering or leaving the results fade briefly when motion is enabled.
 
 Vulnerability cards use aligned **Status**, **Effective verdict**, **Flags**,
-**Original severity**, and **Current severity** fields. The compact list keeps
+**Original severity**, and **Current severity** fields. Wide list cards show
+all five fields in one row. The compact list keeps
 original and current severity in the same column across rows; workflow signals
 such as **Needs analysis** and **Review needed**, plus CISA KEV, occupy a
 separate Flags field. A labelled left rail follows saved rescored severity,
 falling back to the original. The expanded card uses its available pane width
 for the same five fields. Its assessment header uses the shared dialog styling,
-with the finding ID on the left and controls on the right. The green completion
+with the advisory title beneath the finding ID and controls on the right.
+The source and finding counts align with the controls’ right edge. When the
+metrics move below the title, they span the header. The green completion
 corner appears only in the backlog.
 Opening a finding link from a fresh page keeps that finding selected while the list loads.
 **Back to findings** returns keyboard focus to the finding ID as soon as its row
@@ -526,7 +539,11 @@ version once, then on its change signals, a request, or when it is opened and
 was last read longer ago than the safety interval. Without users it reads
 only what the export and explicit requests need. All of it runs within one
 request budget shared with the export
-([Sync scheduler](docs/runtime.md#sync-scheduler)). Reviewers can request a
+([Sync scheduler](docs/runtime.md#sync-scheduler)). The same scheduler
+follows the versions of direct projects, read from mosa's own uploads
+without that budget
+([Versions of local backends](docs/runtime.md#versions-of-local-backends)).
+Reviewers can request a
 read now (`POST /api/sync/requests`), ask the source to analyse again
 (`POST /api/sync/analysis-requests`) and export now, from the project view's
 Sync menu ([Manual requests](docs/runtime.md#manual-requests)).
@@ -545,16 +562,23 @@ See [OKF validation](docs/development.md#okf-validation) for the CI check.
 | [Development and testing](docs/development.md) | Separate processes, test guidance, toolchain constraints, and CI |
 | [Migration guide](docs/migration.md) | Upgrade an existing installation and migrate archive publishing |
 | [Deployment](docs/deployment.md) | Docker, networking, OIDC sign-in and proxy routing diagnostics, persistent data, and Python runtime images |
-| [Configuration](docs/configuration.md) | Environment variables and defaults |
-| [Screen guide](docs/screens.md) | UI walkthrough and screenshots |
+| [Configuration](docs/configuration.md) | Environment variables and defaults, and [the SQLite files mosa writes](docs/configuration.md#data-files-on-disk): what each holds, whether it is kept or rebuilt, and whether the instance dump includes it |
+| [Screen guide](docs/screens.md) | UI walkthrough and screenshots, including [the Advisory tab](docs/screens.md#advisory-tab): what each advisory source says about a vulnerability and where it is shown |
+| [mosa introduction presentation](docs/presentations/mosa-intro.qmd) | 30-minute Quarto talk on distributed assessment and review in 2.0.3, with an outlook on direct projects and medical-device assurance |
 | [Vulnerability card layout](docs/vulnerability-card-layout.md) | Implemented list and expanded-card layout, field semantics, responsive rules, and acceptance criteria |
 | [Workflow diagrams](docs/workflow-flowcharts.md) | Visual workflow reference |
 | [Import and export](docs/import-export.md) | The local database as the record for assessments, adoption on import, automatic and manual export, failing exports, gone findings and carry-over to replacing components, and history |
 | [SBOM hierarchy](docs/screens.md#sbom-hierarchy) | The dependency tree of a project version's BOM, with its root, depth, shared components and components the root cannot reach |
+| [Direct projects](docs/adr/0038-project-sbom-modes.md) | Projects mosa owns: any number of SBOMs per version, uploaded by CI with the `sbom:upload` token of an automation user (created by a sysadmin, [ADR 0025](docs/adr/0025-automation-users.md)) or by a sysadmin or reviewer in the browser. Each upload is identified by its SBOM's root, and mosa creates a root where an SBOM has none. A direct project is shown on the pages every project has: the project view, the [SBOM hierarchy](docs/screens.md#sbom-hierarchy) and the [CycloneDX export](docs/cyclonedx-export.md) with inventory and VDR. Its own page only [manages the uploaded SBOMs and the versions](docs/screens.md#direct-project-sboms). The project view says which versions the vulnerability check did not cover completely (`GET /api/project/{project_uuid}/vulnerability-check`, [notice](docs/screens.md#vulnerability-check-notice)). A sysadmin can delete a project. Outside the direct project API a direct project is named `direct:<name>` ([ADR 0026](docs/adr/0026-project-namespaces.md)). Findings are the native matcher's AFFECTED verdicts against the advisory mirror, with each vulnerability's identifiers and sources linked, its description, CWEs, CPE criteria and proposed mitigations, every CVSS statement listed (the newest version is primary), and the matching parameters shown. The backend stores, follows, assesses and [archives](docs/review-workflows.md#project-archives) them like the findings of Dependency-Track ([ADR 0038](docs/adr/0038-project-sbom-modes.md), [ADR 0009](docs/adr/0009-native-vulnerability-matcher.md), [ADR 0024](docs/adr/0024-managed-backend-abstraction.md)) |
+| [Project backends](docs/adr/0024-managed-backend-abstraction.md) | The one interface (`ProjectBackend`) behind every project: Dependency-Track and direct projects implement it, and a further backend is one more class. Each project names its backend and its capability flags. One sync scheduler stores and follows the versions of every backend, and an assessment goes to the backend of its version only. The project archive asks a backend for what it needs through `ProjectArchiveBackend`. The record lists the limits that remain |
+| [Project ID, name and type](docs/adr/0027-project-id-label-type.md) | A project has an internal ID, a name people see (its label) and a type: managed (held in Dependency-Track) or direct (held by mosa). Views show the label with an icon for the type and never the ID as a name, so the same name in two backends is two projects told apart by the icon. The ID is the project's name with the namespace of its backend ([ADR 0026](docs/adr/0026-project-namespaces.md)): the plain name for a Dependency-Track project (`dt:<name>` is accepted too), `direct:<name>` for a direct project. It is what links, the team mapping file, saved views and MCP calls carry. The direct project API and the SBOM upload scope use the name without the namespace. Each project list entry carries `mosaProjectId`, `mosaProjectLabel` and `mosaProjectType` |
 | [CycloneDX inventory and VDR](docs/cyclonedx-export.md) | Downloading the BOM and a VDR with assessments in standard fields per project version, the recommendation derived from the fixed versions Dependency-Track holds, the field mapping, and its limits |
-| [Native vulnerability matcher: investigation](docs/vulnerability-matcher-investigation.md) | How Dependency-Track matches today, vulnerability sources including European ones, matching beyond CPE, the chosen design and its plan ([ADR 0009](docs/adr/0009-native-vulnerability-matcher.md)); not built yet |
-| [Version overrides: design](docs/version-overrides-design.md) | Assessing a vulnerability differently per product version on purpose: one base assessment plus marked exceptions ([ADR 0010](docs/adr/0010-version-overrides.md)); design and plan; the marker is stored and kept by every writer, the rest is not built yet |
-| [AI and API access](docs/ai-access.md) | Access tokens, generated MCP discovery in OpenAPI, tools and reference skills, write limits, agent code evidence, and the audit log |
+| [Vulnerability feeds](docs/adr/0009-native-vulnerability-matcher.md) | A local mirror of the public OSV, NVD, EUVD and BSI WID advisory feeds, synced in the background with the changes each feed publishes. EUVD and BSI WID products, versions and CPEs are stored as product specifications ([ADR 0029](docs/adr/0029-publisher-product-specifications.md)); NVD records retain every vulnerable CPE criterion and reach packages through a vendor-checked map derived from the mirror ([ADR 0030](docs/adr/0030-package-product-map.md)); the EUVD and BSI product specifications are not matched yet; its state, licences, a manual sync and **Check all projects again** are under Settings. Direct projects are matched against the mirror: OSV and GHSA records by package, and NVD records of a vendor and product the mirror maps to the package (vendor checked, [section 3.5](docs/vulnerability-matching.md#35-nvd-records-through-the-package-to-product-map)); EUVD and NVD otherwise add aliases and enrichment only. Dependency-Track projects keep Dependency-Track's findings; mosa matches them against the mirror as well and the project view says where the two agree and differ ([how the comparison works](docs/vulnerability-matching.md#7-comparison-with-the-findings-of-another-system), off with `MOSA_FEED_COMPARISON=0`). **Check for vulnerabilities again** in the project view checks one project again |
+| [How components are matched to vulnerabilities](docs/vulnerability-matching.md) | The step-by-step matching rule for direct projects: which components are compared, how package versions decide affected, unknown or not affected, how one vulnerability's records join, and what the verdict does not use ([ADR 0009](docs/adr/0009-native-vulnerability-matcher.md)) |
+| [Proposed prioritization](docs/prioritization-spec.md) and [reviewed product-to-package mapping](docs/product-package-mapping-spec.md) | Separate specifications and acceptance cases for the two outlook items |
+| [Native vulnerability matcher: investigation](docs/vulnerability-matcher-investigation.md) | How Dependency-Track matches today, vulnerability sources including European ones, matching beyond CPE, the design and its plan ([ADR 0009](docs/adr/0009-native-vulnerability-matcher.md)); historical, the built matcher is described in [How components are matched](docs/vulnerability-matching.md) |
+| [Version overrides: design](docs/version-overrides-design.md) | Historical: the former design of version overrides, replaced by [dedicated assessments](docs/assessment-model.md#dedicated-assessments) ([ADR 0033](docs/adr/0033-version-scoped-assessment-records.md)) |
+| [AI and API access](docs/ai-access.md) | Access tokens, generated MCP discovery in OpenAPI, MCP tools and reference skills, write limits, agent code evidence, and the audit log |
 | [Integration API](docs/integration-api-surface.md) | Integration endpoints and contracts |
 | [Backup and restore](docs/backup-and-restore.md) | The instance dump `mosa.dump/1`: export, verify, restore and recovery, encryption at rest, format, JSON Schemas, versioning, and validation rules |
 | [Architecture decisions](docs/adr/README.md) | Accepted and proposed decisions with their implementation status |
@@ -574,4 +598,4 @@ as routing hints; the generic entry point is `skills/project-entrypoint/SKILL.md
 ## Licence and SBOM
 
 [MIT License](LICENSE). The mosa image includes CycloneDX frontend/backend SBOMs,
-served at `/api/sbom` and `/api/sbom/html`.
+served to signed-in users at `/api/sbom` and `/api/sbom/html`.

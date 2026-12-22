@@ -3,8 +3,8 @@
 ``UPCASTERS[(entity, from_n)] = (to_n, function)``. A function takes a record
 of version ``from_n`` and returns one of ``to_n``; it must be pure. The
 reader applies the chain up to the current version and validates after
-upcasting. Every upcaster comes with frozen fixtures of the old version.
-Version 1 is the first version of every entity, so the table is empty.
+upcasting. Every upcaster comes with frozen fixtures of the old version
+(``tests/fixtures/dump-v1`` holds version 1 of every entity it lists).
 """
 
 from collections.abc import Callable
@@ -15,7 +15,17 @@ from .schemas import ENTITY_SCHEMA_VERSIONS
 
 Upcast = Callable[[dict[str, Any]], dict[str, Any]]
 
-UPCASTERS: dict[tuple[str, int], tuple[int, Upcast]] = {}
+
+
+def _access_token_1_to_2(record: dict[str, Any]) -> dict[str, Any]:
+    """Version 2 added the scope ``sbom:upload:<project>``. A version 1 token
+    holds ``read`` and ``write`` only, which mean the same in version 2."""
+    return record
+
+
+UPCASTERS: dict[tuple[str, int], tuple[int, Upcast]] = {
+    ("access_token", 1): (2, _access_token_1_to_2),
+}
 
 
 def upcast_chain(

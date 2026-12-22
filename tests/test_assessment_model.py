@@ -167,14 +167,13 @@ def test_every_field_is_stored_as_it_was_sent():
         "assessed_by": "bob", "reviewed_by": "rita", "reviewed_at_ms": 1794561389026, "assessed_at_ms": 1794561289026,
         "rescored_score": 1.5, "rescored_vector": VECTOR, "ssvc": "ATTEND",
         "ssvc_details": None, "assigned": ["carol", "dave"], "ticket": "EXP-1001",
-        "evidence_reviewed": "yes", "version_coverage": "yes", "historical": False,
-        "copied_from": "Old Team", "details": "Checked the call sites.\n\nSecond paragraph.",
+        "evidence_reviewed": "yes", "version_coverage": "yes", "decides_versions": "p1, p2",
+        "historical": False, "copied_from": "Old Team", "details": "Checked the call sites.\n\nSecond paragraph.",
     }
     sent = {
         "free_text": "Agreed with the supplier.", "pending_review": True,
         "rescored_score": 2.5, "rescored_vector": VECTOR, "teams": [team],
         "response": "WORKAROUND_AVAILABLE",
-        "version_override": {"label": "LTS 2.x", "reason": "Backported fix"},
     }
     stored = normalize_assessment_fields(sent)
     assert stored == {

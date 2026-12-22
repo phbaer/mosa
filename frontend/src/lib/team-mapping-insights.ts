@@ -448,7 +448,8 @@ export const componentCompletions = (text: string, inventory: Inventory, limit =
     const typed = text.trim()
     let prefix = ''
     let query = typed
-    const scoped = /^project:([^:]+)::(.*)$/i.exec(typed)
+    // A project's ID may hold a colon; its part ends at the first '::'.
+    const scoped = /^project:(.+?)::(.*)$/i.exec(typed)
     if (scoped) {
         prefix = `project:${scoped[1]}::`
         query = scoped[2]

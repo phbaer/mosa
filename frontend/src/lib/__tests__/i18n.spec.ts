@@ -4,6 +4,7 @@ import { i18n, resolveLocale, setLocale } from '../i18n'
 import { teamMappingMessages } from '../teamMappingMessages'
 import { projectListMessages } from '../projectListMessages'
 import { statisticsMessages } from '../statisticsMessages'
+import { automationMessages } from '../automationMessages'
 
 describe('locale selection', () => {
     it('keeps the team mapping catalogue complete in every supported language', () => {
@@ -33,6 +34,13 @@ describe('locale selection', () => {
         expect(Object.keys(statisticsMessages.de).sort()).toEqual(englishKeys)
         expect(Object.keys(statisticsMessages.fr).sort()).toEqual(englishKeys)
         expect(Object.keys(statisticsMessages.es).sort()).toEqual(englishKeys)
+    })
+
+    it('keeps the automation catalogue complete in every supported language', () => {
+        const englishKeys = Object.keys(automationMessages['en-GB']).sort()
+        expect(Object.keys(automationMessages.de).sort()).toEqual(englishKeys)
+        expect(Object.keys(automationMessages.fr).sort()).toEqual(englishKeys)
+        expect(Object.keys(automationMessages.es).sort()).toEqual(englishKeys)
     })
 
     it('prefers a saved supported locale', () => {

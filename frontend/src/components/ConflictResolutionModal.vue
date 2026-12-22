@@ -15,7 +15,7 @@
         <div class="flex-1 overflow-y-auto px-4 divide-y divide-gray-700/60">
           <div v-for="(conflict, index) in conflictData || []" :key="conflict.finding_uuid || index" class="py-4">
             <div class="font-bold text-gray-300 mb-2 border-b border-gray-700 pb-1">
-              {{ conflict.project_name }} {{ conflict.project_version }} - {{ conflict.component_name }}
+              {{ projectLabelOfId(conflict.project_name || '') }} {{ conflict.project_version }} - {{ conflict.component_name }}
             </div>
 
             <div class="grid gap-4 sm:grid-cols-2">
@@ -78,6 +78,7 @@
 <script setup lang="ts">
 import { GitMerge } from '@lucide/vue'
 import MosaDialogHeader from './MosaDialogHeader.vue'
+import { projectLabelOfId } from '../lib/projectNames'
 
 withDefaults(defineProps<{
   show: boolean

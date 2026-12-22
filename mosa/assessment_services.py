@@ -11,10 +11,16 @@ from .assessment_model import (
     finding_key,
     render_assessment,
 )
+from .assessment_scopes import Version, decisive_details, unlisted_records
 from .assessment_use_cases import AssessmentRequest
 from .dt_client import DTClient
 from .dt_text import export_text
-from .logic import keep_team_records, with_derived_global_block, with_review_provenance
+from .logic import (
+    keep_team_records,
+    remove_assessment_blocks,
+    with_derived_global_block,
+    with_review_provenance,
+)
 from .ssvc_services import new_record, preserve_record, write_record
 
 DEFAULT_ASSESSMENT_IO_CONCURRENCY = 4
@@ -248,16 +254,32 @@ def build_assessment_payloads(
                 assigned=req.assigned,
                 justification=req.justification,
                 ticket=req.ticket,
+                decides_versions=req.decides_versions,
             )
 
         # Whatever a client left out of its text (a block it did not see, a
         # raw-text edit), a save never loses another team's assessment.
         base = req._stored_details.get(finding_key(instance), existing_details)
         kept_details = keep_team_records(
-            base, final_details_str, saved_team=req.team
+            base,
+            final_details_str,
+            saved_team=req.team,
+            saved_coverage=req.decides_versions,
         )
         if kept_details != final_details_str:
             final_details_str = kept_details
+            aggregated_state = deps.calculate_aggregated_state(final_details_str)
+
+        # A save sends one text for all findings. A dedicated record belongs
+        # only to the findings of its versions: a copy elsewhere would miss
+        # later changes and the record's removal (ADR 0033).
+        unlisted = unlisted_records(final_details_str, Version(str(instance["project_uuid"])))
+        if unlisted:
+            pending = PENDING_REVIEW_MARKER.casefold() in final_details_str.casefold()
+            for team, coverage in unlisted:
+                final_details_str = remove_assessment_blocks(final_details_str, team, coverage)
+            if pending:
+                final_details_str = f"{final_details_str.rstrip()}\n\n{PENDING_REVIEW_MARKER}"
             aggregated_state = deps.calculate_aggregated_state(final_details_str)
 
         # Only a reviewer approves, and only by saying so. Whatever an
@@ -298,6 +320,11 @@ def build_assessment_payloads(
             write_record(final_details_str, ssvc_record)
             if change_ssvc else preserve_record(final_details_str, existing_details)
         )
+        if "[Decides Versions:" in final_details_str:
+            # The finding's state comes from the blocks that decide its version.
+            aggregated_state = deps.calculate_aggregated_state(
+                decisive_details(final_details_str, Version(str(instance["project_uuid"])))
+            )
         payload = {
             "project_uuid": instance["project_uuid"],
             "component_uuid": instance["component_uuid"],

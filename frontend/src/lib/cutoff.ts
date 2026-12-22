@@ -22,7 +22,7 @@ export const CUTOFF_BASIS_OPTIONS: ReadonlyArray<{ value: CutoffBasis, label: st
         value: 'attributed',
         label: 'First attributed',
         purpose: 'postmarket: since when monitoring knows of it',
-        detail: 'When Dependency-Track first attributed it to the component in any version of the project: since when monitoring knows of it, which starts the 30/60-day clocks',
+        detail: 'When it was first attributed to the component in any version of the project: since when monitoring knows of it, which starts the 30/60-day clocks',
         help: 'FDA postmarket guidance (Dec 2016, §VI.B): for uncontrolled risk, communicate within 30 days and fix within 60 days of learning of a vulnerability. Use to track what monitoring found after a date.',
     },
 ]
@@ -105,18 +105,6 @@ export const cutoffLabel = (cutoff: string, mode: CutoffMode, basis: CutoffBasis
         : normalized
     const name = basis === 'attributed' ? 'First attributed' : 'Published'
     return `${name} ${mode === 'after' ? 'after' : 'by'} ${when}`
-}
-
-/** A finding's date on a basis. */
-export const findingCutoffDate = (
-    finding: { published_ms?: number | null, first_seen_ms?: number | null },
-    basis: CutoffBasis,
-): number | null => (basis === 'attributed' ? finding.first_seen_ms : finding.published_ms) ?? null
-
-/** Whether a finding's first-seen time is beyond the cutoff (shown marked). */
-export const isAfterCutoff = (firstSeenMs: number | null | undefined, cutoff: string, now: number = Date.now()) => {
-    const end = cutoffEndMs(cutoff, now)
-    return end != null && firstSeenMs != null && firstSeenMs >= end
 }
 
 /**

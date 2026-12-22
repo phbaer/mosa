@@ -11,8 +11,6 @@ from typing import Any
 from .assessment_model import RESPONSE_TAG_PATTERN, analysis_response
 from .assessment_restore_services import refresh_group_restore_metadata
 from .assessment_scopes import (
-    INCONSISTENCY_REASON_VERSION_OVERRIDE_LABEL_MISMATCH,
-    INCONSISTENCY_REASON_VERSION_OVERRIDE_PARTIAL,
     ScopeView,
     assessment_scopes,
     combine_lifecycles,
@@ -23,6 +21,7 @@ from .assessment_scopes import (
 from .assessment_scopes import finding_key as scope_finding_key
 from .assessment_snapshot_services import build_assessment_group_index
 from .dt_client import DTClient
+from .evidence_services import advisory_ssvc
 from .first_seen import annotate_first_seen, parse_timestamp_ms
 from .grouped_vuln_summary_index_services import (
     build_grouped_vuln_summary_cache_key,
@@ -41,7 +40,9 @@ from .logic import (
     global_decision,
     without_historical_blocks,
 )
+from .project_backends import with_direct_versions
 from .request_diagnostics import trace_operation
+from .ssvc_enrichment_services import get_service as get_ssvc_enrichment_service
 from .task_group_query_services import build_task_group_query_index
 
 
@@ -186,10 +187,6 @@ _COMPARISON_IGNORED_TAGS = [
     # Which versions a team looked at is a note on its review, not part of
     # the decision the findings must agree on.
     r"\[Version Coverage:\s*[^\]]*\]",
-    # The override marker says which scope a finding belongs to; findings
-    # are compared within their scope, and the reason on its own.
-    r"\[Version Override:\s*[^\]]*\]",
-    r"\[Override Reason:\s*[^\]]*\]",
 ]
 
 
@@ -665,12 +662,11 @@ def _build_group_list_metadata(
         team for team in normalized_tags if team.casefold() != "unassigned"
     ]
     scopes_metadata: list[dict[str, Any]] | None = None
-    if view.has_overrides:
-        lifecycle, inconsistency_reasons, scopes_metadata, primary = _scoped_lifecycle(
+    if view.has_dedicated:
+        lifecycle, inconsistency_reasons, scopes_metadata = _scoped_lifecycle(
             group, view, team_mapping, required_teams
         )
-        if primary is not None:
-            summary = {**summary, "technical_state": primary["technical_state"]}
+        summary = {**summary, "technical_state": _worst_scope_state(scopes_metadata)}
     else:
         inconsistency_reasons = _derive_group_inconsistency_reasons(group, summary)
         lifecycle = _derive_group_lifecycle(
@@ -765,9 +761,6 @@ def _build_group_list_metadata(
     }
     if scopes_metadata is not None:
         metadata["assessment_scopes"] = scopes_metadata
-        metadata["override_gaps"] = [
-            key for scope in scopes_metadata for key in scope["override_gaps"]
-        ]
     return metadata
 
 
@@ -791,14 +784,12 @@ def _scoped_lifecycle(
     view: ScopeView,
     team_mapping: dict[str, Any],
     required_teams: list[str],
-) -> tuple[str, list[str], list[dict[str, Any]], dict[str, Any] | None]:
-    """Lifecycle and reasons with version overrides: the rules run inside
-    each scope, and the results are combined (ADR 0010 section 5)."""
+) -> tuple[str, list[str], list[dict[str, Any]]]:
+    """Lifecycle and reasons with dedicated records: the rules run inside
+    each scope, and the results are combined (ADR 0033)."""
     reasons: list[str] = []
     lifecycles: list[str] = []
     scopes: list[dict[str, Any]] = []
-    primary_scope = view.primary
-    primary: dict[str, Any] | None = None
 
     def add(reason: str) -> None:
         if reason not in reasons:
@@ -810,13 +801,6 @@ def _scoped_lifecycle(
         part = scoped_group(group, scope.instances)
         summary = _build_assessment_summary(part)
         scope_reasons = _derive_group_inconsistency_reasons(part, summary)
-        if scope.partial:
-            scope_reasons.append(INCONSISTENCY_REASON_VERSION_OVERRIDE_PARTIAL)
-        if (
-            scope.reason_mismatch
-            and INCONSISTENCY_REASON_ASSESSMENT_DETAILS_MISMATCH not in scope_reasons
-        ):
-            scope_reasons.append(INCONSISTENCY_REASON_ASSESSMENT_DETAILS_MISMATCH)
         teams = _scope_required_teams(scope.instances, team_mapping, required_teams)
         lifecycle = _derive_group_lifecycle(
             part, summary, teams, scope_reasons, team_mapping
@@ -834,16 +818,24 @@ def _scoped_lifecycle(
             "lifecycle": lifecycle,
             "required_teams": teams,
             "inconsistency_reasons": scope_reasons,
-            "override_gaps": list(scope.gaps),
             "technical_state": summary["technical_state"],
         }
         scopes.append(entry)
-        if scope is primary_scope:
-            primary = entry
-    if view.ambiguous:
-        add(INCONSISTENCY_REASON_VERSION_OVERRIDE_LABEL_MISMATCH)
-    lifecycle = combine_lifecycles(lifecycles, ambiguous=bool(view.ambiguous))
-    return lifecycle, reasons, scopes, primary
+    lifecycle = combine_lifecycles(lifecycles)
+    return lifecycle, reasons, scopes
+
+
+def _worst_scope_state(scopes: list[dict[str, Any]]) -> str:
+    """The verdict of a vulnerability with dedicated records: the worst of its
+    scopes' decisions (ADR 0033), so an affected version is never hidden."""
+    decided = [
+        scope["technical_state"] for scope in scopes if scope["technical_state"] != "NOT_SET"
+    ]
+    return min(
+        decided,
+        key=lambda state: (STATE_PRIORITY.get(state, 10), str(state)),
+        default="NOT_SET",
+    )
 
 
 def _summarize_component(component: dict[str, Any]) -> dict[str, Any]:
@@ -853,6 +845,7 @@ def _summarize_component(component: dict[str, Any]) -> dict[str, Any]:
         "project_version": component.get("project_version"),
         "component_name": component.get("component_name"),
         "component_version": component.get("component_version"),
+        "matched_version": component.get("matched_version"),
         "component_uuid": component.get("component_uuid"),
         "vulnerability_uuid": component.get("vulnerability_uuid"),
         "finding_uuid": component.get("finding_uuid"),
@@ -883,6 +876,14 @@ def _summarize_component(component: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _ssvc_snapshot() -> dict[str, Any]:
+    """The SSVC cache as one read-only snapshot. Unavailable cache means no advisory values, never a failure."""
+    try:
+        return get_ssvc_enrichment_service().filter_snapshot()
+    except Exception:  # the summary must not fail on the optional enrichment cache
+        return {"unavailable": True, "entries": {}}
+
+
 def summarize_grouped_vulnerabilities(
     groups: list[dict[str, Any]],
     team_mapping: dict[str, Any],
@@ -890,6 +891,7 @@ def summarize_grouped_vulnerabilities(
     refresh_restore: bool = True,
 ) -> list[dict[str, Any]]:
     summaries: list[dict[str, Any]] = []
+    ssvc_snapshot = _ssvc_snapshot()
     for group in groups:
         # Freshly grouped findings already carry this metadata. Other callers
         # can pass a group edited in memory, so refresh by default.
@@ -903,6 +905,17 @@ def summarize_grouped_vulnerabilities(
                 "description",
                 "cwes",
                 "recommendation",
+                # Advisory facts from the matcher's records (direct projects); absent for Dependency-Track.
+                "descriptions",
+                "severities",
+                "cpes",
+                "products",
+                "links",
+                "mitigations",
+                "advisory_sources",
+                "sharedWith",
+                "mosaSource",
+                "mosaFoundBy",
                 "severity",
                 "original_severity",
                 "ssvc_summary",
@@ -921,6 +934,8 @@ def summarize_grouped_vulnerabilities(
                 "assessment_restore_status",
             ]
         }
+        # CISA's SSVC exploitation values from the cache, for direct and Dependency-Track groups alike.
+        summary["ssvc_advisories"] = advisory_ssvc(group, ssvc_snapshot)
         view = assessment_scopes(group)
         if "non_compliant_lifecycle" in group:
             summary["non_compliant_lifecycle"] = group["non_compliant_lifecycle"]
@@ -1195,7 +1210,9 @@ async def process_grouped_vulns_task(
         deps.notify_task_update(task_id)
         deps.logger.info("Task %s started for grouped vulnerabilities", task_id)
 
-        projects = await deps.cache_manager.get_projects(client, name)
+        projects = await with_direct_versions(
+            client, name, await deps.cache_manager.get_projects(client, name)
+        )
         if name:
             versions = [project for project in projects if project.get("name") == name]
         else:

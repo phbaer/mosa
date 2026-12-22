@@ -189,6 +189,32 @@ def test_the_history_task_reads_every_finding_in_view(
     main.tasks.pop(task_id, None)
 
 
+def test_the_history_task_does_not_ask_the_source_about_a_direct_version(
+    client, reviewer, mock_dt_client, monkeypatch
+):
+    """Dependency-Track keeps no history of a version a local backend holds,
+    so its findings are left out before the source is asked."""
+    _source_client(monkeypatch, mock_dt_client)
+    remote = _instance("c-1", "v-1", details=KEPT)
+    direct = _instance("c-2", "v-2", details=KEPT, project="direct-version")
+    monkeypatch.setattr(
+        main.cache_manager, "local_project_versions",
+        lambda: [{"uuid": "direct-version", "name": "direct:shop", "version": "1", "mosaSource": "direct"}],
+    )
+    task_id = _task([_group("CVE-1", remote), _group("CVE-2", direct)])
+    mock_dt_client.get_assessment_history.return_value = []
+
+    started = client.post(
+        "/api/bulk-workflows/sources/history-task", json={"task_id": task_id, "filters": {}}
+    )
+    assert started.status_code == 200, started.text
+    assert _wait(client, started.json()["task_id"])["status"] == "completed"
+
+    asked = [call.args[0] for call in mock_dt_client.get_assessment_history.await_args_list]
+    assert asked == [remote["project_uuid"]]
+    main.tasks.pop(task_id, None)
+
+
 def test_the_history_task_is_for_reviewers_only(client, mock_dt_client):
     task_id = _task([_group("CVE-1", _instance("c-1", "v-1"))])
     main.app.dependency_overrides[main.get_current_user] = lambda: "rita"

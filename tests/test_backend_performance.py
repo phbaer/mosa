@@ -23,7 +23,7 @@ def measure(record_testsuite_property):
 @pytest.fixture
 def queue(make_cache_manager, tmp_path):
     manager = make_cache_manager(base_path=str(tmp_path / "benchmark"))
-    manager._save_project_cache(manager._projects_path(), [{"uuid": "queued-project"}])
+    manager._save_project_cache(manager._projects_ref(), [{"uuid": "queued-project"}])
     manager.assessment_outbox.enqueue_many([
         {
             "project_uuid": "queued-project",

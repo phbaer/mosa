@@ -41,18 +41,20 @@ onMounted(load)
 </script>
 
 <template>
-    <form class="mb-4 rounded border border-gray-700 p-3" @submit.prevent="save">
-        <fieldset :disabled="busy" class="space-y-2">
-            <legend class="font-semibold">{{ t('settings.assessmentEmails.title') }}</legend>
-            <template v-if="draft && saved">
-                <label class="flex items-center gap-2"><input v-model="draft.display" type="checkbox">{{ t('settings.assessmentEmails.display') }}</label>
-                <label class="flex items-center gap-2"><input v-model="draft.export" type="checkbox">{{ t('settings.assessmentEmails.export') }}</label>
-                <label class="flex items-center gap-2"><input v-model="draft.export_agent_label" type="checkbox">{{ t('settings.exportAgentLabel') }}</label>
-                <p class="text-xs text-gray-400">{{ t('settings.assessmentEmails.history') }}</p>
-                <button class="rounded border px-3 py-1 disabled:opacity-50" :disabled="draft.display === saved.display && draft.export === saved.export && draft.export_agent_label === saved.export_agent_label">{{ t('settings.panels.saveChanges') }}</button>
-            </template>
-            <p v-else-if="!error" role="status">{{ t('common.loading') }}</p>
-            <p v-if="error" role="alert">{{ error }} <button type="button" class="underline" @click="load">{{ t('common.refresh') }}</button></p>
-        </fieldset>
-    </form>
+    <section class="space-y-4 rounded-lg border border-gray-700 bg-gray-800 p-6 shadow-lg">
+        <form @submit.prevent="save">
+            <fieldset :disabled="busy" class="space-y-2" aria-labelledby="assessment-email-settings-title">
+                <h2 id="assessment-email-settings-title" class="text-lg font-semibold">{{ t('settings.assessmentEmails.title') }}</h2>
+                <template v-if="draft && saved">
+                    <label class="flex items-center gap-2"><input v-model="draft.display" type="checkbox">{{ t('settings.assessmentEmails.display') }}</label>
+                    <label class="flex items-center gap-2"><input v-model="draft.export" type="checkbox">{{ t('settings.assessmentEmails.export') }}</label>
+                    <label class="flex items-center gap-2"><input v-model="draft.export_agent_label" type="checkbox">{{ t('settings.exportAgentLabel') }}</label>
+                    <p class="text-xs text-gray-400">{{ t('settings.assessmentEmails.history') }}</p>
+                    <button class="rounded border px-3 py-1 disabled:opacity-50" :disabled="draft.display === saved.display && draft.export === saved.export && draft.export_agent_label === saved.export_agent_label">{{ t('settings.panels.saveChanges') }}</button>
+                </template>
+                <p v-else-if="!error" role="status">{{ t('common.loading') }}</p>
+                <p v-if="error" role="alert">{{ error }} <button type="button" class="underline" @click="load">{{ t('common.refresh') }}</button></p>
+            </fieldset>
+        </form>
+    </section>
 </template>

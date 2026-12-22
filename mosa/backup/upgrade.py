@@ -52,6 +52,11 @@ def has_unrecognized_database(stores):
     return False
 
 
+def _say(message):
+    """Console line for a step that can take minutes; the server is not up yet, so nothing else shows it."""
+    print(f"[upgrade] {message}", flush=True)
+
+
 def cold_backup(stores, legacy, identity):
     # With all instance and export locks held, WAL and rollback journals can
     # be copied alongside their DB without interpreting the previous schema.
@@ -60,6 +65,7 @@ def cold_backup(stores, legacy, identity):
         paths.update(Path(store.path + suffix) for suffix in ("", "-wal", "-journal"))
     paths.update(Path(item.path) for item in stores.config)
     target = Path(get_backup_path()) / f"mosa-before-upgrade-{uuid.uuid4().hex}.cold.zip"
+    _say(f"Copying {len(paths)} files of the existing data into {target} (no dump could be made of the previous schema).")
     members = {}
     with atomic_output(str(target)) as handle:
         with zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -74,6 +80,7 @@ def cold_backup(stores, legacy, identity):
                     members[member] = str(path)
             archive.writestr("manifest.json", json.dumps({"target_image": identity, "files": members}, indent=2))
         handle.flush()
+        _say("Verifying the copied files.")
         with zipfile.ZipFile(f"/proc/self/fd/{handle.fileno()}") as archive:
             if archive.testzip() is not None:
                 raise DumpError("upgrade", "Cold backup failed verification")
@@ -98,13 +105,17 @@ def prepare_upgrade():
         existing = any(Path(item.path).exists() for item in (*stores.sqlite_records, *stores.config))
         backup = None
         if legacy or existing:
+            _say("A new image is starting on existing data. Making a backup before any migration runs; "
+                 "this can take several minutes on a large instance.")
             if not legacy and not has_unrecognized_database(stores):
                 try:
+                    _say("Exporting the instance dump.")
                     result = export_dump(label="mosa-before-upgrade", reason="scheduled", stores=stores)
                 except DumpError as exc:
                     if exc.code != "E1":
                         raise
                 else:
+                    _say("Verifying the dump.")
                     verified = verify_dump(result.path, allow_unknown=False)
                     if verified.errors:
                         raise DumpError("upgrade", str(verified.errors[0]))

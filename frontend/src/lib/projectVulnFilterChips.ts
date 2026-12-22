@@ -1,3 +1,4 @@
+import { FOUND_BY_LABELS, type FoundBySource } from './foundBy'
 import { cardFlagLabel } from './cardFlags'
 import { REOPEN_REASON_LABELS } from './assessmentReopening'
 import { cutoffLabel, cutoffPurpose } from './cutoff'
@@ -13,6 +14,7 @@ export type ActiveFilterChipKey =
     | 'lifecycle'
     | 'analysis'
     | 'inconsistencyReason'
+    | 'foundBy'
     | 'teamAssessment'
     | 'dependency'
     | 'id'
@@ -52,6 +54,7 @@ export interface BuildActiveFilterChipsInput {
     lifecycleOptions: readonly ProjectVulnFilterOption[]
     teamAssessmentFilter?: string
     inconsistencyReasonFilters?: readonly InconsistencyReason[]
+    foundByFilters?: readonly FoundBySource[]
     inconsistencyReasonOptions?: readonly ProjectVulnFilterOption[]
     analysisFilters: readonly string[]
     analysisOptions: readonly ProjectVulnFilterOption[]
@@ -113,6 +116,7 @@ export interface HasCustomProjectVulnFilterStateInput {
     lifecycleFilters: readonly string[]
     teamAssessmentFilter?: string
     inconsistencyReasonFilters?: readonly InconsistencyReason[]
+    foundByFilters?: readonly FoundBySource[]
     defaultLifecycleFilters: readonly string[]
     analysisFilters: readonly string[]
     defaultAnalysisFilters: readonly string[]
@@ -161,6 +165,7 @@ export function buildActiveFilterChips({
     lifecycleOptions,
     teamAssessmentFilter = 'ANY',
     inconsistencyReasonFilters = [],
+    foundByFilters = [],
     inconsistencyReasonOptions = [],
     analysisFilters,
     analysisOptions,
@@ -219,6 +224,9 @@ export function buildActiveFilterChips({
                 : `Conflict: ${summarizedSelection(inconsistencyReasonFilters, inconsistencyReasonOptions, 'Any reason')}`,
         })
     }
+    if (foundByFilters.length > 0) {
+        chips.push({ key: 'foundBy', label: `Found by: ${foundByFilters.map(source => FOUND_BY_LABELS[source]).join(', ')}` })
+    }
     if (newFindingsOnly) chips.push({ key: 'newFindings', label: 'New findings' })
     if (reopenedOnly || reopenReasonFilter) chips.push({ key: 'reopened', label: reopenReasonFilter ? `Reopened: ${REOPEN_REASON_LABELS[reopenReasonFilter] || reopenReasonFilter}` : 'Reopened after approval' })
     if (originalSeverityFilters.length) chips.push({ key: 'originalSeverity', label: `Original severity: ${originalSeverityFilters.join(', ')}` })
@@ -275,6 +283,7 @@ export function hasCustomProjectVulnFilterState({
     teamAssessmentFilter = 'ANY',
     defaultTeamAssessmentFilter = 'ANY',
     inconsistencyReasonFilters = [],
+    foundByFilters = [],
     defaultLifecycleFilters,
     analysisFilters,
     defaultAnalysisFilters,
@@ -308,6 +317,7 @@ export function hasCustomProjectVulnFilterState({
         || !sameStringSet(lifecycleFilters, defaultLifecycleFilters)
         || teamAssessmentFilter !== defaultTeamAssessmentFilter
         || inconsistencyReasonFilters.length > 0
+        || foundByFilters.length > 0
         || !sameStringSet(analysisFilters, defaultAnalysisFilters)
         || !sameStringSet(dependencyFilters, defaultDependencyFilters)
 }

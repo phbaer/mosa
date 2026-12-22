@@ -5,6 +5,7 @@ import { ref, computed, useId, nextTick } from 'vue'
 import { ArrowDown, ArrowUp, ChevronDown, LayoutList } from '@lucide/vue'
 import CustomSelect from './CustomSelect.vue'
 import { REOPEN_REASON_LABELS } from '../lib/assessmentReopening'
+import { FOUND_BY_LABELS, FOUND_BY_SOURCES, type FoundBySource } from '../lib/foundBy'
 import FacetFilter from './FacetFilter.vue'
 import TeamFilter from './TeamFilter.vue'
 import CutoffFilter from './CutoffFilter.vue'
@@ -128,6 +129,7 @@ const hasTeamSelection = computed(() => !!(props.filters.teamFilters?.length || 
 // Progressive disclosure: the summaries say how many hidden filters are set.
 const moreActiveCount = computed(() => [
     (props.filters.inconsistencyReasonFilters || []).length > 0,
+    (props.filters.foundByFilters || []).length > 0,
     !!props.filters.newFindingsOnly,
     !!props.filters.reopenedOnly || !!props.filters.reopenReasonFilter,
     (props.filters.originalSeverityFilters || []).length > 0,
@@ -187,6 +189,14 @@ const toggleInconsistencyReasonFilter = (value: InconsistencyReason) => {
     if (idx >= 0) current.splice(idx, 1)
     else current.push(value)
     updateFilter('inconsistencyReasonFilters', current)
+}
+
+const toggleFoundByFilter = (value: FoundBySource) => {
+    const current = [...(props.filters.foundByFilters || [])]
+    const idx = current.indexOf(value)
+    if (idx >= 0) current.splice(idx, 1)
+    else current.push(value)
+    updateFilter('foundByFilters', current)
 }
 
 const toggleAnalysisFilter = (val: string) => {
@@ -628,6 +638,22 @@ const cutoffCount = computed(() => facets.value.cutoff ?? props.resultCounts.tot
                                 </div>
                             </div>
 
+                            <div class="space-y-1" data-testid="filter-found-by">
+                                <label class="text-micro font-medium text-gray-500 uppercase tracking-widest">Found by</label>
+                                <div class="flex flex-wrap gap-1.5 items-center">
+                                    <button
+                                        v-for="source in FOUND_BY_SOURCES"
+                                        :key="source"
+                                        type="button"
+                                        @click="toggleFoundByFilter(source)"
+                                        :aria-pressed="(props.filters.foundByFilters || []).includes(source)"
+                                        :class="chipClass((props.filters.foundByFilters || []).includes(source), 'bg-indigo-500/20 text-indigo-200 border-indigo-400/30')"
+                                    >
+                                        {{ FOUND_BY_LABELS[source] }}
+                                    </button>
+                                </div>
+                            </div>
+
                             <div class="space-y-2">
                                 <button type="button" data-testid="filter-reopened"
                                     @click="emit('update:filters', { ...props.filters, reopenedOnly: !props.filters.reopenedOnly, reopenReasonFilter: '' })"
@@ -724,10 +750,10 @@ const cutoffCount = computed(() => facets.value.cutoff ?? props.resultCounts.tot
                 </div>
 
                 <div v-else class="space-y-3" data-testid="stats-sidebar-results">
+                    <h3 class="text-sm font-bold">Filtered statistics</h3>
                     <div class="space-y-3" data-testid="stats-sidebar-summary">
                     <div class="relative mosa-surface-shadow bg-gray-700/20 border border-gray-600/30 rounded-2xl p-3 backdrop-blur-sm">
-                        <h3 class="text-sm font-bold">Filtered statistics</h3>
-                        <div class="flex items-center gap-2 px-3 py-1.5 my-2 bg-blue-500/10 border border-blue-500/20 rounded-lg">
+                        <div class="flex items-center gap-2 px-3 py-1.5 mb-2 bg-blue-500/10 border border-blue-500/20 rounded-lg">
                             <LayoutList :size="12" class="text-blue-400" />
                             <span class="text-micro font-black text-blue-400 uppercase tracking-widest">{{ props.countsUpdating ? 'Updating…' : props.resultCounts.total === 1 ? '1 vulnerability' : `${props.resultCounts.total} Vulnerabilities` }}</span>
                         </div>
@@ -920,7 +946,7 @@ const cutoffCount = computed(() => facets.value.cutoff ?? props.resultCounts.tot
                                 <span class="text-gray-500">Pending</span>
                                 <span :class="['font-medium tabular-nums', props.cacheStatusDetail.pending_updates > 0 ? 'text-amber-300' : 'text-gray-300']">{{ props.cacheStatusDetail.pending_updates }}</span>
                             </div>
-                            <div v-if="(props.cacheStatusDetail.failed_exports ?? 0) > 0" class="flex justify-between" title="Exports to Dependency-Track whose last attempt failed. Reviewers can inspect them under Settings → Export.">
+                            <div v-if="(props.cacheStatusDetail.failed_exports ?? 0) > 0" class="flex justify-between" title="Exports whose last attempt failed. Reviewers can inspect them under Settings → Export.">
                                 <span class="text-gray-500">Failing</span>
                                 <span class="font-medium tabular-nums text-red-300">{{ props.cacheStatusDetail.failed_exports }}</span>
                             </div>

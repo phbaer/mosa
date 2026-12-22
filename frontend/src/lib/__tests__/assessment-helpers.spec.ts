@@ -1,12 +1,12 @@
 
 import { describe, it, expect } from 'vitest';
 import parserCasesJson from './fixtures/assessment_parser_cases.json'
-import { parseAssessmentBlocks, constructAssessmentDetails, mergeTeamAssessment, buildBulkSyncDetails, getGroupLifecycle, getGroupInconsistencyReasons, getAssessmentSyncDraft, getAssessedTeams, normalizeTags, assessmentTextToFields, assessmentTextKey, sanitizeAssessmentDetails, withoutHistoricalBlocks, markAssessmentBlocksHistorical, parseVersionOverride } from '../assessment-helpers';
+import { parseAssessmentBlocks, constructAssessmentDetails, mergeTeamAssessment, buildBulkSyncDetails, getGroupLifecycle, getGroupInconsistencyReasons, getAssessmentSyncDraft, getAssessedTeams, normalizeTags, assessmentTextToFields, assessmentTextKey, sanitizeAssessmentDetails, withoutHistoricalBlocks, markAssessmentBlocksHistorical } from '../assessment-helpers';
 import { renderAssessmentFields } from './assessmentFieldsText';
 
 // Kept inside the frontend tree: the Docker image builds the frontend
 // without the repository's tests/ folder.
-const parserCases = parserCasesJson as Array<{ name: string; text: string; blocks: any[]; version_override?: any }>
+const parserCases = parserCasesJson as Array<{ name: string; text: string; blocks: any[] }>
 
 describe('Assessment Helpers', () => {
     describe('getGroupLifecycle', () => {
@@ -390,17 +390,16 @@ Details A`;
             expect(teamA?.details).toBe('My actual rationale');
         });
 
-        it.each(parserCases)('reads "$name" as the server does', ({ text, blocks, version_override }) => {
+        it.each(parserCases)('reads "$name" as the server does', ({ text, blocks }) => {
             // fixtures/assessment_parser_cases.json is also read by
             // test_logic.py. Text before the first header is the client's
             // legacy General block; the server keeps it apart. Tags that are
-            // fields of their own (response, version override) make none.
+            // fields of their own (the response) make none.
             let read = parseAssessmentBlocks(text)
             const legacy = read[0]
             if (!text.trimStart().startsWith('---') && legacy?.team === 'General' && legacy.user === 'Unknown') {
                 read = read.slice(1)
             }
-            if (version_override !== undefined) expect(parseVersionOverride(text)).toEqual(version_override)
             expect(read.map(block => ({
                 team: block.team,
                 state: block.state,
@@ -862,7 +861,7 @@ My Policy Comment: track this carefully`
                         team: 'General', state: 'NOT_AFFECTED', justification: 'CODE_NOT_REACHABLE',
                         assessed_by: 'alice', reviewed_by: null, reviewed_at_ms: null, assessed_at_ms: null,
                         rescored_score: null, rescored_vector: null, ssvc: null, ssvc_details: null,
-                        assigned: [], ticket: null, evidence_reviewed: null, version_coverage: null,
+                        assigned: [], ticket: null, evidence_reviewed: null, version_coverage: null, decides_versions: null,
                         historical: false, copied_from: null, details: 'Not reachable.',
                     },
                     {
@@ -870,7 +869,7 @@ My Policy Comment: track this carefully`
                         assessed_by: 'bob', reviewed_by: null, reviewed_at_ms: null, assessed_at_ms: 1794561289026,
                         rescored_score: null, rescored_vector: null, ssvc: null, ssvc_details: null,
                         assigned: ['carol', 'dave'], ticket: 'EXP-1001', evidence_reviewed: 'yes',
-                        version_coverage: 'yes', historical: true, copied_from: 'Old Team',
+                        version_coverage: 'yes', decides_versions: null, historical: true, copied_from: 'Old Team',
                         details: 'See General.',
                     },
                 ],
@@ -887,21 +886,6 @@ My Policy Comment: track this carefully`
             // A rescoring inside a block is that team's, not the finding's.
             expect(fields.rescored_score).toBeNull();
         });
-
-        it('reads the version override as a field, never as text or a General block', () => {
-            const text = [
-                '[Response: UPDATE] [Version Override: LTS 2.x] [Override Reason: Backported fix]',
-                '',
-                '--- [Team: Core] [State: NOT_AFFECTED] [Assessed By: bob] [Justification: NOT_SET] ---',
-                'Checked.',
-            ].join('\n')
-            const fields = assessmentTextToFields(text)
-            expect(fields.version_override).toEqual({ label: 'LTS 2.x', reason: 'Backported fix' })
-            expect(fields.free_text).toBeNull()
-            expect(parseAssessmentBlocks(text).map(block => block.team)).toEqual(['Core'])
-            expect(renderAssessmentFields(fields)).toBe(text)
-            expect(assessmentTextToFields('Plain.').version_override).toBeUndefined()
-        })
 
         it('treats text without team blocks as free text, not as a General assessment', () => {
             expect(assessmentTextToFields('Legacy note.\n[Status: Pending Review]')).toEqual({

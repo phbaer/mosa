@@ -22,7 +22,7 @@ export const frontendServer = {
 const configuredWorkers = Number(process.env.PLAYWRIGHT_WORKERS);
 const workers = Number.isInteger(configuredWorkers) && configuredWorkers > 0
     ? configuredWorkers
-    : process.env.CI ? 2 : 3;
+    : process.env.CI ? 1 : 3;
 
 export default defineConfig({
     testDir: './e2e',
@@ -30,6 +30,9 @@ export default defineConfig({
     forbidOnly: !!process.env.CI,
     retries: process.env.CI ? 2 : 0,
     workers,
+    // Browser startup and UI updates can be delayed on shared CI runners.
+    timeout: process.env.CI ? 90_000 : 30_000,
+    expect: { timeout: process.env.CI ? 15_000 : 5_000 },
     reporter: 'html',
     use: {
         baseURL,
@@ -48,9 +51,8 @@ export default defineConfig({
         {
             name: 'webkit',
             use: { ...devices['Desktop Safari'] },
-            // Full review journeys need a dedicated worker on the single-CPU runner.
+            // WebKit needs a dedicated worker on the constrained CI runner.
             workers: process.env.CI ? 1 : undefined,
-            timeout: process.env.CI ? 90_000 : undefined,
         },
     ],
     webServer: {

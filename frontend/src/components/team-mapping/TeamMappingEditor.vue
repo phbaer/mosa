@@ -45,6 +45,7 @@ import {
 import ChecksPanel from './ChecksPanel.vue'
 import CoverageBrowser, { type AssignFeedback } from './CoverageBrowser.vue'
 import TeamCards from './TeamCards.vue'
+import { projectTextOfId } from '../../lib/projectNames'
 
 const emit = defineEmits<{ saved: []; 'dirty-change': [dirty: boolean] }>()
 const { t } = useI18n()
@@ -249,7 +250,7 @@ const assign = (teamName: string, entries: SuggestedEntry[]) => {
         }))
     teams.value = applyEdits(teams.value, actions)
     lastAssign = { team: teamName, created, actions }
-    const names = entries.map(entry => entry.kind === 'project' ? `project ${entry.value}` : entry.value)
+    const names = entries.map(entry => entry.kind === 'project' ? `project ${projectTextOfId(entry.value)}` : entry.value)
     feedback.value = {
         text: `${created ? `Created team ${teamName} and added` : 'Added'} ${names.join(', ')} to ${teamName}. Not saved yet; the tree shows the result.`,
         canUndo: actions.length > 0,

@@ -4,7 +4,6 @@ import hashlib
 import inspect
 import json
 import os
-import re
 import threading
 import uuid
 from collections.abc import Awaitable, Callable
@@ -61,6 +60,7 @@ from .bulk_workflows.persistence import persist_bulk_changes
 from .cyclonedx_export import (
     DEFAULT_ASSESSMENT_SOURCE,
     DEFAULT_PROPERTY_PREFIX,
+    cyclonedx_download_header,
     valid_property_prefix,
     valid_ticket_prefix,
 )
@@ -69,6 +69,7 @@ from .dt_text import export_text
 from .event_routes import progress_stream
 from .evidence_services import evidence_sources
 from .exploitation_statistics import exploitation_statistics
+from .feed_findings import MatchPending
 from .finding_lifecycle_services import (
     ORIGIN_CARRIED_OVER_BY_ALIAS,
     ORIGIN_CARRIED_OVER_BY_SAME_ISSUE,
@@ -93,6 +94,14 @@ from .logic import (
     without_historical_blocks,
 )
 from .project_archive_services import get_project_archive_path
+from .project_backends import (
+    ManagedBackends,
+    live_project_versions,
+    name_clash,
+    project_list,
+    with_direct_versions,
+)
+from .project_names import canonical_project_name, project_label
 from .query_execution_services import (
     JobCapacity,
     QueryCapacityError,
@@ -178,6 +187,8 @@ class AssessmentDeletionRequest(BaseModel):
     instances: list[dict]
     # A team name, "General", or omitted/null for the whole assessment.
     team: str | None = None
+    # With ``team``: the versions of the dedicated block to delete (ADR 0033).
+    decides_versions: str | None = None
 
 
 class AssessmentChangesRequest(BaseModel):
@@ -259,6 +270,9 @@ class GeneralApiRouteDeps:
     run_group_build: Callable[..., Awaitable[Any]] = asyncio.to_thread
     build_capacity: JobCapacity | None = None
     review_capacity: JobCapacity = field(default_factory=lambda: JobCapacity(4))
+    # Wraps the client a grouped-findings task opens (the managed project
+    # surface, see project_backends.ManagedBackends); identity by default.
+    wrap_dt_client: Callable[[Any], Any] = lambda client: client
     group_query_executor: Any = None
     detail_executor: Any = None
     task_event_hub: Any = None
@@ -1029,7 +1043,7 @@ async def start_grouped_vuln_task(
                 task_id,
                 name,
                 cve,
-                client,
+                deps.wrap_dt_client(client),
                 response_mode,
             )
             await asyncio.to_thread(_finalize_grouped_vuln_task_key, deps, task_id)
@@ -1177,6 +1191,7 @@ GROUP_QUERY_DEFAULTS: dict[str, Any] = {
     "q": "",
     "lifecycle": [],
     "inconsistency_reason": [],
+    "found_by": [],
     "original_severity": [],
     "ssvc": [],
     "evidence": [],
@@ -1252,13 +1267,47 @@ def _register_project_routes(
         user: Annotated[str, Depends(current_user_dependency)],
     ):
         try:
-            return await deps.cache_manager.get_projects(client, name or "")
+            projects = await deps.cache_manager.get_projects(client, name or "")
+            # Direct versions are mosa's own and are never cached as
+            # Dependency-Track projects (ADR 0024).
+            return await project_list(client, name or "", projects)
         except Exception as exc:
             deps.logger.error("Error fetching projects from Dependency-Track: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=503,
                 detail="Dependency-Track unavailable for project search. Please check DT server settings.",
-            )
+            ) from exc
+
+    @router.get("/project/{project_uuid}/vulnerability-check")
+    async def get_vulnerability_check(
+        project_uuid: str,
+        *,
+        client: Annotated[DTClient, Depends(client_dependency)],
+        user: Annotated[str, Depends(current_user_dependency)],
+    ):
+        """What mosa's vulnerability check covered for the version: the
+        ecosystems it checked and those it did not, the components it could
+        not compare, and the verdicts it could not decide.
+
+        For a version another system holds, the feeds are matched as well and
+        ``comparison`` says where they agree with that system's findings and
+        where they differ. ``comparison`` is absent where mosa's check gives
+        the findings. ``report`` is null when nothing is reported: the
+        comparison is turned off, or nobody holds the version."""
+        # Only the router knows which backend holds a version.
+        if not isinstance(client, ManagedBackends):
+            return {"report": None}
+        try:
+            return {"report": await client.check_report(project_uuid)}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            # The version's BOM or findings are not held yet and their system
+            # did not answer.
+            deps.logger.warning("No vulnerability check report: %s", type(exc).__name__)
+            raise HTTPException(
+                status_code=503, detail="The vulnerability check report is not available right now.",
+            ) from exc
 
 
 def _register_task_routes(
@@ -1279,7 +1328,7 @@ def _register_task_routes(
         token = forwardable_bearer(request.headers.get("Authorization"))
         started = await start_grouped_vuln_task(
             deps,
-            name=name,
+            name=canonical_project_name(name),
             cve=cve,
             response_mode=response_mode,
             user=user,
@@ -1335,7 +1384,8 @@ def _register_task_routes(
                         else 0
                     )
 
-                build_payload = lambda: json.dumps(payload, default=str)
+                # ``payload`` is bound per pass, so the function cannot pick up a later one.
+                build_payload = lambda payload=payload: json.dumps(payload, default=str)
                 text = (
                     deps.task_event_hub.serialized_payload(
                         task_id,
@@ -1372,6 +1422,7 @@ def _register_task_routes(
         q: str = "",
         lifecycle: list[str] | None = Query(default=None),
         inconsistency_reason: list[str] | None = Query(default=None),
+        found_by: list[str] | None = Query(default=None),
         original_severity: list[str] | None = Query(default=None),
         ssvc: list[str] | None = Query(default=None),
         evidence: list[str] | None = Query(default=None),
@@ -1439,6 +1490,7 @@ def _register_task_routes(
                     "inconsistency_reason": split_query_values(
                         inconsistency_reason
                     ),
+                    "found_by": split_query_values(found_by),
                     "original_severity": split_query_values(original_severity),
                     "ssvc": split_query_values(ssvc),
                     "evidence": split_query_values(evidence),
@@ -1519,6 +1571,7 @@ def _register_task_routes(
         q: str = "",
         lifecycle: list[str] | None = Query(default=None),
         inconsistency_reason: list[str] | None = Query(default=None),
+        found_by: list[str] | None = Query(default=None),
         original_severity: list[str] | None = Query(default=None),
         ssvc: list[str] | None = Query(default=None),
         evidence: list[str] | None = Query(default=None),
@@ -1581,6 +1634,7 @@ def _register_task_routes(
                     "inconsistency_reason": split_query_values(
                         inconsistency_reason
                     ),
+                    "found_by": split_query_values(found_by),
                     "original_severity": split_query_values(original_severity),
                     "ssvc": split_query_values(ssvc),
                     "evidence": split_query_values(evidence),
@@ -1719,14 +1773,19 @@ def _register_statistics_route(
         client: Annotated[DTClient, Depends(client_dependency)],
         user: Annotated[str, Depends(current_user_dependency)],
     ):
+        if name:
+            name = canonical_project_name(name)
         try:
-            projects = await deps.cache_manager.get_projects(client, name or "")
+            # Every backend's versions: a direct project has statistics as well.
+            projects = await with_direct_versions(
+                client, name or "", await deps.cache_manager.get_projects(client, name or "")
+            )
         except Exception as exc:
             deps.logger.error("Error fetching projects from Dependency-Track: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=503,
                 detail="Dependency-Track unavailable when fetching statistics. Please verify DT server is reachable.",
-            )
+            ) from exc
 
         versions = [p for p in projects if p.get("name") == name] if name else projects
         if not versions:
@@ -2202,7 +2261,8 @@ def _register_assessment_routes(
     @router.get("/ssvc/exploitation")
     async def ssvc_exploitation(
         user: Annotated[str, Depends(current_user_dependency)],
-        cve: Annotated[list[str], Query(max_length=20)] = [],
+        # A new list for each request: a default list in the signature would be shared.
+        cve: Annotated[list[str], Query(default_factory=list, max_length=20)],
         refresh: bool = False,
     ):
         try:
@@ -2320,6 +2380,7 @@ def _register_assessment_routes(
                 deps,
                 req.instances,
                 team=req.team,
+                decides_versions=req.decides_versions,
                 user=user,
                 after_persist=lambda payloads: refresh_after_save(deps, payloads),
             )
@@ -2631,12 +2692,14 @@ def _register_assessment_routes(
         except AssessmentUseCaseError as exc:
             return _assessment_error_response(exc)
 
-
 def _register_dependency_route(
     router: APIRouter,
     deps: GeneralApiRouteDeps,
+    current_user_dependency: Callable[..., Any],
     client_dependency: Callable[..., Any],
 ) -> None:
+    # Both routes read the components of a project version, so both need a
+    # signed-in user: the client dependency alone authenticates nobody.
     @router.get("/project/{project_uuid}/component/{component_uuid}/dependency-chains")
     async def get_dependency_chains(
         response: Response,
@@ -2646,6 +2709,7 @@ def _register_dependency_route(
             int, Query(ge=1, le=1000)
         ] = deps.default_dependency_chain_limit,
         *,
+        user: Annotated[str, Depends(current_user_dependency)],
         client: Annotated[DTClient, Depends(client_dependency)],
     ):
         bom = await deps.cache_manager.get_bom(client, project_uuid)
@@ -2669,6 +2733,7 @@ def _register_dependency_route(
     async def get_sbom_hierarchy(
         project_uuid: str,
         *,
+        user: Annotated[str, Depends(current_user_dependency)],
         client: Annotated[DTClient, Depends(client_dependency)],
     ):
         """Dependency tree of the project's BOM, placed by depth from the root."""
@@ -2746,6 +2811,7 @@ def _register_cyclonedx_routes(
         team_mapping = load_team_mapping() if callable(load_team_mapping) else {}
         unowned = normalize_team_values((team_mapping or {}).get("*"))
         try:
+            # The inventory is the stored BOM, whichever backend holds the version.
             document = await deps.cache_manager.export_cyclonedx(
                 client,
                 project_uuid,
@@ -2756,6 +2822,8 @@ def _register_cyclonedx_routes(
                 unowned_teams=unowned,
                 ticket_prefixes=tickets,
             )
+        except MatchPending:
+            raise
         except Exception as exc:
             deps.logger.error("CycloneDX export of %s failed: %s", project_uuid, type(exc).__name__)
             raise HTTPException(
@@ -2769,10 +2837,7 @@ def _register_cyclonedx_routes(
             )
         headers = {}
         if download:
-            safe = re.sub(r"[^A-Za-z0-9._-]+", "_", label).strip("_") or project_uuid
-            headers["Content-Disposition"] = (
-                f'attachment; filename="{safe}.{variant}.cdx.json"'
-            )
+            headers["Content-Disposition"] = cyclonedx_download_header(label, variant)
         return Response(
             content=json.dumps(document, ensure_ascii=False),
             media_type="application/vnd.cyclonedx+json",
@@ -2811,14 +2876,35 @@ def _register_cyclonedx_routes(
         client: Annotated[DTClient, Depends(client_dependency)],
         user: Annotated[str, Depends(current_user_dependency)],
     ):
-        """The same documents, addressed by product name and version."""
-        try:
-            projects = await deps.cache_manager.get_projects(client, name)
-        except Exception as exc:
+        """The same documents, addressed by the project's full name and its
+        version."""
+        name = canonical_project_name(name)
+        # A full name must mean one backend. The stored project list answers
+        # that without a request to Dependency-Track.
+        stored = await asyncio.to_thread(deps.cache_manager.get_cached_project_versions)
+        clash = await name_clash(client, name, stored)
+        if clash is not None:
+            deps.logger.warning("Refused a CycloneDX export by name: %r is ambiguous (%s)", name, clash.describe())
             raise HTTPException(
-                status_code=503,
-                detail="Dependency-Track unavailable for project search.",
-            ) from exc
+                status_code=409,
+                detail=f"The project name {name} is ambiguous: {clash.describe()}. "
+                "Use the export of the project version instead.",
+            )
+        # A project of a backend mosa can list itself is found there, and
+        # Dependency-Track is not asked for it (ADR 0038). Any other name is
+        # looked up in Dependency-Track, which may hold a project that is
+        # literally named like another backend's.
+        projects = await live_project_versions(client, name)
+        if projects is None:
+            try:
+                projects = await deps.cache_manager.get_projects(client, name)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Dependency-Track unavailable for project search.",
+                ) from exc
+        # A version nobody lists does not exist, also one without uploads: an
+        # empty inventory would look like a version that has no components.
         match = next(
             (
                 project for project in projects or []
@@ -2833,7 +2919,8 @@ def _register_cyclonedx_routes(
             )
         return await export(
             client, str(match["uuid"]), variant, assessment_source, property_prefix,
-            ticket_prefixes, download, f"{name}-{version}",
+            # The file is named after the label; the ID is not a name (ADR 0027).
+            ticket_prefixes, download, f"{project_label(name)}-{version}",
         )
 
 
@@ -2851,33 +2938,25 @@ def _register_gone_findings_routes(
             resolve_gone_component_names(
                 manager.finding_lifecycle,
                 project_uuid,
-                stored_bom=lambda: manager._load_project_cache(
-                    manager._bom_path(project_uuid), None
-                ),
+                stored_bom=lambda: manager.stored_bom(project_uuid),
                 archive_dir=get_project_archive_path(),
             )
         except Exception:
             logger = getattr(deps, "logger", None)
             if logger is not None:
                 logger.exception("Could not look up gone components of %s", project_uuid)
-        name_vulnerabilities(project_uuid)
-        aliases = stored_aliases(project_uuid)
+        sources = manager.stored_sources(project_uuid)
+        name_vulnerabilities(project_uuid, sources)
+        aliases = stored_aliases(project_uuid, sources)
         return describe_gone_findings(
             manager.finding_lifecycle,
             manager.assessment_outbox,
             project_uuid,
             aliases=aliases,
-            same_issue=same_issue_index(project_uuid, aliases),
+            same_issue=same_issue_index(project_uuid, aliases, sources),
         )
 
-    def stored_sources(project_uuid: str) -> tuple[list[Any], list[Any]]:
-        manager = deps.cache_manager
-        return (
-            manager._load_project_cache(manager._findings_path(project_uuid), []) or [],
-            manager._load_project_cache(manager._project_vulns_path(project_uuid), []) or [],
-        )
-
-    def name_vulnerabilities(project_uuid: str) -> None:
+    def name_vulnerabilities(project_uuid: str, sources: tuple[list, list]) -> None:
         """Rows made for old records know only the vulnerability's UUID; the
         stored findings and vulnerability records name it."""
         lifecycle = deps.cache_manager.finding_lifecycle
@@ -2889,7 +2968,7 @@ def _register_gone_findings_routes(
         if not unnamed:
             return
         try:
-            ids = vuln_ids_by_uuid(DTClient.vulnerability_reference, *stored_sources(project_uuid))
+            ids = vuln_ids_by_uuid(DTClient.vulnerability_reference, *sources)
             lifecycle.fill_vuln_ids(
                 project_uuid, {uuid: ids[uuid] for uuid in unnamed if uuid in ids}
             )
@@ -2898,35 +2977,13 @@ def _register_gone_findings_routes(
             if logger is not None:
                 logger.exception("Could not name the vulnerabilities of %s", project_uuid)
 
-    same_issue_facts: dict[tuple[str, ...], tuple[Any, dict[str, Any]]] = {}
-
     def same_issue_index(
-        project_uuid: str, aliases: dict[str, set[str]]
+        project_uuid: str, aliases: dict[str, set[str]], sources: tuple[list, list],
     ) -> SameIssueIndex | None:
-        """Probable same-issue matches of the version, from what is stored:
-        the vulnerabilities' facts (cached until the stored findings or
-        records change) and their stored version ranges. No source call."""
+        """Derive facts and aliases from the same imported rows for this request."""
         manager = deps.cache_manager
         try:
-            paths = (
-                manager._findings_path(project_uuid),
-                manager._project_vulns_path(project_uuid),
-            )
-            stamp = tuple(
-                os.path.getmtime(path) if os.path.exists(path) else None for path in paths
-            )
-            # Keyed by the files, not the project alone: the same project
-            # uuid under another data directory (another instance, a test)
-            # must not reuse these facts.
-            key = (*paths, project_uuid)
-            cached = same_issue_facts.get(key)
-            if cached is None or cached[0] != stamp:
-                facts = facts_by_uuid(
-                    DTClient.vulnerability_facts, *stored_sources(project_uuid)
-                )
-                same_issue_facts[key] = (stamp, facts)
-            else:
-                facts = cached[1]
+            facts = facts_by_uuid(DTClient.vulnerability_facts, *sources)
             return SameIssueIndex(
                 manager.finding_lifecycle.presence(project_uuid), facts, aliases
             )
@@ -2936,11 +2993,11 @@ def _register_gone_findings_routes(
                 logger.exception("Could not look for same issues in %s", project_uuid)
             return None
 
-    def stored_aliases(project_uuid: str) -> dict[str, set[str]]:
+    def stored_aliases(project_uuid: str, sources: tuple[list, list]) -> dict[str, set[str]]:
         """The ids of each vulnerability, from what is stored of the
         project version: its findings and its vulnerability records."""
         try:
-            return alias_map(DTClient.vulnerability_ids, *stored_sources(project_uuid))
+            return alias_map(DTClient.vulnerability_ids, *sources)
         except Exception:
             logger = getattr(deps, "logger", None)
             if logger is not None:
@@ -2985,7 +3042,8 @@ def _register_gone_findings_routes(
         vuln_id = str((own or {}).get("vuln_id") or "").strip().upper()
         if vuln_id:
             # Aliases from what is stored of the version; no source call.
-            aliases = await asyncio.to_thread(stored_aliases, project_uuid)
+            sources = await asyncio.to_thread(manager.stored_sources, project_uuid)
+            aliases = await asyncio.to_thread(stored_aliases, project_uuid, sources)
             alias_ids = {alias for alias in aliases.get(vuln_id, set()) if alias != vuln_id}
         entries = earlier_assessments(
             rows,
@@ -3043,9 +3101,10 @@ def _register_gone_findings_routes(
                 raise HTTPException(
                     status_code=409, detail="The other finding is not reported"
                 )
-            aliases = await asyncio.to_thread(stored_aliases, request.project_uuid)
+            sources = await asyncio.to_thread(deps.cache_manager.stored_sources, request.project_uuid)
+            aliases = await asyncio.to_thread(stored_aliases, request.project_uuid, sources)
             index = await asyncio.to_thread(
-                same_issue_index, request.project_uuid, aliases
+                same_issue_index, request.project_uuid, aliases, sources
             )
             on_component = (
                 index is not None
@@ -3091,7 +3150,8 @@ def _register_gone_findings_routes(
         gone_key = (request.project_uuid, request.component_uuid, request.vulnerability_uuid)
         alias_component = request.alias_component_uuid or request.component_uuid
         alias_key = (request.project_uuid, alias_component, request.alias_vulnerability_uuid)
-        await asyncio.to_thread(name_vulnerabilities, request.project_uuid)
+        sources = await asyncio.to_thread(manager.stored_sources, request.project_uuid)
+        await asyncio.to_thread(name_vulnerabilities, request.project_uuid, sources)
         rows = await asyncio.to_thread(
             manager.finding_lifecycle.presence, request.project_uuid
         )
@@ -3105,7 +3165,7 @@ def _register_gone_findings_routes(
             )
         # Only the same vulnerability under another id: the gone finding's
         # id and the target's must be aliases of each other.
-        known = await asyncio.to_thread(stored_aliases, request.project_uuid)
+        known = await asyncio.to_thread(stored_aliases, request.project_uuid, sources)
         gone_id = str(gone_row.get("vuln_id") or "").strip().upper()
         target_id = str(alias_row.get("vuln_id") or "").strip().upper()
         # Or the same issue without an alias, once a person confirmed it.
@@ -3188,8 +3248,11 @@ def _register_gone_findings_routes(
     ):
         """The same for every version of a project. Versions mosa has no
         record of are left out."""
+        name = canonical_project_name(name)
         try:
-            projects = await deps.cache_manager.get_projects(client, name)
+            projects = await with_direct_versions(
+                client, name, await deps.cache_manager.get_projects(client, name)
+            )
         except Exception as exc:
             raise HTTPException(
                 status_code=503,
@@ -3227,7 +3290,7 @@ def create_general_api_router(
         apply_payloads=_apply_bulk_workflow_payloads,
         filtered_groups=_filter_bulk_workflow_task_groups,
     )
-    _register_dependency_route(router, deps, client_dependency)
+    _register_dependency_route(router, deps, current_user_dependency, client_dependency)
     _register_gone_findings_routes(
         router, deps, current_user_dependency, client_dependency
     )

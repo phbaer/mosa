@@ -11,7 +11,9 @@ from typing import Any
 from .assessment_review import flag_self_approved_assessments, non_compliant_lifecycle
 from .ports import change_hint
 
-GROUPED_VULN_SUMMARY_INDEX_SCHEMA_VERSION = 23
+# 24: groups and components carry their source marks (mosaFoundBy, found_by). A
+# stored summary without them is rebuilt.
+GROUPED_VULN_SUMMARY_INDEX_SCHEMA_VERSION = 24
 
 
 def get_grouped_vuln_summary_index_path() -> str:

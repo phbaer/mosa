@@ -167,7 +167,8 @@ export const resolveAssessmentFormValues = ({
     instances: AssessmentInstanceState[]
 }): AssessmentFormValues => {
     if (selectedTeam) {
-        return blockToFormValues(teamBlocks.find(block => block.team === selectedTeam))
+        // The form edits the team's own block, never a dedicated one (ADR 0033).
+        return blockToFormValues(teamBlocks.find(block => block.team === selectedTeam && !block.decidesVersions))
     }
 
     if (!isReviewer) {
@@ -175,7 +176,7 @@ export const resolveAssessmentFormValues = ({
     }
 
     const isGeneral = (block: AssessmentBlock) => block.team.trim().toLowerCase() === 'general'
-    const generalBlock = teamBlocks.find(isGeneral)
+    const generalBlock = teamBlocks.find(block => isGeneral(block) && !block.decidesVersions)
     // The finding's state can come from the team blocks. It stays in the
     // effective decision summary, outside the editable Global decision.
     if ((generalBlock && generalBlock.state !== 'NOT_SET')

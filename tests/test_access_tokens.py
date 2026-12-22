@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from mosa.access_token_services import (
     AccessTokenStore,
     access_token_store,
     forwardable_bearer,
+    sbom_upload_scope,
 )
 
 
@@ -102,6 +104,75 @@ def test_session_version_migration_applies_to_a_database_with_only_the_first(
 def test_write_scope_implies_read(store):
     record, _plain = store.create(username="alice", name="a", scopes=["write"])
     assert record.scopes == ("read", "write")
+
+
+def test_upload_scope_grants_no_read(store):
+    scope = sbom_upload_scope("shop", "app@1")
+    record, _plain = store.create(username="ci", name="ci", scopes=[scope])
+    assert record.scopes == (scope,)
+    assert record.has_scope("read") is False
+    assert record.sbom_roots("shop") == {"app@1"}
+    assert not record.sbom_roots("other")
+
+
+def test_upload_scope_is_per_project_and_keeps_case(store):
+    record, _plain = store.create(username="ci", name="ci", scopes=["read", sbom_upload_scope("Shop-API", "app@1")])
+    assert record.sbom_roots("Shop-API") == {"app@1"}
+    assert not record.sbom_roots("shop-api")
+
+
+def test_legacy_upload_scope_has_no_root_binding(store):
+    record, _plain = store.create(username="ci", name="ci", scopes=['sbom:upload:["shop","app@1"]'])
+    assert not record.sbom_roots("shop")
+
+
+@pytest.mark.parametrize("scope", [
+    "sbom:upload", "sbom:upload:", "sbom:upload:   ", "sbom:upload:a/b", "sbom:upload:..", "sbom:upload:a\tb",
+    "sbom:upload:" + "x" * 201,
+])
+def test_upload_scope_needs_one_valid_project_name(store, scope):
+    with pytest.raises(AccessTokenError):
+        store.create(username="ci", name="ci", scopes=[scope])
+
+
+@pytest.mark.parametrize("project", ["Shop API", "Prüfstand  2 \"beta\"", "back\\slash", "x" * 200])
+def test_upload_scope_names_any_project_a_direct_project_can_have(store, project):
+    scope = sbom_upload_scope(project, "app@1")
+    record, plain = store.create(username="ci", name="ci", scopes=[scope, "read"])
+    assert record.scopes == ("read", scope)
+    # Read back from the database, not from the record that create() built.
+    assert store.verify(plain).sbom_roots(project) == {"app@1"}
+    assert store.list_for_user("ci")[0].scopes == record.scopes
+
+
+def test_scopes_stored_before_the_json_format_are_migrated(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    from mosa.access_token_services import (
+        ACCESS_TOKEN_MIGRATION_NAMESPACE,
+        get_access_token_migrations_path,
+    )
+    from mosa.sqlite_migration_services import run_sqlite_migrations
+
+    path = str(tmp_path / "tokens.sqlite3")
+    earlier = tmp_path / "migrations"
+    earlier.mkdir()
+    for migration in sorted(get_access_token_migrations_path().glob("000[1-4]_*.sql")):
+        (earlier / migration.name).write_text(migration.read_text())
+    with closing(sqlite3.connect(path)) as connection:
+        run_sqlite_migrations(connection, namespace=ACCESS_TOKEN_MIGRATION_NAMESPACE, migrations_path=earlier)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.executemany(
+            "INSERT INTO access_tokens (token_id, username, name, token_hash, scopes, created_at, expires_at) "
+            "VALUES (?, 'ci', 'ci', ?, ?, '2026-01-01T00:00:00+00:00', '2099-01-01T00:00:00+00:00')",
+            [("a", "ha", "read write"), ("b", "hb", "read"), ("c", "hc", 'read sbom:upload:a"b\\c')],
+        )
+    with closing(sqlite3.connect(path)) as connection:
+        run_sqlite_migrations(connection, namespace=ACCESS_TOKEN_MIGRATION_NAMESPACE,
+                              migrations_path=get_access_token_migrations_path())
+    listed = {token.token_id: token.scopes for token in AccessTokenStore(path).list_for_user("ci")}
+    assert listed == {"a": ("read", "write"), "b": ("read",), "c": ("read", 'sbom:upload:a"b\\c')}
 
 
 @pytest.mark.parametrize(
@@ -204,6 +275,107 @@ def test_create_list_and_revoke_through_the_api(session, enabled):
     assert session.delete("/api/settings/tokens/unknown").status_code == 404
     assert session.delete(f"/api/settings/tokens/{body['id']}").status_code == 200
     assert session.get("/api/settings/tokens").json()["tokens"][0]["revoked_at"]
+
+
+def test_nobody_creates_an_upload_token_for_themselves(session, enabled, monkeypatch, tmp_path):
+    """Upload tokens belong to automation users (ADR 0025), also for a sysadmin."""
+    monkeypatch.setenv("MOSA_BOOTSTRAP_SYSADMIN", "alice")
+    refused = session.post("/api/settings/tokens", json={"name": "ci", "scopes": ["SBOM:Upload:shop"]})
+    assert refused.status_code == 403
+    assert session.get("/api/settings/tokens").json()["tokens"] == []
+    # Other scopes stay available to every user.
+    assert session.post("/api/settings/tokens", json={"name": "agent", "scopes": ["read"]}).status_code == 201
+
+
+# --- tokens of automation users (ADR 0025) ----------------------------------
+
+
+@pytest.fixture
+def directory(monkeypatch, tmp_path):
+    """A user directory with the sysadmin alice, the automation user ci-shop and the analyst bob."""
+    path = tmp_path / "roles.json"
+    path.write_text(json.dumps({"alice": {"sysadmin": True}, "ci-shop": {"automation": True}, "bob": "ANALYST"}))
+    monkeypatch.setenv("USER_ROLES_PATH", str(path))
+    return path
+
+
+@pytest.fixture
+def shop(monkeypatch, tmp_path):
+    """The direct project "Shop API"."""
+    from mosa.sbom_upload_services import SbomUploadStore
+
+    uploads = SbomUploadStore(str(tmp_path / "uploads.sqlite"))
+    uploads.create_direct_project("Shop API", created_by="alice")
+    monkeypatch.setattr(main, "sbom_upload_store", uploads)
+    return uploads
+
+
+def test_a_sysadmin_creates_lists_and_revokes_the_tokens_of_an_automation_user(session, enabled, directory, shop):
+    request = {"username": "ci-shop", "name": "pipeline", "projects": ["Shop API"], "root_key": "app@1", "expires_in_days": 30}
+    created = session.post("/api/settings/automation-tokens", json=request)
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["token"].startswith("mosa_pat_") and body["username"] == "ci-shop"
+    assert body["scopes"] == [sbom_upload_scope("Shop API", "app@1")]
+    assert access_token_store.verify(body["token"]).sbom_roots("Shop API") == {"app@1"}
+    assert access_token_store.verify(body["token"]).username == "ci-shop"
+
+    listing = session.get("/api/settings/automation-tokens").json()
+    assert listing["enabled"] is True
+    assert [(user["username"], [token["id"] for token in user["tokens"]]) for user in listing["users"]] \
+        == [("ci-shop", [body["id"]])]
+    assert "token" not in listing["users"][0]["tokens"][0]
+    # The token is the automation user's, not the sysadmin's.
+    assert session.get("/api/settings/tokens").json()["tokens"] == []
+
+    assert session.delete(f"/api/settings/automation-tokens/{body['id']}").status_code == 200
+    assert access_token_store.verify(body["token"]) is None
+    assert session.delete("/api/settings/automation-tokens/unknown").status_code == 404
+
+
+@pytest.mark.parametrize("change, status", [
+    ({"username": "bob"}, 404),              # a person
+    ({"username": "nobody"}, 404),
+    ({"projects": ["shop api"]}, 422),       # not a direct project: names are exact
+    ({"projects": []}, 422),
+    ({"name": ""}, 422),
+    ({"expires_in_days": 4000}, 422),
+])
+def test_an_automation_token_needs_an_automation_user_and_existing_projects(
+    session, enabled, directory, shop, change, status,
+):
+    request = {"username": "ci-shop", "name": "pipeline", "projects": ["Shop API"], "root_key": "app@1", **change}
+    assert session.post("/api/settings/automation-tokens", json=request).status_code == status
+    assert access_token_store.list_for_user(request["username"]) == []
+
+
+def test_only_a_sysadmin_in_a_session_manages_automation_tokens(client, session, enabled, directory, shop):
+    request = {"username": "ci-shop", "name": "pipeline", "projects": ["Shop API"], "root_key": "app@1"}
+    token_id = session.post("/api/settings/automation-tokens", json=request).json()["id"]
+
+    main.app.dependency_overrides[main.get_session_user] = lambda: "bob"
+    assert client.get("/api/settings/automation-tokens").status_code == 403
+    assert client.post("/api/settings/automation-tokens", json=request).status_code == 403
+    assert client.delete(f"/api/settings/automation-tokens/{token_id}").status_code == 403
+    assert access_token_store.list_for_user("ci-shop")[0].revoked_at is None
+
+    # A token, also a sysadmin's, is not a session.
+    main.app.dependency_overrides.pop(main.get_session_user)
+    _record, plain = access_token_store.create(username="alice", name="a", scopes=["read", "write"])
+    assert client.get("/api/settings/automation-tokens", headers=_bearer(plain)).status_code == 403
+
+
+def test_a_sysadmin_cannot_revoke_a_persons_token_through_the_automation_route(session, enabled, directory):
+    record, plain = access_token_store.create(username="bob", name="mine", scopes=["read"])
+    assert session.delete(f"/api/settings/automation-tokens/{record.token_id}").status_code == 404
+    assert access_token_store.verify(plain) is not None
+
+
+def test_automation_tokens_follow_the_access_token_switch(session, directory, shop):
+    listing = session.get("/api/settings/automation-tokens").json()
+    assert listing["enabled"] is False and listing["users"] == [{"username": "ci-shop", "tokens": []}]
+    request = {"username": "ci-shop", "name": "pipeline", "projects": ["Shop API"], "root_key": "app@1"}
+    assert session.post("/api/settings/automation-tokens", json=request).status_code == 404
 
 
 def test_a_token_cannot_manage_tokens(client, enabled):

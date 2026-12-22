@@ -22,8 +22,8 @@ it cheaply before the application.
 import time
 from dataclasses import dataclass
 
-from jose import jwt
-from jose.exceptions import ExpiredSignatureError, JWTClaimsError, JWTError
+import jwt
+from jwt.exceptions import PyJWTError
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -230,9 +230,9 @@ def decode_session_token(config: SessionConfig, token: str) -> SessionClaims | N
             token,
             config.secret_key,
             algorithms=[SESSION_ALGORITHM],
-            options={"require_exp": True, "require_iat": True, "require_sub": True},
+            options={"require": ["exp", "iat", "sub"]},
         )
-    except (ExpiredSignatureError, JWTClaimsError, JWTError):
+    except PyJWTError:
         return None
     except Exception:  # malformed input the library does not wrap
         return None

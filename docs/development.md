@@ -57,8 +57,10 @@ with a disposable instance, the production frontend, and local Dependency-Track/
 separate reports and traces. The documentation command captures each image once in Chromium.
 The `build-frontend` job type-checks and builds the frontend once; all browser
 jobs serve that artifact. Chromium runs in one job, Firefox in two
-shards and WebKit in four. Chromium and Firefox use two workers, WebKit a single worker and a
-90-second limit per journey. Set `PLAYWRIGHT_WORKERS` to tune overall concurrency.
+shards and WebKit in four. The browser matrix runs at most two jobs at once;
+each mocked suite uses one worker, a 90-second limit per journey and a 15-second
+assertion timeout to accommodate shared runner contention. Set
+`PLAYWRIGHT_WORKERS` to tune overall concurrency.
 With `CI` set, the regular configuration builds the frontend and serves it
 with `vite preview` to keep server memory use bounded. `MOSA_E2E_PREBUILT=1`
 serves the existing `frontend/dist` instead; run `npm run build` first, as an
@@ -127,7 +129,11 @@ cache. npm checks cached downloads against the lockfile. Both caches need the
 runner's Actions cache server. The single-platform image builds use no layer
 cache and exclude CI virtual environments from their build contexts. SBOM
 generation is reproducible and consumes frozen dependency state without
-rewriting project manifests or lockfiles in CI.
+rewriting project manifests or lockfiles in CI. The backend SBOM describes the
+runtime only: it is scanned from an environment synced with `--no-dev`, so test
+and lint tools such as pytest, ruff and cyclonedx-bom are not listed. Every
+component it lists is reachable from the project root; the build fails when one is not
+(`scripts/check_sbom_reachability.py`, run on both SBOMs).
 The committed frontend lockfile resolves packages only from the default
 `registry.npmjs.org` registry; do not persist private registry or mirror URLs.
 
@@ -247,6 +253,8 @@ without a key of at least 32 bytes (see [Deployment](deployment.md)). Start the 
 `cd frontend && npm run dev`.
 
 ## Testing Notes
+
+The WID advisory signature tests (`tests/test_matcher_signatures.py`) run gpg, so gpg must be on the PATH. The container images install it, and the backend test job of the build workflow installs it when the runner has none.
 
 Use the `make_cache_manager` fixture when a backend test needs a cache manager
 for the duration of the test. Each test starts with its own copy of an empty,

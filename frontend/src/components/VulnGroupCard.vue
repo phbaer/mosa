@@ -10,16 +10,16 @@ import { sourceWritesDisabled, ticketRequiredStates } from '../lib/sourceWritePo
 import EarlierAssessments from './EarlierAssessments.vue'
 
 import type { GroupedVuln, AssessmentPayload, AssessmentReopening } from '../types'
-import { Boxes, Package, ChevronDown, ChevronUp, Shield, RefreshCw, Calculator, ExternalLink, CheckCircle, RotateCcw, X, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, List, History, AlertTriangle, Loader2 } from '@lucide/vue'
+import { Boxes, BookOpen, Package, ChevronDown, ChevronUp, Shield, RefreshCw, Calculator, ExternalLink, CheckCircle, RotateCcw, X, FileText, Bot, ShieldCheck, Eraser, Brush, Wrench, MoreHorizontal, EyeOff, Maximize2, Minimize2, List, History, AlertTriangle, Loader2 } from '@lucide/vue'
 
-import { ticketKeys, ANALYSIS_STATES, ANALYSIS_RESPONSE_OPTIONS, parseAssessmentResponse, parseAssessmentBlocks, getAssessmentSyncDraft, parseJustificationFromText, getAssessedTeams, isPendingReview as isPendingReviewHelper, getGroupGlobalDecision, getGroupLifecycle, getGroupTechnicalState, normalizeTags, STATE_PRIORITY, assessmentTeamKey, assessmentVariantKey, type AssessmentBlock } from '../lib/assessment-helpers'
-import { AMBIGUOUS_SCOPE, BASE_SCOPE, getAssessmentScopes } from '../lib/assessmentScopes'
+import { ticketKeys, ANALYSIS_STATES, ANALYSIS_RESPONSE_OPTIONS, parseAssessmentResponse, parseAssessmentBlocks, getAssessmentSyncDraft, parseJustificationFromText, getAssessedTeams, isPendingReview as isPendingReviewHelper, getGroupGlobalDecision, getGroupLifecycle, getGroupTechnicalState, normalizeTags, STATE_PRIORITY, assessmentTeamKey, assessmentVariantKey, type AssessmentBlock, decidesVersionsKey } from '../lib/assessment-helpers'
+import AssessmentRecordTabs from './AssessmentRecordTabs.vue'
+import AssessmentApprovalSummary from './AssessmentApprovalSummary.vue'
+import { coverageOf } from '../lib/assessmentScopes'
 import { cleanStructuredAssessmentDetails, resolveAssessmentFormValues, resolveDependencyTrackConsensusInput, stripPendingReviewStatus } from '../lib/assessmentFormState'
 import { getApprovalUnavailableReason, getGroupAssessmentSyncIssues } from '../lib/assessmentSyncIssues'
 import { getGroupChangesRequestedTeams } from '../lib/assessmentChanges'
-import { evidenceSources } from '../lib/evidence'
 import { savedRescoredScore } from '../lib/vulnCardSeverity'
-import VulnSeverityRail from './VulnSeverityRail.vue'
 import { useReviewRequests } from '../lib/useReviewRequests'
 import { buildRescoredVectorForState, normalizeCvssVectorInstance, type CvssVersion } from '../lib/cvssRescore'
 import { buildMergedAssessmentData } from '../lib/mergedAssessmentData'
@@ -27,6 +27,7 @@ import { useEvidenceSelections } from '../lib/useEvidenceSelections'
 import { useAssessmentDrafts } from '../lib/useAssessmentDrafts'
 import { globalTeamTickets, buildSavedAssessmentResultState, buildSavedOriginalAnalysis, prepareAssessmentSubmission } from '../lib/assessmentSubmission'
 import { unusableEvidenceId } from '../lib/codeEvidence'
+import { apiErrorDetail } from '../lib/apiError'
 import { calculateScoreFromVector } from '../lib/cvss'
 import { hasGlobalAssessmentData } from '../lib/assessmentCleanup'
 import { buildTeamAliasGroups, type TeamRosterEntry } from '../lib/team-mapping'
@@ -41,7 +42,6 @@ import CustomSelect from './CustomSelect.vue'
 import VulnGroupCardHeader from './VulnGroupCardHeader.vue'
 import VulnGroupAssessmentDetails from './VulnGroupAssessmentDetails.vue'
 import FindingMatrix from './FindingMatrix.vue'
-import TeamMappedComponents from './TeamMappedComponents.vue'
 import ReportedFindingScope from './ReportedFindingScope.vue'
 import CalculatorModal from './CalculatorModal.vue'
 import SsvcCalculator from './SsvcCalculator.vue'
@@ -61,15 +61,17 @@ import SavedAssessmentDecisions from './SavedAssessmentDecisions.vue'
 import { savedDecisionRows } from '../lib/savedDecisionRows'
 import VulnAboutSummary from './VulnAboutSummary.vue'
 import TicketTags from './TicketTags.vue'
+import AdvisoryFacts from './AdvisoryFacts.vue'
 import TeamAssessmentOverview from './TeamAssessmentOverview.vue'
 import { buildTeamOverview, resolveTeamAlias, stateLabel as stateLabelOf } from '../lib/teamOverview'
+import { projectSupports, type CapabilityCarrier } from '../lib/projectCapabilities'
+import { usePageExternalSystem } from '../lib/projectExternalSystem'
 import { sortVersions } from '../lib/version'
 
 const displayIdentity = useAssessmentIdentity()
 
 const props = defineProps<{
     group: GroupedVuln
-    inModal?: boolean
     /** The vulnerability list remains visible beside this detail card. */
     listVisible?: boolean
     /** Component/module summary is already visible in the review backlog. */
@@ -111,7 +113,7 @@ const handleCloseOnEscape = (e: KeyboardEvent) => {
 onMounted(() => {
     globalThis.addEventListener('keydown', handleCloseOnEscape, true)
     getKnownUsers().then(users => { knownUsers.value = users }).catch(() => {})
-    if (props.inModal && isPendingReview.value && props.group.reopening === undefined) void refreshReopening()
+    if (isPendingReview.value && props.group.reopening === undefined) void refreshReopening()
 })
 
 onUnmounted(() => {
@@ -123,11 +125,16 @@ const user = inject<any>('user', ref({ role: 'ANALYST' }))
 const teamMapping = inject<any>('teamMapping', ref({}))
 const rescoreRules = inject<any>('rescoreRules', ref({ transitions: [] }))
 const vulnTaskId = inject<Ref<string | null>>('vulnTaskId', ref(null))
+// The flags of the project the list belongs to; null in the list of all projects.
+const projectCapabilities = inject<Ref<CapabilityCarrier | null>>('projectCapabilities', ref(null))
+// The server refuses to save an assessment for a project that stores none, so
+// the form is not offered there. Without a known project the form is offered.
+const assessmentsAvailable = computed(() => projectSupports(projectCapabilities.value, 'assessments'))
+// The system the assessment is exported to; null for a project mosa holds itself.
+const externalSystem = usePageExternalSystem()
 
 const emit = defineEmits([
-    'update',
     'update:assessment',
-    'toggle-expand',
     'close',
     'reveal-in-list',
     'toggle-workspace',
@@ -148,15 +155,14 @@ const JUSTIFICATION_OPTIONS = [
 
 const RESPONSE_OPTIONS = ANALYSIS_RESPONSE_OPTIONS.map(option => ({ ...option }))
 
-const { expanded, detailsEl, detailsMaxHeight, fixedCardHeader } = useVulnCardViewport(
-    () => !!props.inModal, () => !!props.scrollTabsOnly,
-)
-type DetailTab = 'overview' | 'analysis' | 'review' | 'history'
-const viewingLocations = ref(false)
-// In the assessment workspace this is only ever 'overview' or 'analysis': it
-// says what the left pane shows, and the form is always visible beside it.
-const activeDetailTab = ref<DetailTab>('overview')
-const isWorkspace = computed(() => !!props.inModal && !!props.workspace)
+const { fixedCardHeader } = useVulnCardViewport(() => !!props.scrollTabsOnly)
+const detailsEl = ref<HTMLElement | null>(null)
+type DetailTab = 'overview' | 'advisory' | 'analysis' | 'review' | 'history'
+// In the assessment workspace this is never 'review': the form is always
+// visible on the right, and this says which tab the left pane shows. The
+// workspace opens on Context, so the context is beside the form to begin with.
+const activeDetailTab = ref<DetailTab>('advisory')
+const isWorkspace = computed(() => !!props.workspace)
 /** The one test for "the assessment form is visible". */
 const reviewVisible = computed(() => isWorkspace.value || activeDetailTab.value === 'review')
 const {
@@ -171,6 +177,14 @@ const responseTouched = ref(false)
 const suppressed = ref(false)
 const selectedTeam = ref('')
 const showAllAssessmentTeams = ref(false)
+// The team's dedicated assessment the form edits (ADR 0033); null: the one for
+// all versions. Its draft is kept beside the team's, under ``draftKey``.
+const record = ref<{ team: string; key: string; ids: string[] } | null>(null)
+const newRecordIds = new Map<string, string[]>()
+const activeRecord = computed(() => record.value?.team === selectedTeam.value ? record.value : null)
+const draftKey = computed(() => activeRecord.value
+    ? `${selectedTeam.value}\u0000${activeRecord.value.key}`
+    : selectedTeam.value)
 // Set once the user picks the Global or a team tab (or an action moves to
 // Global for them). From then on the team filter no longer preselects its
 // team over that choice; a change of the filter or of the vulnerability
@@ -250,21 +264,6 @@ const actionButtonApprove = 'border-green-600 bg-green-600 text-white hover:bg-g
 const actionButtonSecondary = 'border-gray-600 bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-gray-100'
 const findingMatrixRef = ref<{ openDifferences: () => void } | null>(null)
 const assessmentVariantCount = computed(() => groupedAssessments.value.length)
-// Version overrides (ADR 0010), read-only until scoped saves exist: which
-// versions have their own assessment, and whether it is approved.
-const versionOverrideScopes = computed(() => {
-    const view = getAssessmentScopes(props.group)
-    if (!view.hasOverrides) return []
-    const versionsOf = (scope: (typeof view.scopes)[number]) => scope.versions
-        .map(version => version.version || version.project_uuid)
-        .join(', ')
-    return [
-        ...view.scopes
-            .filter(scope => scope.name !== BASE_SCOPE && scope.instances.length > 0)
-            .map(scope => ({ key: scope.name, label: scope.label || scope.name, versions: versionsOf(scope), pending: scope.pending, ambiguous: false })),
-        ...(view.ambiguous.length ? [{ key: AMBIGUOUS_SCOPE, label: 'two overrides', versions: '', pending: false, ambiguous: true }] : []),
-    ]
-})
 const differingFindingCount = computed(() => visibleInstances.value.length - Math.max(
     0,
     ...groupedAssessments.value.map(assessment => assessment.instances.length),
@@ -298,16 +297,15 @@ const matrixInstances = computed(() => {
 })
 
 /**
- * Shows, on the Context tab, which findings differ and in which fields.
+ * Shows which findings differ and in which fields, in the dropdown of the
+ * finding matrix on the Context tab. The tab is switched without scrolling:
+ * the dropdown floats above the card, and a scrolling page closes it.
  * In the workspace this changes only the left pane; the form stays in view.
  */
 const openDifferences = async () => {
-    showLocations()
+    activeDetailTab.value = 'overview'
     await nextTick()
     findingMatrixRef.value?.openDifferences()
-    await nextTick()
-    detailsEl.value?.querySelector?.('[data-testid="finding-differences"]')
-        ?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
 }
 
 /** Puts one version of the assessment into the Global form; saving applies it to every finding. */
@@ -354,11 +352,17 @@ const canClearGlobalAssessment = computed(() => isReviewer.value && hasGlobalAss
     })),
 ))
 const canClearSelectedAssessment = computed(() => (
-    selectedTeam.value
+    activeRecord.value
+        ? activeRecord.value.key !== 'new'
+        : selectedTeam.value
         ? assessedTeamNames.value.some(team => assessmentTeamKey(team) === assessmentTeamKey(selectedTeam.value))
         : canClearGlobalAssessment.value
 ))
 const openClearModal = (selectedOnly = false) => {
+    if (activeRecord.value) {
+        void removeRecord()
+        return
+    }
     clearAssessmentError.value = ''
     clearModalMode.value = 'clear'
     clearSelectedOnly.value = selectedOnly
@@ -438,9 +442,11 @@ const confirmClearAssessment = async (team: string | null) => {
         historyRefreshKey.value += 1
         emitRefreshedAssessment(team === null || clearedKey === 'general')
     } catch (err: any) {
-        clearAssessmentError.value = err?.response?.status === 409
+        // The server's reason comes first: it also refuses with 409, for a project that
+        // stores no assessments. A 409 without a reason is a conflict with another save.
+        clearAssessmentError.value = apiErrorDetail(err, err?.response?.status === 409
             ? 'The assessment changed while this dialog was open. Reload and try again.'
-            : err?.response?.data?.detail || err?.message || 'The assessment could not be cleared.'
+            : err?.message || 'The assessment could not be cleared.')
     } finally {
         clearingAssessment.value = false
     }
@@ -454,12 +460,17 @@ const assessmentPersistenceStatus = computed(() => {
             String(analysis?.mosaSyncStatus || analysis?.mosa_sync_status || '').toLowerCase(),
         ),
     )
+    // A project mosa holds itself is exported to no other system: the export
+    // is a step inside mosa, and only a failed one waits here for its retry.
+    const system = externalSystem.value
     if (failed) {
         return {
             kind: 'error',
-            label: sourceOutOfDate.value
-                ? 'Saved locally — Dependency-Track is out of date, export is retrying'
-                : 'Saved locally — Dependency-Track sync is retrying',
+            label: !system
+                ? 'Saved — export is retrying'
+                : sourceOutOfDate.value
+                    ? `Saved locally — ${system} is out of date, export is retrying`
+                    : `Saved locally — ${system} sync is retrying`,
             detail: failed.mosaSyncError || failed.mosa_sync_error || '',
         }
     }
@@ -472,11 +483,13 @@ const assessmentPersistenceStatus = computed(() => {
     return queued
         ? {
             kind: 'pending',
-            label: sourceOutOfDate.value
-                ? 'Saved locally — Dependency-Track is out of date'
-                : 'Saved locally — syncing to Dependency-Track',
-            detail: sourceOutOfDate.value
-                ? 'Dependency-Track holds a different value. The next export overwrites it.'
+            label: !system
+                ? 'Saved — export pending'
+                : sourceOutOfDate.value
+                    ? `Saved locally — ${system} is out of date`
+                    : `Saved locally — syncing to ${system}`,
+            detail: system && sourceOutOfDate.value
+                ? `The value in ${system} differs. The next export overwrites it.`
                 : '',
         }
         : null
@@ -602,7 +615,7 @@ const confirmApplyDraftBeforeLeave = async (): Promise<boolean> => {
     if (!hasUnsavedDraft.value) {
         const owner = teamDrafts.value.keys().next().value
         if (!owner) return true
-        chooseTeamTab(owner === 'General' ? '' : owner)
+        openDraft(owner)
         setDetailTab('review', true)
         await nextTick()
     }
@@ -688,7 +701,7 @@ const isReviewer = computed(() => {
 })
 
 const { repairStages, repairTitle, showRepairModal } = useAssessmentRepair(
-    vulnTaskId, () => props.group?.id, computed(() => expanded.value && isReviewer.value), historyRefreshKey,
+    vulnTaskId, () => props.group?.id, isReviewer, historyRefreshKey,
 )
 
 const dependencyInfo = useVulnDependencyInfo({
@@ -873,7 +886,6 @@ const whenDetailsLoaded = () => loadingDetails.value
 const beginApprovalConfirmation = async () => {
     if (!canApprove.value) return
     const isCurrent = captureScope()
-    if (!expanded.value) expanded.value = true
     await nextTick()
     if (!isCurrent()) return
     await whenDetailsLoaded()
@@ -888,12 +900,6 @@ const beginApprovalConfirmation = async () => {
     }
     await nextTick()
     if (isCurrent()) approvalConfirmation.arm()
-}
-
-const requestApproval = (e?: Event) => {
-    e?.stopPropagation() // Prevent card expansion
-    if (e && 'detail' in e && Number(e.detail) > 1) return
-    void beginApprovalConfirmation()
 }
 
 const approvalBlockedReason = computed(() => {
@@ -1091,8 +1097,13 @@ const clearVector = () => {
     pendingVector.value = ''
 }
 
+// A vector sets its score. The vector the form was loaded with keeps the score
+// loaded with it: a rescore can be stored as a score alone, and the form then
+// shows it beside the base vector, whose own score must not replace it.
 watch(pendingVector, (newVector) => {
-    const score = calculateScoreFromVector(newVector)
+    const score = newVector === initialVector.value && initialScore.value !== null
+        ? initialScore.value
+        : calculateScoreFromVector(newVector)
     if (score !== null) {
         isDerivedCvssScoreUpdate.value = true
         try {
@@ -1196,7 +1207,7 @@ const groupedAssessments = computed(() => {
         })
     })
 
-    return Object.values(groups)
+    return Object.entries(groups).map(([variantKey, group]) => ({ ...group, variantKey }))
 })
 
 
@@ -1239,8 +1250,17 @@ const updateFormFromGroup = (force = true) => {
 
         // Initialize assigned users from the current team block
         const teamKey = selectedTeam.value || 'General'
-        const assignedBlock = activeAssessmentBlocks.value.find(b => b.team === teamKey)
-        loadDraft(teamKey, {
+        const chosen = activeRecord.value
+        const assignedBlock = activeAssessmentBlocks.value.find(b => b.team === teamKey
+            && decidesVersionsKey(b.decidesVersions) === (chosen ? chosen.key : ''))
+        if (chosen) {
+            Object.assign(formValues, {
+                state: assignedBlock?.state || 'NOT_SET',
+                details: stripPendingReviewStatus(assignedBlock?.details || ''),
+                justification: assignedBlock?.justification || 'NOT_SET',
+            })
+        }
+        loadDraft(draftKey.value || 'General', {
             state: formValues.state,
             details: stripSsvcDocumentation(formValues.details).trim(),
             justification: formValues.justification,
@@ -1309,7 +1329,7 @@ const handleApplyAllAssessment = async (assessmentDetails: string, assessmentSta
 
     // Parse the full structured text and extract only the General block's details.
     const blocks = parseAssessmentBlocks(assessmentDetails)
-    const generalBlock = blocks.find(b => b.team === 'General' && !b.historical)
+    const generalBlock = blocks.find(b => b.team === 'General' && !b.historical && !b.decidesVersions)
     if (generalBlock) {
         details.value = stripPendingReviewStatus(stripSsvcDocumentation(generalBlock.details || '')).trim()
         state.value = generalBlock.state || assessmentState || 'NOT_SET'
@@ -1368,8 +1388,8 @@ const handleAdoptTeamBlock = async (
     applyRescoreRulesForState(state.value)
 }
 
-watch(selectedTeam, (_newTeam, oldTeam) => {
-    rememberDraft(oldTeam)
+watch(draftKey, (_newKey, oldKey) => {
+    rememberDraft(oldKey)
     updateFormFromGroup()
 })
 
@@ -1378,6 +1398,8 @@ watch([() => props.group, () => props.group.id], ([, id], [, previousId]) => {
     if (previousId !== undefined && changedGroup) {
         resetDraftState()
         teamTabChosen.value = false
+        record.value = null
+        newRecordIds.clear()
     }
     assessmentSubmitted.value = false
     updateFormFromGroup(changedGroup)
@@ -1395,14 +1417,6 @@ watch(formTouched, (touched) => {
         && scopedAssessmentTeam.value
     ) {
         selectedTeam.value = scopedAssessmentTeam.value
-    }
-})
-
-watch(expanded, (isOpen) => {
-    emit('toggle-expand', props.group.id, isOpen)
-    if (isOpen) {
-        activeDetailTab.value = 'overview'
-        void refreshDetails()
     }
 })
 
@@ -1459,7 +1473,7 @@ watch(() => props.group.id, () => {
     refreshedReopening.value = null
     reopeningRefreshFailed.value = false
     reopeningLoading.value = false
-    if (props.inModal && isPendingReview.value && props.group.reopening === undefined) void refreshReopening()
+    if (isPendingReview.value && props.group.reopening === undefined) void refreshReopening()
 })
 
 const acceptReopeningDetails = (detailsList: any[], instances: typeof allInstances.value) => {
@@ -1483,7 +1497,7 @@ watch(() => props.group.reopening, () => {
 // Saving changes can leave this card open while the parent refreshes its list.
 // Fetch provenance without resetting the form or discarding an unsaved draft.
 const refreshReopening = async () => {
-    if (!isPendingReview.value || !expanded.value) return
+    if (!isPendingReview.value) return
     const groupId = props.group.id
     const request = ++reopeningRequest
     reopeningLoading.value = true
@@ -1607,9 +1621,12 @@ const handleUpdate = async (force = false, isApprove = false, resubmit = false) 
     const isCurrent = beginSave()
     if (!isCurrent) return
     try {
+        const dedicated = activeRecord.value
         const preparedSubmission = prepareCurrentSubmission(force, isApprove)
         const targetTeam = preparedSubmission.targetTeam
-        teamDrafts.value = preparedSubmission.nextDrafts
+        if (!dedicated) {
+            teamDrafts.value = new Map([...preparedSubmission.nextDrafts, ...recordDrafts()])
+        }
 
 
         if (!targetTeam && !isReviewer.value) {
@@ -1645,7 +1662,9 @@ const handleUpdate = async (force = false, isApprove = false, resubmit = false) 
 
         const results = await updateAssessment(payload)
 
-        if (isCurrent()) await handleAssessmentUpdateResults(results, finalState, finalText, isCurrent)
+        if (!isCurrent()) return
+        if (dedicated) await handleRecordSaved(results)
+        else await handleAssessmentUpdateResults(results, finalState, finalText, isCurrent)
     } catch (err: any) {
         if (!isCurrent()) return
         if (isApprove && err?.response?.status === 409) {
@@ -1671,16 +1690,10 @@ const handleUseServerState = () => {
     showConflictModal.value = false
 }
 
-const handleMappingUpdated = async () => {
-    await refreshDetails()
-    emit('update')
-}
-
 const originalSeverity = computed(() => originalSeverityOf(props.group))
 const savedRescore = computed(() => savedRescoredScore(props.group))
 const rescoredSeverity = computed(() => savedRescore.value == null
     ? null : scoreSeverity(savedRescore.value))
-const savedSeverity = computed(() => savedRescore.value == null ? originalSeverity.value : scoreSeverity(savedRescore.value))
 
 const dependencyRelationship = dependencyInfo.dependencyRelationship
 const sortedAffectedProjectVersions = dependencyInfo.sortedAffectedProjectVersions
@@ -1729,7 +1742,11 @@ const assessmentMissingFields = computed(() => {
             if (ticketRequiredStates.value.includes(draft.state) && !hasTicket(draft.ticket)) missing.push(`ticket reference for ${team}`)
         }
     }
-    if (isReviewer.value) return missing
+    if (activeRecord.value && !activeRecord.value.ids.length) missing.push('a version')
+    if (isReviewer.value) {
+        if (activeRecord.value && state.value === 'NOT_SET') missing.push('analysis state')
+        return missing
+    }
     if (!selectedTeam.value) missing.push('team')
     if (!state.value || state.value === 'NOT_SET') missing.push('analysis state')
     if (!details.value.trim()) missing.push('analysis details')
@@ -1743,19 +1760,20 @@ const canApplyAssessment = computed(() => (
     && !loadingDetails.value
     && totalTargeted.value > 0
     && (formTouched.value || ((ssvcTouched.value || responseTouched.value || resetRescoring.value) && !selectedTeam.value)
-        || (Boolean(vulnTaskId.value) && selectedTeamChangeRequests.value.length > 0
+        || (Boolean(vulnTaskId.value) && !activeRecord.value && selectedTeamChangeRequests.value.length > 0
             && state.value !== 'NOT_SET' && Boolean(details.value.trim())))
     && assessmentMissingFields.value.length === 0
 ))
 const assessmentActionLabel = computed(() => {
     if (updating.value) return isReviewer.value ? 'Saving...' : 'Submitting...'
-    if (selectedTeamChangeRequests.value.length) return `Resubmit ${selectedTeam.value} for review`
+    if (!activeRecord.value && selectedTeamChangeRequests.value.length) return `Resubmit ${selectedTeam.value} for review`
     if (isReviewer.value) return 'Save assessment'
     return selectedTeam.value
         ? `Submit ${selectedTeam.value} for review`
         : 'Select a team'
 })
 const detailTabs = computed<Array<{ id: DetailTab, label: string, icon: Component }>>(() => [
+    { id: 'advisory', label: 'Advisory', icon: BookOpen },
     { id: 'overview', label: 'Context', icon: FileText },
     { id: 'review', label: 'Assessment', icon: ShieldCheck },
     { id: 'analysis', label: 'Code Evidence', icon: Bot },
@@ -1784,6 +1802,9 @@ const detailTabStatus = (tab: DetailTab) => {
     return ''
 }
 
+/** The Advisory tab fits the window: its description and sidebar cells scroll, not the tab. */
+const advisoryFixedLayout = computed(() => activeDetailTab.value === 'advisory')
+
 const detailTabClass = (tab: DetailTab) =>
     activeDetailTab.value === tab
         ? 'border-cyan-400 text-cyan-100'
@@ -1806,7 +1827,6 @@ const autoSelectReviewTeam = () => {
 }
 
 const setDetailTab = (tab: DetailTab, preserveReviewTeam = false) => {
-    viewingLocations.value = false
     if (isWorkspace.value) {
         // The form is always visible in the workspace: the review "tab" only
         // scrolls its pane, every other tab changes the left pane alone.
@@ -1832,12 +1852,8 @@ const setDetailTab = (tab: DetailTab, preserveReviewTeam = false) => {
         }
         const details = detailsEl.value
         const card = cardEl.value
-        if (props.inModal && card && details) {
-            // Reset the tab's content without scrolling away a visible header.
-            card.scrollTop = Math.min(card.scrollTop, details.offsetTop)
-        } else {
-            details?.scrollTo?.({ top: 0, behavior: 'smooth' })
-        }
+        // Reset the tab's content without scrolling away a visible header.
+        if (card && details) card.scrollTop = Math.min(card.scrollTop, details.offsetTop)
     })
 }
 
@@ -1871,7 +1887,8 @@ const normalizedTags = dependencyInfo.normalizedTags
 const UNASSIGNED_TEAM = 'Unassigned'
 const allAssessmentTeams = computed(() => {
     const teams = normalizedTags.value.filter(team => team.toLocaleLowerCase() !== 'automation')
-    for (const team of teamDrafts.value.keys()) {
+    for (const key of teamDrafts.value.keys()) {
+        const team = key.split('\u0000')[0]!
         if (
             team.toLocaleLowerCase() !== 'automation'
             && team.toLocaleLowerCase() !== 'general'
@@ -1986,7 +2003,7 @@ type EffectiveTeamAssessment = {
 
 const effectiveTeamAssessments = computed<EffectiveTeamAssessment[]>(() => allAssessmentTeams.value.map(team => {
     const teamKey = team.toLocaleLowerCase()
-    const saved = activeAssessmentBlocks.value.find(block => block.team.toLocaleLowerCase() === teamKey)
+    const saved = activeAssessmentBlocks.value.find(block => block.team.toLocaleLowerCase() === teamKey && !block.decidesVersions)
     const draft = [...teamDrafts.value.entries()].find(([key]) => key.toLocaleLowerCase() === teamKey)?.[1]
     const current = selectedTeam.value.toLocaleLowerCase() === teamKey && state.value !== 'NOT_SET'
         ? {
@@ -2026,10 +2043,8 @@ const openTeamFromOverview = (team: string) => {
         '[data-testid="review-team-tab"][aria-pressed="true"]',
     )?.focus())
 }
-/** Former teams' assessments are listed with the stored evidence on the Context tab. */
-const showFormerTeamAssessments = async () => {
-    showLocations()
-    await nextTick()
+/** Former teams' assessments are among the stored assessments, below the form the overview is in. */
+const showFormerTeamAssessments = () => {
     detailsEl.value?.querySelector?.('[data-testid="vulnerability-assessments"]')
         ?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
 }
@@ -2054,6 +2069,94 @@ const teamTabs = computed(() => {
     }
     return scopedAssessmentTeam.value ? [scopedAssessmentTeam.value] : []
 })
+const versionNames = computed(() => {
+    const found = new Map<string, string>()
+    for (const instance of matrixInstances.value as any[]) {
+        if (instance.project_uuid && !found.has(instance.project_uuid)) {
+            found.set(instance.project_uuid, instance.project_version || instance.project_uuid)
+        }
+    }
+    return found
+})
+const teamRecords = computed(() => {
+    const found = new Map<string, { key: string; ids: string[]; label: string }>()
+    for (const block of activeAssessmentBlocks.value) {
+        if (block.team !== selectedTeam.value || block.historical || !block.decidesVersions) continue
+        const ids = coverageOf(block.decidesVersions)
+        const key = decidesVersionsKey(block.decidesVersions)
+        found.set(key, { key, ids, label: ids.map(id => versionNames.value.get(id) || id).join(', ') })
+    }
+    return [...found.values()]
+})
+const recordVersions = computed(() => {
+    const taken = new Set(teamRecords.value.flatMap(item => item.ids))
+    return [...versionNames.value]
+        .map(([id, label]) => ({ id, label, taken: taken.has(id) }))
+        .sort((left, right) => left.label.localeCompare(right.label))
+})
+const showRecordTabs = computed(() => Boolean(selectedTeam.value)
+    && (teamRecords.value.length > 0 || versionNames.value.size > 1))
+const selectRecord = (key: string | null) => {
+    const found = teamRecords.value.find(item => item.key === key)
+    record.value = found ? { team: selectedTeam.value, key: found.key, ids: found.ids } : null
+}
+const addRecord = () => {
+    record.value = { team: selectedTeam.value, key: 'new', ids: newRecordIds.get(selectedTeam.value) || [] }
+}
+const setRecordVersions = (ids: string[]) => {
+    if (!activeRecord.value) return
+    newRecordIds.set(selectedTeam.value, ids)
+    record.value = { ...activeRecord.value, ids }
+}
+const findingsOf = (ids: string[]) => allInstances.value.filter(instance => ids.includes(instance.project_uuid))
+const recordDrafts = () => [...teamDrafts.value].filter(([key]) => key.includes('\u0000'))
+const openDraft = (owner: string) => {
+    const [team = '', key] = owner.split('\u0000')
+    chooseTeamTab(team === 'General' ? '' : team)
+    if (key === 'new') addRecord()
+    else if (key) selectRecord(key)
+}
+/** The record as stored now replaces its draft. */
+const showStoredRecord = async (key: string | null) => {
+    teamDrafts.value.delete(draftKey.value)
+    formTouched.value = false
+    await refreshDetails()
+    selectRecord(key)
+    await nextTick()
+    updateFormFromGroup(false)
+    emitRefreshedAssessment()
+}
+const handleRecordSaved = async (results: any[]) => {
+    historyRefreshKey.value += 1
+    if (results.some((result: any) => result.status === 'error')) {
+        await showAlert('Update Partial', 'Assessment updated with errors. Refresh the findings and check which changes were saved before retrying.')
+        return
+    }
+    const key = decidesVersionsKey(activeRecord.value?.ids.join(', '))
+    newRecordIds.delete(selectedTeam.value)
+    resetEvidence()
+    await showStoredRecord(key)
+    assessmentSubmitted.value = true
+}
+const removeRecord = async () => {
+    const chosen = activeRecord.value
+    if (!chosen) return
+    const team = selectedTeam.value
+    if (!await promptConfirm(
+        'Remove dedicated assessment',
+        `${team}'s assessment for these versions is removed. They follow the assessment for all versions again.`,
+        false,
+        { confirmLabel: 'Remove', cancelLabel: 'Keep' },
+    )) return
+    try {
+        await deleteAssessment(findingsOf(chosen.ids), team, chosen.ids.join(', '))
+    } catch (err: any) {
+        await handleAssessmentUpdateError(err)
+        return
+    }
+    historyRefreshKey.value += 1
+    await showStoredRecord(null)
+}
 const scopedAssessmentProgress = computed(() => {
     if (!scopedAssessmentTeam.value || visibleInstances.value.length === 0) {
         return { complete: false, pending: false }
@@ -2208,7 +2311,9 @@ const applySuccessfulAssessmentUpdate = (success: any, results: any[], finalStat
         suppressed: suppressed.value,
         results,
     }))
+    const unsavedRecords = recordDrafts()
     clearDrafts()
+    teamDrafts.value = new Map(unsavedRecords)
     takeoverSources.value.clear()
     // What was stored is what the form shows from here on. A choice made
     // on the Global form and not saved there yet stays.
@@ -2244,8 +2349,11 @@ const handleAssessmentUpdateResults = async (results: any[], finalState: string,
 }
 
 const handleAssessmentUpdateError = async (err: any) => {
-    if (err.response?.status === 409) {
-        conflictData.value = err.response.data.conflicts
+    // A conflict names the findings that changed. A 409 without them is a refusal
+    // and is reported with the server's reason, like any other error.
+    const conflicts = err.response?.data?.conflicts
+    if (err.response?.status === 409 && conflicts) {
+        conflictData.value = conflicts
         showConflictModal.value = true
         return
     }
@@ -2262,7 +2370,7 @@ const handleAssessmentUpdateError = async (err: any) => {
         return
     }
 
-    await showAlert('Error', 'Failed to update assessment')
+    await showAlert('Error', apiErrorDetail(err, 'Failed to update assessment'))
 }
 
 const toggleAssessmentTeamScope = () => {
@@ -2281,16 +2389,21 @@ watch(activeTeamScope, () => {
     }
 }, { immediate: true })
 
+// Only reviewers have the Global form. Everyone else starts on the team of the
+// team filter, else on the first team tab; the form is empty without one.
+watch([() => user.value?.role, teamTabs, selectedTeam], ([role, tabs, team]) => {
+    if (!role || isReviewer.value || team || !tabs.length) return
+    selectedTeam.value = scopedAssessmentTeam.value || tabs[0]!
+}, { immediate: true })
+
 // Entering the workspace keeps every draft and the chosen team: the card is
 // the same instance, only its layout changes.
 watch(isWorkspace, (open, wasOpen) => {
     if (open) {
-        if (activeDetailTab.value === 'review') {
-            // The user was on the form and already chose the team there.
-            activeDetailTab.value = 'overview'
-        } else {
-            autoSelectReviewTeam()
-        }
+        // On the form the user already chose the team; from any other tab it is chosen now.
+        if (activeDetailTab.value !== 'review') autoSelectReviewTeam()
+        // The left pane starts with the context of the finding, whatever tab was open.
+        activeDetailTab.value = 'overview'
         void nextTick(() => workspaceHeadingEl.value?.focus())
     } else if (wasOpen) {
         // Leaving lands on the form the user was just working in.
@@ -2299,12 +2412,13 @@ watch(isWorkspace, (open, wasOpen) => {
 }, { immediate: true })
 
 const teamBlockMeta = (team: string): AssessmentBlock | undefined => {
-    return activeAssessmentBlocks.value.find(b => b.team === team)
+    return activeAssessmentBlocks.value.find(b => b.team === team && !b.decidesVersions)
 }
 
 /** The user picks the Global ('') or a team tab; that choice stays. */
 const chooseTeamTab = (team: string) => {
     teamTabChosen.value = true
+    record.value = null
     selectedTeam.value = team
 }
 
@@ -2383,10 +2497,6 @@ const attentionItems = computed(() => {
     return ordered.filter((item): item is string => Boolean(item))
 })
 
-const showLocations = () => {
-    setDetailTab('overview')
-    viewingLocations.value = true
-}
 const savedDecisions = computed(() => savedDecisionRows(matrixInstances.value, teamAliasGroups.value))
 const savedGlobalRows = computed(() => savedDecisions.value.filter(row => row.global))
 const coverageTeams = computed(() => [...new Map(scopedHeaderTags.value
@@ -2420,7 +2530,8 @@ const teamBlockStateColor = (state?: string): string => {
 
 // Use the same domain projection for the inline review and the actual save.
 const prepareCurrentSubmission = (force: boolean, isApprove: boolean) => prepareAssessmentSubmission({
-            allInstances: allInstances.value,
+            allInstances: activeRecord.value ? findingsOf(activeRecord.value.ids) : allInstances.value,
+            decidesVersions: activeRecord.value?.ids.join(', '),
             originalAnalysis: originalAnalysis.value,
             selectedTeam: selectedTeam.value,
             state: state.value,
@@ -2430,8 +2541,10 @@ const prepareCurrentSubmission = (force: boolean, isApprove: boolean) => prepare
             ticket: ticketReference.value,
             // Saved with the Global assessment only, like SSVC.
             response: selectedTeam.value ? undefined : response.value,
-            teamDrafts: teamDrafts.value,
-            takeoverSources: takeoverSources.value,
+            teamDrafts: activeRecord.value
+                ? new Map()
+                : new Map([...teamDrafts.value].filter(([key]) => !key.includes('\u0000'))),
+            takeoverSources: activeRecord.value ? undefined : takeoverSources.value,
             isReviewer: isReviewer.value,
             pendingVector: pendingVector.value,
             pendingScore: pendingScore.value,
@@ -2456,9 +2569,6 @@ const approvalFingerprint = computed(() => JSON.stringify({
     ownership: [teamMapping.value, teamRoster.value],
     overlays: [showMoreMenu.value, genericModal.value.show, reviewModal.value.show, showCalculatorModal.value, showConflictModal.value],
 }))
-const approvalVersionCount = computed(() => new Set((props.group.affected_versions || [])
-    .filter(version => version.components?.length)
-    .map(version => version.project_uuid || version.project_version || '(unknown)')).size)
 const approvalCvssSummary = computed(() => {
     const score = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value.toFixed(1) : 'unknown'
     const base = props.group.cvss_score ?? props.group.cvss
@@ -2495,24 +2605,17 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
         :class="[
             isWorkspace ? 'flex min-h-0 flex-auto flex-col overflow-hidden'
                 : fixedCardHeader ? 'flex min-h-0 flex-auto flex-col overflow-hidden mosa-expanded-vuln-card'
-                : inModal ? 'min-h-0 overflow-y-auto overscroll-contain mosa-expanded-vuln-card'
-                : expanded ? 'overflow-visible z-40 mosa-expanded-vuln-card' : 'overflow-hidden',
+                : 'min-h-0 overflow-y-auto overscroll-contain mosa-expanded-vuln-card',
             'border-gray-700 bg-gray-800',
         ]"
     >
     <!-- Header -->
     <header
-        ref="headerEl"
         data-testid="expanded-vulnerability-header"
-        @click="!inModal && (expanded = !expanded)"
-        class="relative flex gap-3 rounded-t-[inherit] transition-colors"
+        class="mosa-dialog-header mosa-dialog-header--pond relative flex gap-3 rounded-t-[inherit] transition-colors"
         data-header-layout="full"
-        :class="[
-            inModal ? 'mosa-dialog-header mosa-dialog-header--pond' : 'items-start py-2 pr-2.5 pl-8',
-            inModal ? '' : 'cursor-pointer', isWorkspace || fixedCardHeader ? 'shrink-0' : '',
-        ]"
+        :class="isWorkspace || fixedCardHeader ? 'shrink-0' : ''"
     >
-        <VulnSeverityRail v-if="!inModal" :severity="savedSeverity" :rescored="savedRescore != null" :style="expanded ? { borderEndStartRadius: '0px' } : undefined" />
         <VulnGroupCardHeader
             :group="group"
             :displayState="displayState"
@@ -2522,16 +2625,15 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
             :rescoredScore="savedRescore"
             :normalizedTags="scopedHeaderTags"
             :assessedTeams="assessedTeams"
-            :dialog-heading="inModal"
-            :show-component-info="!inModal"
+            dialog-heading
+            :show-component-info="false"
             @copy-id="copyId"
-            :expanded="expanded"
-            :canApprove="canApprove"
+            expanded
             :approvalUnavailableReason="approvalUnavailableReason"
             :isPendingReview="isPendingReview"
             :dependencyRelationship="dependencyRelationship"
             :workflowFlags="headerWorkflowFlags"
-            :showExpandToggle="!inModal"
+            :showExpandToggle="false"
             :scoreTitle="assessmentScoreTitle"
             :hasUnsavedDraft="hasUnsavedDraft"
             :instanceCountOverride="visibleInstances.length"
@@ -2540,63 +2642,64 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
             :changesRequestedTeams="changesRequestedTeams"
             :oldestAttributedOnMsOverride="scopedOldestAttributedOnMs"
             :componentSummaryOverride="scopedComponentSummary"
-            @approve-assessment="requestApproval"
-        />
-        <div
-            v-if="inModal"
-            data-testid="header-action-toolbar"
-            role="group"
-            aria-label="Vulnerability controls"
-            class="mosa-dialog-header__actions z-30 self-start"
         >
-            <button
-                type="button"
-                data-testid="reload-vulnerability-details"
-                class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-gray-700/80 bg-gray-950/70 text-gray-300 transition-colors hover:bg-gray-800 hover:text-gray-100 disabled:cursor-wait disabled:opacity-60"
-                title="Reload assessment from server (discard local changes)"
-                aria-label="Reload assessment from server"
-                :disabled="updating || loadingDetails"
-                @click.stop="refreshDetails"
-            ><RefreshCw :size="14" :class="{ 'animate-spin': loadingDetails }" aria-hidden="true" /></button>
-            <button
-                v-if="listVisible"
-                type="button"
-                data-testid="show-vulnerability-in-list"
-                class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-gray-700/80 bg-gray-950/70 text-gray-300 transition-colors hover:bg-gray-800 hover:text-gray-100"
-                title="Show in list"
-                aria-label="Show in list"
-                @click.stop="emit('reveal-in-list')"
-            ><List :size="15" aria-hidden="true" /></button>
-            <button
-                v-if="workspaceAvailable"
-                type="button"
-                data-testid="workspace-toggle"
-                class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border transition-colors"
-                :class="isWorkspace
-                    ? 'border-cyan-600/70 bg-cyan-950/60 text-cyan-100 hover:bg-cyan-900/60'
-                    : 'border-gray-700/80 bg-gray-950/70 text-gray-300 hover:bg-gray-800 hover:text-gray-100'"
-                :title="isWorkspace ? 'Leave assessment workspace' : 'Open assessment workspace'"
-                :aria-label="isWorkspace ? 'Leave assessment workspace' : 'Open assessment workspace'"
-                :aria-pressed="isWorkspace ? 'true' : 'false'"
-                @click.stop="toggleWorkspace"
-            >
-                <Minimize2 v-if="isWorkspace" :size="15" aria-hidden="true" />
-                <Maximize2 v-else :size="15" aria-hidden="true" />
-            </button>
-            <button
-                type="button"
-                data-testid="close-vulnerability-details"
-                class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-rose-400/50 bg-rose-500/10 text-rose-100 transition-colors hover:bg-rose-500/20 hover:text-white"
-                title="Close details"
-                aria-label="Close details"
-                @click.stop="requestClose"
-            >
-                <X :size="15" />
-                <span class="sr-only">Close details</span>
-            </button>
-        </div>
+            <template #actions>
+                <div
+                    data-testid="header-action-toolbar"
+                    role="group"
+                    aria-label="Vulnerability controls"
+                    class="mosa-dialog-header__actions z-30 self-start"
+                >
+                    <button
+                        type="button"
+                        data-testid="reload-vulnerability-details"
+                        class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-gray-700/80 bg-gray-950/70 text-gray-300 transition-colors hover:bg-gray-800 hover:text-gray-100 disabled:cursor-wait disabled:opacity-60"
+                        title="Reload assessment from server (discard local changes)"
+                        aria-label="Reload assessment from server"
+                        :disabled="updating || loadingDetails"
+                        @click.stop="refreshDetails"
+                    ><RefreshCw :size="14" :class="{ 'animate-spin': loadingDetails }" aria-hidden="true" /></button>
+                    <button
+                        v-if="listVisible"
+                        type="button"
+                        data-testid="show-vulnerability-in-list"
+                        class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-gray-700/80 bg-gray-950/70 text-gray-300 transition-colors hover:bg-gray-800 hover:text-gray-100"
+                        title="Show in list"
+                        aria-label="Show in list"
+                        @click.stop="emit('reveal-in-list')"
+                    ><List :size="15" aria-hidden="true" /></button>
+                    <button
+                        v-if="workspaceAvailable"
+                        type="button"
+                        data-testid="workspace-toggle"
+                        class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border transition-colors"
+                        :class="isWorkspace
+                            ? 'border-cyan-600/70 bg-cyan-950/60 text-cyan-100 hover:bg-cyan-900/60'
+                            : 'border-gray-700/80 bg-gray-950/70 text-gray-300 hover:bg-gray-800 hover:text-gray-100'"
+                        :title="isWorkspace ? 'Leave assessment workspace' : 'Open assessment workspace'"
+                        :aria-label="isWorkspace ? 'Leave assessment workspace' : 'Open assessment workspace'"
+                        :aria-pressed="isWorkspace ? 'true' : 'false'"
+                        @click.stop="toggleWorkspace"
+                    >
+                        <Minimize2 v-if="isWorkspace" :size="15" aria-hidden="true" />
+                        <Maximize2 v-else :size="15" aria-hidden="true" />
+                    </button>
+                    <button
+                        type="button"
+                        data-testid="close-vulnerability-details"
+                        class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-rose-400/50 bg-rose-500/10 text-rose-100 transition-colors hover:bg-rose-500/20 hover:text-white"
+                        title="Close details"
+                        aria-label="Close details"
+                        @click.stop="requestClose"
+                    >
+                        <X :size="15" />
+                        <span class="sr-only">Close details</span>
+                    </button>
+                </div>
+            </template>
+        </VulnGroupCardHeader>
     </header>
-    <div v-if="inModal && !componentScopeInBacklog && (uniqueComponents.length || scopedProductComponents.length)"
+    <div v-if="!componentScopeInBacklog && (uniqueComponents.length || scopedProductComponents.length)"
         data-testid="workspace-component-scope"
         class="flex min-w-0 shrink-0 flex-wrap items-start gap-x-4 gap-y-1 border-t border-gray-700/60 px-4 py-1.5 text-xs">
         <span v-if="uniqueComponents.length" class="inline-flex min-w-0 max-w-full items-start gap-1 text-gray-200" :title="`Affected components: ${uniqueComponents.map(c => c.name).join(', ')}`">
@@ -2608,21 +2711,18 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
             <span class="min-w-0 [overflow-wrap:anywhere]">{{ scopedProductComponents.join(', ') }}</span>
         </span>
     </div>
-            <!-- Expanded Details -->
     <div
-        v-if="expanded"
         ref="detailsEl"
         :class="isWorkspace
             ? 'flex min-h-0 flex-1 flex-col overflow-hidden px-4 border-t border-gray-700'
             : fixedCardHeader
                 ? 'grid min-h-0 flex-auto grid-rows-[auto_minmax(0,1fr)] px-4 border-t border-gray-700'
-                : ['px-4 border-t border-gray-700', !inModal && 'w-[calc(100%_+_0.5rem)] -mr-2 pr-6 overflow-y-auto pb-4']"
-        :style="inModal ? undefined : { maxHeight: detailsMaxHeight }"
+                : 'px-4 border-t border-gray-700'"
     >
         <div
             data-vuln-card-sticky-nav
-            class="detail-nav sticky top-0 z-30 shrink-0 border-b border-gray-700/80 bg-transparent px-4 shadow-lg"
-            :class="[inModal && '-mx-4', fixedCardHeader ? 'mb-0' : 'mb-5']"
+            class="detail-nav sticky top-0 z-30 -mx-4 shrink-0 border-b border-gray-700/80 bg-transparent px-4 shadow-lg"
+            :class="fixedCardHeader ? 'mb-0' : 'mb-5'"
         >
             <div class="detail-toolbar -mx-4 flex flex-wrap items-stretch gap-x-2 px-4">
                 <div class="flex min-w-0 grow items-stretch" role="tablist" aria-label="Vulnerability detail sections">
@@ -2667,29 +2767,19 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                     <Loader2 v-else :size="12" class="animate-spin" />
                     {{ assessmentPersistenceStatus.label }}
                 </div>
-                <div class="my-1.5 ml-auto flex max-w-full flex-wrap items-center justify-end gap-2" data-testid="assessment-actions">
+                <div v-if="assessmentsAvailable" class="my-1.5 ml-auto flex max-w-full flex-wrap items-center justify-end gap-2" data-testid="assessment-actions">
                     <div class="flex items-center gap-2">
                     <button
                         type="button"
                         v-show="reviewVisible"
-                        @click="() => handleUpdate(false, false, selectedTeamChangeRequests.length > 0)"
+                        @click="() => handleUpdate(false, false, !activeRecord && selectedTeamChangeRequests.length > 0)"
                         :disabled="!canApplyAssessment"
-                        :title="canApprove ? 'Saves your changes. The assessment stays pending review until you approve it.' : undefined"
+                        :title="assessmentMissingFields.length ? `Still needed: ${assessmentMissingFields.join(', ')}.`
+                            : canApprove ? 'Saves your changes. The assessment stays pending review until you approve it.' : undefined"
                         data-testid="assessment-submit-button"
                         :class="[actionButton, canApprove ? actionButtonSecondary : actionButtonPrimary]"
                     >
                         {{ canApprove ? 'Save draft' : assessmentActionLabel }}
-                    </button>
-                    <button
-                        type="button"
-                        @click="refreshDetails"
-                        :disabled="updating || loadingDetails"
-                        v-if="!inModal"
-                        :class="[actionButton, actionButtonSecondary]"
-                        title="Reload from server (discard local changes)"
-                        aria-label="Reload assessment from server"
-                    >
-                        <RefreshCw :size="14" :class="{ 'animate-spin': loadingDetails }" />
                     </button>
                     <button
                         v-if="canApprove" type="button" data-testid="approval-cancel"
@@ -2761,7 +2851,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                                     @change="formTouched = true"
                                 />
                                 <span>
-                                    <span class="flex items-center gap-1.5 font-semibold"><EyeOff :size="12" /> Suppress in Dependency-Track</span>
+                                    <span class="flex items-center gap-1.5 font-semibold"><EyeOff :size="12" /> Suppress</span>
                                     <span class="mt-0.5 block text-micro leading-snug text-gray-500">Takes effect when the assessment is saved.</span>
                                 </span>
                             </label>
@@ -2805,21 +2895,21 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                     </div>
                 </div>
             </div>
-            <section
-                v-if="approvalConfirmation.armed.value" data-testid="approval-confirmation" aria-label="Approval confirmation"
-                class="mb-2 rounded border border-green-700/60 bg-green-950/35 px-3 py-2 text-xs text-green-100"
-            >
-                <p role="status">Global: <strong>{{ stateLabelOf(approvalPreview.finalState) }}</strong> · All teams · {{ allInstances.length }} findings · {{ approvalVersionCount }} product versions</p>
-                <p class="mt-1">{{ groupGlobalDecision.source === 'manual' ? 'Reviewing the Global form; the saved reviewer decision was not automatically replaced.' : 'Reviewing the Global form, including any draft taken from the team assessments.' }}</p>
-                <p class="mt-1">CVSS: {{ approvalCvssSummary }} · {{ approvalSuppressionSummary }}</p>
-                <p v-if="ssvcTouched" class="mt-1">Updated SSVC answers and rationale are included.</p>
-                <p class="mt-1 text-green-200/75">Check the decision, rationale and scope below. {{ approvalConfirmation.ready.value ? 'Confirm approval to save; Escape or Cancel returns to editing.' : 'Confirmation enables after a short pause; nothing is saved automatically.' }}</p>
-            </section>
+            <AssessmentApprovalSummary
+                v-if="approvalConfirmation.armed.value"
+                :decision="stateLabelOf(approvalPreview.finalState)"
+                :instances="allInstances"
+                :manual-decision="groupGlobalDecision.source === 'manual'"
+                :cvss-summary="approvalCvssSummary"
+                :suppression-summary="approvalSuppressionSummary"
+                :ssvc-touched="ssvcTouched"
+                :ready="approvalConfirmation.ready.value"
+            />
         </div>
 
         <div
             ref="tabContentEl"
-            :class="fixedCardHeader && !isWorkspace ? 'min-h-0 min-w-0 w-[calc(100%_+_0.5rem)] pr-2 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-4 pt-3' : 'contents'"
+            :class="fixedCardHeader && !isWorkspace ? (advisoryFixedLayout ? 'flex min-h-0 min-w-0 flex-col w-[calc(100%_+_0.5rem)] pr-2 overflow-hidden pb-4 pt-3' : 'min-h-0 min-w-0 w-[calc(100%_+_0.5rem)] pr-2 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-4 pt-3') : 'contents'"
             :data-testid="fixedCardHeader && !isWorkspace ? 'vulnerability-tab-content-scroll' : undefined"
             :tabindex="fixedCardHeader && !isWorkspace ? 0 : undefined"
             :aria-label="fixedCardHeader && !isWorkspace ? 'Vulnerability tab content' : undefined"
@@ -2965,30 +3055,14 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                 </li>
             </ul>
         </section>
-        <div
-            v-if="versionOverrideScopes.length > 0"
-            data-testid="card-version-scopes"
-            class="mb-3 flex flex-wrap items-center gap-1.5 text-xs text-slate-300"
-        >
-            <span class="text-slate-500">Version overrides:</span>
-            <span
-                v-for="scope in versionOverrideScopes"
-                :key="scope.key"
-                data-testid="card-version-scope"
-                class="rounded border px-1.5 py-0.5"
-                :class="scope.ambiguous ? 'border-red-400/40 text-red-200' : 'border-sky-400/30 text-sky-200'"
-            >
-                {{ scope.label }}<template v-if="scope.versions"> · {{ scope.versions }}</template><template v-if="scope.pending"> · pending approval</template>
-            </span>
-        </div>
         <section
             v-show="activeDetailTab === 'overview'"
             :id="detailTabPanelId('overview')"
             :aria-labelledby="detailTabId('overview')"
-            class="space-y-5 pt-1"
+            :class="isWorkspace ? 'space-y-5' : 'space-y-5 pt-1'"
             role="tabpanel"
         >
-            <div v-show="!viewingLocations" class="review-reading-grid" data-testid="finding-context">
+            <div class="review-reading-grid" data-testid="finding-context">
                 <div class="min-w-0">
                     <h3 class="reading-heading">Decision and rationale</h3>
                     <p v-if="!savedGlobalRows.length && groupGlobalDecision.source === 'derived'" class="mt-3 text-gray-300">
@@ -2999,7 +3073,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                     <p v-if="uncoveredTeams.length" class="border-t border-gray-700/60 py-3 text-sm text-gray-400">
                         {{ uncoveredTeams.join(', ') }} · {{ globalCoversScope ? 'Using the saved Global decision.' : 'No separate team decision.' }}
                     </p>
-                    <button v-if="displayState === 'OPEN' && !isPendingReview && !isWorkspace" type="button" class="review-link text-cyan-300" @click="setDetailTab('review')">Record an assessment</button>
+                    <button v-if="assessmentsAvailable && displayState === 'OPEN' && !isPendingReview && !isWorkspace" type="button" class="review-link text-cyan-300" @click="setDetailTab('review')">Record an assessment</button>
                 </div>
                 <aside class="review-reference" aria-label="Finding scope and approval">
                     <h3 class="reading-heading">Affected scope</h3>
@@ -3008,7 +3082,6 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                         <dt>Project versions</dt><dd>{{ visibleProjectVersions.join(', ') || 'Unavailable' }}</dd>
                         <dt>Team coverage</dt><dd>{{ coverageTeams.length ? `${coverageTeams.length - uncoveredTeams.length} of ${coverageTeams.length} with a saved team decision` : 'No mapped teams' }}</dd>
                     </dl>
-                    <button type="button" class="review-link text-cyan-300" @click="showLocations">Inspect finding locations</button>
                     <h3 class="reading-heading mt-7">Approval record</h3>
                     <ul v-if="approvalsInContext.length" class="mt-3 space-y-2 text-sm text-gray-300">
                         <li v-for="record in approvalsInContext" :key="JSON.stringify(record)">
@@ -3018,73 +3091,49 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                     </ul>
                     <p v-else class="mt-3 text-sm text-gray-400">No approver recorded on the current assessment.</p>
                     <button type="button" class="review-link text-cyan-300" @click="setDetailTab('history')">View approval history</button>
+                <div class="mt-7 space-y-3" data-testid="where-found">
+                    <h3 class="reading-heading" title="Every reported component by product version, with its team and the assessment of each finding. Open a component to see how it enters the product.">Where it was found</h3>
+                    <div
+                        v-if="activeTeamScope && hiddenTeamScopeInstanceCount"
+                        data-testid="vulnerability-team-scope"
+                        class="flex flex-wrap items-center justify-between gap-2 border-l-2 border-blue-700/60 pl-3 text-xs text-blue-200"
+                    >
+                        <span>Owning team scope: <strong>{{ activeTeamScope }}</strong></span>
+                        <span class="text-blue-300/70">
+                            {{ visibleInstances.length }} of {{ allInstances.length }} finding{{ allInstances.length === 1 ? '' : 's' }} shown
+                            <template v-if="hiddenTeamScopeInstanceCount"> · {{ hiddenTeamScopeInstanceCount }} outside this team</template>
+                        </span>
+                    </div>
+                    <div
+                        v-if="activeTeamScope && visibleInstances.length === 0"
+                        class="border-l-2 border-amber-600/60 pl-3 text-xs text-amber-200"
+                    >
+                        No components in this vulnerability currently resolve to {{ activeTeamScope }}.
+                    </div>
+                    <FindingMatrix
+                        ref="findingMatrixRef"
+                        :instances="matrixInstances"
+                        :canApply="isReviewer"
+                        @apply-variant="applyFindingVariant"
+                    />
+                </div>
                 </aside>
-                <section class="review-advisory min-w-0" aria-label="Advisory">
-                    <h3 class="reading-heading">Advisory</h3>
-                    <p v-if="evidenceSources(group).includes('CISA_SSVC')" class="mt-2 text-sm text-gray-300">CISA Vulnrichment exploitation assessment available in the SSVC calculator.</p>
-                    <VulnAboutSummary class="mt-3" :vulnId="group.id" :description="group.description"
-                        :cwes="group.cwes" :recommendation="group.recommendation" :cvssVector="group.cvss_vector"
-                        :components="[]" :projectVersions="visibleProjectVersions" :links="externalLinks" />
-                </section>
             </div>
-            <div v-show="viewingLocations" class="space-y-4">
-            <button type="button" class="review-link text-cyan-300" @click="setDetailTab('overview')">← Back to Context</button>
-            <DetailSection
-                title="Where it was found"
-                help="Every reported component by product version, with its team and the assessment of each finding. Open a component to see how it enters the product."
-                data-testid="where-found"
-                bodyClass="space-y-3"
-            >
-                <FindingMatrix
-                    ref="findingMatrixRef"
-                    :instances="matrixInstances"
-                    :canApply="isReviewer"
-                    :banner="false"
-                    @apply-variant="applyFindingVariant"
-                />
-
-                <div
-                    v-if="activeTeamScope && hiddenTeamScopeInstanceCount"
-                    data-testid="vulnerability-team-scope"
-                    class="flex flex-wrap items-center justify-between gap-2 rounded border border-blue-800/40 bg-blue-950/20 px-3 py-2 text-xs text-blue-200"
-                >
-                    <span>Owning team scope: <strong>{{ activeTeamScope }}</strong></span>
-                    <span class="text-blue-300/70">
-                        {{ visibleInstances.length }} of {{ allInstances.length }} finding{{ allInstances.length === 1 ? '' : 's' }} shown
-                        <template v-if="hiddenTeamScopeInstanceCount"> · {{ hiddenTeamScopeInstanceCount }} outside this team</template>
-                    </span>
-                </div>
-
-                <div
-                    v-if="activeTeamScope && visibleInstances.length === 0"
-                    class="rounded border border-amber-700/40 bg-amber-950/20 px-3 py-2 text-xs text-amber-200"
-                >
-                    No components in this vulnerability currently resolve to {{ activeTeamScope }}.
-                </div>
-
-                <TeamMappedComponents :components="triggeringTaggedComponents" />
-            </DetailSection>
-
-            <DetailSection
-                title="Existing assessment evidence"
-                :help="isWorkspace
-                    ? 'Read-only evidence already stored for findings in the current component scope. Create or change the assessment in the form on the right.'
-                    : 'Read-only evidence already stored for findings in the current component scope. Create or change the assessment in the Assessment tab.'"
-                bodyClass="space-y-3"
-                data-testid="vulnerability-assessments"
-            >
-                <VulnGroupAssessmentDetails
-                    v-for="assessment in groupedAssessments"
-                    :key="`${assessment.state}-${assessment.instances.length}`"
-                    :assessment="assessment"
-                    :isReviewer="isReviewer"
-                    :showDependencies="false"
-                    @apply-all="onEvidenceApplyAll"
-                    @adopt-team="onEvidenceAdoptTeam"
-                    @mapping-updated="handleMappingUpdated"
-                />
-            </DetailSection>
-            </div>
+        </section>
+        <section
+            v-if="activeDetailTab === 'advisory'"
+            :id="detailTabPanelId('advisory')"
+            :aria-labelledby="detailTabId('advisory')"
+            role="tabpanel"
+            class="flex min-h-0 min-w-0 flex-1 flex-col"
+            data-testid="advisory-pane"
+        >
+            <!-- The description and the reference links are shown by AdvisoryFacts; the summary sits in its sidebar. -->
+            <AdvisoryFacts :group="group" :references="externalLinks">
+                <template #summary>
+                    <VulnAboutSummary :cwes="group.cwes" :recommendation="group.recommendation" :cvssVector="group.cvss_vector" />
+                </template>
+            </AdvisoryFacts>
         </section>
         <section v-if="activeDetailTab === 'history'" :id="detailTabPanelId('history')" :aria-labelledby="detailTabId('history')" role="tabpanel" data-testid="assessment-history-section">
             <h3 class="reading-heading mb-4">Approval and assessment history</h3>
@@ -3147,8 +3196,11 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
             class="space-y-3"
             :role="isWorkspace ? 'region' : 'tabpanel'"
         >
-
-            <div class="h-fit space-y-4">
+            <p v-if="!assessmentsAvailable" class="max-w-prose pt-1 text-sm text-gray-300" data-testid="assessments-unavailable">
+                Assessments are not available for this project. You can read its findings here,
+                but a decision, a rationale or a suppression cannot be saved.
+            </p>
+            <div v-else class="h-fit space-y-4">
                     <DetailSection
                         :title="selectedTeam ? `${selectedTeam} assessment` : isReviewer ? 'Global assessment' : 'Team assessment'"
                         help="Set the assessment state, justification, technical rationale, ownership, and any reviewer-only rescoring context."
@@ -3164,7 +3216,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                                 data-testid="clear-selected-assessment"
                                 @click="openClearModal(true)"
                             >
-                                Clear {{ selectedAssessmentName }} assessment…
+                                {{ activeRecord ? 'Remove dedicated assessment' : `Clear ${selectedAssessmentName} assessment…` }}
                             </button>
                         </template>
                     <section
@@ -3234,6 +3286,16 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                             </div>
                         </div>
 
+                        <AssessmentRecordTabs
+                            v-if="showRecordTabs"
+                            :records="teamRecords"
+                            :versions="recordVersions"
+                            :selected="activeRecord ? activeRecord.key : null"
+                            :selectedIds="activeRecord?.ids || []"
+                            @select="selectRecord"
+                            @add="addRecord"
+                            @versions="setRecordVersions"
+                        />
                         <div
                             v-if="selectedTeam || selectedBlockMetaText || canRequestChanges"
                             class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-gray-500"
@@ -3555,7 +3617,19 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
 
                     </DetailSection>
 
-
+                    <section v-if="groupedAssessments.length" class="space-y-3" data-testid="stored-assessments">
+                        <h3 class="reading-heading">Stored assessments</h3>
+                        <div data-testid="vulnerability-assessments" class="space-y-3">
+                            <VulnGroupAssessmentDetails
+                                v-for="assessment in groupedAssessments"
+                                :key="assessment.variantKey"
+                                :assessment="assessment"
+                                :isReviewer="isReviewer"
+                                @apply-all="onEvidenceApplyAll"
+                                @adopt-team="onEvidenceAdoptTeam"
+                            />
+                        </div>
+                    </section>
             </div>
         </section>
         </div>
@@ -3665,7 +3739,6 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
 .vuln-card { container: finding / inline-size; }
 .vuln-card section:has(> .review-reading-grid), [data-testid="assessment-decision-section"] { container: reading-pane / inline-size; }
 .review-reading-grid { display: grid; gap: 1.5rem; align-items: start; padding-block: .5rem; }
-.review-advisory { max-width: 80ch; }
 .reading-heading { font-size: 1.12rem; font-weight: 700; line-height: 1.45; }
 .review-reference { min-width: 0; border-top: 1px solid var(--color-gray-700); padding-top: 1rem; }
 .review-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .65rem 1rem; margin-block: 1rem .5rem; font-size: .9375rem; }

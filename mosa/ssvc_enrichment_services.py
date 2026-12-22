@@ -15,9 +15,11 @@ from functools import lru_cache
 from pathlib import Path
 
 import httpx
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import PyJWTError
 
 from . import system_timers
+from .outbound_tls import ssl_context
 
 logger = logging.getLogger(__name__)
 CVE = re.compile(r"CVE-\d{4}-\d{4,19}\Z")
@@ -52,7 +54,7 @@ def verify_evidence(token: str, answers: dict[str, str]) -> dict:
         if claims.get("purpose") != "ssvc-exploitation" or evidence["value"] != answers.get(SOURCES["exploitation_point"]):
             raise ValueError("Evidence does not match Exploitation")
         return evidence
-    except (JWTError, KeyError, TypeError, ValueError) as exc:
+    except (PyJWTError, KeyError, TypeError, ValueError) as exc:
         raise ValueError("Invalid SSVC source evidence; refresh or manually select Exploitation") from exc
 
 
@@ -182,7 +184,7 @@ class SsvcEnrichmentService:
                 headers = {"Accept": "application/json", "User-Agent": "mosa-SSVC/1.0"}
                 if entry.get("etag"):
                     headers["If-None-Match"] = entry["etag"]
-                async with self.network_slots, httpx.AsyncClient(transport=self.transport, timeout=15, follow_redirects=False) as client:
+                async with self.network_slots, httpx.AsyncClient(verify=ssl_context(), transport=self.transport, timeout=15, follow_redirects=False) as client:
                     async with client.stream("GET", url, headers=headers) as response:
                         if response.status_code == 304 and "data" in entry:
                             data = entry["data"]

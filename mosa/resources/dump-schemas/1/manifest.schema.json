@@ -1259,6 +1259,156 @@
             "parts"
           ],
           "additionalProperties": false
+        },
+        "direct_project": {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "type": "string",
+              "pattern": "^mosa\\.dump\\.direct_project/[0-9]+$"
+            },
+            "records": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^records/[a-z_]+/[a-z_]+-[0-9]{4,}\\.jsonl$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "records": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "records"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "schema",
+            "records",
+            "parts"
+          ],
+          "additionalProperties": false
+        },
+        "sbom_root_override": {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "type": "string",
+              "pattern": "^mosa\\.dump\\.sbom_root_override/[0-9]+$"
+            },
+            "records": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^records/[a-z_]+/[a-z_]+-[0-9]{4,}\\.jsonl$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "records": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "records"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "schema",
+            "records",
+            "parts"
+          ],
+          "additionalProperties": false
+        },
+        "sbom_upload": {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "type": "string",
+              "pattern": "^mosa\\.dump\\.sbom_upload/[0-9]+$"
+            },
+            "records": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^records/[a-z_]+/[a-z_]+-[0-9]{4,}\\.jsonl$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "records": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "records"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "schema",
+            "records",
+            "parts"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1518,6 +1668,48 @@
                 },
                 "path": {
                   "const": "config/ticket_required_states.json"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "absent",
+                "path",
+                "sha256",
+                "bytes"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "managed_feed_findings": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "absent": {
+                  "const": true
+                }
+              },
+              "required": [
+                "absent"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "absent": {
+                  "const": false
+                },
+                "path": {
+                  "const": "config/managed_feed_findings.json"
                 },
                 "sha256": {
                   "type": "string",

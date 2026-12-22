@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { projectLabelOfId } from '../lib/projectNames'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, GitBranch, Loader2 } from '@lucide/vue'
 import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
+import { usePageExternalSystem } from '../lib/projectExternalSystem'
 import {
     cancelSync,
     exportAssessments,
@@ -29,6 +31,7 @@ interface Version { uuid: string; version: string }
 type State = 'requested' | 'queued' | 'syncing' | 'analysing' | 'done' | 'failed' | 'cancelled'
 
 const { t } = useI18n()
+const externalSystem = usePageExternalSystem()
 const open = ref(false)
 const loading = ref(false)
 const error = ref('')
@@ -78,8 +81,12 @@ const updateMenuPosition = () => {
 const lastSuccess = ref<string | null>(null)
 const queue = ref<{ total: number; items: SyncQueueEntry[] } | null>(null)
 const sourceName = computed(() => source.value?.name || 'the source')
+// A project mosa holds itself has no source to ask. mosa reads its versions
+// from the uploaded SBOMs and matches them again with every read, so a
+// requested analysis would be the same as a read: it is not offered.
+const ownProject = computed(() => externalSystem.value === null)
 const formatTime = (value: string) => new Date(value).toLocaleString()
-const canAnalyse = computed(() => !sourceWritesDisabled.value && Boolean(source.value?.can_request_analysis))
+const canAnalyse = computed(() => !ownProject.value && !sourceWritesDisabled.value && Boolean(source.value?.can_request_analysis))
 const ACTIVE: State[] = ['requested', 'queued', 'syncing', 'analysing']
 const running = computed(() => Boolean(
     progress.value?.pass || progress.value?.running?.length || progress.value?.requested,
@@ -180,7 +187,7 @@ const failure = (err: any, what: string) => {
     const status = err?.response?.status
     if (status === 403) return `Only reviewers can ${what}.`
     if (status === 501) return `${sourceName.value} cannot be asked for an analysis.`
-    if (status === 503) return `${sourceName.value} is not reachable right now.`
+    if (status === 503) return ownProject.value ? 'The sync is not running right now.' : `${sourceName.value} is not reachable right now.`
     return `Could not ${what}.`
 }
 
@@ -189,9 +196,9 @@ const read = async (target: SyncRequestTarget) => {
     try {
         const result = await requestSyncRead(target)
         mark(result.requested, 'requested')
-        message.value = result.requested.length
-            ? `Reading ${result.requested.length} version(s) from ${sourceName.value}.`
-            : 'Already requested.'
+        message.value = !result.requested.length ? 'Already requested.'
+            : ownProject.value ? `Checking ${result.requested.length} version(s) for vulnerabilities again.`
+            : `Reading ${result.requested.length} version(s) from ${sourceName.value}.`
     } catch (err) {
         message.value = failure(err, 'request a read')
     }
@@ -217,7 +224,8 @@ const exportNow = async () => {
     exporting.value = true
     try {
         await exportAssessments()
-        message.value = `The queued assessments were exported to ${sourceName.value}.`
+        // The queue holds the assessments of every project, so no system is named.
+        message.value = 'The queued assessments were exported.'
     } catch (err) {
         message.value = failure(err, 'export')
     } finally {
@@ -384,7 +392,7 @@ onBeforeUnmount(() => {
             <div class="flex items-center gap-2">
                 <GitBranch :size="15" class="text-[color:var(--mosa-action)]" aria-hidden="true" />
                 <div>
-                    <div class="font-semibold text-white">{{ sourceName }}</div>
+                    <div class="font-semibold text-white">{{ ownProject ? 'Uploaded SBOMs' : sourceName }}</div>
                     <div class="text-micro uppercase tracking-wider text-gray-500">Tributary · findings source</div>
                 </div>
             </div>
@@ -394,7 +402,11 @@ onBeforeUnmount(() => {
             <div v-if="lastSuccess" data-testid="sync-last-success" class="mt-0.5 text-xs text-gray-400">
                 Last successful sync: {{ formatTime(lastSuccess) }}
             </div>
-            <p v-if="!sourceWritesDisabled" class="mt-1 text-xs leading-snug text-gray-400">
+            <p v-if="ownProject" class="mt-1 text-xs leading-snug text-gray-400" data-testid="sync-own-project">
+                mosa reads every version from its uploaded SBOMs in the background and matches
+                it against the vulnerability feeds. Check again now to match every version again.
+            </p>
+            <p v-else-if="!sourceWritesDisabled" class="mt-1 text-xs leading-snug text-gray-400">
                 mosa reads every version in the background. Read again now, ask
                 {{ sourceName }} to analyse again, or export the queued assessments now.
             </p>
@@ -412,7 +424,7 @@ onBeforeUnmount(() => {
                 </div>
                 <ul v-if="progress?.running?.length" class="mt-1 space-y-0.5 text-micro text-gray-400" data-testid="source-sync-running">
                     <li v-for="item in progress.running" :key="item.uuid">
-                        {{ item.product || item.uuid }} {{ item.version || '' }}: {{ PHASES[item.phase || ''] || item.phase || 'starting' }}<template v-if="item.seconds !== null"> · {{ Math.round(item.seconds) }} s</template>
+                        {{ item.product ? projectLabelOfId(item.product) : item.uuid }} {{ item.version || '' }}: {{ PHASES[item.phase || ''] || item.phase || 'starting' }}<template v-if="item.seconds !== null"> · {{ Math.round(item.seconds) }} s</template>
                     </li>
                 </ul>
                 <div v-if="lastPass && !progress?.pass" class="mt-1 text-micro text-gray-400" data-testid="source-sync-last-pass">
@@ -428,7 +440,7 @@ onBeforeUnmount(() => {
             <template v-else>
                 <div class="mt-3 flex flex-wrap gap-2">
                     <button type="button" data-testid="sync-read-product" class="rounded-md border border-gray-600/50 px-2 py-1 text-gray-100 hover:bg-gray-700/60" @click="read({ product: projectName })">
-                        Read all versions again
+                        {{ ownProject ? 'Check all versions for vulnerabilities again' : 'Read all versions again' }}
                     </button>
                     <button v-if="canAnalyse" type="button" data-testid="sync-analyse-product" class="rounded-md border border-gray-600/50 px-2 py-1 text-gray-100 hover:bg-gray-700/60" @click="analyse({ product: projectName })">
                         Ask {{ sourceName }} to analyse all again
@@ -447,7 +459,7 @@ onBeforeUnmount(() => {
                             :title="requestErrors[version.uuid] || (readAt[version.uuid] ? `Read ${new Date(readAt[version.uuid]!).toLocaleString()}` : undefined)"
                         >{{ STATE_LABELS[states[version.uuid]!] }}</span>
                         <span class="ml-auto flex gap-1">
-                            <button type="button" :data-testid="`sync-read-${version.uuid}`" class="rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60" @click="read({ project_uuid: version.uuid })">Read again</button>
+                            <button type="button" :data-testid="`sync-read-${version.uuid}`" class="rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60" @click="read({ project_uuid: version.uuid })">{{ ownProject ? 'Check again' : 'Read again' }}</button>
                             <button v-if="canAnalyse" type="button" :data-testid="`sync-analyse-${version.uuid}`" class="rounded-md border border-gray-600/50 px-1.5 py-0.5 text-micro text-gray-200 hover:bg-gray-700/60" @click="analyse({ project_uuid: version.uuid })">Analyse again</button>
                         </span>
                     </li>
@@ -457,7 +469,7 @@ onBeforeUnmount(() => {
                     <ul class="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-xs">
                         <li v-for="item in queue.items" :key="item.uuid" data-testid="sync-queued" class="text-gray-300">
                             <span class="font-mono text-gray-200">{{ item.version || item.uuid }}</span>
-                            {{ item.product }}: <span class="text-gray-400">{{ item.reason || 'waiting' }}</span><span v-if="item.requested" class="text-amber-200"> (requested)</span>
+                            {{ item.product ? projectLabelOfId(item.product) : '' }}: <span class="text-gray-400">{{ item.reason || 'waiting' }}</span><span v-if="item.requested" class="text-amber-200"> (requested)</span>
                         </li>
                     </ul>
                     <p v-if="queue.total > queue.items.length" class="mt-0.5 text-micro text-gray-500">and {{ queue.total - queue.items.length }} more</p>

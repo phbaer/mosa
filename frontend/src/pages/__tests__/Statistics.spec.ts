@@ -57,7 +57,9 @@ describe('Statistics.vue', () => {
         await flushPromises()
 
         expect(wrapper.text()).toContain('Statistics')
-        expect(wrapper.text()).toContain('Project: Example App')
+        // The heading names the project by its label, with its type.
+        expect(wrapper.get('[data-testid="statistics-project-label"]').text()).toBe('Example App')
+        expect(wrapper.get('[data-testid="project-type"]').attributes('data-project-type')).toBe('managed')
         expect(wrapper.text()).toContain('Filtered by')
         expect(getStatisticsMock).toHaveBeenCalledWith('Example App', 'CVE-2024-0001')
         expect(wrapper.findComponent({ name: 'ProjectStatistics' }).exists()).toBe(true)

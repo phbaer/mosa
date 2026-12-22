@@ -1,3 +1,4 @@
+import type { FoundBySource } from './foundBy'
 import { cardFlags } from './cardFlags'
 import type { FilterCounts, TeamCounts } from './group-classifier'
 import { STATE_PRIORITY } from './assessment-helpers'
@@ -45,6 +46,7 @@ export interface VulnListViewFilters {
     dependencyFilter: DependencyRelationship[]
     teamAssessmentFilter?: string
     inconsistencyReasonFilter?: InconsistencyReason[]
+    foundByFilter?: FoundBySource[]
     versionFilterList: readonly string[]
     versionFilterActive?: boolean
     cvssVersionMismatchOnly: boolean
@@ -293,8 +295,6 @@ const createInconsistencyReasonCounts = (): Record<InconsistencyReason, number> 
     ANALYSIS_STATE_MISMATCH: 0,
     TEAM_ASSESSMENT_MISMATCH: 0,
     ASSESSMENT_DETAILS_MISMATCH: 0,
-    VERSION_OVERRIDE_PARTIAL: 0,
-    VERSION_OVERRIDE_LABEL_MISMATCH: 0,
 })
 
 const incrementRelationship = (counts: RelationshipCounts, relationship: DependencyRelationship) => {
@@ -531,6 +531,7 @@ export const deriveVulnListFilterModel = (
         assigneeFilter: filters.assigneeFilter,
         dependencyFilter: filters.dependencyFilter,
         inconsistencyReasonFilter: filters.inconsistencyReasonFilter,
+        foundByFilter: filters.foundByFilter,
         versionFilterList: filters.versionFilterList,
         versionFilterActive: filters.versionFilterActive,
         cvssVersionMismatchOnly: filters.cvssVersionMismatchOnly,

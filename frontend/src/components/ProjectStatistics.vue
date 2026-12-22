@@ -184,6 +184,21 @@ function stackedSeverityValue(seriesKey: string, index: number): number {
 
 <template>
   <div class="space-y-8 animate-in fade-in duration-500">
+    <!-- Findings by source: Dependency-Track, the feeds, or both (ADR 0038, decision 15) -->
+    <div v-if="props.stats.found_by_counts" class="grid grid-cols-1 md:grid-cols-3 gap-4" data-testid="found-by-counts">
+        <div class="mosa-surface-shadow bg-gray-800/50 border border-gray-700/50 p-4 rounded-xl">
+            <div class="text-gray-400 text-micro font-bold uppercase tracking-wider mb-1">{{ t('statistics.foundByDependencyTrack') }}</div>
+            <div class="text-2xl font-black text-white" data-testid="found-by-dependency-track">{{ props.stats.found_by_counts['dependency-track'] || 0 }}</div>
+        </div>
+        <div class="mosa-surface-shadow bg-gray-800/50 border border-gray-700/50 p-4 rounded-xl">
+            <div class="text-gray-400 text-micro font-bold uppercase tracking-wider mb-1">{{ t('statistics.foundByFeeds') }}</div>
+            <div class="text-2xl font-black text-white" data-testid="found-by-feeds">{{ props.stats.found_by_counts.feeds || 0 }}</div>
+        </div>
+        <div class="mosa-surface-shadow bg-gray-800/50 border border-gray-700/50 p-4 rounded-xl">
+            <div class="text-gray-400 text-micro font-bold uppercase tracking-wider mb-1">{{ t('statistics.foundByBoth') }}</div>
+            <div class="text-2xl font-black text-white" data-testid="found-by-both">{{ props.stats.found_by_counts.both || 0 }}</div>
+        </div>
+    </div>
     <!-- Overview Cards -->
     <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div class="mosa-surface-shadow bg-gray-800/50 border border-gray-700/50 p-6 rounded-xl backdrop-blur-sm">

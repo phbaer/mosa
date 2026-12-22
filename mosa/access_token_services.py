@@ -19,6 +19,7 @@ import secrets
 import sqlite3
 import threading
 import uuid
+from collections.abc import Iterable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -27,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from .local_store import get_default_database_path
+from .project_names import NAME_RULE, is_valid_name
 from .sqlite_migration_services import run_sqlite_migrations
 
 ACCESS_TOKEN_MIGRATION_NAMESPACE = "access_tokens"
@@ -34,6 +36,10 @@ TOKEN_PREFIX = "mosa_pat_"
 SCOPE_READ = "read"
 SCOPE_WRITE = "write"
 VALID_SCOPES = (SCOPE_READ, SCOPE_WRITE)
+# Upload-only grants. A project-only scope is retained for listing old tokens.
+SCOPE_SBOM_UPLOAD_PREFIX = "sbom:upload:"
+# '/' cannot occur in a legacy project name.
+_SBOM_ROOT_SCOPE_PREFIX = SCOPE_SBOM_UPLOAD_PREFIX + "root/"
 DEFAULT_EXPIRY_DAYS = 90
 MAX_EXPIRY_DAYS = 365
 MAX_NAME_LENGTH = 100
@@ -61,7 +67,14 @@ class AccessToken:
     def has_scope(self, scope: str) -> bool:
         return scope in self.scopes
 
+    def sbom_grants(self) -> tuple[tuple[str, str], ...]:
+        return tuple(binding for scope in self.scopes if (binding := _sbom_binding(scope)) is not None)
+
+    def sbom_roots(self, project_name: str) -> frozenset[str]:
+        return frozenset(root for project, root in self.sbom_grants() if project == project_name)
+
     def public(self) -> dict[str, Any]:
+        grants = self.sbom_grants()
         return {
             "id": self.token_id,
             "name": self.name,
@@ -70,6 +83,7 @@ class AccessToken:
             "expires_at": self.expires_at,
             "last_used_at": self.last_used_at,
             "revoked_at": self.revoked_at,
+            **({"sbom_grants": [{"project": project, "root_key": root} for project, root in grants]} if grants else {}),
         }
 
 
@@ -117,16 +131,66 @@ def _iso(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
 
+def sbom_upload_scope(project: str, root: str) -> str:
+    if not is_valid_name(project) or not root or len(root) > 200 or any(ord(char) < 32 for char in root):
+        raise AccessTokenError("An SBOM upload scope needs a valid project and exact SBOM root key")
+    return _SBOM_ROOT_SCOPE_PREFIX + json.dumps([project, root], ensure_ascii=False, separators=(",", ":"))
+
+
+def _sbom_binding(scope: str) -> tuple[str, str] | None:
+    if not scope.startswith(_SBOM_ROOT_SCOPE_PREFIX):
+        return None
+    try:
+        value = json.loads(scope[len(_SBOM_ROOT_SCOPE_PREFIX):])
+    except ValueError:
+        return None
+    if isinstance(value, list) and len(value) == 2 and all(isinstance(item, str) for item in value):
+        return value[0], value[1]
+    return None
+
+
 def _normalize_scopes(scopes: Any) -> tuple[str, ...]:
     if not isinstance(scopes, (list, tuple, set, frozenset)) or not scopes:
         raise AccessTokenError("At least one scope is required")
-    requested = {str(scope).strip().lower() for scope in scopes}
-    unknown = sorted(requested - set(VALID_SCOPES))
+    requested: set[str] = set()
+    for scope in scopes:
+        text = str(scope).strip()
+        if text.lower().startswith(SCOPE_SBOM_UPLOAD_PREFIX):
+            binding = _sbom_binding(text)
+            if binding is not None:
+                requested.add(sbom_upload_scope(*binding))
+                continue
+            project = text[len(SCOPE_SBOM_UPLOAD_PREFIX):].strip()
+            if not is_valid_name(project):
+                raise AccessTokenError(
+                    f"sbom:upload needs one project name: sbom:upload:<project>. A project name is {NAME_RULE}"
+                )
+            requested.add(SCOPE_SBOM_UPLOAD_PREFIX + project)
+        else:
+            requested.add(text.lower())
+    unknown = sorted(s for s in requested if s not in VALID_SCOPES and not s.startswith(SCOPE_SBOM_UPLOAD_PREFIX))
     if unknown:
         raise AccessTokenError(f"Unknown scope: {', '.join(unknown)}")
-    # Writing without reading is not a meaningful grant.
-    requested.add(SCOPE_READ)
-    return tuple(scope for scope in VALID_SCOPES if scope in requested)
+    # Writing without reading is not a meaningful grant. An upload-only
+    # token gets no read: it cannot call the REST API at all.
+    if SCOPE_WRITE in requested:
+        requested.add(SCOPE_READ)
+    ordered = [scope for scope in VALID_SCOPES if scope in requested]
+    return tuple(ordered + sorted(s for s in requested if s.startswith(SCOPE_SBOM_UPLOAD_PREFIX)))
+
+
+def encode_scopes(scopes: Iterable[str]) -> str:
+    """The scopes as the ``scopes`` column stores them: a JSON array.
+
+    Not a text joined by spaces: an upload scope names a project, and a
+    project name may contain spaces.
+    """
+    return json.dumps(list(scopes), ensure_ascii=False)
+
+
+def decode_scopes(text: str) -> tuple[str, ...]:
+    """The scopes of a stored ``scopes`` column."""
+    return tuple(str(scope) for scope in json.loads(text))
 
 
 class AccessTokenStore:
@@ -170,7 +234,7 @@ class AccessTokenStore:
             token_id=row["token_id"],
             username=row["username"],
             name=row["name"],
-            scopes=tuple(str(row["scopes"]).split()),
+            scopes=decode_scopes(row["scopes"]),
             created_at=row["created_at"],
             expires_at=row["expires_at"],
             last_used_at=row["last_used_at"],
@@ -246,7 +310,7 @@ class AccessTokenStore:
                     record.username,
                     record.name,
                     _hash_token(plain),
-                    " ".join(record.scopes),
+                    encode_scopes(record.scopes),
                     record.created_at,
                     record.expires_at,
                 ),
@@ -360,7 +424,7 @@ class AccessTokenStore:
     def emails_for_users(self, usernames: list[str]) -> dict[str, str]:
         emails = {}
         with self._lock, closing(self._connect()) as connection:
-            for names in batched(dict.fromkeys(usernames), 100):
+            for names in batched(dict.fromkeys(usernames), 100, strict=False):
                 placeholders = ", ".join("?" for _ in names)
                 rows = connection.execute(
                     f"SELECT username, email FROM sso_users WHERE username IN ({placeholders}) AND email IS NOT NULL",

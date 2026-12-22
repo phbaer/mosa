@@ -89,6 +89,218 @@ export const getProjects = async (name?: string): Promise<Project[]> => {
     return res.data;
 };
 
+export type DirectProjectVersion = {
+    version: string;
+    sources: number;
+    last_uploaded_at: string;
+};
+
+// Direct projects are owned by mosa and assembled from CI uploads (ADR 0038).
+export const getDirectProjects = async (): Promise<string[]> => {
+    const res = await api.get('/direct/projects');
+    return res.data.projects;
+};
+
+export const createDirectProject = async (name: string): Promise<{ name: string }> => {
+    const res = await api.post('/direct/projects', { name });
+    return res.data;
+};
+
+export const deleteDirectProject = async (name: string): Promise<{ name: string; uploads_removed: number }> => {
+    const res = await api.delete(`/direct/projects/${encodeURIComponent(name)}`);
+    return res.data;
+};
+
+export const getDirectProjectVersions = async (name: string): Promise<DirectProjectVersion[]> => {
+    const res = await api.get(`/direct/projects/${encodeURIComponent(name)}/versions`);
+    return res.data.versions;
+};
+
+// An upload is identified by `key`, the root of its SBOM (ADR 0038); `source`
+// is only the label its uploader sent.
+export type DirectProjectSource = {
+    key: string;
+    source: string;
+    upload_id: string;
+    digest: string;
+    size_bytes: number;
+    components: number;
+    uploaded_at: string;
+    uploader: string;
+};
+
+// A source key may contain '/', which the path keeps as a separator. The key
+// comes from the uploaded SBOM. The browser resolves '.' and '..' segments before
+// it sends a request, so such a key would address another version or project:
+// it is refused here. The backend hashes such keys, so none is expected.
+export const pathSegments = (value: string): string => {
+    const segments = value.split('/');
+    if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+        throw new Error('This key cannot be addressed in a URL');
+    }
+    return segments.map(encodeURIComponent).join('/');
+};
+
+export const getDirectProjectSources = async (name: string, version: string): Promise<DirectProjectSource[]> => {
+    const res = await api.get(`/direct/projects/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}/sources`);
+    return res.data.sources;
+};
+
+// What the server answers to an upload: the stored upload, with the project
+// and version it went to. The uploader is not part of the answer.
+export type DirectProjectUpload = Omit<DirectProjectSource, 'uploader'> & {
+    project: string;
+    version: string;
+};
+
+export const uploadDirectProjectSbom = async (
+    name: string, version: string, source: string, file: File,
+): Promise<DirectProjectUpload> => {
+    const form = new FormData();
+    form.append('source', source);
+    form.append('file', file);
+    const res = await api.post(
+        `/direct/projects/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}/uploads`,
+        form,
+    );
+    return res.data;
+};
+
+export const deleteDirectProjectSource = async (name: string, version: string, key: string): Promise<{ removed: number }> => {
+    const res = await api.delete(
+        `/direct/projects/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}/sources/${pathSegments(key)}`,
+    );
+    return res.data;
+};
+
+export const deleteDirectProjectVersion = async (name: string, version: string): Promise<{ removed: number }> => {
+    const res = await api.delete(`/direct/projects/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}`);
+    return res.data;
+};
+
+// The root of each upload of a version. `created` marks a root mosa made
+// for an upload without a single root; only those can be edited (ADR 0038).
+export type DirectProjectRoot = {
+    /** The key of the upload this is the root of. */
+    uploadKey: string;
+    /** The root component's own key in the assembled SBOM. */
+    key: string;
+    created: boolean;
+    name: string;
+    version: string;
+    children: string[];
+    default_children: string[];
+    edited: boolean;
+    dropped_children: string[];
+};
+
+export type DirectProjectRootEdit = {
+    name: string;
+    version: string;
+    children: string[];
+};
+
+// The server calls a root's upload key `source`. Everywhere else `source` is
+// the label an uploader chose, so the field is renamed where the data comes in.
+type DirectProjectRootWire = Omit<DirectProjectRoot, 'uploadKey'> & { source: string };
+const rootFromWire = ({ source, ...root }: DirectProjectRootWire): DirectProjectRoot => ({ uploadKey: source, ...root });
+
+const rootsUrl = (name: string, version: string) =>
+    `/direct/projects/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}/roots`;
+
+export type DirectProjectComponent = {
+    'bom-ref'?: string;
+    name: string;
+    version?: string;
+    type?: string;
+    purl?: string;
+    licenses?: unknown[];
+    properties?: Array<{ name: string; value: string }>;
+};
+
+// The assembled SBOM of one version with its conflicts, skipped entries and
+// the roots of its sources (ADR 0038). The component keys are the choices
+// for a created root's children.
+export type DirectProjectAssembly = {
+    project: string;
+    version: string;
+    sources: number;
+    bom: {
+        metadata?: { component?: { 'bom-ref'?: string; name?: string; version?: string } };
+        components: DirectProjectComponent[];
+        dependencies?: Array<{ ref: string; dependsOn?: string[] }>;
+    };
+    conflicts: Array<{ component: string; field: string; sources: Record<string, unknown> }>;
+    skipped: Array<{ source: string; 'bom-ref'?: string; reason: string }>;
+    unresolved_refs: number;
+    roots: DirectProjectRoot[];
+};
+
+export const getDirectProjectAssembly = async (name: string, version: string): Promise<DirectProjectAssembly> => {
+    const res = await api.get(`/direct/projects/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}/sbom`);
+    return { ...res.data, roots: (res.data.roots as DirectProjectRootWire[]).map(rootFromWire) };
+};
+
+// Advisory feeds (ADR 0009): the local mirror's state, for sysadmins.
+export type AdvisoryFeedStatus = {
+    key: string;
+    name: string;
+    role: string;
+    licence: string;
+    attribution: string;
+    enabled: boolean;
+    delta: boolean;
+    // The store the records are kept in; units with the same store share one count.
+    store?: string;
+    records: number;
+    status: 'never' | 'ok' | 'failed';
+    mode: 'delta' | 'bulk' | null;
+    last_attempt: string | null;
+    last_success: string | null;
+    last_error: string | null;
+    note: string | null;
+    stored: number;
+    rejected: number;
+};
+
+export type AdvisoryFeeds = {
+    feeds: AdvisoryFeedStatus[];
+    running: boolean;
+    interval_hours: number;
+};
+
+export const getAdvisoryFeeds = async (): Promise<AdvisoryFeeds> => {
+    const res = await api.get('/settings/advisory-feeds');
+    return res.data;
+};
+
+// Starts a sync in the background: all enabled feeds, or one by key.
+export const runAdvisoryFeeds = async (key?: string): Promise<void> => {
+    const url = key ? `/settings/advisory-feeds/${encodeURIComponent(key)}/run` : '/settings/advisory-feeds/run';
+    await api.post(url);
+};
+
+export type RecheckResult = { requested: number; already_requested: number };
+
+// Asks mosa to match every version of the projects from uploaded SBOMs
+// against the mirror again, now. The reads run in the background.
+export const recheckUploadedProjects = async (): Promise<RecheckResult> => {
+    const res = await api.post('/settings/advisory-feeds/recheck');
+    return res.data;
+};
+
+export const updateDirectProjectRoot = async (
+    name: string, version: string, uploadKey: string, edit: DirectProjectRootEdit,
+): Promise<DirectProjectRoot> => {
+    const res = await api.put(`${rootsUrl(name, version)}/${pathSegments(uploadKey)}`, edit);
+    return rootFromWire(res.data);
+};
+
+export const resetDirectProjectRoot = async (name: string, version: string, uploadKey: string): Promise<{ reset: boolean }> => {
+    const res = await api.delete(`${rootsUrl(name, version)}/${pathSegments(uploadKey)}`);
+    return res.data;
+};
+
 export const getStatistics = async (name?: string, cve?: string): Promise<Statistics> => {
     const res = await api.get('/statistics', { params: { name, cve } });
     return res.data;
@@ -285,6 +497,10 @@ export type CycloneDxVariant = 'inventory' | 'vdr';
 export const getCycloneDxDownloadUrl = (projectUuid: string, variant: CycloneDxVariant): string =>
     `${API_BASE}/project/${encodeURIComponent(projectUuid)}/cyclonedx?variant=${variant}&download=true`;
 
+/** The same download, for a page that knows the project's full name and the version, not the version's UUID. */
+export const getNamedCycloneDxDownloadUrl = (fullName: string, version: string, variant: CycloneDxVariant): string =>
+    `${API_BASE}/cyclonedx?name=${encodeURIComponent(fullName)}&version=${encodeURIComponent(version)}&variant=${variant}&download=true`;
+
 export const getProjectArchiveTaskDownloadUrl = (taskId: string): string =>
     `${API_BASE}/project-archives/tasks/${encodeURIComponent(taskId)}/download`;
 
@@ -382,6 +598,7 @@ export interface TaskVulnGroupListQuery {
     q?: string;
     lifecycle?: string[];
     inconsistency_reason?: string[];
+    found_by?: string[];
     analysis?: string[];
     tag?: string;
     team?: string;
@@ -550,6 +767,7 @@ export interface TaskVulnGroupListCounts {
     total: number;
     lifecycle: Record<string, number>;
     inconsistency_reason?: Record<string, number>;
+    found_by_counts?: Record<string, number>;
     team_assessment?: Record<string, number>;
     analysis: Record<string, number>;
     dependency_relationship: {
@@ -1277,12 +1495,15 @@ export const requestAssessmentChanges = async (payload: AssessmentChangesRequest
 };
 
 /**
- * Delete one team's assessment of the given findings (`"General"` for the
- * global one), or with `null` the whole assessment. Exported like a save.
+ * Clears one team's assessment ("General" for the Global one), or all of it
+ * with `null`; `decidesVersions` names a dedicated one. Exported like a save.
  */
-/** Clears one team's assessment ("General" for the Global one), or all of it with `null`. */
-export const deleteAssessment = async (instances: any[], team: string | null) => {
-    const res = await api.post('/assessment/delete', { instances, team });
+export const deleteAssessment = async (instances: any[], team: string | null, decidesVersions?: string) => {
+    const res = await api.post('/assessment/delete', {
+        instances,
+        team,
+        ...(decidesVersions ? { decides_versions: decidesVersions } : {}),
+    });
     return res.data;
 };
 
@@ -1385,6 +1606,84 @@ export const getSbomHierarchy = async (
     return res.data;
 };
 
+/** A component and an advisory for its package where the check could not decide whether the version is affected. */
+export interface UnknownVerdict {
+    ref: string;
+    name: string;
+    version: string;
+    purl: string;
+    /** The id of the advisory. */
+    advisory: string;
+    /** A reason code of the check, such as `version_not_comparable`. */
+    reason: string;
+    /** What the reason rests on, as text: for a commit range, its repository and commits. */
+    evidence?: string[];
+}
+
+/** One finding that only the vulnerability feeds or only the other system gives. */
+export interface ComparedFinding {
+    name: string;
+    version: string;
+    purl: string | null;
+    /** The id of the vulnerability, as its side lists it. */
+    vulnerability: string;
+    severity: string | null;
+    /** A reason code of the comparison, such as `not_in_feeds`. */
+    reason: string;
+    /** Feeds only: how the advisory matched, its sources and the fixed version. */
+    rule?: string | null;
+    sources?: string[];
+    fixed_in?: string | null;
+}
+
+/**
+ * The vulnerability feeds compared with the findings of the system that
+ * holds the version, before merging any managed feed findings.
+ * The lists name at most `listed` findings; the counts are complete.
+ */
+export interface FeedComparison {
+    /** The name of the other system, for example "Dependency-Track". */
+    system: string | null;
+    /** How many findings the other system and the feeds give. */
+    remote: number;
+    feeds: number;
+    /** Findings of the other system that the feeds give as well. */
+    agreement: number;
+    feed_only_count: number;
+    feed_only_reasons: Record<string, number>;
+    feed_only: ComparedFinding[];
+    remote_only_count: number;
+    remote_only_reasons: Record<string, number>;
+    remote_only: ComparedFinding[];
+    listed: number;
+}
+
+/**
+ * What the vulnerability check of a project version covered, and what it
+ * could not check. An ecosystem in `coverage.unchecked` has no vulnerability
+ * data: no finding there means "not checked", not "clean".
+ */
+export interface VulnerabilityCheckReport {
+    /**
+     * Set when another system gives the version's findings: the feeds are
+     * matched as well and compared with them. Absent or null when this check
+     * gives the findings.
+     */
+    comparison?: FeedComparison | null;
+    assembly?: { conflicts: number; skipped: number; unresolved_refs: number };
+    coverage: { checked: string[]; unchecked: string[] };
+    /** BOM entries that could not be compared with the vulnerability data at all, counted by reason. */
+    uncomparable: { no_purl: number; unsupported_ecosystem: number; no_version: number };
+    /** Undecided is not clean: an advisory exists for the package of each of these. */
+    unknown: UnknownVerdict[];
+}
+
+/** The report of one project version; null when its backend reports nothing about its check. */
+export const getVulnerabilityCheckReport = async (project_uuid: string, signal?: AbortSignal): Promise<VulnerabilityCheckReport | null> => {
+    const res = await api.get(`/project/${encodeURIComponent(project_uuid)}/vulnerability-check`, { signal });
+    return res.data.report;
+};
+
 export const getAssessmentDetails = async (instances: any[]) => {
     const res = await api.post('/assessments/details', { instances });
     return res.data;
@@ -1474,6 +1773,18 @@ function behaviourSetting(path: string) {
 }
 export const { read: getTicketSettings, save: saveTicketSettings } =
     behaviourSetting('/settings/ticket-required-states')
+// The sysadmin setting that shows the feed findings of managed projects (ADR 0038, decision 15).
+export interface ManagedFeedFindingsSettings { enabled: boolean }
+export const getManagedFeedFindingsSettings = async () => {
+    const response = await api.get<ManagedFeedFindingsSettings>('/settings/managed-feed-findings')
+    return { settings: response.data, revision: response.headers.etag }
+}
+export const saveManagedFeedFindingsSettings = async (value: ManagedFeedFindingsSettings, revision?: string) => {
+    const response = await api.put<ManagedFeedFindingsSettings>('/settings/managed-feed-findings', value, {
+        headers: revision ? { 'If-Match': revision } : {},
+    })
+    return { settings: response.data, revision: response.headers.etag }
+}
 
 export const getAssessmentEmails = async (usernames: string[]): Promise<Record<string, string>> =>
     (await axios.post(AUTH_BASE + '/assessment-emails', { usernames }, { withCredentials: true })).data
@@ -1487,7 +1798,13 @@ export interface SignInIdentity {
 export const getSignInDirectory = async (signal?: AbortSignal): Promise<{ users: SignInIdentity[]; connected_users?: string[]; bootstrap_sysadmin: string | null }> =>
     (await api.get('/settings/sso-users', { signal })).data
 
-export interface UserProfile { role?: string; teams?: string[]; sysadmin?: boolean }
+export interface UserProfile {
+    role?: string
+    teams?: string[]
+    sysadmin?: boolean
+    /** An account for a machine: it cannot sign in and holds SBOM upload tokens (ADR 0025). */
+    automation?: boolean
+}
 export type UserDirectory = Record<string, string | UserProfile>
 
 export const getRoles = async (onRevision?: (revision: string) => void): Promise<UserDirectory | null> => {
@@ -1704,6 +2021,7 @@ export interface AccessTokenInfo {
     id: string;
     name: string;
     scopes: string[];
+    sbom_grants?: { project: string; root_key: string }[];
     created_at: string;
     expires_at: string;
     last_used_at: string | null;
@@ -1756,6 +2074,46 @@ export const revokeAccessToken = async (tokenId: string): Promise<void> => {
 export const listAccessTokenAudit = async (limit = 50): Promise<AccessTokenAuditEntry[]> => {
     const res = await api.get('/settings/tokens/audit', { params: { limit } });
     return res.data;
+};
+
+/** An automation user with its SBOM upload tokens (ADR 0025). */
+export interface AutomationUserTokens {
+    username: string;
+    tokens: AccessTokenInfo[];
+}
+
+export interface AutomationTokenListing {
+    enabled: boolean;
+    default_expiry_days: number;
+    max_expiry_days: number;
+    /** Every automation user of the directory, also one without tokens. */
+    users: AutomationUserTokens[];
+}
+
+export interface AutomationTokenRequest {
+    username: string;
+    name: string;
+    /** Names of the direct projects the token may upload SBOMs to. */
+    projects: string[];
+    root_key: string;
+    expires_in_days: number;
+}
+
+/** The answer to creating a token. `token` is the plain value and is given only here. */
+export type CreatedAutomationToken = AccessTokenInfo & { username: string; token: string };
+
+export const listAutomationTokens = async (): Promise<AutomationTokenListing> => {
+    const res = await api.get('/settings/automation-tokens');
+    return res.data;
+};
+
+export const createAutomationToken = async (request: AutomationTokenRequest): Promise<CreatedAutomationToken> => {
+    const res = await api.post('/settings/automation-tokens', request);
+    return res.data;
+};
+
+export const revokeAutomationToken = async (tokenId: string): Promise<void> => {
+    await api.delete(`/settings/automation-tokens/${encodeURIComponent(tokenId)}`);
 };
 
 export interface ExportQueueItem {

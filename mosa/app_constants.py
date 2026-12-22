@@ -1,6 +1,6 @@
-from typing import Any, TypeAlias
+from typing import Any
 
-ResponseMap: TypeAlias = dict[int | str, dict[str, Any]]
+type ResponseMap = dict[int | str, dict[str, Any]]
 
 MEDIA_TYPE_JSON = "application/json"
 BACKEND_SBOM_FILENAME = "mosa-backend-cyclonedx.json"

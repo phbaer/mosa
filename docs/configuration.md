@@ -10,13 +10,37 @@ description: Settings, environment variables, and defaults for mosa installation
 
 Paths and commands refer to the repository root unless stated otherwise.
 
+- [Data Files On Disk](#data-files-on-disk)
 - [Dependency-Track, Cache, And Rules](#dependency-track-cache-and-rules)
+- [Certificate authorities for outbound HTTPS](#certificate-authorities-for-outbound-https)
 - [Authentication, Runtime, And Frontend](#authentication-runtime-and-frontend)
 - [Project Archives](#project-archives)
-- [Threat Model And Code Analysis](#threat-model-and-code-analysis)
+- [Evidence storage](#evidence-storage)
 
 Set values in `.env` for Compose or in the shell for local `uv` runs. `unset`
 means the integration or override is disabled.
+
+## Data Files On Disk
+
+Every SQLite file mosa opens, what it holds, and whether it is kept or rebuilt. Defaults are relative to the working directory; in the container they are under `/app/data`. Which of these exist depends on the features in use: a file appears when its feature first writes to it.
+
+| File | Holds | Default location | Set with | In the instance dump | Kind |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `mosa.sqlite3` | Imported projects, findings, BOMs, source assessments, local assessments and their export queue, access tokens and their audit log (unless `MOSA_ACCESS_TOKENS_PATH` is set), saved views and short links, direct projects with every uploaded SBOM and the edited roots (tables `direct_projects`, `sbom_uploads`, `sbom_root_overrides`) | `data/dt_cache/` | `MOSA_DATABASE_PATH` | Yes, with the direct projects and every uploaded SBOM ([limits](backup-and-restore.md#direct-projects-and-uploaded-sboms-dump-minor-7)) | Records: back up, never clear as a cache |
+| `assessment_outbox.sqlite` | Local assessments and the export queue, when kept in a separate file | `data/dt_cache/` | `MOSA_ASSESSMENT_OUTBOX_PATH` (unset keeps them in `mosa.sqlite3`) | Yes | Records |
+| `access_tokens` file | Token digests and their audit log, when kept in a separate file | `mosa.sqlite3` | `MOSA_ACCESS_TOKENS_PATH` | Yes | Records |
+| `code_analysis_results.sqlite` | Code evidence results | `data/` | `MOSA_CODE_ANALYSIS_RESULTS_PATH` | Yes | Records |
+| `advisory_index.sqlite3` | Local mirror of the OSV, NVD, EUVD and BSI WID advisory feeds, used by the native matcher | `data/dt_cache/` | `MOSA_ADVISORY_INDEX_PATH` | No | Cache: a full re-sync rebuilds it, which takes a long time |
+| `ssvc_enrichment.sqlite3` | Cached CISA KEV and Vulnrichment exploitation values | `data/dt_cache/` | `MOSA_SSVC_CACHE_PATH` | No | Cache |
+| `grouped_vuln_summary_index.sqlite` | Index behind the grouped findings summary | `data/` | `MOSA_GROUPED_VULN_SUMMARY_INDEX_PATH` | No | Cache: rebuilt on demand |
+| `jobs.sqlite` | Job log of the packaged backup supervisor | `/run/mosa-maintenance/` | `MOSA_MAINTENANCE_DIR` | No | Runtime state: lost on reboot, and only used by the packaged supervisor |
+
+Notes for administrators:
+
+- Back up with the instance dump ([Backup and restore](backup-and-restore.md)), not by copying files while the backend runs. The dump includes every file marked **Yes** and the settings files in `data/`.
+- Restore leaves the caches absent, so they are rebuilt afterwards. Restore does not touch the advisory index, which is not in the dump: on a new machine it starts empty and needs a feed sync before direct-project matching is complete.
+- The advisory index and the summary index are the largest caches. Deleting them is safe; the next sync or summary refresh recreates them.
+- `mosa.sqlite3` holds local copies of the Dependency-Track data mosa imported. Dependency-Track stays the source of its projects; the copies are what mosa shows and what its own assessments are written against.
 
 ## Dependency-Track, Cache, And Rules
 
@@ -27,7 +51,7 @@ means the integration or override is disabled.
 | `MOSA_DT_API_KEY_FILE` | API-key file used when the direct value is unset | unset |
 | `DEPENDENCY_TRACK_URL` / `DEPENDENCY_TRACK_API_KEY` | Deployment aliases | unset |
 | `MOSA_DT_CACHE_PATH` | Directory of the local database and the pending update queue. Persistent data, not a disposable cache | `data/dt_cache` |
-| `MOSA_DATABASE_PATH` | The local SQLite database: imported projects, findings, vulnerability details, BOMs, last known source assessments, local assessments with their export queue, and access tokens | `<MOSA_DT_CACHE_PATH>/mosa.sqlite3` |
+| `MOSA_DATABASE_PATH` | The local SQLite database: imported projects, findings, vulnerability details, BOMs, matches, finding ownership, last known source assessments, local assessments with their export queue, and access tokens | `<MOSA_DT_CACHE_PATH>/mosa.sqlite3` |
 | `MOSA_DT_CACHE_REFRESH_SECONDS` | How often the sync scheduler reads the project list, in whole seconds, at least 1; an unusable value falls back to the default. See [Sync scheduler](runtime.md#sync-scheduler) | `60` |
 | `MOSA_SSVC_ENRICHMENT_ENABLED` | Fetch exploitation evidence for SSVC from the sources listed in `mosa/resources/ssvc-sources.json` over the network. Off with anything but `true`, `1`, or `yes` | `true` |
 | `MOSA_SSVC_CACHE_PATH` | Cache of that evidence | `<MOSA_DT_CACHE_PATH>/ssvc_enrichment.sqlite3` |
@@ -68,13 +92,17 @@ means the integration or override is disabled.
 | `MOSA_GROUP_BUILD_MAX_PENDING` | Queued CPU jobs. Workers plus this value also bound concurrent [snapshot and statistics jobs](runtime.md#runtime-behaviour) | `4` |
 | `MOSA_GROUP_DETAIL_WORKERS` | Reserved workers for full vulnerability detail hydration | `2` |
 | `MOSA_GROUP_DETAIL_MAX_PENDING` | Queued detail hydration and dependency jobs. Further requests receive HTTP 429 | `8` |
-| `TEAM_MAPPING_PATH` | Team mapping, organised by team ([format](assessment-model.md#team-mapping)) | `data/team_mapping.json` |
+| `TEAM_MAPPING_PATH` | Team mapping, organised by team ([format](assessment-model.md#team-mapping)). It names a project by its ID, a direct project as `direct:<name>` ([ADR 0027](adr/0027-project-id-label-type.md)) | `data/team_mapping.json` |
 | `TEAM_GROUPS_PATH` | Nested team-group definitions | `data/team_groups.json` |
 | `MOSA_BOOTSTRAP_SYSADMIN` | Operator-designated system administrator (exact OIDC subject) | unset |
 | `USER_ROLES_PATH` | User directory keyed by OIDC subject | `data/user_roles.json` |
 | `RESCORE_RULES_PATH` | CVSS transition rules | `data/rescore_rules.json` |
 
-Sysadmins can override email and agent-label defaults under **Settings → User roles → Assessment emails**. Saving takes effect for subsequent requests and exports. Refresh an existing assessment view to pick up display changes. The overrides are saved in `assessment_emails.json` alongside the user roles file and included in instance backups.
+The retired `MOSA_DT_MEMORY_CACHE_MAX_ENTRIES` setting has no effect. SQLite stores completed documents.
+
+Sysadmins turn the feed findings of Dependency-Track projects on or off with `PUT /api/settings/managed-feed-findings` (`{"enabled": true}`); the setting is kept in `managed_feed_findings.json` alongside the user roles file, is included in instance backups, and overrides `MOSA_MANAGED_FEED_FINDINGS`. The same setting is under **Settings → Behaviour**, with the assessment email settings.
+
+Sysadmins can override email and agent-label defaults under **Settings → Behaviour**, under *Assessment emails*. Saving takes effect for subsequent requests and exports. Refresh an existing assessment view to pick up display changes. The overrides are saved in `assessment_emails.json` alongside the user roles file and included in instance backups.
 
 ### Assessment tickets
 
@@ -146,7 +174,33 @@ See [AI and API access](ai-access.md) for behaviour and limits.
 | :--- | :--- | :--- |
 | `MOSA_ACCESS_TOKENS_ENABLED` | Accept personal access tokens on `/api` (read-only) and serve the MCP endpoint at `<context path>/mcp` | `false` |
 | `MOSA_TICKET_REQUIRED_STATES` | [Assessment ticket](#assessment-tickets) states, comma-separated. An empty value makes tickets optional. Also accepts `NOT_AFFECTED`, `NOT_SET` and `FALSE_POSITIVE`. | `EXPLOITABLE,RESOLVED,IN_TRIAGE` |
+| `MOSA_ADVISORY_INDEX_PATH` | Separate SQLite file for the local advisory mirror of the public vulnerability feeds. It is a cache: it can be deleted, and the next sync refills it in full | `<MOSA_DT_CACHE_PATH>/advisory_index.sqlite3` |
+| `MOSA_ADVISORY_SYNC_HOURS` | Hours between background syncs of the vulnerability feeds (ADR 0009). Each sync reads the changes where the feed publishes them. Set to `0` to sync only on request | `24` |
+| `MOSA_ADVISORY_TEST_DATA` | A directory of test advisories (OSV records, one JSON file each) that are read into the advisory mirror as the source `test:local`. For test stacks only: nothing checks where the records come from, and their findings are shown like any other. A packaged image refuses to start with it. See [Test setup](../test_setup/README.md#test-advisories) | unset |
+| `MOSA_MANAGED_FEED_FINDINGS` | Deployment default for showing the findings only the vulnerability feeds give in Dependency-Track projects, marked with their source (ADR 0038, decision 15). Off by default; direct projects always have the feeds. A sysadmin's setting (below) overrides it | off |
+| `MOSA_FEED_COMPARISON` | Match the vulnerability feeds against the versions of Dependency-Track as well, and report where they agree with its findings and where they differ ([Vulnerability matching](vulnerability-matching.md#7-comparison-with-the-findings-of-another-system)). The managed findings setting independently controls inclusion in reviews. Set to `0`, `false`, `no` or `off` to turn it off | on |
 | `MOSA_ACCESS_TOKENS_PATH` | Separate file for token digests, the token audit log, and the browser session versions that logout and revocation depend on. Back it up with the main database: losing it restores revoked sessions. Leave unset to keep them in the database | `MOSA_DATABASE_PATH` |
+
+## Certificate authorities for outbound HTTPS
+
+mosa verifies the certificate of every server it connects to: Dependency-Track, the vulnerability feeds, the SSVC sources and the identity provider. Verification cannot be turned off. The set of trusted certificate authorities comes from the first of these that applies (`mosa/outbound_tls.py`):
+
+| Order | Source | Value |
+| :--- | :--- | :--- |
+| 1 | `SSL_CERT_FILE` | A bundle file in PEM format |
+| 2 | `SSL_CERT_DIR` | A directory of hashed certificates |
+| 3 | `REQUESTS_CA_BUNDLE`, then `CURL_CA_BUNDLE` | A file or a directory, as other tools read them |
+| 4 | The certificate store of the operating system | Used when none of the variables is set |
+| 5 | The bundle shipped with mosa (`certifi`) | Used when the system has no store |
+
+A variable replaces the default; it does not add to it. A bundle for a TLS-inspecting proxy must therefore hold the proxy's authority and the public authorities the proxy does not intercept. A variable that names a path which does not exist is an error, and every outbound request fails with a message that names the variable. mosa reads the bundle at startup; restart it after changing the bundle.
+
+Two ways to trust the authority of a TLS-inspecting proxy:
+
+- Add it to the certificate store of the container or host, in a derived image with the tools of its distribution (on Alpine: copy the certificate to `/usr/local/share/ca-certificates/` and run `update-ca-certificates`). No variable is needed.
+- Mount a bundle and name it with one of the variables.
+
+When a feed sync fails for a certificate, **Settings → Vulnerability feeds** shows which authorities were trusted in front of the error.
 
 ## Authentication, Runtime, And Frontend
 
@@ -200,7 +254,7 @@ Retired in ADR 0004 step 5: `MOSA_DT_PROJECT_LIST_TTL_SECONDS` (a stored project
 | `MOSA_PROJECT_ARCHIVE_SNAPSHOT_ENABLED` | Enable scheduled snapshots | `false` |
 | `MOSA_PROJECT_ARCHIVE_INTERVAL_SECONDS` | Snapshot interval; minimum 60 | `86400` |
 | `MOSA_PROJECT_ARCHIVE_RETENTION_COUNT` | Recent ZIPs retained per project | `30` |
-| `MOSA_PROJECT_ARCHIVE_INCLUDE` | Comma-separated scheduled project names | empty |
+| `MOSA_PROJECT_ARCHIVE_INCLUDE` | Comma-separated IDs of the projects a scheduled snapshot archives: the plain name of a Dependency-Track project, `direct:<name>` for a direct project ([ADR 0027](adr/0027-project-id-label-type.md)). Empty archives every project of every backend | empty |
 | `MOSA_ARCHIVE_GIT_REMOTE` | Dedicated SSH remote for encrypted archives | empty |
 | `MOSA_ARCHIVE_AGE_RECIPIENT` | Native age public recipient required by the publisher | empty |
 | `MOSA_ARCHIVE_GIT_BRANCH` | Archive Git branch | `main` |
@@ -235,7 +289,8 @@ their reviewers before upgrading. An example directory:
 {
   "operator-subject": {"sysadmin": true},
   "reviewer-subject": {"role": "REVIEWER", "teams": ["Inventory"]},
-  "legacy-subject": "ANALYST"
+  "legacy-subject": "ANALYST",
+  "ci-shop": {"automation": true}
 }
 ```
 
@@ -244,6 +299,40 @@ Administrators can also read or replace the directory through
 `ETag` as `If-Match` on PUT to detect concurrent edits. A stale revision
 returns HTTP 412 and preserves the newer assignments. The settings editor uses
 this check automatically.
+
+#### Automation users and SBOM upload tokens
+
+A CI pipeline uploads SBOMs to a [direct project](adr/0038-project-sbom-modes.md) with the token of an automation user ([ADR 0025](adr/0025-automation-users.md)). An automation user is an entry of the directory with `"automation": true`. It cannot sign in, is never a reviewer or sysadmin, and has no teams. Choose a name your identity provider does not issue, for example `ci-shop`.
+
+To give a pipeline an upload token, as a sysadmin with `MOSA_ACCESS_TOKENS_ENABLED=true`:
+
+1. Create the direct project, if it does not exist yet.
+2. Add the automation user to the directory. Under **Settings → User Roles**, add the user and switch on the robot button, or write the entry to `user_roles.json`:
+
+   ```json
+   {"ci-shop": {"automation": true}}
+   ```
+
+3. Create the token under **Settings → Access Tokens**, in the **Upload tokens** section: choose the automation user and projects, enter the exact SBOM root key shown in **Sources**, and set the expiry. A reviewer can upload the first SBOM by hand to obtain its key. The token is shown once. The same request without the page:
+
+   ```text
+   POST /api/settings/automation-tokens
+   {"username": "ci-shop", "name": "shop pipeline", "projects": ["Shop API"], "root_key": "shop@1.4.0", "expires_in_days": 90}
+   ```
+
+4. Store the token as a secret of the pipeline. The pipeline uploads with it:
+
+   ```sh
+   curl --fail-with-body -X POST \
+     -H "Authorization: Bearer $MOSA_UPLOAD_TOKEN" \
+     -H "Content-Type: application/json" \
+     --data-binary @bom.cdx.json \
+     "https://mosa.example.org/api/direct/projects/Shop%20API/versions/1.4.0/sboms?source=ci/backend"
+   ```
+
+The **Upload tokens** section lists the automation users with their tokens and revokes them ([screen guide](screens.md#settings-upload-tokens)); `GET /api/settings/automation-tokens` and `DELETE /api/settings/automation-tokens/{id}` do the same. A token names up to 50 projects and one exact root key. It expires after at most 365 days. Earlier project-only tokens need replacement. A changed root key also needs a new grant. The token and the upload URL name a project without its namespace (`Shop API`); everywhere else mosa names the same project `direct:Shop API` ([ADR 0026](adr/0026-project-namespaces.md)). Removing the automation user from the directory stops all its tokens at once. Nobody can create an upload token for themselves.
+
+An identical CI retry reuses the latest upload for that version and root. Authenticated automation uploads are limited per backend process to 30 requests per minute per token, 120 per minute across tokens, and four in progress. Excess requests return 429. Retained raw SBOM bytes are limited to 2 GiB per project and 16 GiB per database across projects. Uploads above those quotas return 507. Earlier uploads count toward storage.
 
 Each successful SSO login registers the subject automatically in **User Roles**.
 Administrators can find a person by subject or email and assign permissions or teams.

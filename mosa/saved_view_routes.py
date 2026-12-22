@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 from .first_seen import DEFAULT_CUTOFF_BASIS
+from .project_names import canonical_project_name
 from .saved_view_services import (
     CODE_LENGTH,
     MAX_GLOBAL_VIEWS,
@@ -42,6 +43,12 @@ class DefaultViewRequest(_Strict):
     code: str | None = None
 
 
+def _full_name(project: str | None) -> str | None:
+    """The project of a request as the full name views are stored under
+    (``dt:Shop`` is ``Shop``). Empty means any project and stays as it is."""
+    return canonical_project_name(project) if project else project
+
+
 def create_saved_view_router(
     store: SavedViewStore,
     *,
@@ -62,6 +69,7 @@ def create_saved_view_router(
 
     @router.get("/views")
     async def list_views(user: User, project: str = ""):
+        project = _full_name(project)
         role = role_of(user)
         views = await run(store.list_for, user=user, project=project or None)
         defaults = await run(
@@ -88,7 +96,7 @@ def create_saved_view_router(
             role=role,
             name=req.name,
             scope=req.scope,
-            project=req.project,
+            project=_full_name(req.project),
             query=req.query,
             default_cutoff_basis=DEFAULT_CUTOFF_BASIS,
         )
@@ -97,17 +105,18 @@ def create_saved_view_router(
     @router.put("/views/defaults")
     async def set_default(req: DefaultViewRequest, user: User):
         role = role_of(user)
+        project = _full_name(req.project)
         await run(
             store.set_default,
             user=user,
             role=role,
             target=req.target,
             target_role=req.role,
-            project=req.project,
+            project=project,
             code=req.code,
         )
         return await run(
-            store.defaults_for, user=user, role=role, project=req.project or None
+            store.defaults_for, user=user, role=role, project=project or None
         )
 
     @router.get("/views/{code}")
@@ -121,6 +130,8 @@ def create_saved_view_router(
     async def update_view(code: str, req: SavedViewUpdateRequest, user: User):
         role = role_of(user)
         changes = req.model_dump(exclude_unset=True)
+        if "project" in changes:
+            changes["project"] = _full_name(changes["project"])
         if changes.get("scope") is None:
             changes.pop("scope", None)
         if "name" in changes and changes["name"] is None:

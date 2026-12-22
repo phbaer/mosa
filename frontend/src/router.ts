@@ -12,6 +12,9 @@ const routes = [
     { path: '/settings', component: () => import('./pages/Settings.vue') },
     { path: '/project/:name', component: () => import('./pages/ProjectView.vue') },
     { path: '/project/:name/sbom', component: () => import('./pages/ProjectSbom.vue') },
+    // Direct projects are project cards on the dashboard; the old list page is gone.
+    { path: '/direct-projects', redirect: '/' },
+    { path: '/direct-projects/:name', component: () => import('./pages/DirectProjectView.vue') },
     { path: '/statistics', component: () => import('./pages/Statistics.vue') },
     // A short link or saved view (ADR 0015): opens the project with its filters.
     { path: '/v/:code', component: () => import('./pages/ShortLink.vue') },

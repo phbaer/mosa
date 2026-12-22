@@ -220,7 +220,7 @@ async def _gone_cve_and_its_advisory(queued):  # noqa: F811
     await main.cache_manager.get_vulnerabilities(queued, "p1", refresh=True)
     # The stored vulnerability records still describe the gone CVE.
     main.cache_manager._save_project_cache(
-        main.cache_manager._project_vulns_path("p1"),
+        main.cache_manager._project_vulns_ref("p1"),
         [_record("vuln-1", "CVE-2026-0001"), _record("vuln-g", "GHSA-x4vx-rjvf-j5p4")],
         project_uuid="p1",
     )

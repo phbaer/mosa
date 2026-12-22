@@ -3,7 +3,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from mosa.main import app, get_client
+from mosa.main import app, get_client, get_current_user
+
+
+@pytest.fixture(autouse=True)
+def signed_in():
+    """Every test of this file is signed in, unless it signs out itself. The
+    overrides of a test do not reach the next one."""
+    app.dependency_overrides[get_current_user] = lambda: "test_user"
+    yield
+    app.dependency_overrides.pop(get_current_user, None)
+    app.dependency_overrides.pop(get_client, None)
 
 client = TestClient(app)
 
@@ -25,7 +35,6 @@ def test_get_dependency_chains_success(mock_dt_client, mock_bom_analysis_cache):
     mock_client_instance = AsyncMock()
     # Mock dependency injection
     app.dependency_overrides[get_client] = lambda: mock_client_instance
-    app.dependency_overrides["get_current_user"] = lambda: "test_user"
 
     # Mock BOM response
     mock_client_instance.get_bom.return_value = {
@@ -58,7 +67,6 @@ def test_get_dependency_chains_success(mock_dt_client, mock_bom_analysis_cache):
 def test_get_dependency_chains_no_bom(mock_dt_client):
     mock_client_instance = AsyncMock()
     app.dependency_overrides[get_client] = lambda: mock_client_instance
-    app.dependency_overrides["get_current_user"] = lambda: "test_user"
 
     mock_client_instance.get_bom.return_value = None
 
@@ -72,7 +80,6 @@ def test_get_dependency_chains_no_bom(mock_dt_client):
 def test_get_dependency_chains_limit_query(mock_dt_client, mock_bom_analysis_cache):
     mock_client_instance = AsyncMock()
     app.dependency_overrides[get_client] = lambda: mock_client_instance
-    app.dependency_overrides["get_current_user"] = lambda: "test_user"
 
     mock_client_instance.get_bom.return_value = {
         "components": [{"uuid": "comp1", "name": "comp1"}]
@@ -100,3 +107,15 @@ def test_get_dependency_chains_limit_query(mock_dt_client, mock_bom_analysis_cac
         max_paths=10,
         return_truncated=True,
     )
+
+
+def test_dependency_chains_need_a_signed_in_user():
+    client_mock = AsyncMock()
+    client_mock.get_bom.return_value = {"components": [{"uuid": "comp1", "name": "comp1"}]}
+    app.dependency_overrides[get_client] = lambda: client_mock
+    app.dependency_overrides.pop(get_current_user, None)
+
+    response = TestClient(app).get("/api/project/proj1/component/comp1/dependency-chains")
+
+    assert response.status_code == 401
+    client_mock.get_bom.assert_not_called()

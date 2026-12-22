@@ -16,7 +16,7 @@ from referencing import Registry, Resource
 FORMAT = "mosa.dump"
 FORMAT_VERSION = 1
 # The highest minor version this reader knows.
-FORMAT_MINOR = 6
+FORMAT_MINOR = 7
 FEATURE_CREDENTIALS = "credentials"
 FEATURE_EVIDENCE_MATERIAL = "evidence-supporting-material"
 FEATURE_PENDING_EVIDENCE = "pending-evidence-links"
@@ -46,15 +46,28 @@ ENTITY_ORDER: tuple[str, ...] = (
     "session_version",
     "saved_view",
     "saved_view_default",
+    "direct_project",
+    "sbom_upload",
+    "sbom_root_override",
     "instance_metadata",
 )
 
 # The current schema version of each entity (``mosa.dump.<entity>/<n>``).
-ENTITY_SCHEMA_VERSIONS: dict[str, int] = {name: 1 for name in ENTITY_ORDER}
+# Version 2 of ``access_token`` allows the scope ``sbom:upload:<project>``.
+ENTITY_SCHEMA_VERSIONS: dict[str, int] = {**dict.fromkeys(ENTITY_ORDER, 1), "access_token": 2}
 
 # Entities added within dump version 1: a dump of an older minor version
 # does not list them and holds none.
-OPTIONAL_ENTITIES: frozenset[str] = frozenset({"saved_view", "saved_view_default", "sso_user", "account_profile"})
+OPTIONAL_ENTITIES: frozenset[str] = frozenset({
+    "saved_view",
+    "saved_view_default",
+    "sso_user",
+    "account_profile",
+    # Direct projects and their uploads (ADR 0038), format minor 7.
+    "direct_project",
+    "sbom_upload",
+    "sbom_root_override",
+})
 
 SCHEMA_DIR = Path(__file__).resolve().parent.parent / "resources" / "dump-schemas" / "1"
 SCHEMA_ID_PREFIX = "urn:mosa:dump:1:"

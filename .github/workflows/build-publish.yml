@@ -53,6 +53,14 @@ jobs:
           timeout_minutes: 10
           max_attempts: 3
           command: uv sync --frozen
+      - name: Install gpg
+        run: |
+          # The WID advisory signature tests run the real gpg (ADR 0009).
+          if ! command -v gpg >/dev/null; then
+            for i in {1..3}; do apt-get -qq update && break || sleep 5; done
+            DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y gnupg
+          fi
+          gpg --version | head -n 1
       - name: Prepare .env
         run: cp .env.test .env
       - name: Create dummy frontend assets
@@ -189,6 +197,8 @@ jobs:
     runs-on: node
     strategy:
       fail-fast: false
+      # Browser jobs share runner capacity; avoid saturating it with the matrix.
+      max-parallel: 2
       matrix:
         include:
           - check: test-e2e-chromium
@@ -247,7 +257,7 @@ jobs:
         env:
           PLAYWRIGHT_HTML_OPEN: never
           PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/results.json
-          PLAYWRIGHT_WORKERS: 2
+          PLAYWRIGHT_WORKERS: 1
           MOSA_E2E_PREBUILT: '1'
         run: npx playwright test ${{ matrix.args }} --reporter=line,html,json
       - name: Install uv for the integration services
@@ -412,25 +422,40 @@ jobs:
       - name: Generate Python CycloneDX SBOMs
         run: |
           mkdir -p sbom
-          uv sync --frozen
+          # The SBOM describes what ships: a runtime-only environment, without the
+          # dev group. The scanner is the locked cyclonedx-py from the dev group,
+          # run against that environment's interpreter.
+          RUNTIME_ENV="${RUNNER_TEMP:-/tmp}/mosa-runtime-venv"
+          UV_PROJECT_ENVIRONMENT="$RUNTIME_ENV" uv sync --frozen --no-dev
+          # The newest spec the cyclonedx-py release supports (see --help).
           uv run --frozen cyclonedx-py environment \
             --short-PURLs \
             --output-reproducible \
             -o sbom/mosa-backend-cyclonedx.json \
-            --sv 1.6 \
+            --sv 1.7 \
             --mc-type application \
-            --pyproject pyproject.toml
+            --pyproject pyproject.toml \
+            "$RUNTIME_ENV/bin/python"
 
       - name: Generate Frontend CycloneDX SBOM (npm)
         run: |
           cd frontend
+          # cyclonedx-npm 7.0.1 is the newest release and tops out at 1.6;
+          # raise --sv when a newer release supports a higher version.
           npm exec --yes --package=@cyclonedx/cyclonedx-npm@7.0.1 -- cyclonedx-npm \
             --omit dev \
+            --sv 1.6 \
             --mc-type application \
             --output-reproducible \
             -o ../sbom/mosa-frontend-cyclonedx.json \
             --ignore-npm-errors \
             --package-lock-only package.json
+      - name: Check that every SBOM component is reachable from its root
+        # A component the root cannot reach was scanned from the wrong
+        # environment (see the backend step above). Fails the build.
+        run: |
+          uv run --frozen python scripts/check_sbom_reachability.py sbom/mosa-backend-cyclonedx.json
+          uv run --frozen python scripts/check_sbom_reachability.py sbom/mosa-frontend-cyclonedx.json
       - name: Upload SBOM artifacts
         uses: actions/upload-artifact@v3
         with:

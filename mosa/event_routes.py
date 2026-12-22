@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field
 
 from .event_hub import AUDIENCE_REVIEWER, EventHub, ServerEvent, format_frame
 from .product_interest import ProductInterest
+from .project_names import canonical_project_name
 
 logger = logging.getLogger(__name__)
 
@@ -339,7 +340,9 @@ def create_event_router(deps: EventRouteDeps) -> APIRouter:
             raise HTTPException(status_code=404, detail="Product interest is off")
         if any(len(str(product)) > 500 for product in request.products):
             raise HTTPException(status_code=422, detail="A product name is too long")
-        lease = deps.interest.put(user, request.client_id, request.products)
+        # The scheduler compares these with the full names of the sync state.
+        products = [canonical_project_name(str(product)) for product in request.products]
+        lease = deps.interest.put(user, request.client_id, products)
         return {
             "products": list(lease.products) if lease else [],
             "ttl_seconds": deps.interest.ttl_seconds if lease else 0,

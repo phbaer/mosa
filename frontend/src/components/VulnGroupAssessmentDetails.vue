@@ -2,20 +2,16 @@
 import { ref, computed } from 'vue'
 import { History, ClipboardCopy, Plus } from '@lucide/vue'
 import { analysisResponseLabel, parseAssessmentBlocks, parseAssessmentResponse, type AssessmentBlock } from '../lib/assessment-helpers'
-import VulnGroupCardDependencies from './VulnGroupCardDependencies.vue'
+import { coverageOf } from '../lib/assessmentScopes'
 
-const props = withDefaults(defineProps<{
+const props = defineProps<{
   assessment: any
   isReviewer?: boolean
-  showDependencies?: boolean
-}>(), {
-  showDependencies: true,
-})
+}>()
 
 const emit = defineEmits<{
   (e: 'apply-all', details: string, state: string, justification: string): void
   (e: 'adopt-team', block: AssessmentBlock): void
-  (e: 'mapping-updated'): void
 }>()
 const showAuditLog = ref(false)
 
@@ -70,6 +66,21 @@ const parsedBlocks = computed(() => parseAssessmentBlocks(props.assessment.detai
 // The response belongs to the Global assessment; it is shown with it, or
 // on its own line when the assessment has no Global block.
 const responseLabel = computed(() => analysisResponseLabel(parseAssessmentResponse(props.assessment.details)))
+// A dedicated assessment (ADR 0033) replaces its team's own one for the
+// versions it lists; both are stored, so each says whether it counts here.
+const blockScope = (block: AssessmentBlock): 'dedicated' | 'elsewhere' | 'replaced' | null => {
+  const here = new Set(props.assessment.instances.map((instance: any) => instance.project_uuid))
+  const listedHere = (candidate: AssessmentBlock) => coverageOf(candidate.decidesVersions).some(id => here.has(id))
+  if (block.historical) return null
+  if (block.decidesVersions) return listedHere(block) ? 'dedicated' : 'elsewhere'
+  return parsedBlocks.value.some(other => !other.historical && other.team === block.team
+    && other.decidesVersions && listedHere(other)) ? 'replaced' : null
+}
+const SCOPE_LABELS = {
+  dedicated: 'Dedicated',
+  elsewhere: 'Dedicated to another version',
+  replaced: 'Not used for this version',
+}
 const hasGlobalBlock = computed(() => parsedBlocks.value.some(block => block.team === 'General'))
 </script>
 
@@ -113,7 +124,11 @@ const hasGlobalBlock = computed(() => parsedBlocks.value.some(block => block.tea
             class="text-micro text-gray-500"
             data-testid="assessment-response"
           >Response: <span class="text-gray-300">{{ responseLabel }}</span></div>
-          <div v-for="block in parsedBlocks" :key="block.team">
+          <div
+            v-for="(block, blockIndex) in parsedBlocks"
+            :key="blockIndex"
+            :class="{ 'opacity-50': blockScope(block) === 'replaced' || blockScope(block) === 'elsewhere' }"
+          >
             <!-- Single-line header: team, state, justification, user, date -->
             <div class="flex items-center gap-1.5 text-micro">
               <span class="px-1.5 py-px rounded font-bold uppercase tracking-wider bg-blue-900/30 text-blue-300 border border-blue-800/40 shrink-0">
@@ -139,6 +154,11 @@ const hasGlobalBlock = computed(() => parsedBlocks.value.some(block => block.tea
                 class="text-gray-500 shrink-0"
                 data-testid="assessment-response"
               >· Response: <span class="text-gray-300">{{ responseLabel }}</span></span>
+              <span
+                v-if="blockScope(block)"
+                class="px-1.5 py-px rounded border border-sky-700/50 text-sky-200 shrink-0"
+                data-testid="assessment-block-scope"
+              >{{ SCOPE_LABELS[blockScope(block)!] }}</span>
               <span class="flex-1"></span>
               <span v-if="block.user" class="text-gray-500 font-mono shrink-0">{{ block.user }}</span>
               <span v-if="block.timestamp" class="text-gray-600 font-mono shrink-0">{{ new Date(typeof block.timestamp === 'number' ? block.timestamp : parseInt(block.timestamp)).toLocaleDateString() }}</span>
@@ -179,12 +199,6 @@ const hasGlobalBlock = computed(() => parsedBlocks.value.some(block => block.tea
         </div>
       </div>
       <div v-else class="text-micro text-gray-600 italic">No assessment recorded.</div>
-
-      <VulnGroupCardDependencies
-        v-if="props.showDependencies"
-        :instances="props.assessment.instances"
-        @mapping-updated="emit('mapping-updated')"
-      />
     </div>
   </div>
 </template>

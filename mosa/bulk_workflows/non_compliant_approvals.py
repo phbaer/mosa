@@ -3,6 +3,7 @@
 import hashlib
 import json
 
+from ..assessment_scopes import BASE
 from ..logic import non_compliant_approval_scopes, reopen_global_assessment
 from .assessment_restore import selected_groups
 from .base import BulkWorkflowPlugin
@@ -14,14 +15,14 @@ def _plans(groups):
         scopes = []
         sources = []
         for scope, _ in non_compliant_approval_scopes(group):
-            scopes.append(scope.label or "Base")
+            scopes.append("Base" if scope.name == BASE else scope.label or scope.name)
             for instance in scope.instances:
                 details = instance.get("analysis_details") or instance.get("analysisDetails") or ""
                 state = instance.get("analysis_state") or instance.get("analysisState") or "NOT_SET"
                 suppressed = bool(instance.get("is_suppressed"))
                 identity = {key: instance.get(key) for key in ("project_uuid", "component_uuid", "vulnerability_uuid")}
                 sources.append(json.dumps([identity, details, state, suppressed, instance.get("justification")], sort_keys=True))
-                new_state, kept = reopen_global_assessment(details)
+                new_state, kept = reopen_global_assessment(details, identity["project_uuid"])
                 if kept == details and state == new_state and not suppressed:
                     continue
                 changes.append((instance, {

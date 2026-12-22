@@ -2,7 +2,6 @@ import asyncio
 import json
 import logging
 import os
-import ssl
 import threading
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
@@ -17,6 +16,8 @@ from . import production_security
 from .assessment_emails import for_export, without_export_emails
 from .dt_text import export_text
 from .fixed_versions import slim_affected_components
+from .outbound_tls import ssl_context
+from .ports import finding_mentions
 from .source_write_policy import require_source_writes
 
 logger = logging.getLogger(__name__)
@@ -25,21 +26,6 @@ logger = logging.getLogger(__name__)
 async def _guard_source_request(request: httpx.Request) -> None:
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         require_source_writes()
-
-
-def _dt_tls_context() -> ssl.SSLContext:
-    context = httpx.create_ssl_context()
-    if not (os.getenv("SSL_CERT_FILE") or os.getenv("SSL_CERT_DIR")):
-        context.load_default_certs()
-        if bundle := os.getenv("REQUESTS_CA_BUNDLE"):
-            try:
-                if os.path.isdir(bundle):
-                    context.load_verify_locations(capath=bundle)
-                else:
-                    context.load_verify_locations(cafile=bundle)
-            except OSError as exc:
-                raise ValueError(f"Cannot load REQUESTS_CA_BUNDLE for Dependency-Track: {exc}") from exc
-    return context
 
 
 def _without_export_emails(analysis):
@@ -65,20 +51,6 @@ def _normalize_finding_analysis(finding: dict[str, Any]) -> dict[str, Any]:
         normalized["analysisDetails"] = normalized["detail"]
     finding["analysis"] = normalized
     return finding
-
-
-def _finding_matches_cve(finding: dict[str, Any], cve_upper: str) -> bool:
-    vulnerability = finding.get("vulnerability", {})
-    if cve_upper in (vulnerability.get("vulnId") or "").upper():
-        return True
-    if cve_upper in (vulnerability.get("name") or "").upper():
-        return True
-    return any(
-        isinstance(alias, str) and cve_upper in alias.upper()
-        for alias_obj in vulnerability.get("aliases", [])
-        if isinstance(alias_obj, dict)
-        for alias in alias_obj.values()
-    )
 
 
 class DTClient:
@@ -168,7 +140,7 @@ class DTClient:
 
         # Create a persistent client with increased timeout and connection limits
         self.client = httpx.AsyncClient(
-            verify=_dt_tls_context() if self.base_url.lower().startswith("https://") else True,
+            verify=ssl_context(),
             event_hooks={"request": [_guard_source_request]},
             headers=self.headers,
             cookies=cookies,
@@ -511,7 +483,7 @@ class DTClient:
                 findings = [
                     finding
                     for finding in findings
-                    if _finding_matches_cve(finding, cve_upper)
+                    if finding_mentions(finding, cve_upper)
                 ]
             return findings
         except (httpx.HTTPError, TypeError, ValueError) as exc:
@@ -533,7 +505,7 @@ class DTClient:
                 continue
             finding = _normalize_finding_analysis(finding)
             vulnerability = finding.get("vulnerability", {})
-            if cve and not _finding_matches_cve(finding, cve.upper()):
+            if cve and not finding_mentions(finding, cve):
                 continue
 
             filtered_findings.append(finding)

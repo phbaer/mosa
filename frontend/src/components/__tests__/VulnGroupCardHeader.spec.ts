@@ -10,7 +10,7 @@ const mountHeader = (displayState: string, affected_versions: any[] = [], metada
         },
         displayState, technicalState: 'NOT_AFFECTED',
         normalizedTags: ['Team A', 'Team B'], assessedTeams: new Set(['Team A']),
-        expanded: false, canApprove: false, isPendingReview: false,
+        expanded: false, isPendingReview: false,
         dependencyRelationship: 'UNKNOWN',
         ...headerProps,
     },
@@ -157,7 +157,7 @@ describe('new findings', () => {
                     }],
                 } as any,
                 displayState: 'OPEN', technicalState: 'NOT_SET', normalizedTags: [], assessedTeams: new Set<string>(),
-                expanded: false, compact: true, canApprove: false, isPendingReview: false,
+                expanded: false, compact: true, isPendingReview: false,
                 dependencyRelationship: 'UNKNOWN', oldestAttributedOnMsOverride: attributed,
             },
         })
@@ -230,32 +230,26 @@ describe('product modules', () => {
     })
 })
 
-describe('EPSS in the finding totals', () => {
-    it('shows the percentile headline and probability in the fixed EPSS column, first in the footer', () => {
-        const wrapper = mountHeader('OPEN', [], {}, { group: { id: 'CVE-TEST', tags: [], affected_versions: [], list_metadata: {}, epss: 0.94, epss_percentile: 0.995 } })
-        const badge = wrapper.get('[data-testid="epss-badge"]')
-        expect(badge.text()).toBe('EPSS top 0.5% · 94%')
-        expect(badge.classes()).toContain('text-red-300')
-        const slot = wrapper.get('[data-testid="epss-slot"]').element
-        expect(slot.parentElement!.firstElementChild).toBe(slot)
-        expect(slot.contains(badge.element)).toBe(true)
-        expect(wrapper.find('.vuln-header-finding-context [data-testid="epss-badge"]').exists()).toBe(false)
+describe('source marker', () => {
+    it.each([
+        [['dependency-track'], 'Dependency-Track'],
+        [['feeds'], 'Feeds'],
+        [['dependency-track', 'feeds'], 'Both'],
+    ])('marks %j as %s', (mosaFoundBy, label) => {
+        const wrapper = mount(VulnGroupCardHeader, {
+            props: {
+                group: { id: 'CVE-TEST', tags: [], affected_versions: [], mosaFoundBy, list_metadata: { lifecycle: 'OPEN' } },
+                displayState: 'OPEN', technicalState: 'NOT_AFFECTED', normalizedTags: [], assessedTeams: new Set<string>(),
+                expanded: false, isPendingReview: false, dependencyRelationship: 'UNKNOWN',
+            },
+        })
+        expect(wrapper.get('[data-testid="found-by-marker"]').text()).toBe(label)
         wrapper.unmount()
     })
 
-    it('keeps the EPSS column with a placeholder when there is no score', () => {
-        const wrapper = mountHeader('OPEN', [], {}, { group: { id: 'CVE-TEST', tags: [], affected_versions: [], list_metadata: {}, epss: null, epss_percentile: null } })
-        expect(wrapper.find('[data-testid="epss-badge"]').exists()).toBe(false)
-        expect(wrapper.get('[data-testid="epss-slot"]').text()).toBe('EPSS —')
-        wrapper.unmount()
-    })
-})
-
-describe('published date in the footer', () => {
-    it('shows Published unknown when no publication date is known', () => {
-        const wrapper = mountHeader('OPEN', [], {}, { group: { id: 'CVE-TEST', tags: [], affected_versions: [], list_metadata: {}, epss: null, epss_percentile: null } })
-        expect(wrapper.get('[data-testid="vulnerability-dates"]').text()).toContain('Published')
-        expect(wrapper.get('[data-testid="vulnerability-dates"]').text()).toContain('unknown')
+    it('shows no marker when the group carries no source mark', () => {
+        const wrapper = mountHeader('OPEN')
+        expect(wrapper.find('[data-testid="found-by-marker"]').exists()).toBe(false)
         wrapper.unmount()
     })
 })

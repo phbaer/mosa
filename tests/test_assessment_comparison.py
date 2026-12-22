@@ -82,10 +82,9 @@ def test_the_scopes_are_as_the_shared_cases_say(case):
     for expected in case["scopes"]:
         scope = scopes[expected["name"]]
         assert scope["lifecycle"] == expected["lifecycle"]
-        assert scope["override_gaps"] == expected.get("override_gaps", [])
 
 
-def test_groups_without_overrides_carry_no_scopes():
+def test_groups_without_dedicated_records_carry_no_scopes():
     plain = [case for case in CASES if "scopes" not in case]
     for case in plain:
         assert "assessment_scopes" not in _group(case["instances"], case["tags"])["list_metadata"]

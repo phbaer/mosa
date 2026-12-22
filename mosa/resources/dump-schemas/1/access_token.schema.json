@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:mosa:dump:1:access_token",
-  "title": "mosa.dump.access_token/1: a personal access token (digest only); feature credentials",
+  "title": "mosa.dump.access_token/2: a personal access token (digest only); feature credentials",
   "type": "object",
   "properties": {
     "token_id": {
@@ -19,9 +19,18 @@
     "scopes": {
       "type": "array",
       "items": {
-        "enum": [
-          "read",
-          "write"
+        "description": "read, write, or the upload of SBOMs for one direct project (since version 2).",
+        "anyOf": [
+          {
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^sbom:upload:.+$"
+          }
         ]
       }
     },

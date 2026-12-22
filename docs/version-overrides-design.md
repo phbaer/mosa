@@ -10,7 +10,7 @@ description: Implementation design for a base assessment with version-specific e
 
 | | |
 | :--- | :--- |
-| Status | Steps 0 to 6 of the [plan](#19-plan) implemented (step 4: the marker as a read-only field; step 5: scopes and the lifecycle per scope, without per-scope SSVC summaries and `max_rescored_cvss`; step 6: the override in the VDR, with the status from the findings of the exported version) |
+| Status | **Historical** (2026-12-16). Version overrides were replaced by [dedicated assessments](assessment-model.md#dedicated-assessments) ([ADR 0033](adr/0033-version-scoped-assessment-records.md)) and their code removed. This page records the former design |
 | Decision | [ADR 0010: Version overrides of an assessment](adr/0010-version-overrides.md), accepted 2026-11-20 |
 | Checked | Against the code at origin/main fc999882 on 2026-11-20, by reading it, not by running it. File and line references are those of that commit; the code wins where it has moved since |
 | Changes marked **(v2)** | Resolutions of the second design review |
@@ -204,6 +204,8 @@ Exempt, because they are explicit operations whose payloads may span versions:
 - `suppressed_by_finding`, `original_analysis`, `expected_revisions` and code evidence applications stay keyed by finding key. They are already filtered to the request's scope instances.
 
 ## 7. Override operations (`mosa/version_override_services.py`, route `POST /api/assessment/version-override`)
+
+**Built (step 8, split and apply_override).** The planners are pure and tested in `tests/test_version_override_services.py`. The route plans every write before the first one, reads the stored texts itself (the client sends only the findings' identity, and a scope's findings for a join or an apply), and saves each changed finding through `save_assessment`. The save keeps team blocks, pending review and the revision of its own read; it is told the planned marker through a private request attribute (`_version_override_operation`, `_version_override_planned`) that a client cannot set. Writes are one save per finding, so a conflict stops the rest of the batch: a limit until the single-call persist of section 7's last rule is built. Route tests: `tests/test_main_version_override.py`.
 
 - **split** `{versions: [project_uuid], label, reason}`:
   - For each finding in those versions, write its own current text plus the tags. This copies; it does not replace, so base blocks stay as they are.

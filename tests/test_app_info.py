@@ -98,7 +98,9 @@ def app_info_client(tmp_path):
     )
     app = FastAPI(title="mosa test", version="2.3.4", description="test API")
     app.include_router(
-        create_app_info_router(app, deps, not_found_response={}),
+        create_app_info_router(
+            app, deps, not_found_response={}, current_user_dependency=lambda: "someone"
+        ),
         prefix="/api",
     )
     return TestClient(app), deps, paths

@@ -199,7 +199,10 @@ def test_the_changelog_route_returns_the_releases():
         media_type_json="application/json",
         load_release_notes=lambda: releases,
     )
-    app.include_router(create_app_info_router(app, deps, not_found_response={}), prefix="/api")
+    app.include_router(
+        create_app_info_router(app, deps, not_found_response={}, current_user_dependency=lambda: "someone"),
+        prefix="/api",
+    )
 
     assert TestClient(app).get("/api/changelog").json() == {
         "content": "# Changelog",

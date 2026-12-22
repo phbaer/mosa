@@ -426,7 +426,8 @@ test.describe('Vulnerability View and Rescoring', () => {
         await expect(actionToolbar.locator('button')).toHaveCount(2);
         const actionBounds = (await actionToolbar.boundingBox())!;
         const metricBounds = (await header.getByTestId('header-cvss-block').boundingBox())!;
-        expect(metricBounds.x + metricBounds.width).toBeLessThanOrEqual(actionBounds.x);
+        expect(metricBounds.y).toBeGreaterThanOrEqual(actionBounds.y + actionBounds.height);
+        expect(metricBounds.x + metricBounds.width).toBeCloseTo(actionBounds.x + actionBounds.width, 0);
         await expect(actionToolbar.getByTestId('close-vulnerability-details')).toHaveClass(/border-rose-400/);
         const tabs = page.getByRole('tablist', { name: 'Vulnerability detail sections' });
         await expect(tabs).toHaveCSS('display', 'grid');
@@ -447,26 +448,25 @@ test.describe('Vulnerability View and Rescoring', () => {
         await page.locator('.vuln-card').filter({ hasText: 'CVE-2023-1234' }).click();
         const header = page.getByTestId('expanded-vulnerability-header');
         const tabs = page.getByRole('tablist', { name: 'Vulnerability detail sections' });
-        const content = page.getByTestId('vulnerability-tab-content-scroll');
-        await expect(content.getByText('End of the advisory.', { exact: true })).toBeAttached();
+        // The finding opens on the Advisory tab. Its description scrolls inside the
+        // tab: the whole tab on a narrow card, the description panel on a wide one.
+        const description = page.getByTestId('vulnerability-tab-content-scroll').getByTestId('advisory-description-text');
+        await expect(description).toContainText('End of the advisory.');
+        const bottomOf = () => description.evaluate(element => element.getBoundingClientRect().bottom);
         for (const width of [390, 1440, 1800]) {
             await test.step(`Scroll the advisory at ${width}px`, async () => {
                 await page.setViewportSize({ width, height: 760 });
-                await content.evaluate(element => { element.scrollTop = 0; });
-                await expect.poll(() => content.evaluate(element => element.scrollTop)).toBe(0);
+                await description.evaluate(element => element.scrollIntoView({ block: 'start' }));
+                expect(await bottomOf()).toBeGreaterThan(760);
                 const headerBefore = await header.boundingBox();
-                const tabsBefore = await tabs.boundingBox();
+                const tabsBefore = (await tabs.boundingBox())!;
                 // WebKit rounds intersections at fractional grid tracks.
                 await expect(header).toBeInViewport({ ratio: 0.9999 });
                 await expect(tabs).toBeInViewport({ ratio: 0.9999 });
 
-                // Focus only the advisory: a plain focus() would also scroll a
-                // clipping ancestor by a few pixels and move the fixed header.
-                await content.evaluate(el => (el as HTMLElement).focus({ preventScroll: true }));
-                await page.keyboard.press('End');
-                await expect.poll(() => content.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-                await expect.poll(() => content.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
-                expect((await content.boundingBox())!.y + (await content.boundingBox())!.height).toBeLessThanOrEqual(760);
+                await description.evaluate(element => element.scrollIntoView({ block: 'end' }));
+                await expect.poll(bottomOf).toBeLessThanOrEqual(760 + 1);
+                expect(await bottomOf()).toBeGreaterThan(tabsBefore.y + tabsBefore.height);
                 expect(await header.boundingBox()).toEqual(headerBefore);
                 expect(await tabs.boundingBox()).toEqual(tabsBefore);
             });

@@ -73,7 +73,6 @@ describe('VulnGroupCard applies agent code evidence', () => {
 
     const applyEvidence = async (wrapper: ReturnType<typeof mountCard>, payload: Record<string, any>) => {
         if (!wrapper.findComponent(CodeEvidencePanel).exists()) {
-            await wrapper.find('.cursor-pointer').trigger('click')
             await flushPromises()
         }
         wrapper.getComponent(CodeEvidencePanel).vm.$emit('apply-evidence', { title: 'Parser evidence', ...payload })
@@ -178,7 +177,6 @@ describe('VulnGroupCard applies agent code evidence', () => {
             analysis_details: `--- [Team: General] [State: IN_TRIAGE] [Assessed By: rita] ---\n${RATIONALE}`,
         })
         await wrapper.setProps({ group: saved })
-        await wrapper.find('.cursor-pointer').trigger('click')
         await flushPromises()
         const vm = wrapper.vm as any
         const records = [{ evidence_id: 'ev_1', title: 'Parser evidence', applications: [

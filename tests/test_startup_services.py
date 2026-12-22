@@ -1,7 +1,16 @@
 import asyncio
+import shutil
+import sqlite3
+from contextlib import closing
 
 import pytest
 
+from mosa.code_evidence_paths import (
+    CODE_EVIDENCE_MIGRATION_NAMESPACE,
+    get_code_evidence_migrations_path,
+)
+from mosa.code_evidence_services import CodeEvidenceStore
+from mosa.sqlite_migration_services import load_sqlite_migrations, run_sqlite_migrations
 from mosa.startup_services import (
     StartupServiceDeps,
     start_application_runtime,
@@ -22,9 +31,23 @@ async def _idle_loop():
 
 
 @pytest.mark.asyncio
-async def test_start_application_runtime_logs_runtime_and_environment_details():
+async def test_start_application_runtime_migrates_evidence_and_logs_details(tmp_path):
     logger = FakeLogger()
     console_lines = []
+    path = tmp_path / "code_evidence.sqlite"
+    previous_migrations = tmp_path / "previous_migrations"
+    previous_migrations.mkdir()
+    migrations = load_sqlite_migrations(get_code_evidence_migrations_path())
+    for migration in migrations:
+        if migration.version <= 5:
+            shutil.copyfile(migration.path, previous_migrations / migration.path.name)
+    with closing(sqlite3.connect(path)) as connection:
+        run_sqlite_migrations(
+            connection,
+            namespace=CODE_EVIDENCE_MIGRATION_NAMESPACE,
+            migrations_path=previous_migrations,
+        )
+    store = CodeEvidenceStore(path_provider=lambda: str(path))
 
     deps = StartupServiceDeps(
         logger=logger,
@@ -42,6 +65,7 @@ async def test_start_application_runtime_logs_runtime_and_environment_details():
             },
         },
         initialize_cache_manager=lambda: asyncio.sleep(0),
+        migrate_code_evidence=store.migrate_existing,
         run_background_sync_loop=_idle_loop,
         create_task=asyncio.create_task,
         console_writer=console_lines.append,
@@ -49,6 +73,12 @@ async def test_start_application_runtime_logs_runtime_and_environment_details():
 
     runtime_tasks = await start_application_runtime(deps)
     try:
+        with closing(sqlite3.connect(path)) as connection:
+            applied = connection.execute(
+                "SELECT version, checksum FROM schema_migrations WHERE namespace = ? ORDER BY version",
+                (CODE_EVIDENCE_MIGRATION_NAMESPACE,),
+            ).fetchall()
+        assert applied == [(migration.version, migration.checksum) for migration in migrations]
         assert console_lines[:3] == [
             "mosa startup: name=mosa, version=1.2.3, build=abc123",
             "mosa runtime: python=3.14.0, hostname=mosa-test, container=docker",

@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from . import assessment_emails as email_policy
-from . import production_security
+from . import outbound_tls, production_security
 from .access_token_services import (
     SCOPE_READ,
     AccessToken,
@@ -37,7 +37,7 @@ from .access_token_services import (
     access_tokens_enabled,
     looks_like_access_token,
 )
-from .logic import get_user_profile, load_team_mapping_document
+from .logic import get_user_profile, is_automation_user, load_team_mapping_document
 from .session_services import (
     SESSION_COOKIE,
     decode_session_token,
@@ -141,6 +141,18 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 @lru_cache(maxsize=1)
 def _create_oidc_client(authority: str, client_id: str, client_secret: str):
     oauth = OAuth()
+    client_kwargs = {
+        "scope": "openid profile email",
+        "code_challenge_method": "S256",
+        "token_endpoint_auth_method": (
+            "client_secret_post" if client_secret else "none"
+        ),
+    }
+    # A bundle of certificate authorities the operator named applies to the
+    # identity provider as to every other outbound request. Without one the
+    # client keeps its own default, the certificate store of the system.
+    if outbound_tls.trust_source().configured:
+        client_kwargs["verify"] = outbound_tls.ssl_context()
     return oauth.register(
         name="oidc",
         client_id=client_id,
@@ -148,13 +160,7 @@ def _create_oidc_client(authority: str, client_id: str, client_secret: str):
         server_metadata_url=(
             f"{authority.rstrip('/')}/.well-known/openid-configuration"
         ),
-        client_kwargs={
-            "scope": "openid profile email",
-            "code_challenge_method": "S256",
-            "token_endpoint_auth_method": (
-                "client_secret_post" if client_secret else "none"
-            ),
-        },
+        client_kwargs=client_kwargs,
     )
 
 
@@ -350,6 +356,12 @@ async def callback(request: Request):
             status_code=400, detail="OIDC identity token has no user identifier"
         )
 
+    if is_automation_user(username):
+        # An automation user is an account for a machine (ADR 0025). A person
+        # who signed in as one could list and revoke its tokens.
+        logger.warning("Refused the sign-in of an automation user")
+        raise HTTPException(status_code=403, detail="This identity is an automation user and cannot sign in")
+
     try:
         email = await _sign_in_email(client, token, claims)
         version = await asyncio.to_thread(access_token_store.record_sign_in, username, email)
@@ -467,6 +479,9 @@ async def _session_user(request: Request) -> str:
         ) from exc
     if claims.version != current:
         raise HTTPException(status_code=401, detail="Not authenticated")
+    if is_automation_user(claims.username):
+        # Marked as an automation user after this session began (ADR 0025).
+        raise HTTPException(status_code=403, detail="This identity is an automation user and cannot use a session")
 
     if needs_refresh(claims, config=session_config):
         request.state.refreshed_session_token = issue_session_token(

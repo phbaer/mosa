@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
 import SourceSyncMenu from '../SourceSyncMenu.vue'
 import * as api from '../../lib/api'
 import * as liveEvents from '../../lib/eventStream'
@@ -22,7 +23,8 @@ vi.mock('../../lib/eventStream', async () => {
 
 const fakeStream = liveEvents as unknown as { emit: (type: string, data?: unknown) => void; reset: () => void }
 
-const open = async (canAnalyse = true, synced: unknown[] = [], queue: unknown = null) => {
+// `externalSystem` is what the project view provides; without it no project is known.
+const open = async (canAnalyse = true, synced: unknown[] = [], queue: unknown = null, externalSystem?: string | null) => {
     vi.mocked(api.getProjects).mockResolvedValue([
         { uuid: 'p1', name: 'App', version: '1.0' },
         { uuid: 'p2', name: 'App', version: '2.0' },
@@ -33,7 +35,13 @@ const open = async (canAnalyse = true, synced: unknown[] = [], queue: unknown = 
         last_success_at: '2026-11-23T08:00:00Z',
     })
     vi.mocked(api.getSyncVersions).mockResolvedValue(synced as any)
-    const wrapper = mount(SourceSyncMenu, { props: { projectName: 'App' }, global: { stubs: { teleport: true } } })
+    const wrapper = mount(SourceSyncMenu, {
+        props: { projectName: 'App' },
+        global: {
+            stubs: { teleport: true },
+            provide: externalSystem === undefined ? {} : { externalSystem: ref(externalSystem) },
+        },
+    })
     await wrapper.get('[data-testid="source-sync-button"]').trigger('click')
     await flushPromises()
     return wrapper
@@ -201,6 +209,48 @@ describe('SourceSyncMenu', () => {
         await flushPromises()
         expect(api.exportAssessments).toHaveBeenCalledWith()
         expect(wrapper.get('[data-testid="sync-message"]').text()).toContain('exported')
+        wrapper.unmount()
+    })
+
+    it('offers no analysis for a project mosa holds itself, and names no source for it', async () => {
+        vi.mocked(api.requestSyncRead).mockResolvedValue({ requested: ['p1', 'p2'], already_requested: [] })
+        vi.mocked(api.exportAssessments).mockResolvedValue({} as any)
+        // The source mosa is connected to takes analysis requests; this project is not its.
+        const wrapper = await open(true, [], null, null)
+
+        expect(wrapper.find('[data-testid="sync-analyse-product"]').exists()).toBe(false)
+        expect(wrapper.find('[data-testid="sync-analyse-p1"]').exists()).toBe(false)
+        expect(wrapper.get('[data-testid="sync-own-project"]').text()).toContain('from its uploaded SBOMs')
+        // A read of such a project is a check for vulnerabilities, and the buttons say so.
+        expect(wrapper.get('[data-testid="sync-read-product"]').text()).toBe('Check all versions for vulnerabilities again')
+        expect(wrapper.get('[data-testid="sync-read-p1"]').text()).toBe('Check again')
+
+        await wrapper.get('[data-testid="sync-read-product"]').trigger('click')
+        await flushPromises()
+        expect(api.requestSyncRead).toHaveBeenCalledWith({ product: 'App' })
+        expect(wrapper.get('[data-testid="sync-message"]').text()).toBe('Checking 2 version(s) for vulnerabilities again.')
+
+        vi.mocked(api.requestSyncRead).mockRejectedValue({ response: { status: 503 } })
+        await wrapper.get('[data-testid="sync-read-product"]').trigger('click')
+        await flushPromises()
+        expect(wrapper.get('[data-testid="sync-message"]').text()).toBe('The sync is not running right now.')
+
+        expect(wrapper.get('[data-testid="source-sync-panel"]').text()).not.toContain('Dependency-Track')
+        wrapper.unmount()
+    })
+
+    it('names the source a version is read from, and no system for the export of the whole queue', async () => {
+        vi.mocked(api.requestSyncRead).mockResolvedValue({ requested: ['p1'], already_requested: [] })
+        vi.mocked(api.exportAssessments).mockResolvedValue({} as any)
+        const wrapper = await open()
+
+        await wrapper.get('[data-testid="sync-read-p1"]').trigger('click')
+        await flushPromises()
+        expect(wrapper.get('[data-testid="sync-message"]').text()).toBe('Reading 1 version(s) from Dependency-Track.')
+
+        await wrapper.get('[data-testid="sync-export-now"]').trigger('click')
+        await flushPromises()
+        expect(wrapper.get('[data-testid="sync-message"]').text()).toBe('The queued assessments were exported.')
         wrapper.unmount()
     })
 

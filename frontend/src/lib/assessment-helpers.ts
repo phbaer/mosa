@@ -22,6 +22,8 @@ export interface AssessmentBlock {
     /** The stored [Evidence Reviewed] / [Version Coverage] values. */
     evidenceReviewedValue?: string;
     versionCoverageValue?: string;
+    /** The version ids of a dedicated record ([Decides Versions], ADR 0033). */
+    decidesVersions?: string;
     // Read from a header that carries them; the form does not edit them.
     reviewer?: string;
     reviewedAt?: number;
@@ -46,6 +48,7 @@ export interface AssessmentTeamFields {
     ticket: string | null;
     evidence_reviewed: string | null;
     version_coverage: string | null;
+    decides_versions: string | null;
     historical: boolean;
     copied_from: string | null;
     details: string;
@@ -67,15 +70,7 @@ export interface AssessmentFields {
      * does for every save that is not a reviewer's.
      */
     response?: string | null;
-    /** The finding's version override (ADR 0010). Read only: saves keep it. */
-    version_override?: VersionOverride | null;
     teams: AssessmentTeamFields[];
-}
-
-/** A version override: the label shared by the versions in its scope. */
-export interface VersionOverride {
-    label: string;
-    reason: string | null;
 }
 
 /**
@@ -115,51 +110,9 @@ export const analysisResponseLabel = (value: string | undefined | null): string 
 export const stripAssessmentResponseTags = (text: string): string =>
     (text || '').replace(responseTagPattern(), '');
 
-// Version override tags (ADR 0010). Only a tag with a valid value is the
-// field; anything else stays text, as on the server (assessment_model.py).
-const VERSION_OVERRIDE_TAG = /\[Version Override:\s*([A-Za-z0-9._+\- ]{1,40}?)\s*\]/gi;
-const OVERRIDE_REASON_TAG = /\[Override Reason:\s*((?:(?!---)[^[\]\r\n]){1,200}?)\s*\]/gi;
-const RESERVED_OVERRIDE_LABELS = ['base', 'ambiguous'];
-
-const validOverrideLabel = (value: string): string | null => {
-    const label = (value || '').trim();
-    if (!label || label.length > 40 || !/^[A-Za-z0-9._+\- ]+$/.test(label)) return null;
-    const normalized = label.split(/\s+/).join(' ').toLowerCase();
-    return RESERVED_OVERRIDE_LABELS.includes(normalized) ? null : label;
-};
-
-const validOverrideReason = (value: string): string | null => {
-    const reason = (value || '').trim();
-    if (!reason || reason.length > 200 || /[[\]\r\n]|---/.test(reason)) return null;
-    return reason;
-};
-
-/** Text without the valid version override tags. */
-export const stripVersionOverrideTags = (text: string): string =>
-    (text || '')
-        .replace(VERSION_OVERRIDE_TAG, (tag, label) => validOverrideLabel(label) ? '' : tag)
-        .replace(OVERRIDE_REASON_TAG, (tag, reason) => validOverrideReason(reason) ? '' : tag);
-
-/** The version override an assessment text carries beside its team blocks. */
-export const parseVersionOverride = (fullText: string | undefined | null): VersionOverride | null => {
-    const [shared] = splitAtFirstTeamBlock(fullText || '');
-    let label: string | null = null;
-    for (const match of shared.matchAll(VERSION_OVERRIDE_TAG)) {
-        label = validOverrideLabel(match[1]);
-        if (label) break;
-    }
-    if (!label) return null;
-    let reason: string | null = null;
-    for (const match of shared.matchAll(OVERRIDE_REASON_TAG)) {
-        reason = validOverrideReason(match[1]);
-        if (reason) break;
-    }
-    return { label, reason };
-};
-
 /** Text ahead of the blocks without the tags that are fields of their own. */
 const stripSharedFieldTags = (text: string): string =>
-    stripTeamChangesRequests(stripVersionOverrideTags(stripAssessmentResponseTags(text)));
+    stripTeamChangesRequests(stripAssessmentResponseTags(text));
 
 function splitAtFirstTeamBlock(fullText: string): [string, string] {
     const source = fullText || '';
@@ -229,6 +182,8 @@ export interface AssessmentReviewMetadata {
     versionCoverageChecked?: boolean;
     ticket?: string;
     copiedFrom?: string;
+    /** Save the team's dedicated block for these versions instead of its default one. */
+    decidesVersions?: string;
 }
 
 const formatAssessmentHeaderValue = (value: string): string =>
@@ -405,9 +360,20 @@ export const assessmentVariantKey = (details: string | undefined | null): string
  * date, ticket and rescoring is the same record. As the server's
  * ``_record_key``.
  */
+/** The versions a dedicated record decides, as the server keys them:
+ *  casefolded, sorted and joined; "" for a block without the tag. */
+export const decidesVersionsKey = (value: string | undefined | null): string =>
+    [...new Set(String(value || '').split(',').map(item => item.trim().toLowerCase()).filter(Boolean))]
+        .sort()
+        .join(',');
+
 export const assessmentBlockKey = (block: AssessmentBlock): string => {
     const team = assessmentTeamKey(block.team);
-    if (!block.historical) return `active\u0000${team}`;
+    if (!block.historical) {
+        // A dedicated block is its own record beside the team's default one.
+        const decides = decidesVersionsKey(block.decidesVersions);
+        return `active\u0000${team}${decides ? `\u001f${decides}` : ''}`;
+    }
     const collapse = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
     const user = collapse(block.user);
     const tickets = ticketKeys(block.ticket);
@@ -701,6 +667,7 @@ export function parseAssessmentBlocks(fullText: string): AssessmentBlock[] {
         const assigned = (tags['Assigned'] || '').split(',').map(u => u.trim()).filter(u => u.length > 0);
         const evidenceValue = tags['Evidence Reviewed'];
         const coverageValue = tags['Version Coverage'];
+        const decidesValue = tags['Decides Versions'];
         const rescoredText = tags['Rescored'];
         const vector = tags['Rescored Vector'];
         const reviewer = tags['Reviewed By'];
@@ -724,6 +691,7 @@ export function parseAssessmentBlocks(fullText: string): AssessmentBlock[] {
             // the form did not edit is written back with them unchanged.
             ...(evidenceValue ? { evidenceReviewedValue: evidenceValue } : {}),
             ...(coverageValue ? { versionCoverageValue: coverageValue } : {}),
+            ...(decidesValue ? { decidesVersions: decidesValue } : {}),
             ticket: tags['Ticket'] || '',
             ...(reviewer ? { reviewer } : {}),
             ...(reviewedAt !== undefined && Number.isFinite(reviewedAt) ? { reviewedAt } : {}),
@@ -778,6 +746,7 @@ const blockToTeamFields = (block: AssessmentBlock): AssessmentTeamFields => {
         ticket: textOrNull(block.ticket),
         evidence_reviewed: flagTagValue(block.evidenceReviewed, block.evidenceReviewedValue),
         version_coverage: flagTagValue(block.versionCoverageChecked, block.versionCoverageValue),
+        decides_versions: textOrNull(block.decidesVersions),
         historical: Boolean(block.historical),
         copied_from: textOrNull(block.copiedFrom),
         details: block.details || '',
@@ -823,7 +792,6 @@ export function assessmentTextToFields(fullText: string): AssessmentFields {
         rescored_vector: vector || null,
         response: parseAssessmentResponse(source),
         // Sent back only as the finding has it; the server keeps the stored one.
-        ...(parseVersionOverride(source) ? { version_override: parseVersionOverride(source) } : {}),
         teams: deduplicateAssessmentBlocks(blocks).map(blockToTeamFields),
     };
 }
@@ -857,6 +825,7 @@ export function constructAssessmentDetails(
         const coverageValue = flagTagValue(b.versionCoverageChecked, b.versionCoverageValue);
         const evidenceStr = evidenceValue ? ` [Evidence Reviewed: ${formatAssessmentHeaderValue(evidenceValue)}]` : '';
         const versionCoverageStr = coverageValue ? ` [Version Coverage: ${formatAssessmentHeaderValue(coverageValue)}]` : '';
+        const decidesStr = b.decidesVersions?.trim() ? ` [Decides Versions: ${formatAssessmentHeaderValue(b.decidesVersions)}]` : '';
         const ticketStr = b.ticket?.trim() ? ` [Ticket: ${formatAssessmentHeaderValue(b.ticket)}]` : '';
         const ssvcStr = b.ssvc ? ` [SSVC: ${b.ssvc}]` : '';
         // A historical block keeps the rescoring it was recorded with; it
@@ -868,7 +837,7 @@ export function constructAssessmentDetails(
         const copiedFromStr = b.copiedFrom ? ` [Copied From: ${formatAssessmentHeaderValue(b.copiedFrom)}]` : '';
         const reviewedAtStr = b.reviewedAt ? ` [Reviewed At: ${b.reviewedAt}]` : '';
         const reviewerStr = b.reviewer?.trim() ? ` [Reviewed By: ${formatAssessmentHeaderValue(b.reviewer)}]` : '';
-        const header = `--- [Team: ${b.team}] [State: ${b.state}] [Assessed By: ${b.user}]${reviewerStr}${reviewedAtStr}${dateStr} [Justification: ${b.justification || 'NOT_SET'}]${assignedStr}${evidenceStr}${versionCoverageStr}${ticketStr}${historicalRescoreStr}${ssvcStr}${historicalStr}${copiedFromStr} ---`;
+        const header = `--- [Team: ${b.team}] [State: ${b.state}] [Assessed By: ${b.user}]${reviewerStr}${reviewedAtStr}${dateStr} [Justification: ${b.justification || 'NOT_SET'}]${assignedStr}${evidenceStr}${versionCoverageStr}${decidesStr}${ticketStr}${historicalRescoreStr}${ssvcStr}${historicalStr}${copiedFromStr} ---`;
         parts.push(header);
         if (b.details) parts.push(b.details);
         if (b.ssvcDetails) parts.push(b.ssvcDetails);
@@ -1051,7 +1020,10 @@ export function mergeTeamAssessment(
     const targetKey = assessmentTeamKey(team);
     // A historical block of the team is a record: it stays beside the
     // team's new assessment and is never replaced by it.
-    const targetIndex = blocks.findIndex(b => assessmentTeamKey(b.team) === targetKey && !b.historical);
+    // A dedicated record (its own versions) is not the team's default one.
+    const coverage = decidesVersionsKey(reviewMetadata?.decidesVersions);
+    const targetIndex = blocks.findIndex(b => assessmentTeamKey(b.team) === targetKey && !b.historical
+        && decidesVersionsKey(b.decidesVersions) === coverage);
     const existingBlock = targetIndex >= 0 ? blocks[targetIndex] : undefined;
     const hasAssignees = newAssigned !== undefined ? newAssigned.length > 0 : ((existingBlock?.assigned?.length ?? 0) > 0);
     const finalEvidenceReviewed = reviewMetadata?.evidenceReviewed ?? existingBlock?.evidenceReviewed ?? false;
@@ -1106,6 +1078,8 @@ export function mergeTeamAssessment(
             versionCoverageChecked: finalVersionCoverageChecked,
             ...(existingBlock?.evidenceReviewedValue ? { evidenceReviewedValue: existingBlock.evidenceReviewedValue } : {}),
             ...(existingBlock?.versionCoverageValue ? { versionCoverageValue: existingBlock.versionCoverageValue } : {}),
+            ...(existingBlock?.decidesVersions || reviewMetadata?.decidesVersions
+                ? { decidesVersions: existingBlock?.decidesVersions || reviewMetadata?.decidesVersions } : {}),
             ticket: finalTicket,
             ...(keepAttribution && existingBlock!.reviewer ? { reviewer: existingBlock!.reviewer } : {}),
             ...(keepAttribution && existingBlock!.reviewedAt ? { reviewedAt: existingBlock!.reviewedAt } : {}),
@@ -1401,7 +1375,7 @@ export function getGroupInconsistencyReasons(group: GroupedVuln): InconsistencyR
         return normalizeInconsistencyReasons(group.list_metadata.inconsistency_reasons);
     }
     const view = getAssessmentScopes(group);
-    if (view.hasOverrides) return getScopedAssessment(group, view, undefined).reasons;
+    if (view.hasDedicated) return getScopedAssessment(group, view, undefined).reasons;
     return getGroupInconsistencyReasonsFromSummary(group, getGroupAssessmentSummary(group));
 }
 
@@ -1410,15 +1384,13 @@ export interface ScopedAssessmentScope {
     label: string | null;
     lifecycle: string;
     reasons: InconsistencyReason[];
-    gaps: string[];
     pending: boolean;
     technicalState: string;
 }
 
 /**
- * Lifecycle, reasons and technical state of a vulnerability with version
- * overrides: the rules run inside each scope and are combined (ADR 0010
- * section 5), as on the server (grouped_vuln_services._scoped_lifecycle).
+ * Lifecycle, reasons and technical state of a vulnerability with dedicated
+ * records: the rules run inside each scope and are combined (ADR 0033), as on the server (grouped_vuln_services._scoped_lifecycle).
  */
 export function getScopedAssessment(
     group: GroupedVuln,
@@ -1428,16 +1400,11 @@ export function getScopedAssessment(
 ): { lifecycle: string; reasons: InconsistencyReason[]; technicalState: string; scopes: ScopedAssessmentScope[] } {
     const reasons: InconsistencyReason[] = [];
     const scopes: ScopedAssessmentScope[] = [];
-    let technicalState = 'NOT_SET';
     for (const scope of view.scopes) {
         if (scope.instances.length === 0) continue;
         const part = scopedGroup(group, scope.instances);
         const summary = buildGroupAssessmentSummary(part);
         const scopeReasons = getGroupInconsistencyReasonsFromSummary(part, summary);
-        if (scope.partial.length > 0) scopeReasons.push('VERSION_OVERRIDE_PARTIAL');
-        if (scope.reasonMismatch && !scopeReasons.includes('ASSESSMENT_DETAILS_MISMATCH')) {
-            scopeReasons.push('ASSESSMENT_DETAILS_MISMATCH');
-        }
         // The teams owning the scope's findings, else the given teams.
         const owned = scope.instances.some(instance => Array.isArray(instance.tags));
         const teams = owned
@@ -1447,22 +1414,24 @@ export function getScopedAssessment(
             ? 'INCONSISTENT'
             : getGroupLifecycleFromSummary(part, summary, teams, teamMapping);
         for (const reason of scopeReasons) if (!reasons.includes(reason)) reasons.push(reason);
-        if (scope === view.primary) technicalState = summary.technicalState;
         scopes.push({
             name: scope.name,
             label: scope.label,
             lifecycle,
             reasons: scopeReasons,
-            gaps: scope.gaps,
             pending: scope.pending,
             technicalState: summary.technicalState,
         });
     }
-    if (view.ambiguous.length > 0 && !reasons.includes('VERSION_OVERRIDE_LABEL_MISMATCH')) {
-        reasons.push('VERSION_OVERRIDE_LABEL_MISMATCH');
-    }
+    // The worst of the scopes' decisions, so an affected version is never
+    // hidden. As the server's _worst_scope_state.
+    const rank = (state: string) => STATE_PRIORITY[state] ?? 10;
+    const technicalState = scopes
+        .map(scope => scope.technicalState)
+        .filter(state => state !== 'NOT_SET')
+        .sort((left, right) => rank(left) - rank(right) || (left < right ? -1 : left > right ? 1 : 0))[0] || 'NOT_SET';
     return {
-        lifecycle: combineLifecycles(scopes.map(scope => scope.lifecycle), view.ambiguous.length > 0),
+        lifecycle: combineLifecycles(scopes.map(scope => scope.lifecycle)),
         reasons,
         technicalState,
         scopes,
@@ -1570,7 +1539,7 @@ export function getGroupLifecycle(group: GroupedVuln, requiredTeamsOrTags: Tags 
 
 export function getGroupAssessmentLifecycle(group: GroupedVuln, requiredTeamsOrTags: Tags | undefined, teamMapping?: Record<string, string | string[]>): string {
     const view = getAssessmentScopes(group);
-    if (view.hasOverrides) return getScopedAssessment(group, view, requiredTeamsOrTags, teamMapping).lifecycle;
+    if (view.hasDedicated) return getScopedAssessment(group, view, requiredTeamsOrTags, teamMapping).lifecycle;
     return getGroupLifecycleFromSummary(group, getGroupAssessmentSummary(group), requiredTeamsOrTags, teamMapping);
 }
 
@@ -1579,9 +1548,9 @@ export function getGroupAssessmentLifecycle(group: GroupedVuln, requiredTeamsOrT
  * Logic: Global Assessment State -> Worst Team Assessment State fallback.
  */
 export function getGroupTechnicalState(group: GroupedVuln): string {
-    // With version overrides, the primary scope's state (base if it has findings).
+    // With dedicated records, the worst of the versions' decisions.
     const view = getAssessmentScopes(group);
-    if (view.hasOverrides) return getScopedAssessment(group, view, undefined).technicalState;
+    if (view.hasDedicated) return getScopedAssessment(group, view, undefined).technicalState;
     return getGroupAssessmentSummary(group).technicalState;
 }
 

@@ -336,3 +336,55 @@ def test_a_stale_save_of_a_dependency_track_shaped_finding_is_rejected(
     stored = main.cache_manager.get_assessment_overlay("p1", "c1", "v1")
     assert stored["analysisDetails"] == conflict["current"]["analysisDetails"]
     assert stored["mosaRevision"] == 1
+
+
+def test_an_assessment_for_a_finding_of_a_direct_project_is_saved_and_stays_in_mosa(
+    override_deps, mock_client, monkeypatch, tmp_path,
+):
+    """A direct version is assessed like a Dependency-Track version. Its
+    assessment is exported to the direct backend at once and never sent to
+    Dependency-Track (ADR 0038, decision 7)."""
+    from mosa.matcher.mirror import MirrorStore
+    from mosa.project_backends import DirectProjectBackend, direct_project_uuid
+    from mosa.sbom_upload_services import SbomUploadStore
+
+    uploads = SbomUploadStore(str(tmp_path / "uploads.sqlite"))
+    uploads.create_direct_project("shop", created_by="admin")
+    bom = b'{"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [{"type": "library", "name": "lib", "version": "1"}]}'
+    uploads.accept("shop", "1", "ci/app", bom, uploader="ci", token_id="t1")
+    backend = DirectProjectBackend(
+        uploads, MirrorStore(str(tmp_path / "index.sqlite3")), main.cache_manager.exported_assessment,
+    )
+    monkeypatch.setattr(main.cache_manager, "local_backends", (backend,))
+    shop = direct_project_uuid("shop", "1")
+
+    def payload(project_uuid):
+        return {
+            "instances": [{"project_uuid": project_uuid, "component_uuid": "c1",
+                           "vulnerability_uuid": "v1", "finding_uuid": "f1"}],
+            "state": "NOT_AFFECTED", "details": "Not reachable", "suppressed": False,
+        }
+
+    client = TestClient(main.app)
+    with patch("mosa.main.get_user_role", return_value="REVIEWER"):
+        saved = client.post("/api/assessment", json=payload(shop))
+        assert saved.status_code == 200
+        [result] = saved.json()
+        # Nothing waits: the record is the only copy and holds it as exported.
+        assert (result["status"], result["queued"], result["sync_status"]) == ("success", False, "synced")
+        assert main.cache_manager.assessment_outbox.list_pending() == []
+        assert main.cache_manager.exported_assessment(shop, "c1", "v1")[0] == "NOT_AFFECTED"
+        # A Dependency-Track version is saved and queued as before.
+        remote = client.post("/api/assessment", json=payload("p1"))
+        assert remote.status_code == 200
+        assert (remote.json()[0]["queued"], remote.json()[0]["sync_status"]) == (True, "pending")
+    mock_client.update_analysis.assert_not_called()
+
+
+def test_the_application_wires_the_direct_backend_as_a_local_backend():
+    assert main.cache_manager.local_backends == (main.direct_project_backend,)
+    assert main.direct_project_backend.local is True
+    # The backend reports the assessments the cache manager's record exported.
+    assert main.direct_project_backend._exported_assessment == main.cache_manager.exported_assessment
+    # After an advisory sync the scheduler plans again and the managed feed findings are refreshed.
+    assert main.advisory_mirror.on_finished == main.advisories_synced

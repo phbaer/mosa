@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .dependency_graph import DependencyGraph, breadth_first_tree
+from .ports import bom_component_uuid
 
 
 @dataclass(frozen=True)
@@ -114,17 +115,19 @@ def build_hierarchy(bom: dict[str, Any] | None) -> Hierarchy:
 def finding_counts(bom: dict[str, Any] | None, findings: list[Any]) -> dict[str, dict[str, int]]:
     """Per component ref: how many findings it has and how many have no analysis yet.
 
-    A finding is matched to its component by UUID. The analysis state is the one
-    mosa shows, including assessments not yet exported to Dependency-Track.
+    A finding is matched to its component by UUID: the component's ``uuid``
+    field, or the UUID the BOM states for it (``ports.bom_component_uuid``),
+    which is how the BOM of every backend names its components. The analysis
+    state is the one mosa shows, including assessments not yet exported.
     """
     if not isinstance(bom, dict):
         return {}
     components, _root = _bom_components(bom)
-    ref_by_uuid = {
-        component["uuid"]: ref
-        for ref, component in components.items()
-        if isinstance(component.get("uuid"), str) and component["uuid"]
-    }
+    ref_by_uuid: dict[str, str] = {}
+    for ref, component in components.items():
+        for stated in (component.get("uuid"), bom_component_uuid(component)):
+            if isinstance(stated, str) and stated:
+                ref_by_uuid.setdefault(stated, ref)
     counts: dict[str, dict[str, int]] = {}
     for finding in findings:
         if not isinstance(finding, dict):
@@ -172,3 +175,12 @@ def hierarchy_to_dict(
             for node in hierarchy.nodes
         ],
     }
+
+
+def unreachable_components(bom: dict[str, Any] | None) -> list[str]:
+    """The refs of components the BOM's root cannot reach, in BOM order.
+
+    A BOM with no metadata component has no root, so every component counts.
+    """
+    hierarchy = build_hierarchy(bom)
+    return [node.ref for node in hierarchy.nodes if node.depth is None and node.ref != hierarchy.root]

@@ -213,7 +213,7 @@ async def test_cache_manager_serves_an_existing_json_cache_from_the_database(
     assert manager.cache_meta["revision"] == 7
     assert await manager.get_projects(client, "App") == projects
     assert await manager.get_vulnerabilities(client, "p1") == [
-        {**FINDING, "analysis": {"analysisState": "IN_TRIAGE"}}
+        {**FINDING, "analysis": {"analysisState": "IN_TRIAGE"}, "mosaFoundBy": ["dependency-track"]}
     ]
     assert await manager.get_bom(client, "p1") == {"components": []}
     assert await manager.get_project_vulnerabilities(client, "p1") == [{"uuid": "v1"}]
@@ -244,7 +244,7 @@ async def test_data_survives_a_restart_without_any_json_files(tmp_path):
 
     offline = AsyncMock()
     second = CacheManager(base_path=str(tmp_path))
-    assert await second.get_vulnerabilities(offline, "p1") == [FINDING]
+    assert await second.get_vulnerabilities(offline, "p1") == [{**FINDING, "mosaFoundBy": ["dependency-track"]}]
     assert await second.get_bom(offline, "p1") == {"components": [{"name": "lib-a"}]}
     offline.get_vulnerabilities.assert_not_called()
     assert [v["uuid"] for v in second.get_cached_project_versions()] == ["p1"]

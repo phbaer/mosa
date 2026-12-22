@@ -120,8 +120,8 @@ async def test_list_projects_groups_versions(service):
     result = await service.list_projects(_token(["read"]))
     assert result == {
         "projects": [
-            {"name": "Other", "versions": ["1.0"]},
-            {"name": "TestApp", "versions": ["1.0", "2.0"]},
+            {"name": "Other", "label": "Other", "type": "managed", "versions": ["1.0"]},
+            {"name": "TestApp", "label": "TestApp", "type": "managed", "versions": ["1.0", "2.0"]},
         ]
     }
 
@@ -171,7 +171,7 @@ async def test_search_filters_vulnerabilities_awaiting_review(service, project):
     assert narrowed["matching"] == 0
 
 
-async def test_search_takes_a_cutoff_per_basis(service, project):
+async def test_search_takes_a_cutoff_per_basis(service, project, mock_dt_client):
     # Without any date: listed, and counted as date unknown.
     result = await service.search_vulnerabilities(
         _token(["read"]), project="TestApp", cutoff="2026-03-01"
@@ -182,6 +182,9 @@ async def test_search_takes_a_cutoff_per_basis(service, project):
         finding["vulnerability"]["published"] = "2025-12-01T00:00:00Z"
     project["p1"][0]["attribution"] = {"attributedOn": "2026-06-01T00:00:00Z"}
     project["p2"][0]["attribution"] = {"attributedOn": "2026-06-02T00:00:00Z"}
+    # Changes in the upstream fixture become visible only after import.
+    for uuid in ("p1", "p2"):
+        await main.cache_manager.import_findings(mock_dt_client, uuid)
     main.tasks.clear()
     published = await service.search_vulnerabilities(
         _token(["read"]), project="TestApp", cutoff="2026-03-01"
@@ -1127,3 +1130,61 @@ async def test_search_filters_self_approved_assessments(service, project):
     assert result["items"][0]["non_compliant_assessment_teams"] == ["General"]
     flagged = await service.search_vulnerabilities(_token(["read"]), project="TestApp", flags=["NON_COMPLIANT", "KEV"])
     assert flagged["items"] == result["items"]
+
+
+async def test_list_projects_includes_direct_projects(service, tmp_path):
+    store = main.sbom_upload_store
+    store.reset(path=str(tmp_path / "uploads.sqlite"))
+    try:
+        store.create_direct_project("Direct", created_by="admin")
+        store.accept(
+            "Direct", "1.0", "ci/app", _DIRECT_BOM, uploader="ci", token_id="t"
+        )
+        result = await service.list_projects(_token(["read"]))
+        assert {"name": "direct:Direct", "label": "Direct", "type": "direct", "versions": ["1.0"]} in result["projects"]
+        # A direct project is identified by its ID, compared without case.
+        assert await service._resolve_project("DIRECT:direct") == "direct:Direct"
+        # Its local name alone would be a Dependency-Track project.
+        with pytest.raises(McpToolError, match="Unknown project 'Direct'"):
+            await service._resolve_project("Direct")
+    finally:
+        store.reset(path=None)
+
+
+async def test_a_direct_and_a_dependency_track_project_share_a_local_name(service, tmp_path):
+    store = main.sbom_upload_store
+    store.reset(path=str(tmp_path / "uploads.sqlite"))
+    try:
+        store.create_direct_project("TestApp", created_by="admin")
+        store.accept("TestApp", "7.0", "ci/app", _DIRECT_BOM, uploader="ci", token_id="t")
+        token = _token(["read"])
+
+        listed = await service.list_projects(token)
+        assert listed == {
+            "projects": [
+                {"name": "Other", "label": "Other", "type": "managed", "versions": ["1.0"]},
+                {"name": "TestApp", "label": "TestApp", "type": "managed", "versions": ["1.0", "2.0"]},
+                # One label, two projects: the ID and the type tell them apart.
+                {"name": "direct:TestApp", "label": "TestApp", "type": "direct", "versions": ["7.0"]},
+            ]
+        }
+        # The filter reads the full name; "dt:" is not taken off a filter text.
+        assert [entry["name"] for entry in (await service.list_projects(token, name="direct:"))["projects"]] == [
+            "direct:TestApp"
+        ]
+        assert (await service.list_projects(token, name="dt:TestApp"))["projects"] == []
+
+        assert await service._resolve_project("testapp") == "TestApp"
+        assert await service._resolve_project("dt:TestApp") == "TestApp"
+        assert await service._resolve_project("direct:testapp") == "direct:TestApp"
+
+        # Each full name reads its own versions.
+        remote = await service.search_vulnerabilities(token, project="dt:TestApp")
+        assert remote["project"] == "TestApp" and remote["matching"] > 0
+        direct = await service.search_vulnerabilities(token, project="direct:TestApp")
+        assert direct["project"] == "direct:TestApp" and direct["matching"] == 0
+    finally:
+        store.reset(path=None)
+
+
+_DIRECT_BOM = b'{"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {"component": {"type": "application", "name": "Direct", "version": "1.0"}}, "components": []}'

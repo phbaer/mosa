@@ -9,6 +9,7 @@ from .code_evidence_services import (
     CodeEvidenceNotFoundError,
     CodeEvidenceWithdrawnError,
 )
+from .project_names import canonical_project_name
 
 
 class CodeEvidenceWithdrawRequest(BaseModel):
@@ -36,7 +37,7 @@ def create_code_evidence_router(code_evidence_store, get_user_role, current_user
             return {"items": [], "withdrawn_count": 0}
         records = await asyncio.to_thread(
             store.list_for_vulnerability,
-            project_name,
+            canonical_project_name(project_name),
             [vuln_id, *(vuln_alias or [])],
             component_name,
             True,

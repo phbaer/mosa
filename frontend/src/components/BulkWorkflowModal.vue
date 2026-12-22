@@ -23,6 +23,7 @@ import {
     type RescoreRuleSyncPreviewFinding,
     type TaskVulnGroupListQuery,
 } from '../lib/api'
+import { usePageExternalSystem } from '../lib/projectExternalSystem'
 
 const displayIdentity = useAssessmentIdentity()
 
@@ -315,6 +316,12 @@ const itemDetail = (item: BulkWorkflowPreviewItem) => {
     if (selectedWorkflowId.value === 'reopen-non-compliant') {
         return `${plural(item.finding_count, 'finding')} · Clear Global in ${item.scopes.join(', ')}`
     }
+    if (selectedWorkflowId.value === 'migrate-version-overrides') {
+        const skipped = Number(item.conflicting_versions || 0)
+        const parts = [`${plural(item.finding_count, 'finding')} · ${item.scopes.join(', ') || 'no migration'}`]
+        if (skipped) parts.push(`${plural(skipped, 'version')} with conflicting overrides left unchanged`)
+        return parts.join(' · ')
+    }
     if (selectedWorkflowId.value === 'assessment-repair') {
         if (!item.repairable) return 'No automatic repair available'
         const updated = Number(item.finding_count || 0)
@@ -425,8 +432,11 @@ const loadWorkflows = async () => {
     if (props.groupId) await loadPreview(REPAIR_WORKFLOW_ID)
 }
 
-// The other input of the restore: the history the source kept of each
-// finding in view, instead of an export file.
+// The other input of the restore: the history the project's external system
+// kept of each finding in view, instead of an export file. A project mosa
+// holds itself has no such history, so the read is not offered there.
+const externalSystem = usePageExternalSystem()
+const historyName = computed(() => `${externalSystem.value} history`)
 const readSourceHistory = async () => {
     const workflowId = selectedWorkflowId.value
     if (!props.taskId || !workflowId) return
@@ -436,7 +446,7 @@ const readSourceHistory = async () => {
     includeNewIds.value = new Set()
     appliedResult.value = null
     sourceUpload.value = null
-    sourceFileName.value = 'Dependency-Track history'
+    sourceFileName.value = historyName.value
     error.value = ''
     sourceUploading.value = true
     try {
@@ -747,19 +757,21 @@ watch(() => props.show, show => {
                                 >
                             </label>
                             <button
+                                v-if="externalSystem"
                                 type="button"
                                 class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-blue-400/20 bg-blue-500/5 px-3 py-2 text-micro font-black uppercase tracking-wider text-blue-200 disabled:opacity-50"
                                 data-testid="bulk-workflow-source-history"
                                 :disabled="processing || sourceUploading"
-                                title="Read the texts each finding in view held over time from Dependency-Track's audit trail"
+                                :title="`Read the texts each finding in view held over time from the audit trail of ${externalSystem}`"
                                 @click="readSourceHistory"
                             >
-                                <Loader2 v-if="sourceUploading && sourceFileName === 'Dependency-Track history'" :size="12" class="animate-spin" />
+                                <Loader2 v-if="sourceUploading && sourceFileName === historyName" :size="12" class="animate-spin" />
                                 <History v-else :size="12" />
-                                Read Dependency-Track history
+                                Read {{ historyName }}
                             </button>
                             <p v-if="!sourceUpload" class="min-w-0 flex-1 text-xs text-slate-400">
-                                A CycloneDX VDR that Dependency-Track exported for this project (mosa's own export does not work), or Dependency-Track's history of each finding in view. Either stays in server memory only.
+                                <template v-if="externalSystem">A CycloneDX VDR that Dependency-Track exported for this project (mosa's own export does not work), or the history {{ externalSystem }} keeps of each finding in view. Either stays in server memory only.</template>
+                                <template v-else>A CycloneDX VDR that Dependency-Track exported (mosa's own export does not work). It stays in server memory only.</template>
                             </p>
                             <p
                                 v-else

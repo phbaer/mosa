@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ProjectTypeIcon from '../ProjectTypeIcon.vue'
+import { projectLabelOfId, projectTextOfId, projectTypeOfId } from '../../lib/projectNames'
 // The coverage browser, in two views the editor switches between:
 // "projects" (the projects by coverage on the left, a version's BOM tree on
 // the right, loaded one level at a time with each component's owner and
@@ -400,7 +402,7 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
               type="button"
               :data-testid="`coverage-project-${item.name}`"
               :aria-current="selectedProject === item.name ? 'true' : undefined"
-              :aria-label="t('teamMapping.projectCoverage', { name: item.name, percent: percent(item), unowned: item.unmapped, total: item.findings })"
+              :aria-label="t('teamMapping.projectCoverage', { name: projectTextOfId(item.name), percent: percent(item), unowned: item.unmapped, total: item.findings })"
               :class="[
                 'w-full rounded border px-2 py-1.5 text-left text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400',
                 selectedProject === item.name ? 'border-blue-500 bg-blue-900/30' : 'border-gray-700 hover:bg-gray-700/40',
@@ -409,7 +411,7 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
               @click="selectProject(item.name)"
             >
               <div class="flex items-center justify-between gap-2">
-                <span class="truncate font-medium text-gray-100">{{ item.name }}</span>
+                <span class="flex min-w-0 items-center gap-1.5 font-medium text-gray-100"><ProjectTypeIcon :type="projectTypeOfId(item.name)" :size="11" class="!p-0.5" /><span class="truncate">{{ projectLabelOfId(item.name) }}</span></span>
                 <span class="tabular-nums text-gray-300">{{ percent(item) }}{{ t('teamMapping.ownedPercent') }}</span>
               </div>
               <div class="mt-1 h-1.5 w-full overflow-hidden rounded bg-amber-700/60" aria-hidden="true">
@@ -428,7 +430,7 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
         <div v-if="!project" class="text-xs text-gray-300">{{ t('teamMapping.pickProject') }}</div>
         <template v-else>
           <div class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-            <h5 class="text-sm font-semibold text-gray-100">{{ project.name }}</h5>
+            <h5 class="flex items-center gap-1.5 text-sm font-semibold text-gray-100"><ProjectTypeIcon :type="projectTypeOfId(project.name)" :size="12" class="!p-0.5" />{{ projectLabelOfId(project.name) }}</h5>
             <label class="flex items-center gap-1 text-gray-300">
               {{ t('teamMapping.version') }}
               <select v-model="selectedVersion" data-testid="coverage-version" class="rounded border border-gray-600 bg-gray-900 px-1 py-0.5 text-gray-100">
@@ -467,7 +469,7 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
             v-else
             role="tree"
             aria-multiselectable="true"
-            :aria-label="t('teamMapping.componentsOf', { project: project.name })"
+            :aria-label="t('teamMapping.componentsOf', { project: projectTextOfId(project.name) })"
             class="max-h-[36rem] overflow-y-auto py-1"
             data-testid="coverage-tree"
             @keydown="onTreeKeydown"
@@ -558,7 +560,7 @@ const apply = (team: string, entries: SuggestedEntry[]) => {
             </td>
             <td class="px-2 py-1.5 text-gray-200">
               <span v-for="item in row.projects" :key="item.name" class="mr-2 inline-block">
-                {{ item.name }} <span class="text-gray-400">({{ item.versions.join(', ') }})</span>
+                {{ projectTextOfId(item.name) }} <span class="text-gray-400">({{ item.versions.join(', ') }})</span>
               </span>
             </td>
             <td class="px-2 py-1.5 text-right font-semibold tabular-nums text-amber-300">{{ row.findings }}</td>

@@ -43,6 +43,9 @@ ENV MOSA_BUILD_COMMIT=$BUILD_COMMIT \
 
 WORKDIR /app
 
+# gpg verifies the detached OpenPGP signatures of the BSI WID advisory feed (ADR 0009).
+RUN apk add --no-cache gnupg
+
 # Install uv
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 

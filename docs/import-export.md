@@ -70,7 +70,6 @@ Assessments are **not** replaced by an import. Per finding:
 | mosa's record | Dependency-Track | Result |
 | :--- | :--- | :--- |
 | None yet | holds an assessment | It is adopted once as mosa's record (revision 0, origin `import`) |
-| None yet | holds an assessment with a [version override](assessment-model.md#version-override) marker | Adopted as revision 0 (origin `import`); revision 1 (origin `import-review`) marks it pending review and is exported |
 | None yet | holds nothing | Nothing happens |
 | Exists | holds the same value | Nothing happens; a waiting export is dropped |
 | Exists, synchronized | holds something else, or nothing | mosa's value is exported again |
@@ -138,9 +137,12 @@ version, assessments that exist only in Dependency-Track are not protected.
   **Settings → Export**.
 - `disabled` makes Dependency-Track read-only. Signed-in users see **Export
   disabled** while reviewing findings. mosa blocks automatic and manual
-  assessment exports, archive restores (including BOM uploads), and requests
-  for Dependency-Track to rerun its analysis. You can still refresh findings,
-  save assessments locally, download archives, and preview an archive import.
+  assessment exports, archive restores into Dependency-Track (including BOM
+  uploads), and requests for Dependency-Track to rerun its analysis. You can
+  still refresh findings, save assessments locally, download archives, and
+  preview an archive import. The archive of a
+  [direct project](review-workflows.md#project-archives) can be applied: it
+  is written inside mosa.
   Saved assessments stay queued. Switching back to `auto` resumes background
   export of pending changes. To choose which ones to send, switch to `manual`
   or discard unwanted entries in **Settings → Export** before enabling exports.
@@ -287,7 +289,7 @@ scope. The confirmation names the affected findings, components and versions:
   marker. **Clear Global assessment…** is available even without a General
   block when shared Global fields remain. Team decisions, rationale,
   assessors, reviewers, tickets, historical records and change requests are
-  preserved, as is the finding's version override. The effective state is
+  preserved. The effective state is
   derived from the remaining team verdicts; no team assessment is added or
   approved. Awaiting review disappears, while missing team coverage remains
   Incomplete. A subsequent team submission marks the assessment pending again.
@@ -333,7 +335,7 @@ what was previewed: each finding a new revision (origin
 `assessment-cleanup`), exported to Dependency-Track like any change. A
 finding that changed after the preview, or the kept one, makes the save fail
 with a conflict; preview again. Using the kept version keeps each finding's
-own historical blocks and version override. With the whole assessment it
+own historical blocks. With the whole assessment it
 takes the kept finding's state, rescoring, response, SSVC record, review
 status and suppression; with the Global assessment its General block (with
 the SSVC record) and response; with a team, that team's block, and the
@@ -607,8 +609,7 @@ revision have been acknowledged. It does not certify older records.
 
 Origins are `before-history`, `individual-assessment` (a save in the UI),
 `mcp-assessment` (an agent), `bulk-workflow`, `assessment-deletion`,
-`export-discarded`, `import` (adopted from Dependency-Track), `import-review`
-(an adopted value with a version override marker, marked pending review),
+`export-discarded`, `import` (adopted from Dependency-Track),
 `carried-over`, `carried-over-recreated` (taken over unchanged from the same
 component recreated under a new ID, or such a carry's review marker taken
 back) and `carried-over-by-vulnerability` (taken over from a replaced finding; see
@@ -638,9 +639,10 @@ Findings with a record in mosa carry a status (`mosaSyncStatus` on an analysis,
 
 ### Supporting evidence in project archives
 
-Project archive v2 carries a checksummed `evidence/supporting-material.json`
+Project archives from v2 on carry a checksummed `evidence/supporting-material.json`
 with complete evidence records, immutable file versions and application
-history. Archive v1 remains readable. New evidence payloads are validated
+history. Archive v1 remains readable. Evidence is archived under the
+project's ID, `direct:<name>` for a direct project. New evidence payloads are validated
 before source writes and restored transactionally in the evidence database;
 conflicting existing records are refused rather than overwritten. The
 selected releases determine which evidence records are included; each such

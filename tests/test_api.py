@@ -2048,3 +2048,31 @@ def test_explicit_approval_records_reviewer_and_time_through_the_http_api(client
 
     assert client.get('/api/tasks/reopened-task/groups',
                       params={'reopen_reason': 'invalid'}).status_code == 422
+
+
+def test_project_list_includes_direct_projects_without_caching_them(client, mock_dt_client, tmp_path):
+    """A direct project is listed by its full name next to the
+    Dependency-Track results, and it never reaches the Dependency-Track list
+    the cache keeps (ADR 0024, ADR 0026)."""
+    store = main.sbom_upload_store
+    store.reset(path=str(tmp_path / "uploads.sqlite"))
+    try:
+        store.create_direct_project("shop", created_by="admin")
+        store.accept(
+            "shop", "1.0", "ci/app",
+            b'{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"lib","version":"1"}]}',
+            uploader="ci", token_id="t",
+        )
+        mock_dt_client.get_projects.return_value = []
+
+        response = client.get("/api/projects?name=shop")
+
+        assert response.status_code == 200
+        [entry] = response.json()
+        assert entry["name"] == "direct:shop" and entry["mosaSource"] == "direct"
+        assert (entry["mosaNamespace"], entry["mosaLocalName"]) == ("direct", "shop")
+        assert entry["mosaCapabilities"] == {
+            "sync": True, "archive": True, "assessments": True, "sbomUpload": True, "checkReport": True,
+        }
+    finally:
+        store.reset(path=None)

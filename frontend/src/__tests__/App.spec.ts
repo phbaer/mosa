@@ -234,6 +234,37 @@ describe('App bootstrap state', () => {
         expect(mocks.streamStart).not.toHaveBeenCalled()
     })
 
+    it('asks for nothing about mosa itself before somebody is signed in', async () => {
+        // Version, build, metadata and release notes need a signed-in user.
+        // Asking for them on the sign-in page would answer 401 and report
+        // an expired session to somebody who never had one.
+        const fetchMock = vi.fn()
+        vi.stubGlobal('fetch', fetchMock)
+        mocks.getUserInfo.mockRejectedValue({ response: { status: 401 } })
+
+        const wrapper = mountApp()
+        await flushBootstrapDom(wrapper)
+
+        expect(getUserInfo).toHaveBeenCalledTimes(1)
+        expect(getVersion).not.toHaveBeenCalled()
+        expect(fetchMock).not.toHaveBeenCalled()
+        expect(mocks.router.replace).toHaveBeenCalledWith('/login')
+        // The sign-in page is shown, not the "still starting" page.
+        expect(wrapper.find('[data-testid="app-bootstrap-state"]').exists()).toBe(false)
+        vi.unstubAllGlobals()
+    })
+
+    it('reads the version only after the user is known', async () => {
+        mocks.getVersion.mockResolvedValue({ version: '1.2.3', build: 'abc123' })
+
+        const wrapper = mountApp()
+        await flushBootstrapDom(wrapper)
+
+        expect(mocks.getUserInfo.mock.invocationCallOrder[0]).toBeLessThan(
+            mocks.getVersion.mock.invocationCallOrder[0],
+        )
+    })
+
     it('offers a return to the last vulnerability list from statistics', async () => {
         mocks.getVersion.mockResolvedValue({ version: '1.2.3', build: 'abc123' })
         mocks.route.path = '/statistics'

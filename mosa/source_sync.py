@@ -1,4 +1,5 @@
-"""The background owner of Dependency-Track reads (ADR 0004 step 5).
+"""The background owner of the reads of every project backend (ADR 0004
+step 5, ADR 0024).
 
 ``SourceSync`` reads the project list every refresh interval, plans which
 versions are due, and syncs them in priority order, at most two at a time,
@@ -7,6 +8,17 @@ Every Dependency-Track call it and the export make goes through one token
 bucket and one circuit breaker (``LimitedSource``). It publishes
 ``version.sync_state``, ``version.synced``, ``version.sync_failed`` and the
 backlog in ``source.state``.
+
+The versions of a local backend (``ProjectBackend.local``: direct projects)
+are planned, queued and synced by the same code. Three things differ, all
+because reading them asks no other system:
+
+- a local version is read from its backend object, without the token bucket
+  and the breaker, and also while Dependency-Track is unavailable;
+- the list of a local backend is recorded without waiting for users
+  (``_record_local_lists``);
+- the portfolio pass, the version ranges and analysis requests are
+  Dependency-Track operations and leave local versions out.
 
 What is due (ADR 0004, "Schedule and priorities"):
 
@@ -43,11 +55,11 @@ from .source_sync_state import (
     KIND_BOM,
     KIND_FINDINGS,
     KIND_VULNS,
+    SOURCE_BACKEND,
     STATUS_FAILED,
     STATUS_GONE,
     STATUS_QUEUED,
     SourceUnavailable,
-    finding_key,
     portfolio_digest,
 )
 from .source_write_policy import (
@@ -360,6 +372,9 @@ class SyncItem:
     enqueued_at: float
     # Why it is queued (``plan_version``'s reason).
     reason: str = ""
+    # The key of the local backend the version is read from; empty for a
+    # version of the source (Dependency-Track).
+    local_backend: str = ""
 
     def effective(self, now: float) -> int:
         return max(0, self.priority - int((now - self.enqueued_at) // AGING_SECONDS))
@@ -516,6 +531,11 @@ class SourceSync:
         self._state_throttle = _Throttle(5.0)
         self._backlog: int | None = None
         self._next_list_read = 0.0
+        # When the lists of the local backends are recorded next
+        # (``_record_local_lists``), and whether the last pass could reach
+        # the source.
+        self._next_local_lists = 0.0
+        self._source_was_up = True
         self._next_plan = 0.0
         self._plan_dirty = True
         self._watched_seen: frozenset[str] | None = None
@@ -573,6 +593,103 @@ class SourceSync:
         """Plan on the next pass (the list, a sync or the interest changed)."""
         self._plan_dirty = True
 
+    # -- local backends (ADR 0024) ---------------------------------------------
+
+    @property
+    def _local(self) -> dict[str, Any]:
+        """The local backends by key. The cache manager holds them
+        (``CacheManager.local_backends``), so there is one list of them."""
+        return {backend.key: backend for backend in getattr(self.cache, "local_backends", ())}
+
+    def _reader_of(self, row: dict[str, Any]) -> str | None:
+        """Who reads the row's version: the key of its local backend, or ""
+        for the source. ``None`` when no project list has named the version
+        yet, or when its backend is one this process does not have: such a
+        version is not read in the background, because it may not be the
+        source's and the source must not be asked for it."""
+        backend = row.get("backend")
+        if backend == SOURCE_BACKEND:
+            return ""
+        return backend if backend in self._local else None
+
+    def _hinted(self, local_backend: str) -> bool:
+        """Whether the backend a version is read from offers change hints
+        (ports.ChangeHints): ``self.hinted`` for the source."""
+        if not local_backend:
+            return self.hinted
+        return isinstance(self._local.get(local_backend), ChangeHints)
+
+    def _not_the_sources(self) -> dict[str, str | None]:
+        """The versions that are not the source's, each with who reads it
+        (``_reader_of``). They never go into a call that only the source can
+        answer."""
+        readers = {
+            row["project_uuid"]: self._reader_of(row) for row in self.cache.sync_state.rows()
+        }
+        return {uuid: reader for uuid, reader in readers.items() if reader != ""}
+
+    async def _record_local_lists(self) -> None:
+        """Record the lists of the local backends when due: at the start,
+        every refresh interval, and on the next pass after
+        ``local_versions_changed``. Listing them asks no other system, so
+        this waits neither for users nor for the source. The plan then sees
+        new versions and changed hints."""
+        if not self._local or self._monotonic() < self._next_local_lists:
+            return
+        self._next_local_lists = self._monotonic() + self.cache.refresh_interval_seconds
+        await self.cache.record_local_versions()
+        self.mark_dirty()
+
+    def local_versions_changed(self) -> None:
+        """Something the local backends' change hints depend on changed (an
+        advisory sync finished): their lists are recorded on the next pass,
+        and versions whose hint moved are read through the normal plan.
+
+        Safe to call from any thread: it sets one number, and the loop
+        looks at it at least every second."""
+        self._next_local_lists = 0.0
+
+    async def local_version_changed(self, project_uuid: str, *, by: str | None) -> None:
+        """A local backend's version got new data (an upload, a deleted
+        source, a root edit). Its backend's list is recorded, so the version
+        has a row and its new change hints, and it is read before anything
+        else, also when nobody uses mosa. When the change removed the
+        version (its last upload was deleted), it is forgotten instead."""
+        await self.cache.record_local_versions()
+        row = self.cache.sync_state.row(project_uuid)
+        if row is None or row.get("status") == STATUS_GONE:
+            await self.forget_version(project_uuid)
+            return
+        self.request_reads([project_uuid], by=by)
+
+    async def request_local_reads(self, *, by: str | None) -> list[dict[str, Any]]:
+        """Read every version of the local backends again, before anything
+        else: mosa matches each against the vulnerability data anew. The
+        backends' lists are recorded first, so a version without a row yet
+        is included. Returns what ``request_reads`` returns."""
+        await self.cache.record_local_versions()
+        uuids = [
+            row["project_uuid"]
+            for row in self.cache.sync_state.local_versions()
+            if not row["gone"]
+        ]
+        return self.request_reads(uuids, by=by)
+
+    async def forget_version(self, project_uuid: str) -> None:
+        """A local backend deleted the version: what is queued or running
+        for it stops, and what was read of it is forgotten
+        (``CacheManager.forget_project_version``)."""
+        self.queue.pop(project_uuid, None)
+        task = (self._items.get(project_uuid) or {}).get("task")
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.wait([task], timeout=5.0)
+        await self.cache.forget_project_version(project_uuid)
+        row = self.cache.sync_state.row(project_uuid) or {"project_uuid": project_uuid}
+        self._publish_state(row, STATUS_GONE, force=True)
+        self.mark_dirty()
+        self._update_backlog()
+
     def _wake(self) -> None:
         self.mark_dirty()
         wake = getattr(self.cache, "wake_sync", None)
@@ -617,14 +734,27 @@ class SourceSync:
         """Ask the source to analyse these versions again, within the shared
         budget and breaker; each version is read when its analysis has
         finished (or after ``ANALYSIS_MAX_SECONDS``). Returns the versions
-        the source accepted."""
+        the source accepted.
+
+        A local backend's version has no analysis to wait for: reading it
+        matches it again, so it only gets a read request. It counts as
+        accepted and is never named to the source. Neither is a version no
+        project list has named yet; it is left out."""
+        others = self._not_the_sources()
+        reads = [uuid for uuid in dict.fromkeys(project_uuids) if others.get(uuid)]
+        project_uuids = [uuid for uuid in project_uuids if uuid not in others]
+        if not project_uuids:
+            self.request_reads(reads, by=by)
+            return reads
+        # The rest names versions of the source, as before local backends.
         require_source_writes()
         if not self.can_request_analysis:
             raise NotImplementedError("The source cannot be asked for an analysis")
         if self.breaker.open:
             raise SourceUnavailable("The source is unavailable")
+        self.request_reads(reads, by=by)
         limited = self._limited[1]
-        accepted: list[str] = []
+        accepted: list[str] = list(reads)
         for uuid in dict.fromkeys(project_uuids):
             if uuid in self._analyses:
                 continue  # one at a time per version
@@ -670,17 +800,24 @@ class SourceSync:
     def recover(self) -> None:
         """At startup: settle what a restart interrupted, and sync the
         interrupted versions again first (their change is seen anew)."""
-        interrupted = self.cache.sync_state.recover()
+        store = self.cache.sync_state
+        interrupted = []
         self.queue.clear()
         tick = self._monotonic()
-        for uuid in interrupted:
-            self.queue[uuid] = SyncItem(uuid, P2_DUE, KINDS, tick)
+        for uuid in store.recover():
+            reader = self._reader_of(store.row(uuid) or {})
+            if reader is not None:
+                self.queue[uuid] = SyncItem(uuid, P2_DUE, KINDS, tick, local_backend=reader)
+                interrupted.append(uuid)
         if interrupted:
             self.cache.sync_state.set_statuses(interrupted, STATUS_QUEUED)
             logger.info("Sync recovery: %d interrupted version(s) queued again", len(interrupted))
         self.mark_dirty()
 
-    def plan(self) -> None:
+    def plan(self, *, source_up: bool = True) -> None:
+        """Queue what is due. With ``source_up`` False (its breaker is
+        open) the source's versions are left as they are, queued or not,
+        and only the versions of local backends are planned."""
         now = self._now()
         tick = self._monotonic()
         products = self.watched_products()
@@ -707,9 +844,13 @@ class SourceSync:
             uuid = row["project_uuid"]
             if uuid in self.running:
                 continue
+            reader = self._reader_of(row)
+            if reader is None or (reader == "" and not source_up):
+                continue
             watched = str(row.get("product_name") or "").lower() in products
             due = plan_version(
-                row, watched=watched, now=now, schedule=self.schedule, hinted=self.hinted,
+                row, watched=watched, now=now, schedule=self.schedule,
+                hinted=self._hinted(reader),
                 stored_findings_at=(
                     stored.get(uuid) if stored is not None else "unknown"
                 ),
@@ -728,7 +869,7 @@ class SourceSync:
                     dropped.append(uuid)
                 continue
             if existing is None:
-                self.queue[uuid] = SyncItem(uuid, priority, kinds, tick, reason)
+                self.queue[uuid] = SyncItem(uuid, priority, kinds, tick, reason, reader)
                 queued.append(row)
                 reasons[uuid] = reason
             else:
@@ -767,25 +908,21 @@ class SourceSync:
             self.queue.values(), key=lambda item: (item.effective(tick), item.enqueued_at)
         )
 
-    def next_items(self, slots: int) -> list[SyncItem]:
+    def next_items(
+        self, slots: int, ready: Callable[[SyncItem], bool] = lambda _item: True
+    ) -> list[SyncItem]:
+        """Take the next items off the queue, in the order they run.
+        ``ready`` leaves out the ones that cannot be read now; they keep
+        their place."""
         chosen = [
             item for item in self._ordered(self._monotonic())
-            if item.project_uuid not in self._pass_holds
+            if item.project_uuid not in self._pass_holds and ready(item)
         ][: max(0, slots)]
         for item in chosen:
             del self.queue[item.project_uuid]
         return chosen
 
     # -- one version -----------------------------------------------------------
-
-    def _finding_ids(self, project_uuid: str) -> dict[str, str]:
-        findings = self.cache._load_project_cache(self.cache._findings_path(project_uuid), [])
-        ids = {}
-        for finding in findings if isinstance(findings, list) else []:
-            if isinstance(finding, dict) and (key := finding_key(finding)):
-                vulnerability = finding.get("vulnerability") or {}
-                ids[f"{key[0]}:{key[1]}"] = str(vulnerability.get("vulnId") or key[1])
-        return ids
 
     def _phase(self, uuid: str, name: str) -> None:
         """A version sync moved on to ``name``; closes the previous phase."""
@@ -815,7 +952,7 @@ class SourceSync:
         details_token = FULL_ANALYSIS_DETAILS.set(item.priority == P4_SAFETY)
         try:
             self._phase(uuid, "preparing")
-            before = self._finding_ids(uuid)
+            before = await asyncio.to_thread(self.cache.finding_ids, uuid)
             store.stage(uuid, at=self._now().isoformat())
             row = store.row(uuid) or {"project_uuid": uuid}
             entry.update(product=row.get("product_name"), version=row.get("version"))
@@ -824,7 +961,7 @@ class SourceSync:
             try:
                 if KIND_FINDINGS in item.kinds:
                     self._phase(uuid, KIND_FINDINGS)
-                    await self.cache.get_vulnerabilities(client, uuid, refresh=True)
+                    await self.cache.source_findings(client, uuid, refresh=True)
                 if KIND_VULNS in item.kinds:
                     self._phase(uuid, KIND_VULNS)
                     await self.cache.get_project_vulnerabilities(client, uuid, refresh=True)
@@ -839,16 +976,20 @@ class SourceSync:
             kinds, first, generation = store.commit(
                 uuid, at=self._now().isoformat(), kinds_read=item.kinds
             )
-            if not self.hinted and KIND_FINDINGS in kinds and KIND_BOM not in item.kinds:
+            if (
+                not self._hinted(item.local_backend)
+                and KIND_FINDINGS in kinds
+                and KIND_BOM not in item.kinds
+            ):
                 # Without change hints, changed findings are the sign that the
                 # components may have changed: read the BOM next.
                 store.forget_read(uuid, KIND_BOM)
                 self.mark_dirty()
             row = store.row(uuid) or row
             self._phase(uuid, "events")
-            self._publish_state(row, row.get("status") or "synced", force=True)
+            self._publish_state(row, row.get("status") or "synced", force=True, generation=generation)
             if kinds or first:
-                after = self._finding_ids(uuid)
+                after = await asyncio.to_thread(self.cache.finding_ids, uuid)
                 added = sorted(set(after) - set(before))
                 new_ids = sorted({after[key] for key in added})
                 self._publish(
@@ -958,42 +1099,78 @@ class SourceSync:
     # -- the loop --------------------------------------------------------------
 
     async def run_cycle(self, client: Any, *, wait: bool = True) -> None:
-        """One pass: the export, the project list when due, a probe while
-        the breaker is open, then version syncs into the free slots. With
-        ``wait=False`` (the loop) the syncs run on while the next passes
-        start, so a slow version holds only its own slot and the export and
-        a save's wakeup are never blocked behind it."""
+        """One pass: the lists of the local backends when due, a probe while
+        the breaker is open, the export, the source's project list when due,
+        then version syncs into the free slots. With ``wait=False`` (the
+        loop) the syncs run on while the next passes start, so a slow
+        version holds only its own slot and the export and a save's wakeup
+        are never blocked behind it.
+
+        While the breaker is open nothing of the source is planned, started
+        or exported; the versions of local backends go on."""
         active = self._update_activity()
-        if self.breaker.open:
-            # A probe reads the source: only for users, an export or a request.
-            if self.breaker.probe_due() and (active or self._idle_work_waiting()):
-                await self._probe(client)
-            if self.breaker.open:
-                self._update_backlog()
-                return
-        limited = self.limited(client)
+        await self._record_local_lists()
+        limited = await self._available_source(client, active)
+        if limited is None and not self._local:
+            self._update_backlog()
+            return
+        if limited is not None and not self._source_was_up:
+            # The source's versions were left out of the plans made while
+            # it was down.
+            self.mark_dirty()
+        self._source_was_up = limited is not None
         self._start_export(limited)
+        if limited is not None:
+            await self._read_source_list(limited, active)
+        if self._plan_due():
+            self.plan(source_up=limited is not None)
+        if limited is not None:
+            self._maybe_start_pass(limited)
+        self._start_items(limited)
+        if limited is not None:
+            self._maybe_enrich(limited)
+        if wait:
+            await self.drain()
+
+    async def _available_source(self, client: Any, active: bool) -> LimitedSource | None:
+        """The budgeted view of the source, or ``None`` while its breaker is
+        open. An open breaker is probed when a probe is due; a probe reads
+        the source, so only for users, an export or a request."""
+        if self.breaker.open and self.breaker.probe_due() and (
+            active or self._idle_work_waiting()
+        ):
+            await self._probe(client)
+        return None if self.breaker.open else self.limited(client)
+
+    async def _read_source_list(self, limited: LimitedSource, active: bool) -> None:
+        """Read the source's project list every refresh interval, while
+        mosa is in use and not paused."""
         tick = self._monotonic()
         if active and tick >= self._next_list_read and not self.is_paused():
             self._next_list_read = tick + self.cache.refresh_interval_seconds
             await self.cache._refresh_project_list(limited)
             self.mark_dirty()
-        if self._plan_due():
-            self.plan()
-        self._maybe_start_pass(limited)
+
+    def _start_items(self, limited: LimitedSource | None) -> None:
+        """Start version syncs in the free slots, each read from where its
+        version lives: a local backend's from the backend object, the
+        source's through ``limited``. Without ``limited`` (the source is
+        down) the source's versions stay queued."""
+        local = self._local
+
+        def source_of(item: SyncItem) -> Any:
+            return local.get(item.local_backend) if item.local_backend else limited
+
         slots = self.schedule.concurrency - len(self.running)
-        items = self.next_items(slots)
+        items = self.next_items(slots, lambda item: source_of(item) is not None)
         if items:
             for item in items:
                 self.running.add(item.project_uuid)
-                task = asyncio.create_task(self._run_item(limited, item, None))
+                task = asyncio.create_task(self._run_item(source_of(item), item, None))
                 self._items[item.project_uuid] = {"task": task}
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
             self._update_backlog()
-        self._maybe_enrich(limited)
-        if wait:
-            await self.drain()
 
     # -- the portfolio pass (ADR 0004, "Portfolio pass") ------------------------
 
@@ -1003,11 +1180,12 @@ class SourceSync:
     PASS_MIN_INTERVAL_SECONDS = 60.0
 
     def _pass_candidates(self) -> list[str]:
-        """Queued versions a portfolio list can settle: due for a findings
-        re-read, read before (a first import needs the version's own read),
-        not running. The safety re-read stays a full read of the version:
-        it catches what a portfolio list cannot show (justification and
-        response)."""
+        """Queued versions a portfolio list can settle: the source's own
+        (its list does not hold a local backend's versions), due for a
+        findings re-read, read before (a first import needs the version's
+        own read), not running. The safety re-read stays a full read of the
+        version: it catches what a portfolio list cannot show (justification
+        and response)."""
         rows = {row["project_uuid"]: row for row in self.cache.sync_state.rows()}
         # A judged version leaves the set once its own read took it off the
         # queue.
@@ -1018,6 +1196,7 @@ class SourceSync:
             uuid
             for uuid, item in self.queue.items()
             if KIND_FINDINGS in item.kinds
+            and not item.local_backend
             and item.priority != P4_SAFETY
             and uuid not in self.running
             and uuid not in self._pass_judged
@@ -1117,9 +1296,7 @@ class SourceSync:
                 for uuid in candidates
                 if not known.get(uuid)
                 and isinstance(
-                    stored := self.cache._load_project_cache(
-                        self.cache._findings_path(uuid), None
-                    ),
+                    stored := self.cache.stored_findings(uuid),
                     list,
                 )
             }
@@ -1212,7 +1389,9 @@ class SourceSync:
     def _start_export(self, client: Any) -> None:
         """The automatic export runs beside the loop, one at a time: an
         export waiting on a project's findings read must not stop the
-        list reads, the planning or new syncs."""
+        list reads, the planning or new syncs. ``client`` is ``None`` while
+        the source is down; the assessments of local backends are still
+        exported then (``CacheManager.export_if_automatic``)."""
         if self._export is not None and not self._export.done():
             return
 
@@ -1262,6 +1441,8 @@ class SourceSync:
                 (
                     row for row in self.cache.sync_state.rows()
                     if row.get("last_success_at") and row.get("status") != STATUS_GONE
+                    # The ranges are asked of the source: only for its own versions.
+                    and self._reader_of(row) == ""
                 ),
                 key=lambda row: str(row.get("product_name") or "").lower() not in products,
             )
@@ -1323,8 +1504,12 @@ class SourceSync:
         return active
 
     def _idle_work_waiting(self) -> bool:
-        """Work that runs without users: a request, or an assessment to export."""
-        if any(item.priority == P0_REQUEST for item in self.queue.values()):
+        """Work for the source that runs without users: a request for one of
+        its versions, or an assessment to export."""
+        if any(
+            item.priority == P0_REQUEST and not item.local_backend
+            for item in self.queue.values()
+        ):
             return True
         pending = getattr(self.cache, "pending_updates", None)
         return bool(pending)
@@ -1581,6 +1766,7 @@ class SourceSync:
         *,
         force: bool = False,
         position: int | None = None,
+        generation: int | None = None,
     ) -> None:
         uuid = row.get("project_uuid")
         if not uuid:
@@ -1591,7 +1777,8 @@ class SourceSync:
             self._state_throttle.last[str(uuid)] = self._monotonic()
         self._publish(
             "version.sync_state",
-            {"uuid": uuid, "product": row.get("product_name"), "status": status, "position": position},
+            {"uuid": uuid, "product": row.get("product_name"), "status": status, "position": position,
+             **({"generation": generation} if generation is not None else {})},
             product=row.get("product_name"),
         )
 

@@ -66,7 +66,32 @@ versioned; without one, the dialog shows only the generated change list. See
 
 ![Dashboard](screenshots/dashboard.png)
 
-The dashboard keeps project search and the optional CVE field together above the results. Projects are grouped by classifier. Open a project by its name, or enter a CVE first to open that finding in the project you select. Each card shows its versions. Reviewers also have Threat Model and archive export actions in the card footer.
+The dashboard keeps project search and the optional CVE field together above the results. Projects are grouped by classifier. Open a project by its name, or enter a CVE first to open that finding in the project you select. Each card shows its versions. Reviewers also have the archive export on the card of a project that supports it.
+
+A card shows the project's name and, in front of it, an icon for its type: **managed** for a project another system holds (Dependency-Track), **direct** for a project whose SBOMs are uploaded to mosa. The two icons differ in shape and tint, and each has a text for screen readers. A Dependency-Track project and a direct project with the same name are two cards next to each other, told apart by the icon. mosa identifies a project by an internal ID, which appears in the address of its page and never as its name ([ADR 0027](adr/0027-project-id-label-type.md)). The header, the SBOM page, the statistics page and the lists in Settings show the name and the type the same way. Checked against the component tests on 2026-12-15; not looked at in a browser by a person. The card of a direct project also has **Manage SBOMs**, and for system administrators **Delete project**. A direct project without an uploaded SBOM has a card without versions.
+
+A direct project is reviewed like any other project: its findings are assessed in the project view, and reviewers have the **Sources** menu and the archive export for it. In that menu **Check all versions for vulnerabilities again**, or **Check again** beside one version, matches the uploaded SBOMs against the vulnerability feeds again, as does **Check for vulnerabilities again** in the [vulnerability check notice](#vulnerability-check-notice); a system administrator starts the same check for every direct project under [Settings → Vulnerability feeds](#settings-vulnerability-feeds). These controls follow what the server says the project supports. This was checked against the component tests on 2026-12-15, with the server's answers simulated; it was not checked against a running server. The server offers the archive export for a direct project since 2026-12-14; that control was not looked at in a browser.
+
+The texts of the project view name the system that holds the project. For a Dependency-Track project that is Dependency-Track. A direct project is held by mosa, so its texts name no other system: a saved assessment that waits for a retry reads **Saved — export pending**, clearing an assessment says that it is cleared in mosa, and the **Sources** menu offers a new read but no request for a new analysis, because every read matches the version again. The list of all projects names the system only when every project has the same one, and says **the source** otherwise. The server sends the name with each project (`mosaExternalSystem`). This was checked against the component tests on 2026-12-14, not in a browser.
+
+A card carries an **Ambiguous project** note in one rare case: Dependency-Track has a project whose name is exactly the internal ID of a direct project, for example a Dependency-Track project literally named `direct:Shop API`. Links can then mean either project. The project toolbar shows the same note.
+
+### Direct Project SBOMs
+
+No screenshot yet. This description was checked against the component tests and a simulated browser run (Chromium, server answers simulated) on 2026-12-14; it was not checked against a running server.
+
+The page that manages the uploaded SBOMs of a direct project is opened with **Manage SBOMs**, on the dashboard card or in the project toolbar. Its address and heading use the project's name. The page has no tabs. It has two sections, and a version selector in its header:
+
+- **Uploaded SBOMs** shows the uploads of the selected version, with the root mosa created for an upload that has none (**Edit root** for reviewers and system administrators), the conflicts between uploads and the skipped entries. Reviewers and system administrators upload a further SBOM and remove an upload here.
+- **Versions** lists the versions with their number of uploads and their latest upload. A version is selected by its name; reviewers and system administrators can remove it.
+
+Everything else of a direct project is on the pages every project has. The header links to them for the selected version:
+
+- **Open findings** leads to the [project view](#project-review) of the project.
+- **Open SBOM tree** leads to the [SBOM hierarchy](#sbom-hierarchy) of the selected version (`/project/direct:<name>/sbom?version=<version>`).
+- **Download inventory** downloads the selected version's SBOM through the [CycloneDX export](cyclonedx-export.md) every project uses.
+
+What the vulnerability check of a version covered is said in the project view, see [Vulnerability check notice](#vulnerability-check-notice).
 
 ### Project Review
 
@@ -75,6 +100,28 @@ The dashboard keeps project search and the optional CVE field together above the
 Select a vulnerability to read its saved assessments, review supporting evidence, or update its decision. On desktop the filtered backlog stays on the left. Selecting a team also scopes the finding’s evidence and assessment editor.
 
 Filters can be changed during the initial load. The list refreshes with the latest selection once that load finishes.
+
+### Vulnerability Check Notice
+
+No screenshot yet. This description was checked against the component tests and a simulated browser run (Chromium, server answers simulated) on 2026-12-15; it was not checked against a running server.
+
+Where mosa matches the components of a version against the advisory data itself, the check can leave something open. The project toolbar then shows a **Vulnerability check** note that names the versions concerned, so that "no findings" is not read as "clean". The note opens in place and shows for each of these versions:
+
+- **Checked** and **Not checked** name the ecosystems that were, or were not, compared with the advisory data.
+- **Components that could not be compared** gives their number, split by reason: no package URL, an ecosystem the matcher does not support, or no version.
+- **Undecided** gives the number of components for which an advisory exists and mosa could not decide whether the version is affected. They are not findings and they are not clean. **Show the undecided components** opens a table with the component, its version, the advisory and the reason.
+
+Where another system gives the findings of a version (a Dependency-Track project), mosa matches the version against the vulnerability feeds as well and compares the two. The note then has a **Vulnerability feeds** line, which is information and not a warning: it names the versions and the other system, says how many findings only the feeds and only the other system give, and explains that the comparison uses the original source findings. Opened, it shows for each version:
+
+- how many of the other system's findings the feeds give as well;
+- **Found by the vulnerability feeds only** and **Found by** the other system **only**: tables with the component, its version, the vulnerability, the severity, the reason, and for a feed finding the fixed version and the feeds. A table names at most 200 findings and says when it is cut;
+- **What the check against the feeds covered**: the same coverage as above. A gap there is no gap of the other system's findings, so it is not shown as a warning.
+
+The reasons are explained in [Vulnerability matching](vulnerability-matching.md#7-comparison-with-the-findings-of-another-system). When [managed feed findings](configuration.md) are enabled, reviewers can assess feed-only findings locally.
+
+A reviewer sees **Check for vulnerabilities again** in the note. It asks for a new read of every version of the project: a direct version is matched again, and a Dependency-Track version is read from Dependency-Track again and compared again. The note tracks which versions are waiting, succeeded, failed, or could have stale results after an interrupted check. A failed check can leave the prior result visible. Direct project reports flag conflicts, skipped entries, and unresolved references from assembly. The same request is in the **Sources** menu.
+
+The recheck action remains visible to reviewers even when there are no gaps or differences. If a report cannot be loaded, the note says for which versions and offers **Try again**. The project view asks for a report only for a version whose project list entry has the `checkReport` capability, and reads it from `GET /api/project/{project_uuid}/vulnerability-check`. Direct projects have this capability, and Dependency-Track projects have it unless `MOSA_FEED_COMPARISON` turns the comparison off. A root that an upload gives without a package URL, or that mosa created, counts as a component without package URL, so most direct projects show the note. The comparison is read when the page is opened, when a version was read again and after **Check for vulnerabilities again**; a feed sync alone does not refresh an open page.
 
 ### Filters
 
@@ -100,7 +147,7 @@ Reviewers start on **Awaiting review**. It lists every vulnerability with an ass
 
 ![More filters](screenshots/filter-sidebar-more.png)
 
-**More filters** includes **Reopened after approval**, **Reopening reason**, conflict reasons, new findings, the CVSS toggles (not rescored, version mismatch), original severity, SSVC priority, KEV/CISA evidence and dependency; its summary says how many of them are set.
+**More filters** includes **Reopened after approval**, **Reopening reason**, conflict reasons, **Found by** (Dependency-Track, the vulnerability feeds, or both: a group with a finding from that source; it appears only when the administrator turns on the feed findings of managed projects, [ADR 0038](adr/0038-project-sbom-modes.md), decision 15), new findings, the CVSS toggles (not rescored, version mismatch), original severity, SSVC priority, KEV/CISA evidence and dependency; its summary says how many of them are set.
 
 ![Filter drawer](screenshots/filter-drawer.png)
 
@@ -131,7 +178,9 @@ edge, using the active theme's action colour.
 
 The project header links to **SBOM hierarchy** (`/project/<name>/sbom`). It shows
 the dependency tree of one project version's BOM, chosen from the version list
-of the project. Each component sits under the parent that reached it first, at
+of the project. A link can name the version to open with `?version=`, by its
+UUID or by its name. The page is the same for every project, so the tree of a
+direct project is here too. Each component sits under the parent that reached it first, at
 its shortest distance from the project root.
 
 The tree sits in a frosted box. It opens with the first two levels shown; **Show**
@@ -144,9 +193,10 @@ applies after a short pause in typing, and a spinner shows while it is pending. 
 keeps each match and the components above it, so the path to every match stays
 visible. While a search is active, folding does not apply.
 
-A component on a finding card has a **hierarchy** link next to its chains. It opens
-the SBOM view on that finding's version with the component name in the search.
-The page has a **Back to <project>** link at the top.
+On a finding card, **hierarchy** next to a component's **chains** shows the same
+tree in a dropdown, for that finding's version and with the component name in the
+search; see [Vulnerability Card Context](#vulnerability-card-context). The SBOM
+page has a **Back to <project>** link at the top.
 
 Components the root cannot reach are listed below the tree and are filtered by the
 same search. A BOM without a root component shows no tree. The page lists every
@@ -160,18 +210,39 @@ requests. **History** in the project toolbar reopens recently viewed or
 changed vulnerabilities without changing the list filters; **Changes only**
 helps locate saved assessments that need correction.
 
-### Vulnerability Card Context
+### Advisory Tab
 
-**Where it was found** keeps wide version matrices inside a keyboard-focusable
-scroll region. Component names stay fixed when scrolling across versions;
-version headers stay fixed when scrolling down through many components.
-The same bounds apply to narrow and wide layouts.
+The **Advisory** tab opens first when a vulnerability is opened. It shows what the vulnerability's advisories say, from each source that states it. Nothing in it is an assessment: assessments are on the Assessment tab.
+
+- **Summary:** the attack conditions from the CVSS vector (for example "network, low complexity, no privileges"), the weakness (CWE) identifiers, and the remediation advice when a source gives one.
+- **Descriptions:** one tab per source, labelled with the source's badge, so descriptions that differ stay separate. A description that no feed names is listed under a **Dependency-Track** tab. Long descriptions scroll inside their panel.
+- **Severity by source:** one row per rating, with the badge of every source that states it, the CVSS version, the rating and score, and the vector. A rating marked **primary** is the one mosa uses for the vulnerability's headline severity. Sources that agree on a rating share a row. A rating marked **shared record** comes from an advisory record that covers several CVEs, so it may belong to another one of them.
+- **Affected CPEs:** a tab beside the severity list, showing the first 20 criteria and the number left out.
+- **References:** the advisory pages (NVD, MITRE, GitHub Advisory) appear as buttons. Other links appear once, with the badges of every source that cites them.
+- **Mitigations:** each mitigation appears once, with the badges of every source that states it.
+- **SSVC exploitation:** the CISA Vulnrichment and CISA KEV values that mosa has cached for the vulnerability, with the date each was assessed. These are CISA's values, not the team's SSVC decision.
+- **Products:** the products the advisories name.
+- **Sources:** the feeds that report the vulnerability.
+- **May be the same issue:** the other CVEs that one advisory record names together with this one, to review together.
+
+In the expanded vulnerability window, the description tabs and the right-hand sidebar scroll on their own; the severity list stays at the bottom of the pane.
+
+### Vulnerability Card Context
 
 ![Vulnerability card overview](screenshots/vuln-card-overview.png)
 
-Opening a finding shows Context beside the filtered backlog on desktop. **Decision and rationale** lists saved Global and team assessments with their full text. Distinct saved rationales across findings carry location labels. The complete advisory follows. **Affected scope** shows components, project versions and team coverage. **Approval record** names recorded approvers. These sections stack on a phone.
+Opening a finding shows its card beside the filtered backlog on desktop, on the [Advisory tab](#advisory-tab). The **Context** tab holds what mosa knows about the finding in this project. **Decision and rationale** lists saved Global and team assessments with their full text. Distinct saved rationales across findings carry location labels. **Affected scope** shows components, project versions and team coverage. **Approval record** names recorded approvers. These sections stack on a phone.
 
-**Needs attention** lists each issue on its own unnumbered row. Change requests and blockers appear first, followed by review items and draft changes. A reopened assessment shows its cause, who made the change and when, where recorded. **Review Global decision** opens the editor. **Inspect finding locations** opens the component matrix, dependency chains, mapping sources and stored assessment evidence.
+The expanded card shows the advisory title beneath the finding ID. The source appears beside the finding counts. The compact card uses a marker when mosa knows where the finding came from: **Dependency-Track**, **Feeds** (found only by the vulnerability feeds) or **Both**. Hovering the marker names the source in words. Cards without a mark show no marker. The same source is the **Found by** filter in **More filters**; see [ADR 0038](adr/0038-project-sbom-modes.md).
+
+**Needs attention** lists each issue on its own unnumbered row. Change requests and blockers appear first, followed by review items and draft changes. A reopened assessment shows its cause, who made the change and when, where recorded. **Review Global decision** opens the editor.
+
+**Where it was found** lists every reported component once, with its teams (catch-all teams marked). Under each component, one line per product version shows the assessment state of the finding there, or **not reported**. When the SBOM writes the component version differently from its package URL, the line adds **compared as** with the version the matcher compared. The first eight versions are shown; **Show all N versions** lists the rest. A line with a finding has two buttons:
+
+- **chains** opens a dropdown with the dependency chains by which the component enters that version. When the server stopped following the dependencies at its limit, the dropdown says that the paths are incomplete.
+- **hierarchy** opens a dropdown with the [SBOM hierarchy](#sbom-hierarchy) of that version, searched for the component. If it cannot be loaded, the dropdown says so and offers **Try again**.
+
+When findings carry different assessments, **differences** above the list opens the comparison in a dropdown; see [Differences Between Findings](#differences-between-findings). Only one dropdown is open at a time. It closes with Esc, a click outside it, or when the page behind it scrolls; scrolling inside the dropdown keeps it open. Esc closes the dropdown only, not the card. The stored assessment evidence is not repeated here: it is on the Assessment tab.
 
 Dependency graphs keep components at a fixed readable size inside a scrollable
 viewport capped at 320 px high and the available width. Long component names wrap
@@ -179,12 +250,10 @@ to two lines and shorten with an ellipsis; hovering a node reveals its full name
 and teams. Component boxes share dimensions, and merged branches keep their nodes
 apart. Horizontal and vertical scrolling preserve readability on narrow screens.
 
-The team-mapped component list initially shows four components and up to three
-component versions/product contexts each. Expand an entry for every version,
-or show all components in its bounded scroll area. The assessment tables
-comma-group product versions for the same component version and decision;
-component versions share a row only when their complete release coverage and
-assessment agree. Different coverage and decisions remain separate.
+The assessment tables comma-group product versions for the same component
+version and decision; component versions share a row only when their complete
+release coverage and assessment agree. Different coverage and decisions remain
+separate.
 
 ### Assessment Tab
 
@@ -207,7 +276,7 @@ For a saved decision, the clear button in the selected editor and the
 
 ![Team overview on the Global assessment](screenshots/team-overview.png)
 
-**Team decisions** shows each team’s decision and review status. Select a row to see justification, rationale and components on the team tab. Your Global draft is preserved. **Copy to Global draft** copies the decision and justification while preserving the reviewer’s rationale. Unsaved edits and disagreements are marked. The former team count opens **Stored assessments**.
+The Global editor shows team decisions with their rationale, author and approval status. Teams without a separate decision share a coverage line. The overview identifies unsaved team edits. **Open** selects the team and preserves the Global draft. **Copy to Global draft** copies the team state and justification. The reviewer can edit the Global rationale before saving or approving. When former teams have left assessments, the overview counts them; the count leads to **Stored assessments** below the form, on the same tab.
 
 ### Assessment Workspace
 
@@ -219,7 +288,11 @@ For a saved decision, the clear button in the selected editor and the
 | From 1200px | The filtered backlog remains visible on the left. Each selectable row shows vulnerability ID, component, status and severity. |
 | From 1440px | Filtered statistics appear on the right of the findings list and stay visible alongside the backlog and selected finding during review. |
 
-**Previous** and **Next** follow the current filtered order. **Context** opens first.
+**Previous** and **Next** follow the current filtered order. A finding opens on
+the **Advisory** tab. With the side-by-side workspace on, the assessment form
+stays on the right and the left pane opens on **Context**. The tabs above the
+left pane (**Advisory**, **Context**, **Code Evidence**, **History**) replace
+what it shows; the form stays where it is.
 Switching among **Assessment**, **Code Evidence**, and **History** keeps the draft.
 **Remove** under supporting evidence edits the selection for the current
 assessment. Save to record that removal without editing the rationale.
@@ -289,7 +362,7 @@ When a rule-based repair would make the findings agree, the cleanup says so abov
 
 ![Differences between findings](screenshots/assessment-differences.png)
 
-When findings carry different assessments, each one has a letter in the matrix and "Show differences" compares them field by field. The card shows a warning ("Why this is inconsistent") only when the differences make the vulnerability inconsistent; differences that are expected, such as version-specific parts, get a neutral note ("Assessments differ between findings"). A version with its own assessment (a [version override](assessment-model.md#scopes-and-lifecycle)) carries "override: <label>" under its column header, and the card lists the overrides above the banner, with "pending approval" until a reviewer approves.
+When findings carry different assessments, each one has a letter in the matrix and "Show differences" compares them field by field. The card shows a warning ("Why this is inconsistent") only when the differences make the vulnerability inconsistent; differences that are expected, such as version-specific parts, get a neutral note ("Assessments differ between findings"). A version with a [dedicated assessment](assessment-model.md#dedicated-assessments) is marked "dedicated" under its column header. Only reviewers have the Global tab; everyone else starts on the team of the team filter, else on the first team tab. On a team's tab, a row above the form selects what it edits: **All versions**, one of the team's dedicated records (named by its versions), or **+ Dedicated assessment** for a new one.
 
 ### Rescored CVSS
 
@@ -348,7 +421,7 @@ The statistics page summarizes severity and state trends across project versions
 
 ![Statistics sidebar](screenshots/statistics-sidebar.png)
 
-Statistics follow the current filters. They show dependency counts, severity and analysis distributions, and open and assessed counts by team or group. Below 1440px, open **Statistics** in the review toolbar or **Filters → Results** from the findings list.
+The **Filtered statistics** heading sits above the summary cards. The cards follow the current filters and show dependency counts, severity and analysis distributions, and open and assessed counts by team or group. Below 1440px, open **Statistics** in the review toolbar or **Filters → Results** from the findings list.
 
 ## Configuration And Archives
 
@@ -358,9 +431,11 @@ Statistics follow the current filters. They show dependency counts, severity and
 
 Settings opens on **Team Mapping** for system administrators; see [Settings Team Mapping](#settings-team-mapping).
 
-Every user can open Settings for the **Access Tokens** tab, which creates and revokes personal tokens for AI agents and scripts and lists the changes made with them; see [AI and API access](ai-access.md). System administrators manage user assignments and workspace configuration. Reviewers have access to Archives, Runtime and **Export**, which lists the assessments that have not reached Dependency-Track, shows why an export is failing, and exports or discards entries on request; see [Import and export](import-export.md).
+Every user can open Settings for the **Access Tokens** tab, which creates and revokes personal tokens for AI agents and scripts and lists the changes made with them; see [AI and API access](ai-access.md). System administrators also manage the upload tokens of automation users on that tab. System administrators manage user assignments and workspace configuration. Reviewers have access to Archives, Runtime and **Export**, which lists the assessments that have not reached Dependency-Track, shows why an export is failing, and exports or discards entries on request; see [Import and export](import-export.md).
 
 In **Team Groups**, search by group name, direct team, or nested group. Each dropdown summarizes the selected members. Open the direct-team or nested-group dropdown and check the members to include. It stays open for multiple selections and offers search for six or more choices. **User Roles** lists people who have signed in through SSO and lets administrators find them by email or subject. The visible directory checks for new SSO sign-ins every 15 seconds and when you return to the tab, preserving unsaved edits. Combine role, team and sign-in status filters to narrow the directory. Users appear under **OIDC-managed users** after their first SSO sign-in. Manually entered users awaiting that sign-in appear under **Preconfigured users**. Each heading counts the matching users. Wider screens show multiple users per row. Each card leads with the user ID. An SSO email, when available, appears on its own line above teams and last sign-in. A lock beside **SSO** marks an identity managed by the sign-in provider. Use the pencil to edit a user ID before its first sign-in. Blue search icons identify analysts, green check badges identify reviewers, and a purple shield marks administrator access. It uses the same picker for team assignments and vertical role buttons. Click the reviewer badge to grant or remove review rights and the shield to toggle administrator access independently. The operator-granted shield is locked. Use **Save Changes** to apply edits.
+
+The robot button marks a user as an **automation user** ([ADR 0025](adr/0025-automation-users.md)): an account for a machine such as a CI pipeline. It cannot sign in and holds SBOM upload tokens. Switching it on clears the reviewer role, administrator access and teams of that user and locks those controls; the card then says what the account is instead of offering teams. The button is locked for the operator-granted administrator and for your own account. To add an automation user, use **Add user**, enter its name and switch the robot button on. The role filter has an **Automation user** entry; automation users are not listed as analysts. Saving the directory keeps the mark of every automation user. See [Automation users and SBOM upload tokens](configuration.md#automation-users-and-sbom-upload-tokens).
 
 In **Rescore Rules**, choose an assessment state and CVSS version. Each row sets one metric when that state triggers rescoring. Choose a value by name, remove an override with ×, or use **Add metric** to define another. Other states and versions keep their settings. **Raw JSON editor** exposes the complete document, including custom metric definitions and relationships. Administrators can also upload a rules file.
 
@@ -387,9 +462,38 @@ Nothing is saved until **Save team mapping**. With unsaved changes a bar stays a
 
 The tab shows the MCP endpoint URL, the form for a new token, the user's tokens with their access level and last use, and recent changes made with tokens.
 
+<a id="settings-upload-tokens"></a>
+
+#### Upload tokens
+
+No screenshot yet. This description was checked against the component tests on 2026-12-15.
+
+For system administrators the **Access Tokens** tab has a second section below the personal tokens, **Upload tokens**. It lists the SBOM upload tokens of the automation users and creates and revokes them ([ADR 0025](adr/0025-automation-users.md)). Other users do not see it.
+
+- **New upload token:** choose the automation user, name the token, choose one or more direct projects and set the expiry in days, up to the limit of the server. The token uploads only to the chosen projects.
+- **After creation** the token is shown once, with **Copy**. It cannot be shown again; store it as a secret of the pipeline.
+- **Tokens of <user>:** one table per automation user, also for a user without tokens, with the name, the projects, the status (active, revoked or expired), and when the token was created, expires and was last used. **Revoke** asks for confirmation and is offered for active tokens only.
+- **Other states:** while access tokens are turned off, the section names the setting that enables them (`MOSA_ACCESS_TOKENS_ENABLED=true`). Without an automation user it says so and links to **User Roles**. Without a direct project the form says that one is needed first. A failed request shows the reason the server gave.
+
+### Settings Vulnerability Feeds
+
+No screenshot yet. This description was checked against the component tests on 2026-12-15.
+
+System administrators have a **Vulnerability feeds** tab for the local mirror of the public advisory feeds ([ADR 0009](adr/0009-native-vulnerability-matcher.md)).
+
+- **The table** lists each feed with its status (never synced, up to date, failed), whether the last sync read only the changes or the whole feed, the last success, the number of records, and the licence and attribution. A failed sync shows its error; for a certificate failure the error starts with the certificate authorities mosa trusted ([configuration](configuration.md#certificate-authorities-for-outbound-https)).
+- **Sync all** and **Sync now** start a sync in the background. The tab follows it until it has finished. Only one sync runs at a time.
+- **Check all projects again** asks mosa to match every version of every direct project against the mirror again, now. It reads no feed and can be used while a sync runs. The tab says how many versions are checked, that the check was already waiting, or that there is no direct project. mosa starts the same check on its own after every feed sync, upload and upgrade ([runtime](runtime.md)).
+
 ### Settings Behaviour
 
-System administrators choose [which decisions require tickets](configuration.md#assessment-tickets).
+No screenshot yet. This description was checked against the component tests on 2026-12-15.
+
+System administrators have a **Behaviour** tab for settings that change how the application behaves for everyone. It holds:
+
+- **Assessment tickets**: [which decisions require tickets](configuration.md#assessment-tickets).
+- **Assessment emails**: the email and agent-label defaults for assessments ([configuration](configuration.md)).
+- **Vulnerability feeds for managed projects**: a switch that adds the findings of the vulnerability feeds to Dependency-Track projects, marked by source, for assessment in mosa only. Off by default; such findings are never exported.
 
 ### Settings System
 
@@ -399,4 +503,4 @@ System administrators see the **System** tab: the process, every background time
 
 ![Settings archives](screenshots/settings-archives.png)
 
-The archive tab exports, imports, previews, applies, and downloads project archive snapshots.
+The archive tab exports, imports, previews, applies, and downloads project archive snapshots. The project to export is picked from a list that shows each project's name, with "(direct)" after a direct project; when the list cannot be read, type the project's ID (`direct:<name>` for a direct project). While [export is disabled](import-export.md#export), the two apply buttons are off for the archive of a Dependency-Track project and stay on for the archive of a direct project, which is written inside mosa. Applying an archive that would create a direct project shows the server's refusal unless you are a system administrator; see [Project Archives](review-workflows.md#project-archives). The buttons were checked in the component test `Settings.spec.ts` on 2026-12-14 with simulated previews, not in a browser.

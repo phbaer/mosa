@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mosa:dump:1:sbom_root_override",
+  "title": "mosa.dump.sbom_root_override/1: a manager's edit of a root mosa created for an upload (ADR 0038)",
+  "type": "object",
+  "properties": {
+    "project": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "version": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "root_key": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "root_name": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "root_version": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "children": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+      }
+    },
+    "updated_at": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/timestamp"
+    },
+    "updated_by": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "version",
+    "root_key",
+    "root_name",
+    "root_version",
+    "children",
+    "updated_at",
+    "updated_by"
+  ],
+  "additionalProperties": false
+}

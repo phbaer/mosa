@@ -81,6 +81,7 @@ FILTER_PARAMETERS: dict[str, Any] = {
     "analysis": _LIST,
     "teams": _LIST,
     "inconsistency_reason": _LIST,
+    "found_by": _LIST,
     "original_severity": _LIST,
     "ssvc": _LIST,
     "evidence": _LIST,

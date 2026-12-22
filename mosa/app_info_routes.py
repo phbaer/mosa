@@ -2,7 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 
 from .behaviour_settings import ticket_required_states
@@ -33,8 +33,17 @@ def create_app_info_router(
     deps: AppInfoRouteDeps,
     *,
     not_found_response: dict[int | str, dict[str, Any]],
+    current_user_dependency: Callable[..., Any],
 ) -> APIRouter:
-    router = APIRouter()
+    """What mosa says about itself: version, build, release notes, its own
+    SBOM, the API description and the status counters.
+
+    Every route needs a signed-in user. The exact version and the dependency
+    list tell an attacker which known weaknesses to try, and the counters say
+    how much an installation holds. The dependency is set on the router, so a
+    route added here cannot be left without it.
+    """
+    router = APIRouter(dependencies=[Depends(current_user_dependency)])
 
     @router.get("/version")
     def get_version():

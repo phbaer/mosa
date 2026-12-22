@@ -53,6 +53,9 @@ test.describe('Project navigation with mocked backend', () => {
             await route.fulfill({ status: 200, body: JSON.stringify(filtered) });
         });
 
+        // The dashboard also reads mosa's own registry of direct projects.
+        await page.route('**/api/direct/projects', route => route.fulfill({ json: { projects: [] } }));
+
         const taskGroups = [
             {
                 id: 'CVE-2021-44228',

@@ -15,10 +15,13 @@ def test_reopens_only_self_approved_scopes_and_keeps_team_records(monkeypatch):
     general = block("General", "reviewer")
     historical = block("Former", "former").replace(" ---", " [Historical: yes] ---")
     base = finding("1", "\n\n".join([general, block("Core", "reviewer"), historical]))
-    independent = finding("2", "[Version Override: Stable]\n\n" + general + "\n\n" + block("Core", "other"))
-    global_only = finding("3", "[Version Override: Legacy]\n\n" + general)
+    def dedicated(version, author):
+        return block("Core", author).replace(" ---", f" [Decides Versions: {version}] ---")
+
+    independent = finding("2", general + "\n\n" + dedicated("2", "other"))
+    own_record = finding("3", general + "\n\n" + dedicated("3", "reviewer"))
     group = {"id": "vuln", "affected_versions": [
-        {"project_uuid": i["project_uuid"], "components": [i]} for i in [base, independent, global_only]
+        {"project_uuid": i["project_uuid"], "components": [i]} for i in [base, independent, own_record]
     ]}
     context = BulkWorkflowContext(task_id="task", user="reviewer", groups=[group])
     monkeypatch.setenv("MOSA_FLAG_SELF_APPROVED_ASSESSMENTS", "false")
@@ -26,15 +29,17 @@ def test_reopens_only_self_approved_scopes_and_keeps_team_records(monkeypatch):
     monkeypatch.setenv("MOSA_FLAG_SELF_APPROVED_ASSESSMENTS", "true")
     preview = workflow.preview(context)
     item, = preview["items"]
-    assert item["requires_review"] and set(item["scopes"]) == {"Base", "Legacy"}
+    assert item["requires_review"] and set(item["scopes"]) == {"Base", "3"}
     assert workflow.build_payloads(context, [])[0] == []
     base["analysis_details"] += " revised evidence"
     assert group_fingerprints(workflow.preview(context)) != group_fingerprints(preview)
     changes, _ = workflow.build_payloads(context, ["vuln"])
     by_version = {i["project_uuid"]: p for i, p in changes}
     assert set(by_version) == {"1", "3"}
-    assert by_version["3"]["state"] == "NOT_SET"
-    assert by_version["3"]["details"].strip() == "[Version Override: Legacy]"
+    assert by_version["3"]["state"] == "NOT_AFFECTED"
+    assert "[Team: General]" not in by_version["3"]["details"]
+    assert "[Decides Versions: 3]" in by_version["3"]["details"]
+    assert "[Reviewed By:" not in by_version["3"]["details"]
     kept = by_version["1"]["details"]
     assert "[Team: General]" not in kept and historical in kept
     assert block("Core", "reviewer").replace(" [Reviewed By: reviewer]", "") in kept

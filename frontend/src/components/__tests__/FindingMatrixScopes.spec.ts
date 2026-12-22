@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { DOMWrapper, mount } from '@vue/test-utils'
 import FindingMatrix from '../FindingMatrix.vue'
 
 const NA = '--- [Team: TeamB] [State: NOT_AFFECTED] [Assessed By: bob] ---\nNot shipped.'
@@ -15,24 +15,20 @@ const finding = (version: string, component: string, details: string, state = 'N
 })
 
 describe('FindingMatrix version scopes', () => {
-    it('marks each overridden version column with its label, and two labels as such', () => {
+    it('marks the versions that have a dedicated assessment', () => {
+        const record = `${NA}\n\n--- [Team: TeamB] [State: EXPLOITABLE] [Assessed By: bob] [Decides Versions: p-2.0] ---\nShips it.`
         const wrapper = mount(FindingMatrix, {
-            props: {
-                instances: [
-                    finding('1.0', 'lib', NA),
-                    finding('2.0', 'lib', `[Version Override: legacy]\n\n${NA}`),
-                    finding('3.0', 'lib', `[Version Override: legacy]\n\n${NA}`),
-                    finding('3.0', 'other', `[Version Override: fork]\n\n${NA}`),
-                ],
-            },
+            props: { instances: [finding('1.0', 'lib', NA), finding('2.0', 'lib', record)] },
         })
 
-        const headers = wrapper.findAll('[data-testid="context-project-version"]')
-        const badge = (index: number) => headers[index]!.find('[data-testid="matrix-version-scope"]')
-        expect(headers.map(header => header.text().split(/\s/)[0])).toEqual(['1.0', '2.0', '3.0'])
+        // Versions list under each component; the first component is the 'lib' row.
+        const firstRow = wrapper.findAll('[data-testid="finding-matrix-row"]')[0]!
+        const headers = firstRow.findAll('[data-testid="context-project-version"]')
+        // The scope badge sits in the same version line, beside the state.
+        const badge = (index: number) => new DOMWrapper(headers[index]!.element.closest('li')!).find('[data-testid="matrix-version-scope"]')
+        expect(headers.map(header => header.text().split(/\s/)[0])).toEqual(['1.0', '2.0'])
         expect(badge(0).exists()).toBe(false)
-        expect(badge(1).text()).toBe('override: legacy')
-        expect(badge(2).text()).toBe('two overrides')
+        expect(badge(1).text()).toBe('dedicated')
     })
 })
 

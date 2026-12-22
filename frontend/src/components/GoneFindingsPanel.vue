@@ -4,7 +4,6 @@ import { Check, ChevronDown, ChevronRight, CircleSlash, Loader2, Undo2, Waves, X
 import MosaDialogHeader from './MosaDialogHeader.vue'
 import { acknowledgeGoneFindings, applyGoneFindingToAlias, confirmGoneFindingSameIssue, getGoneFindings } from '../lib/api'
 import {
-    REASONS,
     attentionCount,
     byVersionDescending,
     carryOverLabel,
@@ -13,15 +12,25 @@ import {
     groupFindings,
     reasonKey,
     reasonLabel,
+    reasonName,
 } from '../lib/goneFindings'
+import { usePageExternalSystem } from '../lib/projectExternalSystem'
 import type { GoneFinding, GoneFindingCandidate, GoneFindingsOfVersion } from '../types'
 
-// Findings Dependency-Track no longer reports, per version of the project.
+// Findings that are no longer reported, per version of the project.
 // By default only those that need a person: an assessment that did not
 // carry over to anything. Acknowledging one hides it for everyone; the full
 // picture is in the project statistics.
 // Acknowledging is for reviewers; others see the acknowledgements only.
 const props = withDefaults(defineProps<{ projectName: string, canAcknowledge?: boolean }>(), { canAcknowledge: false })
+
+// The texts name the system that reports the findings; a project mosa holds
+// itself has none.
+const externalSystem = usePageExternalSystem()
+const reasonOf = (reason: string) => reasonName(reason, externalSystem.value)
+const goneIntro = computed(() => externalSystem.value
+    ? `Findings ${externalSystem.value} no longer reports.`
+    : 'Findings that are no longer reported.')
 
 const open = ref(false)
 const loading = ref(false)
@@ -94,7 +103,7 @@ const wentSummary = (went: Record<string, number>) => {
     const entries = Object.entries(went || {}).filter(([, count]) => count > 0)
     const count = entries.reduce((sum, [, value]) => sum + value, 0)
     if (!count) return 'nothing went'
-    const parts = entries.map(([reason, value]) => `${value} ${(REASONS[reason] || reason).toLowerCase()}`)
+    const parts = entries.map(([reason, value]) => `${value} ${reasonOf(reason).toLowerCase()}`)
     return `${count} went (${parts.join(', ')})`
 }
 
@@ -137,7 +146,7 @@ const reasonCounts = computed(() => {
         }
     }
     return Object.entries(counts).sort(
-        (a, b) => b[1] - a[1] || (REASONS[a[0]] || a[0]).localeCompare(REASONS[b[0]] || b[0]),
+        (a, b) => b[1] - a[1] || reasonOf(a[0]).localeCompare(reasonOf(b[0])),
     )
 })
 
@@ -149,7 +158,7 @@ const shown = computed(() =>
                 && matchesSearch(finding)
                 && (reasonFilter.value.size === 0 || reasonFilter.value.has(reasonKey(finding))),
             )
-            return { version, findings, groups: groupFindings(findings) }
+            return { version, findings, groups: groupFindings(findings, externalSystem.value) }
         })
         .filter(item => item.findings.length > 0 || versionFilter.value),
 )
@@ -389,7 +398,7 @@ onBeforeUnmount(() => {
                         <MosaDialogHeader
                             title="Gone findings"
                             step="River · Findings over time"
-                            subtitle="Findings Dependency-Track no longer reports. Shown first: those whose assessment did not carry over to anything, and those that were exploitable, in triage or ticketed, whatever the reason they went. Acknowledge them once looked at; that hides them for everyone. All counts and the trend are in the project statistics."
+                            :subtitle="`${goneIntro} Shown first: those whose assessment did not carry over to anything, and those that were exploitable, in triage or ticketed, whatever the reason they went. Acknowledge them once looked at; that hides them for everyone. All counts and the trend are in the project statistics.`"
                             :icon="Waves"
                             tone="river"
                             title-id="gone-findings-title"
@@ -471,7 +480,7 @@ onBeforeUnmount(() => {
                                     : 'border-gray-600/50 text-gray-300 hover:bg-gray-700/30'"
                                 :aria-pressed="reasonFilter.has(reason)"
                                 @click="toggleReason(reason)"
-                            >{{ REASONS[reason] || reason }} · {{ count }}</button>
+                            >{{ reasonOf(reason) }} · {{ count }}</button>
                         </div>
                     </header>
 
@@ -647,7 +656,7 @@ onBeforeUnmount(() => {
                                                 >
                                                     <div class="flex flex-wrap items-baseline gap-x-2">
                                                         <span class="font-mono font-semibold text-white">{{ finding.vuln_id || finding.vulnerability_uuid }}</span>
-                                                        <span data-testid="gone-finding-reason" class="text-amber-200">{{ reasonLabel(finding) }}</span>
+                                                        <span data-testid="gone-finding-reason" class="text-amber-200">{{ reasonLabel(finding, externalSystem) }}</span>
                                                         <span v-if="props.canAcknowledge" class="ml-auto">
                                                             <button
                                                                 v-if="!finding.acknowledged_by"
