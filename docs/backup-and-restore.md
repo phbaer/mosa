@@ -465,6 +465,8 @@ Entities are written in this order, each sorted as listed:
 | `session_version` | `session_versions` (in the access-token file) | `username` | `username, version, revoked_at`. Not a credential, so it is in every dump; it keeps logouts and revocations effective after a restore. A restore writes each version one higher: every restored user signs in again, and no session revoked before or after the dump comes back. Users without a version keep any session signed with the same key; to end every session after a restore, rotate `MOSA_SESSION_SECRET_KEY` |
 | `account_profile` | `account_profiles` | OIDC subject | Personal backlog team defaults and normalized profile picture |
 | `sso_user` | `sso_users` | OIDC subject | Contact email and first and last sign-in timestamps |
+| `access_block` | `access_blocks` (in the access-token file) | `username` | `username, blocked_by, blocked_at, reason`. A user blocked from mosa ([ADR 0042](adr/0042-access-for-assigned-users-only.md)). Added in format minor 8 |
+| `access_audit` | `access_audit` (in the access-token file) | `audit_id` | `audit_id, occurred_at, actor, action, subject, detail` (a JSON object). Every grant, removal, role change, block, the upgrade grant and access mode change. `audit_id` is kept exactly. Added in format minor 8; see [Assigned access](#assigned-access-dump-minor-8) |
 | `saved_view` | `saved_views` (namespace `saved_views`, in the main database) | `code` | `code, scope` (`personal`, `global`), `name`, `project` (null for any project), `query` (the canonical filter query), `owner, created_at, updated_at, updated_by`. Saved views; the code is the short link ([ADR 0015](adr/0015-saved-views-cutoff-and-short-links.md)). Added in format minor 1 |
 | `saved_view_default` | `saved_view_defaults` (namespace `saved_views`) | `subject_kind, subject, project` | `subject_kind` (`user`, `role`), `subject` (user name or role), `project` (`""` for all projects), `code, updated_at, updated_by`. Default views of users and roles. Added in format minor 1 |
 | `direct_project` | `direct_projects` (namespace `sbom_uploads`, in the main database) | `name` | `name, created_at, created_by`. A project mosa owns ([ADR 0038](adr/0038-project-sbom-modes.md)); its versions are the versions of its uploads. Added in format minor 7 |
@@ -491,6 +493,7 @@ these files.
 | Lookup columns | `source_projects.{project_uuid, name, version}`, `source_findings.{component_uuid, vulnerability_uuid, vuln_id, severity, component_name, component_version}`, `source_project_vulnerabilities.{vulnerability_uuid, vuln_id}`, `source_analyses.{analysis_state, analysis_details, suppressed}`, `code_evidence.project_name_lower` | Rebuilt from the payload |
 | Re-read source data | `source_vulnerability_ranges` (the version ranges for the VDR recommendation, ADR 0007); `sync_versions` (the per-version sync state, ADR 0004) | Read from Dependency-Track again in the background after a restore; the next reads rebuild the sync state |
 | Caches | `store_metadata.projects_meta`, the grouped summary index, the SSVC enrichment cache | Rebuilt by the backend; a restore moves the files aside |
+| Dismissed pending sign-ins | `pending_dismissals` | A dismissal only hides a waiting user from the list; after a restore they are listed again |
 | Migration bookkeeping | `schema_migrations` (listed in the manifest), `store_metadata.legacy_json_import`, `assessment_outbox_metadata`, `finding_lifecycle_metadata` (the one-time presence backfill), `sqlite_sequence` (in `cut_point`; the counter of `sbom_uploads` is not kept, the next upload is numbered above the largest restored `seq`) | A restore builds the schema with the target's own migrations and writes "done" markers |
 | Files | Project archives and their uploaded files (an SBOM uploaded for a direct project is a record, `sbom_upload`), the expanded archive tree, the legacy JSON and SQLite inputs, the backup directory | Not records of this instance |
 | Process state | In-memory task registries; the live-update event stream of ADR 0004 (its events live only in memory) | Clients resynchronise after a restart; only the reserved high-water mark is kept |
@@ -516,6 +519,8 @@ Three axes are versioned separately.
    minor 1 dump unless `--allow-unknown` drops the saved views. Minor version 7
    added `direct_project`, `sbom_upload` and `sbom_root_override` by the same
    rule: a dump of an older minor version restores with no direct project.
+   Minor version 8 added `access_block` and `access_audit`: a dump of an older
+   minor version restores with no block and no access record.
    (An older release refuses a dump of this release for another reason, the
    `access_token` schema version below.) The threat-model
    proposal entity `tmrescore_proposal`, the analysis-result entities
@@ -675,3 +680,23 @@ Limits:
 - Findings of a direct project are not in the dump: mosa matches them again
   from the restored SBOM and the advisory mirror, which is not part of a
   dump either.
+
+### Assigned access (dump minor 8)
+
+[ADR 0042](adr/0042-access-for-assigned-users-only.md) makes an entry in the
+user directory (`user_roles.json`, a settings file) the grant of access. A
+block lives in the access-token file, apart from the directory, and is the
+`access_block` entity; the record of access changes is `access_audit`.
+
+The first start of a release with assigned access grants the analyst role to
+every signed-in identity without an entry, once. Its `upgrade_grant` entry in
+the access record is the marker that it ran. A dump of minor 7 or older has no
+access record, so after restoring it the next start grants the restored
+identities again, as the upgrade would have on the source instance. A dump of
+minor 8 carries the marker, so a restore does not grant users whom a sysadmin
+had removed.
+
+A release from before minor 8 refuses a minor 8 dump unless `--allow-unknown`
+drops the two entities. Dropping them lifts every block and loses the record;
+that release also has no access check, so every signed-in user is an analyst
+there again.

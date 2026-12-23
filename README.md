@@ -88,7 +88,7 @@ Dependency diagrams use consistently sized components in a bounded, scrollable v
 [Main repository](https://git.baer.one/phbaer/dtvp/) ·
 [GitHub mirror](https://github.com/phbaer/dtvp/)
 
-- [User management](docs/configuration.md#user-management) with automatic SSO registration, a live user directory grouped into OIDC-managed and preconfigured users and filterable by role, team, and sign-in status, independent reviewer and system administrator permissions and optional team defaults for the review backlog. [Settings](docs/screens.md#settings) includes searchable team group cards, compact team and group multi-select dropdowns and a CVSS rule editor with named metrics and values.
+- [User management](docs/configuration.md#user-management) with [access for assigned users only](docs/configuration.md#who-may-use-mosa): signing in does not grant access, sysadmins grant or block users, and every change is recorded. It has automatic SSO registration, a live user directory grouped into OIDC-managed and preconfigured users and filterable by role, team, and sign-in status, independent reviewer and system administrator permissions and optional team defaults for the review backlog. [Settings](docs/screens.md#settings) includes searchable team group cards, compact team and group multi-select dropdowns and a CVSS rule editor with named metrics and values.
 - Team and global assessments, CVSS rescoring, the analysis response, SSVC prioritization, and exploitation evidence.
 - [Direct project review safeguards](docs/adr/0034-direct-project-assessment-integrity.md) tie approval to the scanned inventory, expose SBOM and matching gaps, and limit automated uploads to their assigned root.
 - Project check reports refresh by version with up to four concurrent reads.
@@ -156,6 +156,9 @@ pm2 start ecosystem.config.js --update-env
 | Mock Dependency-Track | http://localhost:8081 |
 
 In the local mock stack, choose **Continue as system administrator** to manage users in Settings.
+Signing in does not grant access, so the local stack grants the mock sign-in's `analyst`
+and `reviewer` before the backend starts; **Continue as a new user** waits for access
+([details](test_setup/README.md#run-the-local-mock-stack)).
 Open `/login`, choose **Sign in with SSO**, then **Continue as reviewer** on the
 mock Dependency-Track page. Inspect services with `pm2 list` or `pm2 logs`.
 In **Vulnerable Project**, search for `CVE-2021-25395 CVE-2021-1879 CVE-2023-24709 CVE-2024-45306 CVE-2025-31055 CVE-2019-1069` with lifecycle filters cleared to

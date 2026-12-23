@@ -23,7 +23,7 @@ import type {
     MOSAVersionInfo,
 } from '../types';
 import { API_BASE, AUTH_BASE, BASE_WITH_CONTEXT } from './apiBase';
-import { notifyAuthExpired } from './authSession';
+import { notifyAccessLost, notifyAuthExpired } from './authSession';
 import { readStreamLines } from './streamLines';
 import type { SsvcEnrichment, SsvcModel } from './ssvc';
 import { EVIDENCE_UPDATED_EVENT, evidenceSourcesFromLookup, type EvidenceUpdate } from './evidence';
@@ -64,6 +64,9 @@ api.interceptors.response.use(
     error => {
         if (error?.response?.status === 401) {
             notifyAuthExpired();
+        } else if (error?.response?.status === 403 && error.response.headers?.['x-mosa-access']) {
+            // Access was taken away while the page was open (ADR 0042).
+            notifyAccessLost();
         }
         return Promise.reject(error);
     },
@@ -1715,9 +1718,13 @@ export const checkSession = async () => {
     }
 };
 
+/** Whether the signed-in user may use mosa (ADR 0042). Absent means granted. */
+export type AccessState = 'granted' | 'pending' | 'blocked'
+
 interface AccountIdentity {
     show_assessment_emails?: boolean
     username: string
+    access?: AccessState
     role?: string
     sysadmin?: boolean
     teams?: string[]
@@ -1797,6 +1804,41 @@ export interface SignInIdentity {
 }
 export const getSignInDirectory = async (signal?: AbortSignal): Promise<{ users: SignInIdentity[]; connected_users?: string[]; bootstrap_sysadmin: string | null }> =>
     (await api.get('/settings/sso-users', { signal })).data
+
+export interface AccessBlock { blocked_by: string; blocked_at: string; reason: string }
+export interface AccessOverview {
+    mode: 'assigned' | 'open'
+    pending: SignInIdentity[]
+    blocked: Record<string, AccessBlock>
+    bootstrap_sysadmin: string | null
+}
+export interface AccessAuditEntry {
+    id: number
+    occurred_at: string
+    actor: string
+    action: string
+    subject: string
+    detail: Record<string, unknown>
+}
+/** The overview as the Users tab reads it, whatever shape arrived. */
+const accessOverview = (data: any): AccessOverview => ({
+    mode: data?.mode === 'open' ? 'open' : 'assigned',
+    pending: Array.isArray(data?.pending) ? data.pending : [],
+    blocked: data?.blocked && typeof data.blocked === 'object' && !Array.isArray(data.blocked) ? data.blocked : {},
+    bootstrap_sysadmin: typeof data?.bootstrap_sysadmin === 'string' ? data.bootstrap_sysadmin : null,
+})
+export const getAccessOverview = async (signal?: AbortSignal): Promise<AccessOverview> =>
+    accessOverview((await api.get('/settings/access', { signal })).data)
+export const grantAccess = async (username: string, role: 'ANALYST' | 'REVIEWER'): Promise<AccessOverview> =>
+    accessOverview((await api.post('/settings/access/grant', { username, role })).data)
+export const dismissPendingUser = async (username: string): Promise<AccessOverview> =>
+    accessOverview((await api.post('/settings/access/dismiss', { username })).data)
+export const blockUser = async (username: string, reason: string): Promise<AccessOverview> =>
+    accessOverview((await api.post('/settings/access/block', { username, reason })).data)
+export const unblockUser = async (username: string): Promise<AccessOverview> =>
+    accessOverview((await api.post('/settings/access/unblock', { username })).data)
+export const getAccessAudit = async (subject?: string): Promise<AccessAuditEntry[]> =>
+    (await api.get('/settings/access/audit', { params: subject ? { subject } : {} })).data.entries
 
 export interface UserProfile {
     role?: string
@@ -2517,6 +2559,8 @@ export interface SystemOverview {
     databases: ManagedDatabaseStats[]
     unmanaged_files: { path: string; size_bytes: number; modified_at: string }[]
     vacuum_policy: VacuumPolicy
+    /** ADR 0042: `open` lets everyone the identity provider admits read all data. */
+    access_mode?: 'assigned' | 'open'
 }
 const systemPath = '/settings/system'
 export const getSystemOverview = async () => (await api.get<SystemOverview>(systemPath)).data

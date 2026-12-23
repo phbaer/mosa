@@ -70,6 +70,15 @@ def empty_cache_database(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def user_directory(tmp_path, monkeypatch):
+    """Each test has its own user directory, absent until a test writes it.
+    Grant the users a test signs in as with ``tests.helpers.grant_access``."""
+    path = tmp_path / "user_roles.json"
+    monkeypatch.setenv("USER_ROLES_PATH", str(path))
+    return path
+
+
+@pytest.fixture(autouse=True)
 def reset_cache_manager(tmp_path, monkeypatch, empty_cache_database):
     monkeypatch.setenv("MOSA_SSVC_ENRICHMENT_ENABLED", "false")
     cache_dir = tmp_path / "dt_cache"

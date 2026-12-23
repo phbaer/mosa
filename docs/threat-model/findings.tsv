@@ -36,6 +36,7 @@ AC01	Medium	Uploaded SBOMs and assembled direct project SBOMs	Privilege Abuse
 AC01	Medium	mosa API, MCP and workers	Privilege Abuse
 AC05	Medium	Alter live files through misconfigured writable share	Content Spoofing
 AC05	Medium	Apply the project archive of a direct project in a reviewer session: each archived upload is checked against its digest and validated like a new upload; creating the project needs a sysadmin	Content Spoofing
+AC05	Medium	Check on every session, access-token and MCP request that the user has a directory entry and no block; the bootstrap sysadmin always passes	Content Spoofing
 AC05	Medium	Commit assessments and history atomically, queue remote changes only, persist tokens and evidence or remove eligible retired files	Content Spoofing
 AC05	Medium	Configure Dependency-Track CA trust or permit plaintext on a trusted network	Content Spoofing
 AC05	Medium	Disclose unencrypted dump through public file share	Content Spoofing
@@ -45,6 +46,7 @@ AC05	Medium	Emit proxy timing and errors	Content Spoofing
 AC05	Medium	Emit request diagnostics and application errors	Content Spoofing
 AC05	Medium	Forward requests to application	Content Spoofing
 AC05	Medium	Gate image build on documentation conformance	Content Spoofing
+AC05	Medium	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Content Spoofing
 AC05	Medium	Inspect container logs	Content Spoofing
 AC05	Medium	MCP token, team drafts and evidence attachments	Content Spoofing
 AC05	Medium	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an exact SBOM root, in a sysadmin session	Content Spoofing
@@ -72,6 +74,7 @@ AC05	Medium	Read projects and export source assessments using an API key with op
 AC05	Medium	Read stored uploads to assemble a direct project	Content Spoofing
 AC05	Medium	Read the managed-feed setting file	Content Spoofing
 AC05	Medium	Read timer overrides and policy at each cycle	Content Spoofing
+AC05	Medium	Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade	Content Spoofing
 AC05	Medium	Reject unauthenticated access to protected routes	Content Spoofing
 AC05	Medium	Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing	Content Spoofing
 AC05	Medium	Restore direct projects and uploaded SBOMs from a verified dump	Content Spoofing
@@ -192,6 +195,7 @@ CR05	Low	Uploaded SBOMs and assembled direct project SBOMs	Encryption Brute Forc
 CR05	Low	mosa API, MCP and workers	Encryption Brute Forcing
 CR06	High	Alter live files through misconfigured writable share	Communication Channel Manipulation
 CR06	High	Apply the project archive of a direct project in a reviewer session: each archived upload is checked against its digest and validated like a new upload; creating the project needs a sysadmin	Communication Channel Manipulation
+CR06	High	Check on every session, access-token and MCP request that the user has a directory entry and no block; the bootstrap sysadmin always passes	Communication Channel Manipulation
 CR06	High	Commit assessments and history atomically, queue remote changes only, persist tokens and evidence or remove eligible retired files	Communication Channel Manipulation
 CR06	High	Configure Dependency-Track CA trust or permit plaintext on a trusted network	Communication Channel Manipulation
 CR06	High	Disclose unencrypted dump through public file share	Communication Channel Manipulation
@@ -201,6 +205,7 @@ CR06	High	Emit proxy timing and errors	Communication Channel Manipulation
 CR06	High	Emit request diagnostics and application errors	Communication Channel Manipulation
 CR06	High	Forward requests to application	Communication Channel Manipulation
 CR06	High	Gate image build on documentation conformance	Communication Channel Manipulation
+CR06	High	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Communication Channel Manipulation
 CR06	High	Inspect container logs	Communication Channel Manipulation
 CR06	High	MCP token, team drafts and evidence attachments	Communication Channel Manipulation
 CR06	High	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an exact SBOM root, in a sysadmin session	Communication Channel Manipulation
@@ -230,6 +235,7 @@ CR06	High	Read projects and export source assessments using an API key with opti
 CR06	High	Read stored uploads to assemble a direct project	Communication Channel Manipulation
 CR06	High	Read the managed-feed setting file	Communication Channel Manipulation
 CR06	High	Read timer overrides and policy at each cycle	Communication Channel Manipulation
+CR06	High	Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade	Communication Channel Manipulation
 CR06	High	Redirect with authorization code and state	Communication Channel Manipulation
 CR06	High	Reject unauthenticated access to protected routes	Communication Channel Manipulation
 CR06	High	Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing	Communication Channel Manipulation
@@ -274,6 +280,7 @@ CR06	High	Write scheduled backup or project archive	Communication Channel Manipu
 CR06	High	Write the uploads as received, their uploaders and the root edits of a direct version into its project archive: reviewer export or scheduled snapshot	Communication Channel Manipulation
 CR08	Medium	Alter live files through misconfigured writable share	Client-Server Protocol Manipulation
 CR08	Medium	Apply the project archive of a direct project in a reviewer session: each archived upload is checked against its digest and validated like a new upload; creating the project needs a sysadmin	Client-Server Protocol Manipulation
+CR08	Medium	Check on every session, access-token and MCP request that the user has a directory entry and no block; the bootstrap sysadmin always passes	Client-Server Protocol Manipulation
 CR08	Medium	Commit assessments and history atomically, queue remote changes only, persist tokens and evidence or remove eligible retired files	Client-Server Protocol Manipulation
 CR08	Medium	Configure Dependency-Track CA trust or permit plaintext on a trusted network	Client-Server Protocol Manipulation
 CR08	Medium	Disclose unencrypted dump through public file share	Client-Server Protocol Manipulation
@@ -303,6 +310,7 @@ CR08	Medium	Read page and row statistics; VACUUM the local databases	Client-Serv
 CR08	Medium	Read stored uploads to assemble a direct project	Client-Server Protocol Manipulation
 CR08	Medium	Read the managed-feed setting file	Client-Server Protocol Manipulation
 CR08	Medium	Read timer overrides and policy at each cycle	Client-Server Protocol Manipulation
+CR08	Medium	Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade	Client-Server Protocol Manipulation
 CR08	Medium	Reject unauthenticated access to protected routes	Client-Server Protocol Manipulation
 CR08	Medium	Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing	Client-Server Protocol Manipulation
 CR08	Medium	Restore direct projects and uploaded SBOMs from a verified dump	Client-Server Protocol Manipulation
@@ -332,6 +340,7 @@ CR08	Medium	Write scheduled backup or project archive	Client-Server Protocol Man
 CR08	Medium	Write the uploads as received, their uploaders and the root edits of a direct version into its project archive: reviewer export or scheduled snapshot	Client-Server Protocol Manipulation
 DE01	Medium	Alter live files through misconfigured writable share	Interception
 DE01	Medium	Apply the project archive of a direct project in a reviewer session: each archived upload is checked against its digest and validated like a new upload; creating the project needs a sysadmin	Interception
+DE01	Medium	Check on every session, access-token and MCP request that the user has a directory entry and no block; the bootstrap sysadmin always passes	Interception
 DE01	Medium	Commit assessments and history atomically, queue remote changes only, persist tokens and evidence or remove eligible retired files	Interception
 DE01	Medium	Configure Dependency-Track CA trust or permit plaintext on a trusted network	Interception
 DE01	Medium	Disclose unencrypted dump through public file share	Interception
@@ -341,6 +350,7 @@ DE01	Medium	Emit proxy timing and errors	Interception
 DE01	Medium	Emit request diagnostics and application errors	Interception
 DE01	Medium	Forward requests to application	Interception
 DE01	Medium	Gate image build on documentation conformance	Interception
+DE01	Medium	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Interception
 DE01	Medium	Inspect container logs	Interception
 DE01	Medium	MCP token, team drafts and evidence attachments	Interception
 DE01	Medium	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an exact SBOM root, in a sysadmin session	Interception
@@ -368,6 +378,7 @@ DE01	Medium	Read projects and export source assessments using an API key with op
 DE01	Medium	Read stored uploads to assemble a direct project	Interception
 DE01	Medium	Read the managed-feed setting file	Interception
 DE01	Medium	Read timer overrides and policy at each cycle	Interception
+DE01	Medium	Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade	Interception
 DE01	Medium	Reject unauthenticated access to protected routes	Interception
 DE01	Medium	Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing	Interception
 DE01	Medium	Restore direct projects and uploaded SBOMs from a verified dump	Interception
@@ -413,6 +424,7 @@ DE02	Medium	System statistics, timers and scheduled VACUUM	Double Encoding
 DE02	Medium	mosa API, MCP and workers	Double Encoding
 DE03	Medium	Alter live files through misconfigured writable share	Sniffing Attacks
 DE03	Medium	Apply the project archive of a direct project in a reviewer session: each archived upload is checked against its digest and validated like a new upload; creating the project needs a sysadmin	Sniffing Attacks
+DE03	Medium	Check on every session, access-token and MCP request that the user has a directory entry and no block; the bootstrap sysadmin always passes	Sniffing Attacks
 DE03	Medium	Commit assessments and history atomically, queue remote changes only, persist tokens and evidence or remove eligible retired files	Sniffing Attacks
 DE03	Medium	Configure Dependency-Track CA trust or permit plaintext on a trusted network	Sniffing Attacks
 DE03	Medium	Disclose unencrypted dump through public file share	Sniffing Attacks
@@ -422,6 +434,7 @@ DE03	Medium	Emit proxy timing and errors	Sniffing Attacks
 DE03	Medium	Emit request diagnostics and application errors	Sniffing Attacks
 DE03	Medium	Forward requests to application	Sniffing Attacks
 DE03	Medium	Gate image build on documentation conformance	Sniffing Attacks
+DE03	Medium	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Sniffing Attacks
 DE03	Medium	Inspect container logs	Sniffing Attacks
 DE03	Medium	MCP token, team drafts and evidence attachments	Sniffing Attacks
 DE03	Medium	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an exact SBOM root, in a sysadmin session	Sniffing Attacks
@@ -451,6 +464,7 @@ DE03	Medium	Read projects and export source assessments using an API key with op
 DE03	Medium	Read stored uploads to assemble a direct project	Sniffing Attacks
 DE03	Medium	Read the managed-feed setting file	Sniffing Attacks
 DE03	Medium	Read timer overrides and policy at each cycle	Sniffing Attacks
+DE03	Medium	Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade	Sniffing Attacks
 DE03	Medium	Redirect with authorization code and state	Sniffing Attacks
 DE03	Medium	Reject unauthenticated access to protected routes	Sniffing Attacks
 DE03	Medium	Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing	Sniffing Attacks

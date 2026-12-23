@@ -15,6 +15,13 @@ from mosa.auth import auth_settings, get_oidc_client
 from mosa.main import app, get_current_user
 from mosa.session_services import issue_session_token
 from test_setup import mock_dt
+from tests.helpers import grant_access
+
+
+@pytest.fixture(autouse=True)
+def _granted_users(user_directory):
+    # The users these tests sign in as may use mosa (ADR 0042).
+    grant_access("testuser", "reader", "alice", "ann", "rita", "other-account", "policy-admin", "personal-profile-test")
 
 
 def build_mock_oidc_client():
@@ -724,7 +731,7 @@ def test_session_version_lookup_failure_is_503_not_401(client):
     token = issue_session_token(auth.session_config, "testuser", 0)
     with patch.object(
         auth.access_token_store,
-        "session_version",
+        "session_access",
         side_effect=sqlite3.OperationalError("disk I/O error"),
     ):
         response = _me(client, token)
@@ -797,6 +804,7 @@ def test_assessment_emails_are_opt_in_and_session_only(client, monkeypatch, tmp_
     from mosa.access_token_services import TOKEN_PREFIX
 
     monkeypatch.setenv("USER_ROLES_PATH", str(tmp_path / "roles.json"))
+    grant_access("reader")
     url = "/auth/assessment-emails"
     payload = {"usernames": ["reader", "reader (via triage)", "no-address", "missing-user"]}
     monkeypatch.delenv("MOSA_SHOW_ASSESSMENT_EMAILS", raising=False)

@@ -10,10 +10,10 @@ description: Signing in no longer grants access; sysadmins grant it to users or 
 
 | | |
 | :--- | :--- |
-| Decision status | Proposed (2026-12-22). The product owner wants mosa reachable from the Internet for staff, with access limited to users that administrators decide |
-| Implementation status | Not started |
+| Decision status | Accepted (2026-12-22). The product owner wants mosa reachable from the Internet for staff, with access limited to users that administrators decide |
+| Implementation status | Step 1 of [Delivery](#delivery) implemented (2026-12-22): the access check, pending users, grants by user, blocking, the upgrade grant, `MOSA_ACCESS_MODE` and the access record; see [User management](../configuration.md#who-may-use-mosa). Step 2, groups from the identity provider, not started |
 | Related | [ADR 0021](0021-user-management.md) (roles and the user directory, which this ADR amends), [ADR 0008](0008-expiring-revocable-session-tokens.md) (sessions), [ADR 0001](0001-ai-access-through-mcp-and-access-tokens.md) (access tokens), [ADR 0025](0025-automation-users.md) (automation users), [ADR 0041](0041-vulnerability-report-intake.md) (the portal, which keeps reporters out of mosa) |
-| Threat model | Must be updated in the same change as the first implementation step; see [Security](#security) |
+| Threat model | Updated with step 1 ([accounts and sessions](../threat-model/README.md)); see [Security](#security) |
 
 ## Context
 
@@ -75,8 +75,15 @@ The first implementation step updates the user and session rows of the [threat m
 
 ## Delivery
 
-1. The access check, pending users, grants by user, blocking, the migration, the `open` mode and the audit record.
-2. Groups from the identity provider and their mapping.
+1. The access check, pending users, grants by user, blocking, the migration, the `open` mode and the audit record. Implemented.
+2. Groups from the identity provider and their mapping. Not started.
+
+How step 1 is built:
+
+- A grant is an entry in the user directory (`user_roles.json`), as roles were before. A block is kept apart from it, in the identity database: the directory editor rewrites entries field by field, and a block stored there could be dropped by an unrelated edit.
+- The upgrade grant writes an `upgrade_grant` entry to the access record, and that entry is its marker. A restored dump of an older release carries no such entry, so its users are granted again after the restore; a dump of this release carries it, so a restore does not grant users a sysadmin removed.
+- Dismissing a waiting user is not in instance backups: after a restore the dismissed users are listed again.
+- `/auth/me` is the only route a signed-in user without access reaches. It answers `{"username": …, "access": "pending"}` or `"blocked"`, and nothing else about them or mosa. Other routes answer 403 with the header `X-Mosa-Access`, which the browser uses to show the pending page when access ends while a page is open.
 
 ## Confirmation
 

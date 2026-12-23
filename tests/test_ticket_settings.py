@@ -1,9 +1,11 @@
 from mosa import auth
 from mosa.auth import issue_session_token
+from tests.helpers import grant_access
 
 
 def test_ticket_requirement_is_a_site_setting_visible_in_version(client, tmp_path, monkeypatch):
     monkeypatch.setenv("USER_ROLES_PATH", str(tmp_path / "roles.json"))
+    grant_access("reader")
     monkeypatch.delenv("MOSA_TICKET_REQUIRED_STATES", raising=False)
     monkeypatch.setenv("MOSA_BOOTSTRAP_SYSADMIN", "policy-admin")
     url = "/api/settings/ticket-required-states"

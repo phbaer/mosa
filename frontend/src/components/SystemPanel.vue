@@ -132,6 +132,8 @@ onMounted(() => run(load, t('settings.system.failed')))
         <p v-if="error" role="alert" class="text-red-300">{{ error }}</p>
         <p v-if="message" role="status">{{ message }}</p>
         <p v-if="busy" role="status">{{ t('common.loading') }}</p>
+        <p v-if="data?.access_mode === 'open'" role="alert" data-testid="system-open-access"
+            class="rounded border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">{{ t('access.openMode') }}</p>
 
         <section v-if="data" class="space-y-2" data-testid="system-process">
             <h3 class="font-semibold">{{ t('settings.system.process') }}</h3>

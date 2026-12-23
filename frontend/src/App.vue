@@ -8,6 +8,7 @@ import { getRuntimeConfig } from './lib/env'
 import { buildVersionStore, recordServerIdentity } from './lib/buildVersion'
 import { eventStream } from './lib/eventStream'
 import {
+    ACCESS_LOST_EVENT,
     AUTH_EXPIRED_EVENT,
     consumeAuthReturnPath,
     rememberAuthReturnPath,
@@ -197,9 +198,21 @@ const loadProjectMetadata = async () => {
     }
 }
 
+// Pages without the application frame: sign-in, and the page for users
+// without access (ADR 0042).
+const bareRoutes = ['/login', '/pending']
+const isBareRoute = computed(() => bareRoutes.includes(route.path))
+
 const loadCurrentUser = async () => {
     try {
         const u = await getUserInfo()
+        if (u.access && u.access !== 'granted') {
+            // Signed in, but nothing of mosa may load: only the pending page.
+            user.value = emptyUser()
+            realRole.value = ''
+            if (route.path !== '/pending') await router.replace('/pending')
+            return
+        }
         user.value = { 
             username: u.username,
             show_assessment_emails: u.show_assessment_emails === true,
@@ -260,6 +273,13 @@ const bootstrapApp = async () => {
     }
 }
 
+const handleAccessLost = () => {
+    eventStream.stop('auth')
+    user.value = emptyUser()
+    realRole.value = ''
+    if (route.path !== '/pending') void router.replace('/pending')
+}
+
 const handleAuthExpired = () => {
     eventStream.stop('auth')
     user.value = emptyUser()
@@ -312,6 +332,7 @@ watch(
 
 onMounted(() => {
     window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired)
+    window.addEventListener(ACCESS_LOST_EVENT, handleAccessLost)
     document.addEventListener('pointerdown', handleMenuDismiss)
     document.addEventListener('keydown', handleMenuDismiss)
     window.addEventListener('resize', updateMenuPosition)
@@ -321,6 +342,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired)
+    window.removeEventListener(ACCESS_LOST_EVENT, handleAccessLost)
     document.removeEventListener('pointerdown', handleMenuDismiss)
     document.removeEventListener('keydown', handleMenuDismiss)
     window.removeEventListener('resize', updateMenuPosition)
@@ -476,7 +498,7 @@ const reloadForUpdate = () => {
             Reload
         </button>
     </div>
-    <template v-if="route.path !== '/login'">
+    <template v-if="!isBareRoute">
         <div
             v-if="bootStatus !== 'ready'"
             class="min-h-0 flex-1 flex items-center justify-center px-6"

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App.vue'
 import { getUserInfo, getVersion } from '../lib/api'
 import { projectHeaderState } from '../lib/projectHeaderStore'
-import { AUTH_EXPIRED_EVENT } from '../lib/authSession'
+import { ACCESS_LOST_EVENT, AUTH_EXPIRED_EVENT, resetAccessLostNotification } from '../lib/authSession'
 
 const mocks = vi.hoisted(() => ({
     route: {
@@ -252,6 +252,34 @@ describe('App bootstrap state', () => {
         // The sign-in page is shown, not the "still starting" page.
         expect(wrapper.find('[data-testid="app-bootstrap-state"]').exists()).toBe(false)
         vi.unstubAllGlobals()
+    })
+
+    it('shows only the pending page to a user without access', async () => {
+        // ADR 0042: signed in, but nothing of mosa may load.
+        const fetchMock = vi.fn()
+        vi.stubGlobal('fetch', fetchMock)
+        mocks.getUserInfo.mockResolvedValue({ username: 'newcomer', access: 'pending' })
+
+        const wrapper = mountApp()
+        await flushBootstrapDom(wrapper)
+
+        expect(mocks.router.replace).toHaveBeenCalledWith('/pending')
+        expect(getVersion).not.toHaveBeenCalled()
+        expect(fetchMock).not.toHaveBeenCalled()
+        expect(mocks.streamStart).not.toHaveBeenCalled()
+        vi.unstubAllGlobals()
+    })
+
+    it('moves a user whose access ends while the page is open to the pending page', async () => {
+        resetAccessLostNotification()
+        mocks.getVersion.mockResolvedValue({ version: '1.2.3', build: 'abc123' })
+        const wrapper = mountApp()
+        await flushBootstrapDom(wrapper)
+
+        window.dispatchEvent(new Event(ACCESS_LOST_EVENT))
+        await wrapper.vm.$nextTick()
+        expect(mocks.streamStop).toHaveBeenLastCalledWith('auth')
+        expect(mocks.router.replace).toHaveBeenLastCalledWith('/pending')
     })
 
     it('reads the version only after the user is known', async () => {

@@ -156,6 +156,10 @@ flow(browser, ingress, "Read or change the managed-feed setting in a sysadmin se
 flow(api, feed_store, "Publish report, findings, lookup dependencies and ownership keys after checking inventory and deletion generation. Advance the generation atomically on deletion", "SQLite")
 flow(feed_store, api, "Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing", "SQLite")
 flow(state, api, "Read the managed-feed setting file", "Filesystem")
+# ADR 0042: signing in no longer grants access.
+flow(browser, ingress, "Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session", "HTTPS")
+flow(state, api, "Check on every session, access-token and MCP request that the user has a directory entry and no block; the bootstrap sysadmin always passes", "Filesystem")
+flow(api, state, "Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade", "Filesystem")
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

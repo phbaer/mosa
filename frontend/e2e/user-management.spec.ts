@@ -231,3 +231,45 @@ test('an analyst manages their own picture and backlog preferences from the acco
     await page.getByRole('button', { name: 'Remove picture' }).click()
     await expect(page.getByTestId('app-menu-toggle')).toContainText('AS')
 })
+
+// ADR 0042: signing in no longer grants access.
+test('a signed-in user without access sees the pending page and nothing else', async ({ page }) => {
+    const requests: string[] = []
+    page.on('request', request => { if (request.url().includes('/api/')) requests.push(new URL(request.url()).pathname) })
+    await page.route('**/auth/me', route => route.fulfill({ json: { username: 'newcomer', access: 'pending' } }))
+    await page.goto('/project/Example')
+    await expect(page).toHaveURL(/\/pending$/)
+    await expect(page.getByRole('heading', { name: 'Your access is pending' })).toBeVisible()
+    await expect(page.getByText('You are signed in as newcomer')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
+    // No application frame, and nothing of mosa is asked for.
+    await expect(page.getByTestId('app-menu-toggle')).toHaveCount(0)
+    expect(requests).toEqual([])
+})
+
+test('a system administrator grants a waiting user a role', async ({ page }) => {
+    await mockTeamMappingApi(page, [])
+    const newcomer = { username: 'newcomer', email: 'new@example.test', first_login_at: '2026-12-22T09:00:00Z', last_login_at: '2026-12-22T10:00:00Z' }
+    let directory: Record<string, unknown> = {}
+    let pending = [newcomer]
+    const overview = () => ({ mode: 'assigned', pending, blocked: {}, bootstrap_sysadmin: 'rita' })
+    await page.route('**/api/settings/sso-users', route => route.fulfill({ json: { users: [newcomer], bootstrap_sysadmin: 'rita' } }))
+    await page.route('**/api/settings/roles', route => route.fulfill({ json: directory }))
+    await page.route('**/api/settings/access', route => route.fulfill({ json: overview() }))
+    await page.route('**/api/settings/access/grant', route => {
+        const body = route.request().postDataJSON()
+        directory = { [body.username]: { role: body.role } }
+        pending = []
+        return route.fulfill({ json: overview() })
+    })
+    await page.goto('/settings')
+    await page.getByRole('tab', { name: 'User Roles' }).click()
+    const waiting = page.getByRole('region', { name: 'Waiting for access' })
+    await expect(waiting.getByText('new@example.test')).toBeVisible()
+    await expect(page.getByTestId('user-access').filter({ hasText: 'No access' })).toBeVisible()
+    await waiting.getByRole('button', { name: 'Grant reviewer' }).click()
+    await expect(waiting).toHaveCount(0)
+    expect(directory).toEqual({ newcomer: { role: 'REVIEWER' } })
+    await expect(page.getByTestId('user-access').filter({ hasText: 'Has access' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Reviewer', exact: true })).toHaveAttribute('aria-pressed', 'true')
+})

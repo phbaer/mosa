@@ -5,6 +5,8 @@ import { getRuntimeConfig } from './lib/env'
 
 const routes = [
     { path: '/login', component: () => import('./pages/Login.vue') },
+    // Signed in, but without access to mosa (ADR 0042).
+    { path: '/pending', component: () => import('./pages/AccessPending.vue') },
     { path: '/', component: () => import('./pages/Dashboard.vue') },
     // Open to every user for their own access tokens; the page keeps the
     // workspace configuration tabs restricted to system administrators.
@@ -27,6 +29,7 @@ export const router = createRouter({
 
 let sessionChecked = false;
 let userRole: string | undefined = undefined;
+let hasAccess = true;
 
 const isAuthFailure = (error: any) => {
     const status = error?.response?.status;
@@ -35,7 +38,7 @@ const isAuthFailure = (error: any) => {
 
 router.beforeEach(async (to, _from) => {
     // If going to login, allow it
-    if (to.path === '/login') {
+    if (to.path === '/login' || to.path === '/pending') {
         return;
     }
 
@@ -43,6 +46,7 @@ router.beforeEach(async (to, _from) => {
         try {
             const user = await getUserInfo();
             userRole = user.role;
+            hasAccess = !user.access || user.access === 'granted';
             sessionChecked = true;
         } catch (error) {
             if (isAuthFailure(error)) {
@@ -52,6 +56,10 @@ router.beforeEach(async (to, _from) => {
             console.warn('mosa backend is not ready for session validation yet.', error);
             return;
         }
+    }
+
+    if (!hasAccess) {
+        return '/pending';
     }
 
     // Role check for routes with meta.role

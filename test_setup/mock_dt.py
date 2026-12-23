@@ -1650,6 +1650,10 @@ def authorize(
                                 <span class="role-title">Continue as system administrator</span>
                                 <span class="role-detail">Manage users and workspace settings</span>
                             </button>
+                            <button type="submit" class="role" name="username" value="newcomer">
+                                <span class="role-title">Continue as a new user</span>
+                                <span class="role-detail">Not granted yet: waits for a system administrator</span>
+                            </button>
                         </div>
                     </form>
                 </div>

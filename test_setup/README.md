@@ -26,6 +26,37 @@ pm2 start ecosystem.config.js --update-env
 
 - Dependency-Track API: `http://127.0.0.1:8081`
 
+The mock sign-in offers an analyst, a reviewer, a system administrator and a new user.
+Signing in does not grant access ([ADR 0042](../docs/adr/0042-access-for-assigned-users-only.md)).
+`sysadmin` is the bootstrap system administrator of this stack. Before the backend starts,
+pm2 and the VS Code **mosa: Backend** configuration run
+
+```bash
+uv run python -m test_setup.seed_user_roles
+```
+
+which adds `analyst` and `reviewer` from [`user_roles.json`](user_roles.json) to the user
+directory (`data/user_roles.json`) when they are missing from it. It keeps every entry that is
+there, so a changed role or team stays; a removed `analyst` or `reviewer` comes back at the next
+start. `newcomer` is never seeded. To let every signed-in user in instead, start the stack
+with `MOSA_ACCESS_MODE=open`.
+
+## Access example
+
+**Continue as a new user** signs in as `newcomer`, whom no directory grants, to try
+the way a new user gets access:
+
+1. Continue as a new user. mosa shows the page that says you are waiting for access.
+2. Sign out, and continue as system administrator.
+3. Open **Settings → User Roles**. `newcomer` is listed under **Waiting for access**.
+   Grant a role, or dismiss or block them, and open their **Access record**.
+4. Sign out, and continue as a new user again. A granted `newcomer` now gets in;
+   a blocked one sees that their access was blocked.
+
+To start over, remove `newcomer` from the user directory under User Roles, and unblock them
+if they were blocked. Try removing a grant or blocking with `newcomer` too: the seed gives
+`analyst` and `reviewer` back at the next start, but leaves a block in place.
+
 To stop the stack:
 
 ```bash
@@ -197,8 +228,10 @@ uv run python test_setup/mock_workload.py summarize test_setup/workloads/heavy
 
 ## Files
 
-- `mock_dt.py`: In-memory Dependency-Track and OIDC mock.
+- `mock_dt.py`: In-memory Dependency-Track and OIDC mock. Its sign-in offers `analyst`, `reviewer`, `sysadmin` and `newcomer`, a user nobody has granted.
 - `mock_workload.py`: Loads and expands synthetic workload bundles for `mock_dt.py`; `summarize` prints a bundle's coverage; `cve-pool` rebuilds `cve_pool.txt` from the public KEV and EPSS feeds; `advisory-pool` rebuilds `advisory_pool.txt` from the local advisory index.
 - `cve_pool.txt`: 25,000 real CVE identifiers, KEV-listed ones first, then the highest EPSS scores. Workload NVD entries are drawn from it.
 - `advisory_pool.txt`: 12,000 real GHSA ids and 12,000 real OSV ids (non-withdrawn, no MAL- records). Workload GITHUB and OSV entries are drawn from it.
 - `workloads/heavy/workload.json`: Example heavy workload manifest.
+- `user_roles.json`: Grants the mock sign-in's analyst and reviewer. It is the user directory of the real-stack browser test (`frontend/playwright.real-stack.config.ts`) and the seed of the local stack.
+- `seed_user_roles.py`: Adds the users of `user_roles.json` that are missing from the local stack's user directory; pm2 and VS Code run it before the backend.

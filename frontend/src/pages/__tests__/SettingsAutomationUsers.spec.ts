@@ -6,6 +6,7 @@ import * as api from '../../lib/api'
 
 vi.mock('../../lib/api', () => ({
     getRoles: vi.fn(),
+    getAccessOverview: vi.fn().mockResolvedValue({ mode: 'assigned', pending: [], blocked: {}, bootstrap_sysadmin: null }),
     getSignInDirectory: vi.fn(),
     updateRoles: vi.fn(),
     uploadRoles: vi.fn(),

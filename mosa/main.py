@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.routing import Route
 
-from . import production_security, system_timers
+from . import production_security, system_timers, user_access
 from .access_token_routes import create_access_token_router
 from .access_token_services import access_token_store
 from .advisory_feed_routes import create_advisory_feed_router
@@ -477,6 +477,11 @@ async def _initialize_application_runtime() -> None:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     global _runtime_tasks, _startup_task
     _runtime_tasks = None
+    try:
+        # Before any request: existing users keep their access (ADR 0042).
+        await asyncio.to_thread(user_access.prepare, access_token_store)
+    except Exception:
+        logger.exception("Could not prepare assigned access; users without an entry stay pending")
     event_hub.reopen()
     advisory_scheduler.start()
     # Uvicorn runs the teardown below only after open connections finished;

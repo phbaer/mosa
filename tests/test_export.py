@@ -10,7 +10,7 @@ from mosa import main
 from mosa.access_token_services import access_token_store
 from mosa.dt_cache import get_export_mode
 from mosa.source_write_policy import SourceWritesDisabled
-from tests.helpers import wait_for_grouped_task
+from tests.helpers import grant_access, wait_for_grouped_task
 
 
 def _finding(suffix):
@@ -244,6 +244,7 @@ def test_only_reviewers_export(client, queued, monkeypatch):
 
     monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
     main.app.dependency_overrides.pop(main.get_current_user)
+    grant_access("rita")
     _record, plain = access_token_store.create(
         username="rita", name="bot", scopes=["read", "write"]
     )
@@ -314,6 +315,7 @@ def test_an_access_token_cannot_discard_exports(client, queued, monkeypatch):
     pending = client.get("/api/export").json()["pending"]
     monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
     main.app.dependency_overrides.pop(main.get_current_user)
+    grant_access("rita")
     _record, plain = access_token_store.create(
         username="rita", name="bot", scopes=["read", "write"]
     )

@@ -248,6 +248,10 @@ def populate(instance: Instance) -> dict:
     tokens.set_backlog_teams("alice", ["Core"])
     tokens.revoke_sessions("alice")
     tokens.revoke_sessions("alice")
+    # Assigned access (ADR 0042): a block, and the record of access changes.
+    tokens.block("mallory", by="alice", reason="Left the project")
+    tokens.record_access_changes("alice", [{"action": "granted", "subject": "bob", "after": {"role": "ANALYST"}}])
+    tokens.dismiss_pending("eve")
 
     # What happened to findings: one gone and carried over, one reported.
     from mosa.assessment_outbox_services import get_assessment_outbox_path

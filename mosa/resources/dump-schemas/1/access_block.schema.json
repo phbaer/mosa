@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mosa:dump:1:access_block",
+  "title": "mosa.dump.access_block/1: a user blocked from mosa (ADR 0042)",
+  "type": "object",
+  "properties": {
+    "username": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "blocked_by": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "blocked_at": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/timestamp"
+    },
+    "reason": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "username",
+    "blocked_by",
+    "blocked_at",
+    "reason"
+  ],
+  "additionalProperties": false
+}

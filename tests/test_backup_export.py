@@ -106,8 +106,20 @@ def test_gone_findings_and_session_versions_are_records(instance):
         "p-lifecycle", {"replaced": 1}, 1,
     )
     # Not a credential: dumped even without --include-access-tokens.
-    [session] = _records(members, "session_version")
-    assert (session["username"], session["version"]) == ("alice", 2)
+    sessions = {record["username"]: record["version"] for record in _records(members, "session_version")}
+    # mallory's session ended when they were blocked.
+    assert sessions == {"alice": 2, "mallory": 1}
+
+
+def test_access_blocks_and_audit_are_records(instance):
+    members = _members(export_dump().path)
+    [block] = _records(members, "access_block")
+    assert (block["username"], block["blocked_by"], block["reason"]) == ("mallory", "alice", "Left the project")
+    audit = [(record["action"], record["subject"], record["detail"]) for record in _records(members, "access_audit")]
+    assert audit == [
+        ("blocked", "mallory", {"reason": "Left the project"}),
+        ("granted", "bob", {"after": {"role": "ANALYST"}}),
+    ]
 
 
 def test_saved_views_and_defaults_are_records(instance):

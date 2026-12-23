@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from typing import Any
 
+from . import user_access
 from .access_token_services import (
     SCOPE_READ,
     SCOPE_WRITE,
@@ -1193,6 +1194,8 @@ def build_mcp_server(service: McpToolService) -> Any:
         )
         if token is None:
             raise ToolError("Invalid, expired, or revoked access token")
+        if not await asyncio.to_thread(user_access.has_access, service.deps.token_store, token.username):
+            raise ToolError("The owner of this access token has no access to mosa")
         try:
             return await method(token, **kwargs)
         except McpToolError as exc:
@@ -1598,6 +1601,10 @@ class McpEndpoint:
                 "Invalid, expired, or revoked access token",
                 bearer=True,
             )
+            return
+        # A token works only while its owner may use mosa (ADR 0042).
+        if not await asyncio.to_thread(user_access.has_access, self.deps.token_store, token.username):
+            await _send_json(send, 403, "The owner of this access token has no access to mosa")
             return
         try:
             self.deps.note_request(token.username)

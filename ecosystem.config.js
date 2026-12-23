@@ -12,8 +12,10 @@ module.exports = {
         },
         {
             name: "mosa-backend",
-            script: "uv",
-            args: "run python -m uvicorn mosa.boot:app --host 0.0.0.0 --port 8000",
+            // Grants the mock sign-in's analyst and reviewer first
+            // (test_setup/README.md); exec keeps uvicorn as the process.
+            script: "sh",
+            args: ["-c", "uv run python -m test_setup.seed_user_roles && exec uv run python -m uvicorn mosa.boot:app --host 0.0.0.0 --port 8000"],
             interpreter: "none",
             env: {
                 MOSA_DT_API_URL: "http://127.0.0.1:8081",

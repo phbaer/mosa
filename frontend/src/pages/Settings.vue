@@ -2,9 +2,14 @@
 import { computed, ref, inject, nextTick, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Archive, BadgeCheck, Bot, Clock3, Mail, Pencil, UserRound, FolderTree, UsersRound, Download, LockKeyhole, RefreshCw, ShieldUser, Upload, UserRoundSearch, X } from '@lucide/vue'
+import { Archive, BadgeCheck, Ban, Bot, Clock3, Mail, Pencil, UserRound, FolderTree, UsersRound, Download, LockKeyhole, RefreshCw, ShieldUser, Upload, UserRoundSearch, X } from '@lucide/vue'
 import {
     applyProjectArchiveImport,
+    blockUser,
+    dismissPendingUser,
+    getAccessOverview,
+    grantAccess,
+    unblockUser,
     getProjectArchiveSnapshotDownloadUrl,
     getProjectArchiveTaskDownloadUrl,
     getPerformanceStatus,
@@ -24,7 +29,8 @@ import {
     getTeamMappingTeams,
     getRescoreRules,
 } from '../lib/api'
-import type { TeamGroupConfig, UserDirectory, UserProfile, SignInIdentity } from '../lib/api'
+import type { AccessOverview, TeamGroupConfig, UserDirectory, UserProfile, SignInIdentity } from '../lib/api'
+import AccessRecord from '../components/AccessRecord.vue'
 import AssessmentEmailSettingsPanel from '../components/AssessmentEmailSettingsPanel.vue'
 import AdvisoryFeedsPanel from '../components/AdvisoryFeedsPanel.vue'
 import BehaviourSettingPanel from '../components/BehaviourSettingPanel.vue'
@@ -289,6 +295,68 @@ const addUser = () => {
     void editSubject(id)
 }
 const savingRoles = ref(false)
+
+// Access to mosa (ADR 0042). A directory entry is a grant; a block, kept
+// apart from the directory, overrides it.
+const accessOverview = ref<AccessOverview | null>(null)
+const accessError = ref('')
+const accessBusy = ref(false)
+const blockingRowId = ref<number | null>(null)
+const blockReason = ref('')
+const currentUsername = computed(() => (user?.value ?? user)?.username as string | undefined)
+const accessOf = (row: UserRow): 'granted' | 'none' | 'blocked' => {
+    if (accessOverview.value?.blocked[row.username]) return 'blocked'
+    if (row.configured || !row.identity || row.username === bootstrapSubject.value || accessOverview.value?.mode === 'open') return 'granted'
+    return 'none'
+}
+// Why the row's access cannot be taken away here, as a message key, or ''.
+const accessLock = (row: UserRow) => {
+    if (row.username === bootstrapSubject.value) return 'access.blockLockedBootstrap'
+    if (row.username === currentUsername.value) return 'access.blockLockedSelf'
+    return ''
+}
+const blockedNote = (row: UserRow) => {
+    const block = accessOverview.value?.blocked[row.username]
+    return block ? t('access.blockedBy', { by: block.blocked_by, at: signInTime.value.format(new Date(block.blocked_at)), reason: block.reason }) : ''
+}
+const grantRow = (row: UserRow) => { row.configured = true }
+const removeRowAccess = (row: UserRow) => {
+    // Saved like any edit: the entry leaves the directory, and the server
+    // ends the user's sessions.
+    row.configured = false
+    row.profile = { role: 'ANALYST', sysadmin: false, teams: [] }
+}
+async function runAccess(action: () => Promise<AccessOverview>) {
+    accessBusy.value = true
+    accessError.value = ''
+    try {
+        accessOverview.value = await action()
+        return true
+    } catch (err: any) {
+        accessError.value = err?.response?.data?.detail || t('access.failed')
+        return false
+    } finally {
+        accessBusy.value = false
+    }
+}
+async function grantPending(username: string, role: 'ANALYST' | 'REVIEWER') {
+    // The directory changed on the server: reload the form from it.
+    if (await runAccess(() => grantAccess(username, role))) await loadRoles()
+}
+const dismissPending = (username: string) => runAccess(() => dismissPendingUser(username))
+function startBlock(row: UserRow) {
+    blockingRowId.value = row.id
+    blockReason.value = ''
+    void nextTick(() => document.getElementById(`block-reason-${row.id}`)?.focus())
+}
+async function confirmBlock(row: UserRow) {
+    if (!blockReason.value.trim()) {
+        accessError.value = t('access.blockReasonRequired')
+        return
+    }
+    if (await runAccess(() => blockUser(row.username, blockReason.value.trim()))) blockingRowId.value = null
+}
+const unblock = (row: UserRow) => runAccess(() => unblockUser(row.username))
 // Why a user cannot be made an automation user, as a message key, or '' when they can.
 // An automation user cannot sign in, so neither account may lose its access this way.
 // A mark that a file already carries can always be taken off again.
@@ -408,12 +476,16 @@ const loadRoles = async (signal?: AbortSignal) => {
     usersLoaded.value = false
     let revision: string | undefined
     try {
-        const [assignments, directory] = await Promise.all([
+        const [assignments, directory, access] = await Promise.all([
             getRoles(value => { revision = value }),
             getSignInDirectory(signal),
+            // Not needed to edit the directory: a failure is shown, not fatal.
+            getAccessOverview(signal).catch(() => null),
         ])
         if (signal?.aborted) return
         rolesError.value = ''
+        accessOverview.value = access
+        accessError.value = access ? '' : t('access.loadFailed')
         directoryRevision.value = revision
         connectedUsers.value = directory.connected_users ?? null
         bootstrapSubject.value = directory.bootstrap_sysadmin
@@ -445,8 +517,12 @@ watch(() => activeTab.value === 'roles' && isAdmin.value, (open, _, onCleanup) =
                 return
             }
             const rows = userRows.value
-            const directory = await getSignInDirectory(controller.signal)
+            const [directory, access] = await Promise.all([
+                getSignInDirectory(controller.signal),
+                getAccessOverview(controller.signal).catch(() => accessOverview.value),
+            ])
             if (controller.signal.aborted || rows !== userRows.value || !usersLoaded.value) return
+            accessOverview.value = access
             connectedUsers.value = directory.connected_users ?? null
             const bySubject = new Map(rows.map(row => [row.username, row]))
             for (const identity of directory.users) {
@@ -1066,6 +1142,28 @@ watch(() => activeTab.value, (newTab) => {
             </ul>
         </details>
         <p class="mb-2 text-sm text-gray-400">{{ t('settings.panels.userHelp') }}</p>
+        <p v-if="accessOverview?.mode === 'open'" role="alert" data-testid="access-open-mode"
+            class="mb-2 rounded border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">{{ t('access.openMode') }}</p>
+        <p v-else-if="accessOverview" class="mb-2 text-sm text-gray-400">{{ t('access.assignedHelp') }}</p>
+        <p v-if="accessError" role="alert" class="mb-2 text-sm text-red-300" data-testid="access-error">{{ accessError }}</p>
+        <section v-if="accessOverview?.pending.length" class="mb-6 rounded-lg border border-blue-500/40 p-3" data-testid="access-pending-users"
+            :aria-label="t('access.waitingTitle')">
+            <h4 class="mb-1 text-sm font-semibold">{{ t('access.waitingTitle') }} <span class="font-normal text-gray-400">({{ accessOverview.pending.length }})</span></h4>
+            <p class="mb-3 text-sm text-gray-400">{{ t('access.waitingHelp') }}</p>
+            <ul class="space-y-2">
+                <li v-for="identity in accessOverview.pending" :key="identity.username" class="flex flex-wrap items-center gap-2 text-sm">
+                    <span class="min-w-0 font-semibold">{{ identity.username }}</span>
+                    <span v-if="identity.email" class="text-gray-400">{{ identity.email }}</span>
+                    <span class="text-xs text-gray-400">{{ t('access.lastSignIn') }}
+                        <time :datetime="identity.last_login_at">{{ signInTime.format(new Date(identity.last_login_at)) }}</time></span>
+                    <span class="ml-auto flex gap-2">
+                        <button type="button" class="rounded border px-2 py-0.5" :disabled="accessBusy" @click="grantPending(identity.username, 'ANALYST')">{{ t('access.grantAnalyst') }}</button>
+                        <button type="button" class="rounded border px-2 py-0.5" :disabled="accessBusy" @click="grantPending(identity.username, 'REVIEWER')">{{ t('access.grantReviewer') }}</button>
+                        <button type="button" class="rounded px-2 py-0.5 underline" :disabled="accessBusy" @click="dismissPending(identity.username)">{{ t('access.dismiss') }}</button>
+                    </span>
+                </li>
+            </ul>
+        </section>
         <p class="mb-4 flex items-start gap-2 text-sm text-gray-400" data-testid="automation-user-help">
             <Bot :size="16" class="mt-0.5 shrink-0" aria-hidden="true" />{{ t('automation.roleHelp') }}
         </p>
@@ -1171,12 +1269,36 @@ watch(() => activeTab.value, (newTab) => {
                                 </span>
                             </div>
                         </div>
+                        <div v-if="accessOverview && row.username && !row.profile.automation" class="user-card-access" data-testid="user-access">
+                            <span class="access-badge" :class="`access-${accessOf(row)}`" :title="blockedNote(row) || undefined">
+                                <Ban v-if="accessOf(row) === 'blocked'" :size="12" aria-hidden="true" />
+                                {{ accessOf(row) === 'blocked' ? t('access.blocked') : accessOf(row) === 'granted' ? t('access.granted') : t('access.noAccess') }}
+                            </span>
+                            <span class="ml-auto flex flex-wrap justify-end gap-2">
+                                <button v-if="row.identity && accessOf(row) === 'none'" type="button" class="underline" @click="grantRow(row)">{{ t('access.grant') }}</button>
+                                <button v-else-if="row.identity && row.configured && accessOf(row) === 'granted' && accessOverview.mode === 'assigned'" type="button" class="underline"
+                                    :disabled="Boolean(accessLock(row))" :title="t(accessLock(row) || 'access.removeAccessHelp')" @click="removeRowAccess(row)">{{ t('access.removeAccess') }}</button>
+                                <button v-if="accessOf(row) === 'blocked'" type="button" class="underline" :disabled="accessBusy" @click="unblock(row)">{{ t('access.unblock') }}</button>
+                                <button v-else-if="blockingRowId !== row.id" type="button" class="text-red-300 underline" :disabled="accessBusy || Boolean(accessLock(row))"
+                                    :title="accessLock(row) ? t(accessLock(row)) : undefined" @click="startBlock(row)">{{ t('access.block') }}</button>
+                            </span>
+                            <div v-if="blockingRowId === row.id" class="access-block-form">
+                                <label :for="`block-reason-${row.id}`" class="text-xs text-gray-400">{{ t('access.blockReason', { username: row.username }) }}</label>
+                                <input :id="`block-reason-${row.id}`" v-model="blockReason" maxlength="500" class="rounded border px-2 py-0.5"
+                                    @keydown.enter.prevent="confirmBlock(row)" @keydown.escape.prevent="blockingRowId = null" />
+                                <span class="flex gap-2">
+                                    <button type="button" class="rounded bg-red-800 px-2 py-0.5" :disabled="accessBusy" @click="confirmBlock(row)">{{ t('access.blockConfirm') }}</button>
+                                    <button type="button" class="underline" @click="blockingRowId = null">{{ t('common.cancel') }}</button>
+                                </span>
+                            </div>
+                        </div>
                     </fieldset>
                 </div>
             </section>
             <button type="button" class="mr-4 rounded border px-3 py-1" @click="addUser">{{ t('settings.panels.addUser') }}</button>
             <button :disabled="savingRoles" class="rounded bg-green-700 px-3 py-1">{{ t('settings.panels.saveChanges') }}</button>
         </form>
+        <AccessRecord v-if="usersLoaded" />
 
         <details class="my-4 rounded-lg border border-gray-700 p-3">
             <summary class="cursor-pointer text-sm">{{ t('settings.panels.uploadRolesFile') }}</summary>
@@ -1481,6 +1603,12 @@ watch(() => activeTab.value, (newTab) => {
 .user-card-field { display: grid; grid-template-columns: 1rem minmax(0, 1fr); align-items: center; gap: .5rem; }
 .user-card-field > :first-child { color: var(--mosa-muted); }
 .user-card-signin { grid-row: 4; align-self: end; padding-top: .25rem; }
+.user-card-access { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; border-top: 1px solid var(--mosa-glass-border); padding-top: .5rem; font-size: .75rem; }
+.access-badge { display: inline-flex; align-items: center; gap: .25rem; border: 1px solid currentColor; border-radius: .25rem; padding: 0 .375rem; font-weight: 500; }
+.access-granted { color: light-dark(#166534, #86efac); }
+.access-none { color: var(--mosa-muted); }
+.access-blocked { color: light-dark(#991b1b, #fca5a5); }
+.access-block-form { flex-basis: 100%; display: flex; flex-direction: column; gap: .375rem; }
 .user-subject-input, .user-subject-display { min-width: 0; flex: 1; font-weight: 600; }
 .user-subject-input { width: 100%; padding: .25rem 0; background: transparent; border-bottom: 1px solid var(--mosa-action); }
 .user-subject-display { display: flex; align-items: center; gap: .375rem; text-align: start; }

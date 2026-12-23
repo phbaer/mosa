@@ -38,6 +38,7 @@
         {
             "name": "mosa: Backend",
             "type": "debugpy",
+            "preLaunchTask": "mosa: Seed local users",
             "python": "${workspaceFolder}/.venv/bin/python",
             "request": "launch",
             "module": "uvicorn",

@@ -10,6 +10,13 @@ from mosa.access_token_services import access_token_store
 from mosa.auth import get_current_user
 from mosa.event_hub import EventHub
 from mosa.event_routes import EventRouteDeps, create_event_router, progress_stream
+from tests.helpers import grant_access
+
+
+@pytest.fixture(autouse=True)
+def _granted_users(user_directory):
+    # The users these tests sign in as may use mosa (ADR 0042).
+    grant_access("alice")
 
 
 class FakeAuth:

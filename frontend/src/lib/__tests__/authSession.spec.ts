@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+    ACCESS_LOST_EVENT,
     AUTH_EXPIRED_EVENT,
+    notifyAccessLost,
+    resetAccessLostNotification,
     consumeAuthReturnPath,
     notifyAuthExpired,
     rememberAuthReturnPath,
@@ -23,6 +26,18 @@ describe('authSession', () => {
 
         expect(listener).toHaveBeenCalledTimes(1)
         window.removeEventListener(AUTH_EXPIRED_EVENT, listener)
+    })
+
+    it('notifies listeners once when access is taken away', () => {
+        resetAccessLostNotification()
+        const listener = vi.fn()
+        window.addEventListener(ACCESS_LOST_EVENT, listener)
+
+        notifyAccessLost()
+        notifyAccessLost()
+
+        expect(listener).toHaveBeenCalledTimes(1)
+        window.removeEventListener(ACCESS_LOST_EVENT, listener)
     })
 
     it('round-trips a safe post-login route once', () => {

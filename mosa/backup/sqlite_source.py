@@ -605,6 +605,17 @@ class SqliteDumpSource:
             for row in connection.execute("SELECT * FROM sso_users ORDER BY username"):
                 yield dict(row)
 
+    def _access_block(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
+        if "access_blocks" in _tables(connection):
+            for row in connection.execute("SELECT * FROM access_blocks ORDER BY username"):
+                yield dict(row)
+
+    def _access_audit(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
+        if "access_audit" in _tables(connection):
+            for row in connection.execute("SELECT * FROM access_audit ORDER BY audit_id"):
+                yield {"audit_id": int(row["audit_id"]), "occurred_at": row["occurred_at"], "actor": row["actor"],
+                       "action": row["action"], "subject": row["subject"], "detail": json.loads(row["detail_json"])}
+
     def _session_version(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
         if "session_versions" not in _tables(connection):
             return

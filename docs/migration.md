@@ -64,6 +64,17 @@ An installation that ran a build of this release before it was finished must als
 - The findings of a direct project version are stored and followed like those of a Dependency-Track version. The first read of each version after the upgrade imports it.
 - The direct project API no longer serves findings, the dependency tree or a CycloneDX export (`/api/direct/projects/{project}/versions/{version}/findings`, `/sbom-hierarchy`, `/cyclonedx`). Use the routes of every project: the findings of the project view, `GET /api/project/{uuid}/sbom-hierarchy`, `GET /api/project/{uuid}/cyclonedx` or `GET /api/cyclonedx?name=direct:<name>&version=…`, and `GET /api/project/{uuid}/vulnerability-check` for what the check covered.
 
+## Access for assigned users only
+
+This section applies when upgrading to the release that implements [ADR 0042](adr/0042-access-for-assigned-users-only.md). Signing in no longer grants access: a user needs an entry in the user directory (`user_roles.json`), or must be `MOSA_BOOTSTRAP_SYSADMIN`.
+
+| Change | What to do |
+| --- | --- |
+| **Existing users keep their access.** The first start grants the analyst role to every identity that has signed in before and has no entry yet, once, and records whom it granted. | After the upgrade, review **Settings → User Roles** and remove anyone who should not have access; removing ends their sessions. If the log says the directory could not be read, fix `user_roles.json` and restart: until then those users wait for access. |
+| **New users wait.** Someone signing in for the first time sees *Your access is pending*. Sysadmins grant them under **Waiting for access**. | Tell your users whom to ask. To keep the old behaviour, set `MOSA_ACCESS_MODE=open`; the System page then warns. |
+| **Tokens follow their owner.** A personal access token or MCP token works only while its owner has access. Automation users have a directory entry and keep uploading. | Nothing, unless a token belongs to someone you remove. |
+| **Instance dumps.** This release writes format `mosa.dump/1` minor 8, with the blocks and the access record. | A release from before it refuses such a dump unless `--allow-unknown` drops both; that release has no access check. Restoring an older dump here grants its users again, as the upgrade does. |
+
 ## Migrate archive publishing
 
 This section applies only to installations using the optional `archive-git` Compose profile.

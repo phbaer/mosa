@@ -2,13 +2,19 @@ from unittest.mock import mock_open, patch
 
 import pytest
 
-from mosa import main
+from mosa import auth, main
+
+
+def _as_user(name):
+    # /auth/me also admits users without access, through its own dependency.
+    main.app.dependency_overrides[main.get_current_user] = lambda: name
+    main.app.dependency_overrides[auth.get_user_without_access] = lambda: name
 
 
 # Override auth
 @pytest.fixture(autouse=True)
 def override_auth():
-    main.app.dependency_overrides[main.get_current_user] = lambda: "testuser"
+    _as_user("testuser")
     yield
     main.app.dependency_overrides = {}
 
@@ -17,7 +23,7 @@ def test_missing_directory_grants_no_privileges(client, monkeypatch, tmp_path):
     monkeypatch.setenv("USER_ROLES_PATH", str(tmp_path / "missing"))
     assert client.get("/api/settings/roles").status_code == 403
     assert client.get("/auth/me").json() == {
-        "username": "testuser", "role": "ANALYST", "teams": [], "sysadmin": False,
+        "username": "testuser", "access": "granted", "role": "ANALYST", "teams": [], "sysadmin": False,
     }
 
 
@@ -29,12 +35,12 @@ def test_admin_can_assign_independent_permissions(client, monkeypatch, tmp_path)
         "reviewer": "REVIEWER",
     }
     assert client.put("/api/settings/roles", json=directory).json()["status"] == "success"
-    main.app.dependency_overrides[main.get_current_user] = lambda: "manager"
+    _as_user("manager")
     assert client.get("/api/settings/roles").json() == directory
     assert client.get("/auth/me").json() == {
-        "username": "manager", "sysadmin": True, "role": "ANALYST", "teams": ["Inventory"],
+        "username": "manager", "access": "granted", "sysadmin": True, "role": "ANALYST", "teams": ["Inventory"],
     }
-    main.app.dependency_overrides[main.get_current_user] = lambda: "reviewer"
+    _as_user("reviewer")
     assert client.get("/auth/me").json()["role"] == "REVIEWER"
     assert client.put("/api/settings/roles", json={}).status_code == 403
 

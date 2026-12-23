@@ -466,6 +466,130 @@ class AccessTokenStore:
             ).fetchall()
         return int(rows[0]["version"])
 
+    # -- assigned access (ADR 0042) -------------------------------------------
+
+    def session_access(self, username: str) -> tuple[int, bool]:
+        """The user's session version and whether they are blocked, read together."""
+        with self._lock, closing(self._connect()) as connection:
+            blocked = connection.execute(
+                "SELECT 1 FROM access_blocks WHERE username = ?", (username,)
+            ).fetchone()
+            return self._session_version(connection, username), blocked is not None
+
+    def is_blocked(self, username: str) -> bool:
+        with self._lock, closing(self._connect()) as connection:
+            return connection.execute(
+                "SELECT 1 FROM access_blocks WHERE username = ?", (username,)
+            ).fetchone() is not None
+
+    def blocks(self) -> dict[str, dict[str, str]]:
+        with self._lock, closing(self._connect()) as connection:
+            return {
+                row["username"]: {"blocked_by": row["blocked_by"], "blocked_at": row["blocked_at"], "reason": row["reason"]}
+                for row in connection.execute("SELECT * FROM access_blocks ORDER BY username")
+            }
+
+    @staticmethod
+    def _access_audit(connection: sqlite3.Connection, actor: str, action: str, subject: str,
+                      detail: dict[str, Any], now: str) -> None:
+        connection.execute(
+            "INSERT INTO access_audit (occurred_at, actor, action, subject, detail_json) VALUES (?, ?, ?, ?, ?)",
+            (now, actor, action, subject, json.dumps(detail, sort_keys=True)),
+        )
+
+    def block(self, username: str, *, by: str, reason: str, now: datetime | None = None) -> bool:
+        """Block a user, end their sessions and record it. False if already blocked."""
+        stamp = _iso(now or datetime.now(UTC))
+        with self._lock, closing(self._connect()) as connection, connection:
+            inserted = connection.execute(
+                "INSERT INTO access_blocks (username, blocked_by, blocked_at, reason) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(username) DO NOTHING",
+                (username, by, stamp, reason),
+            ).rowcount
+            if not inserted:
+                return False
+            connection.execute(
+                """
+                INSERT INTO session_versions (username, version, revoked_at) VALUES (?, 1, ?)
+                ON CONFLICT(username) DO UPDATE SET version = version + 1, revoked_at = excluded.revoked_at
+                """,
+                (username, stamp),
+            )
+            self._access_audit(connection, by, "blocked", username, {"reason": reason}, stamp)
+            return True
+
+    def unblock(self, username: str, *, by: str, now: datetime | None = None) -> bool:
+        stamp = _iso(now or datetime.now(UTC))
+        with self._lock, closing(self._connect()) as connection, connection:
+            removed = connection.execute("DELETE FROM access_blocks WHERE username = ?", (username,)).rowcount
+            if removed:
+                self._access_audit(connection, by, "unblocked", username, {}, stamp)
+            return bool(removed)
+
+    def record_access_changes(self, actor: str, changes: Iterable[dict[str, Any]], *,
+                              revoke: Iterable[str] = (), now: datetime | None = None) -> None:
+        """Record access changes and end the sessions of ``revoke`` in one transaction."""
+        stamp = _iso(now or datetime.now(UTC))
+        with self._lock, closing(self._connect()) as connection, connection:
+            for username in dict.fromkeys(revoke):
+                connection.execute(
+                    """
+                    INSERT INTO session_versions (username, version, revoked_at) VALUES (?, 1, ?)
+                    ON CONFLICT(username) DO UPDATE SET version = version + 1, revoked_at = excluded.revoked_at
+                    """,
+                    (username, stamp),
+                )
+            for change in changes:
+                detail = {key: value for key, value in change.items() if key not in ("action", "subject")}
+                self._access_audit(connection, actor, change["action"], change.get("subject", ""), detail, stamp)
+
+    def has_access_audit(self, action: str) -> bool:
+        with self._lock, closing(self._connect()) as connection:
+            return connection.execute(
+                "SELECT 1 FROM access_audit WHERE action = ? LIMIT 1", (action,)
+            ).fetchone() is not None
+
+    def last_access_audit(self, action: str) -> dict[str, Any] | None:
+        with self._lock, closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT * FROM access_audit WHERE action = ? ORDER BY audit_id DESC LIMIT 1", (action,)
+            ).fetchone()
+        return self._access_audit_entry(row) if row else None
+
+    @staticmethod
+    def _access_audit_entry(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["audit_id"],
+            "occurred_at": row["occurred_at"],
+            "actor": row["actor"],
+            "action": row["action"],
+            "subject": row["subject"],
+            "detail": json.loads(row["detail_json"]),
+        }
+
+    def list_access_audit(self, *, subject: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit), 500))
+        query, params = "SELECT * FROM access_audit", []
+        if subject is not None:
+            query += " WHERE subject = ?"
+            params.append(subject)
+        query += " ORDER BY audit_id DESC LIMIT ?"
+        params.append(limit)
+        with self._lock, closing(self._connect()) as connection:
+            return [self._access_audit_entry(row) for row in connection.execute(query, params)]
+
+    def dismiss_pending(self, username: str, *, now: datetime | None = None) -> None:
+        with self._lock, closing(self._connect()) as connection, connection:
+            connection.execute(
+                "INSERT INTO pending_dismissals (username, dismissed_at) VALUES (?, ?) "
+                "ON CONFLICT(username) DO UPDATE SET dismissed_at = excluded.dismissed_at",
+                (username, _iso(now or datetime.now(UTC))),
+            )
+
+    def pending_dismissals(self) -> dict[str, str]:
+        with self._lock, closing(self._connect()) as connection:
+            return {row["username"]: row["dismissed_at"] for row in connection.execute("SELECT * FROM pending_dismissals")}
+
     def record_audit(
         self,
         *,

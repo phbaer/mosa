@@ -17,8 +17,15 @@ from fastapi import (
     Response,
     UploadFile,
 )
+from pydantic import BaseModel, Field, field_validator
 
-from . import assessment_emails, auth, managed_feed_findings, workspace_cleanup
+from . import (
+    assessment_emails,
+    auth,
+    managed_feed_findings,
+    user_access,
+    workspace_cleanup,
+)
 from .access_token_services import access_token_store
 from .backup_routes import backup_router
 from .behaviour_settings import BehaviourSetting, ticket_required_states
@@ -317,6 +324,31 @@ def _register_team_group_routes(
         )
 
 
+logger = logging.getLogger(__name__)
+
+
+class _AccessSubject(BaseModel, extra="forbid"):
+    username: str = Field(min_length=1, max_length=256)
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _strip(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class _AccessGrant(_AccessSubject):
+    role: str = Field(default="ANALYST", pattern="^(ANALYST|REVIEWER)$")
+
+
+class _AccessBlock(_AccessSubject):
+    reason: str = Field(min_length=1, max_length=user_access.MAX_REASON_LENGTH)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _strip_reason(cls, value):
+        return " ".join(value.split()) if isinstance(value, str) else value
+
+
 def _register_role_routes(
     router: APIRouter,
     deps: SettingsRouteDeps,
@@ -416,6 +448,33 @@ def _register_role_routes(
         response.headers["ETag"] = revision(directory)
         return directory
 
+    async def write_directory(user: str, *, payload: Any = None, content: bytes | None = None) -> dict[str, str]:
+        """Write the directory, record what changed and end the sessions of
+        users who lost access (ADR 0042). Call under ``edit_lock``."""
+        before = deps.load_user_roles()
+        after = payload
+        if content is not None:
+            try:
+                after = json.loads(content)
+            except ValueError:
+                after = None  # _write reports the invalid JSON
+        if user_access.removes_own_access(user, before, after):
+            raise HTTPException(422, "You cannot remove your own access; ask another system administrator")
+        target_path = deps.get_user_roles_path()
+        result = await _write(deps, "user_roles", target_path, f"User roles updated at {target_path}",
+                              payload=payload, content=content)
+        if result["status"] != "success":
+            return result
+        changes, revoke = user_access.directory_changes(before, after)
+        if changes:
+            try:
+                await asyncio.to_thread(access_token_store.record_access_changes, user, changes, revoke=revoke)
+            except Exception:
+                # The directory is written and access is checked per request,
+                # so the removed users are already refused.
+                logger.exception("Could not record user directory changes by %s", user)
+        return result
+
     @router.post("/settings/roles", responses=forbidden_response)
     async def upload_roles(
         file: Annotated[UploadFile, File(...)],
@@ -423,17 +482,10 @@ def _register_role_routes(
         user: CurrentUser,
     ):
         _require_sysadmin(deps, user, "Only system administrators can modify roles")
-        target_path = deps.get_user_roles_path()
         content = await _read_settings_upload(file)
         async with edit_lock:
             _require_sysadmin(deps, user, "Only system administrators can modify roles")
-            return await _write(
-                deps,
-                "user_roles",
-                target_path,
-                f"User roles updated at {target_path}",
-                content=content,
-            )
+            return await write_directory(user, content=content)
 
     @router.put("/settings/roles", responses=forbidden_response)
     async def update_roles(
@@ -446,14 +498,72 @@ def _register_role_routes(
             _require_sysadmin(deps, user, "Only system administrators can modify roles")
             if if_match is not None and if_match != revision(deps.load_user_roles()):
                 raise HTTPException(412, "User assignments changed. Reload before saving.")
-            target_path = deps.get_user_roles_path()
-            return await _write(
-                deps,
-                "user_roles",
-                target_path,
-                f"User roles updated at {target_path}",
-                payload=roles,
-            )
+            return await write_directory(user, payload=roles)
+
+    SessionUser = Annotated[str, Depends(auth.get_session_user)]
+
+    def access_overview() -> dict[str, Any]:
+        roles = deps.load_user_roles()
+        return {
+            "mode": user_access.access_mode(),
+            "pending": user_access.pending_users(access_token_store, roles),
+            "blocked": access_token_store.blocks(),
+            "bootstrap_sysadmin": user_access.bootstrap_sysadmin(),
+        }
+
+    @router.get("/settings/access", responses=forbidden_response)
+    async def get_access(user: SessionUser):
+        _require_sysadmin(deps, user, "Only system administrators can view access")
+        return await asyncio.to_thread(access_overview)
+
+    @router.post("/settings/access/grant", responses=forbidden_response)
+    async def grant_access(body: _AccessGrant, user: SessionUser):
+        async with edit_lock:
+            _require_sysadmin(deps, user, "Only system administrators can grant access")
+            directory = deps.load_user_roles() or {}
+            if not isinstance(directory, dict):
+                raise HTTPException(409, "The user directory is not a JSON object; fix it first")
+            if user_access.is_granted(body.username, directory):
+                raise HTTPException(409, f"{body.username} already has access")
+            result = await write_directory(user, payload={**directory, body.username: {"role": body.role}})
+            if result["status"] != "success":
+                raise HTTPException(422, result["message"])
+        return await asyncio.to_thread(access_overview)
+
+    @router.post("/settings/access/dismiss", responses=forbidden_response)
+    async def dismiss_pending(body: _AccessSubject, user: SessionUser):
+        _require_sysadmin(deps, user, "Only system administrators can dismiss pending users")
+        await asyncio.to_thread(access_token_store.dismiss_pending, body.username)
+        return await asyncio.to_thread(access_overview)
+
+    @router.post("/settings/access/block", responses=forbidden_response)
+    async def block_user(body: _AccessBlock, user: SessionUser):
+        _require_sysadmin(deps, user, "Only system administrators can block users")
+        if body.username == user:
+            raise HTTPException(422, "You cannot block your own account")
+        if body.username == user_access.bootstrap_sysadmin():
+            raise HTTPException(422, "The bootstrap sysadmin (MOSA_BOOTSTRAP_SYSADMIN) cannot be blocked")
+        if not await asyncio.to_thread(access_token_store.block, body.username, by=user, reason=body.reason):
+            raise HTTPException(409, f"{body.username} is already blocked")
+        logger.info("%s blocked %s", user, body.username)
+        return await asyncio.to_thread(access_overview)
+
+    @router.post("/settings/access/unblock", responses=forbidden_response)
+    async def unblock_user(body: _AccessSubject, user: SessionUser):
+        _require_sysadmin(deps, user, "Only system administrators can unblock users")
+        if not await asyncio.to_thread(access_token_store.unblock, body.username, by=user):
+            raise HTTPException(404, f"{body.username} is not blocked")
+        logger.info("%s unblocked %s", user, body.username)
+        return await asyncio.to_thread(access_overview)
+
+    @router.get("/settings/access/audit", responses=forbidden_response)
+    async def access_audit(
+        user: SessionUser,
+        subject: Annotated[str | None, Query(max_length=256)] = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ):
+        _require_sysadmin(deps, user, "Only system administrators can view the access record")
+        return {"entries": await asyncio.to_thread(access_token_store.list_access_audit, subject=subject, limit=limit)}
 
     @router.get("/settings/sso-users", responses=forbidden_response)
     async def get_sso_users(user: Annotated[str, Depends(auth.get_session_user)]):

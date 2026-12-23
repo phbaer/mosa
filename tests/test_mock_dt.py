@@ -270,3 +270,23 @@ def test_demo_code_evidence_matches_the_inventory_finding_and_is_repeatable(tmp_
     assert target["finding_uuid"] == finding["matrix"]
     assert record["suggested_state"] == "NOT_AFFECTED"
     assert store.list_applications([record["evidence_id"]]) == []
+
+
+def test_mock_sign_in_offers_a_user_nobody_has_granted():
+    """The local stack needs someone who lands on the pending page (ADR 0042)."""
+    client = TestClient(mock_dt.app)
+    page = client.get(
+        "/auth/authorize",
+        params={
+            "client_id": "mock_id",
+            "redirect_uri": "http://localhost/auth/callback",
+            "response_type": "code",
+            "scope": "openid",
+            "code_challenge": pkce_challenge("c" * 64),
+            "code_challenge_method": "S256",
+        },
+    )
+
+    assert page.status_code == 200
+    assert 'name="username" value="newcomer"' in page.text
+    assert "Continue as a new user" in page.text

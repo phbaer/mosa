@@ -15,7 +15,13 @@ from mosa import main
 # The dependencies that answer 401 without a signed-in user (``mosa/auth.py``).
 # Named, not imported: a test that reloads the module gives the functions a
 # new identity, and every route would then look open.
-USER_DEPENDENCIES = {("mosa.auth", "get_current_user"), ("mosa.auth", "get_session_user")}
+USER_DEPENDENCIES = {
+    ("mosa.auth", "get_current_user"),
+    ("mosa.auth", "get_session_user"),
+    # Also admits a signed-in user without access (ADR 0042); see below.
+    ("mosa.auth", "get_user_without_access"),
+}
+WITHOUT_ACCESS = ("mosa.auth", "get_user_without_access")
 
 # (method, path) -> why no signed-in user is asked for.
 OPEN_ROUTES = {
@@ -96,3 +102,10 @@ def test_the_sbom_tree_and_dependency_chains_take_a_user():
         "GET",
         "/api/project/{project_uuid}/component/{component_uuid}/dependency-chains",
     ) not in open_routes
+
+
+def test_only_the_pending_page_admits_users_without_access():
+    """A signed-in user without access (ADR 0042) reaches /auth/me and
+    nothing else: every other route refuses them with 403."""
+    admitting = {key for key, route in _routes() if WITHOUT_ACCESS in set(_dependency_calls(route.dependant))}
+    assert admitting == {("GET", "/auth/me")}

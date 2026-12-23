@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from . import auth, database_maintenance, system_settings, system_timers
+from . import auth, database_maintenance, system_settings, system_timers, user_access
 from .version import VERSION
 
 
@@ -48,6 +48,8 @@ def system_router(is_sysadmin):
             "databases": databases,
             "unmanaged_files": unmanaged,
             "vacuum_policy": system_settings.vacuum_policy(),
+            # ADR 0042: "open" lets everyone the identity provider admits read all data.
+            "access_mode": user_access.access_mode(),
         }
 
     @router.put("/timers/{name}")

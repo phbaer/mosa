@@ -4,6 +4,7 @@ import { projectListMessages } from './projectListMessages'
 import { directProjectMessages } from './directProjectMessages'
 import { vulnerabilityCheckMessages } from './vulnerabilityCheckMessages'
 import { automationMessages } from './automationMessages'
+import { accessMessages } from './accessMessages'
 import { statisticsMessages } from './statisticsMessages'
 
 export const supportedLocales = ['en-GB', 'de', 'fr', 'es'] as const
@@ -112,6 +113,7 @@ export const i18n = createI18n({
             directProjects: directProjectMessages['en-GB'],
             vulnerabilityCheck: vulnerabilityCheckMessages['en-GB'],
             automation: automationMessages['en-GB'],
+            access: accessMessages['en-GB'],
             statistics: statisticsMessages['en-GB'],
             nav: {
                 allProjects: 'All Projects',
@@ -494,6 +496,7 @@ export const i18n = createI18n({
             directProjects: directProjectMessages.de,
             vulnerabilityCheck: vulnerabilityCheckMessages.de,
             automation: automationMessages.de,
+            access: accessMessages.de,
             statistics: statisticsMessages.de,
             nav: {
                 allProjects: 'Alle Projekte', findings: 'Befunde', account: 'Konto',
@@ -710,6 +713,7 @@ export const i18n = createI18n({
             directProjects: directProjectMessages.fr,
             vulnerabilityCheck: vulnerabilityCheckMessages.fr,
             automation: automationMessages.fr,
+            access: accessMessages.fr,
             statistics: statisticsMessages.fr,
             nav: {
                 allProjects: 'Tous les projets', findings: 'Vulnérabilités', account: 'Compte',
@@ -926,6 +930,7 @@ export const i18n = createI18n({
             directProjects: directProjectMessages.es,
             vulnerabilityCheck: vulnerabilityCheckMessages.es,
             automation: automationMessages.es,
+            access: accessMessages.es,
             statistics: statisticsMessages.es,
             nav: {
                 allProjects: 'Todos los proyectos', findings: 'Hallazgos', account: 'Cuenta',

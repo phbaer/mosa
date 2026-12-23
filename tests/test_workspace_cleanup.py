@@ -6,6 +6,8 @@ from mosa import main
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    # The settings files resolve from the working directory, as in a deployment.
+    monkeypatch.delenv("USER_ROLES_PATH")
     data = tmp_path / "data"
     data.mkdir()
     monkeypatch.setenv("MOSA_DT_CACHE_PATH", str(data / "dt_cache"))

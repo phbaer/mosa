@@ -9,6 +9,14 @@ import pytest
 from mosa import main
 from mosa.access_token_services import access_token_store
 from mosa.mcp_server import McpServerDeps, McpToolError, McpToolService
+from tests.helpers import grant_access
+
+
+@pytest.fixture(autouse=True)
+def _granted_users(user_directory):
+    # The users these tests sign in as may use mosa (ADR 0042).
+    grant_access("alice", "rita")
+
 
 VECTOR = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N"
 EXISTING = (

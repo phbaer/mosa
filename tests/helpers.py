@@ -1,5 +1,7 @@
 """Helpers shared by tests that drive the application through its API."""
 
+import json
+import os
 import time
 
 from mosa import main
@@ -43,3 +45,18 @@ def wait_for_bulk_workflow_task(test_client, task_id: str, *, timeout: float = 3
             return status
         time.sleep(0.02)
     raise AssertionError(f"Bulk workflow task did not finish in {timeout}s: {status}")
+
+
+def grant_access(*usernames: str, role: str = "ANALYST") -> None:
+    """Give users an entry in the user directory, so they may use mosa
+    (ADR 0042). Entries that exist are kept as they are."""
+    path = os.environ["USER_ROLES_PATH"]
+    try:
+        with open(path, encoding="utf-8") as handle:
+            directory = json.load(handle)
+    except FileNotFoundError:
+        directory = {}
+    for name in usernames:
+        directory.setdefault(name, {"role": role})
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(directory, handle)

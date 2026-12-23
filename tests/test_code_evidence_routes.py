@@ -3,6 +3,7 @@ from unittest.mock import patch
 import pytest
 
 from mosa import main
+from tests.helpers import grant_access
 
 
 @pytest.fixture(autouse=True)
@@ -117,6 +118,7 @@ def test_code_evidence_withdraw_refuses_access_tokens(client, monkeypatch):
 
     monkeypatch.setenv("MOSA_ACCESS_TOKENS_ENABLED", "true")
     record = _evidence(author="alice")
+    grant_access("alice")
     _token, plain = access_token_store.create(
         username="alice", name="bot", scopes=["read", "write"]
     )

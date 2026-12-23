@@ -501,6 +501,20 @@ class SqliteDumpTarget:
             "VALUES (:username, :email, :first_login_at, :last_login_at)", record,
         )
 
+    def _write_access_block(self, record: dict[str, Any]) -> None:
+        self._db(ACCESS_TOKEN_MIGRATION_NAMESPACE).execute(
+            "INSERT INTO access_blocks (username, blocked_by, blocked_at, reason) "
+            "VALUES (:username, :blocked_by, :blocked_at, :reason)", record,
+        )
+
+    def _write_access_audit(self, record: dict[str, Any]) -> None:
+        self._db(ACCESS_TOKEN_MIGRATION_NAMESPACE).execute(
+            "INSERT INTO access_audit (audit_id, occurred_at, actor, action, subject, detail_json) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (record["audit_id"], record["occurred_at"], record["actor"], record["action"], record["subject"],
+             json.dumps(record["detail"], sort_keys=True)),
+        )
+
     def _write_session_version(self, record: dict[str, Any]) -> None:
         record = as_restored("session_version", record)
         self._db(ACCESS_TOKEN_MIGRATION_NAMESPACE).execute(

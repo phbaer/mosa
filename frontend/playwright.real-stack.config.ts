@@ -40,6 +40,9 @@ export default defineConfig({
                 MOSA_OIDC_CLIENT_SECRET: 'mock_secret',
                 MOSA_OIDC_REDIRECT_URI: baseURL + '/auth/callback',
                 MOSA_SSVC_ENRICHMENT_ENABLED: 'false',
+                // Signing in no longer grants access (ADR 0042): the mock
+                // sign-in's users are granted in this fixture directory.
+                USER_ROLES_PATH: 'test_setup/user_roles.json',
                 MOSA_SESSION_SECRET_KEY: randomBytes(32).toString('hex'),
             }),
         ],

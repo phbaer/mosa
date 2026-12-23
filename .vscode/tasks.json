@@ -1,0 +1,14 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "mosa: Seed local users",
+            "detail": "Grant the mock sign-in's analyst and reviewer in data/user_roles.json (test_setup/README.md)",
+            "type": "shell",
+            "command": "uv run python -m test_setup.seed_user_roles",
+            "options": { "cwd": "${workspaceFolder}" },
+            "presentation": { "reveal": "silent" },
+            "problemMatcher": []
+        }
+    ]
+}

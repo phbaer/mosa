@@ -91,6 +91,8 @@ ENTITIES: dict[str, EntitySpec] = {
         EntitySpec("account_profile", ACCESS_TOKEN_MIGRATION_NAMESPACE, "account_profiles", GROUP_RECORD, lambda r: r["username"]),
         EntitySpec("sso_user", ACCESS_TOKEN_MIGRATION_NAMESPACE, "sso_users", GROUP_RECORD, lambda r: r["username"]),
         EntitySpec("session_version", ACCESS_TOKEN_MIGRATION_NAMESPACE, "session_versions", GROUP_RECORD, lambda r: r["username"]),
+        EntitySpec("access_block", ACCESS_TOKEN_MIGRATION_NAMESPACE, "access_blocks", GROUP_RECORD, lambda r: r["username"]),
+        EntitySpec("access_audit", ACCESS_TOKEN_MIGRATION_NAMESPACE, "access_audit", GROUP_RECORD, lambda r: r["audit_id"]),
         EntitySpec("saved_view", SAVED_VIEWS_MIGRATION_NAMESPACE, "saved_views", GROUP_RECORD, lambda r: r["code"]),
         EntitySpec("saved_view_default", SAVED_VIEWS_MIGRATION_NAMESPACE, "saved_view_defaults", GROUP_RECORD, lambda r: (r["subject_kind"], r["subject"], r["project"])),
         EntitySpec("direct_project", SBOM_UPLOADS_MIGRATION_NAMESPACE, "direct_projects", GROUP_RECORD, lambda r: r["name"]),
@@ -145,6 +147,8 @@ TABLE_MAP: dict[str, str] = {
     # rebuilds it (unknown digests are stored without counting a change).
     "sync_versions": "excluded: per-version sync state, rebuilt by the next reads from Dependency-Track",
     "finding_lifecycle_metadata": "marker: the one-time presence backfill; a restore writes it as done",
+    # ADR 0042: a dismissal only hides a pending sign-in from the list.
+    "pending_dismissals": "excluded: dismissed pending sign-ins are listed again after a restore",
 }
 
 _KEY = {
@@ -381,6 +385,13 @@ COLUMN_MAP: dict[str, dict[str, str]] = {
         "backlog_teams_json": field("account_profile", "backlog_teams"),
     },
     "sso_users": {column: field("sso_user", column) for column in ("username", "email", "first_login_at", "last_login_at")},
+    "access_blocks": {
+        column: field("access_block", column) for column in ("username", "blocked_by", "blocked_at", "reason")
+    },
+    "access_audit": {
+        **{column: field("access_audit", column) for column in ("audit_id", "occurred_at", "actor", "action", "subject")},
+        "detail_json": field("access_audit", "detail"),
+    },
     "session_versions": {
         column: field("session_version", column)
         for column in ("username", "version", "revoked_at")

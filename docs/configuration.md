@@ -94,7 +94,8 @@ Notes for administrators:
 | `MOSA_GROUP_DETAIL_MAX_PENDING` | Queued detail hydration and dependency jobs. Further requests receive HTTP 429 | `8` |
 | `TEAM_MAPPING_PATH` | Team mapping, organised by team ([format](assessment-model.md#team-mapping)). It names a project by its ID, a direct project as `direct:<name>` ([ADR 0027](adr/0027-project-id-label-type.md)) | `data/team_mapping.json` |
 | `TEAM_GROUPS_PATH` | Nested team-group definitions | `data/team_groups.json` |
-| `MOSA_BOOTSTRAP_SYSADMIN` | Operator-designated system administrator (exact OIDC subject) | unset |
+| `MOSA_BOOTSTRAP_SYSADMIN` | Operator-designated system administrator (exact OIDC subject). Always has access and cannot be blocked | unset |
+| `MOSA_ACCESS_MODE` | Who may use mosa after signing in ([ADR 0042](adr/0042-access-for-assigned-users-only.md)): `assigned`, only users in the user directory; `open`, every signed-in user is an analyst. Any other value stops startup | `assigned` |
 | `USER_ROLES_PATH` | User directory keyed by OIDC subject | `data/user_roles.json` |
 | `RESCORE_RULES_PATH` | CVSS transition rules | `data/rescore_rules.json` |
 
@@ -281,9 +282,8 @@ Under **My profile**, a signed-in user can copy their ID, see their email and ro
 
 The browser session reads its own profile with `GET /auth/profile`. Use `PUT /auth/profile/teams` with `{"teams":["Core"]}` to choose defaults or `{"teams":null}` to reset. For pictures, `PUT /auth/profile/picture` accepts a 96 × 96 grid of RGBA bytes in row order as `application/octet-stream`. A `DELETE /auth/profile/picture` request restores the initials. These endpoints use the signed-in subject.
 
-Existing string entries retain their review role. A missing file or unlisted user defaults
-to analyst. Installations that relied on a missing file for review rights should configure
-their reviewers before upgrading. An example directory:
+Existing string entries retain their review role. An entry without a role is an analyst.
+An example directory:
 
 ```json
 {
@@ -299,6 +299,50 @@ Administrators can also read or replace the directory through
 `ETag` as `If-Match` on PUT to detect concurrent edits. A stale revision
 returns HTTP 412 and preserves the newer assignments. The settings editor uses
 this check automatically.
+
+#### Who may use mosa
+
+Signing in proves who someone is; it does not grant access
+([ADR 0042](adr/0042-access-for-assigned-users-only.md)). A user may use mosa when the
+directory has an entry for them, or when they are `MOSA_BOOTSTRAP_SYSADMIN`. Everyone
+else the identity provider admits sees *Your access is pending* and can only sign out;
+every other route answers 403. Their sign-in is recorded, and sysadmins see them under
+**Settings → User Roles → Waiting for access**, where they grant the analyst or the
+reviewer role, or dismiss the entry until the user signs in again. A user can also be
+granted before the first sign-in by adding their subject.
+
+Access is checked on every request, also for personal access tokens and MCP tokens,
+which work only while their owner has access. Removing an entry ends the user's sessions
+at once. **Block** overrides the directory: it needs a reason, ends the user's sessions,
+and stops their tokens. A sysadmin cannot block or remove their own access, and the
+bootstrap sysadmin cannot be blocked. Blocks are kept in the identity database, not in
+`user_roles.json`, so an edit of the file cannot lift one.
+
+Every grant, removal, role change and block, the upgrade grant below and every change of
+`MOSA_ACCESS_MODE` is recorded with who made it and when. Sysadmins read the record under
+**Access record** on the same tab. The blocks and the record are in instance backups.
+
+The sysadmin API, for a browser session only:
+
+| Request | Effect |
+| :--- | :--- |
+| `GET /api/settings/access` | The mode, the users waiting for access, the blocks and the bootstrap sysadmin |
+| `POST /api/settings/access/grant` `{"username": "…", "role": "ANALYST"}` | Adds a directory entry; `REVIEWER` is the other role |
+| `POST /api/settings/access/dismiss` `{"username": "…"}` | Hides a waiting user until their next sign-in |
+| `POST /api/settings/access/block` `{"username": "…", "reason": "…"}` | Blocks a user |
+| `POST /api/settings/access/unblock` `{"username": "…"}` | Lifts a block |
+| `GET /api/settings/access/audit?subject=…&limit=100` | The access record, newest first |
+
+**Upgrading.** The first start of this release grants the analyst role to every identity
+that signed in before and has no entry yet, so nobody who uses mosa loses access. It runs
+once; the record names who it granted. If `user_roles.json` cannot be read as a JSON
+object, mosa logs an error, leaves those users waiting, and tries again at the next start.
+Restoring a dump of an older release grants its users again in the same way.
+
+`MOSA_ACCESS_MODE=open` restores the earlier rule that every signed-in user is an analyst.
+The System and User Roles pages then warn that anyone the identity provider admits can read
+all data. Prefer restricting who may sign in to mosa's client in the identity provider as
+well: both together are defence in depth.
 
 #### Automation users and SBOM upload tokens
 

@@ -32,3 +32,17 @@ export const notifyAuthExpired = () => {
 export const resetAuthExpiredNotification = () => {
     expirationNotified = false
 }
+
+export const ACCESS_LOST_EVENT = 'mosa:access-lost'
+let accessLossNotified = false
+
+/** The server refused a request because the user has no access (ADR 0042). */
+export const notifyAccessLost = () => {
+    if (accessLossNotified || typeof window === 'undefined') return
+    accessLossNotified = true
+    window.dispatchEvent(new Event(ACCESS_LOST_EVENT))
+}
+
+export const resetAccessLostNotification = () => {
+    accessLossNotified = false
+}

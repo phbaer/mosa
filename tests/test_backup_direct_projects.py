@@ -110,7 +110,7 @@ def source(tmp_path, monkeypatch):
 
 def test_uploads_are_records_with_their_bytes(source):
     result = export_dump()
-    assert result.manifest["format_minor"] == 7
+    assert result.manifest["format_minor"] >= 7
     assert (result.records["direct_project"], result.records["sbom_upload"], result.records["sbom_root_override"]) == (2, 5, 1)
     assert [record["name"] for record in _records(result.path, "direct_project")] == ["Billing Service", "shop"]
     uploads = _records(result.path, "sbom_upload")

@@ -174,4 +174,23 @@ describe('api.ts initialization', () => {
 
         Object.defineProperty(window, 'location', { value: originalLocation });
     })
+
+    it('reports a refused access as lost access, and an expired session as expired', async () => {
+        vi.doMock('../env', () => ({ getRuntimeConfig: (_key: string, def: string) => def }))
+        const notifyAccessLost = vi.fn()
+        const notifyAuthExpired = vi.fn()
+        vi.doMock('../authSession', () => ({ notifyAccessLost, notifyAuthExpired }))
+        await import('../api')
+        const axios = (await import('axios')).default
+        const client = vi.mocked(axios.create).mock.results[0]!.value
+        const onError = client.interceptors.response.use.mock.calls[0][1]
+
+        await expect(onError({ response: { status: 403, headers: { 'x-mosa-access': 'pending' } } })).rejects.toBeDefined()
+        expect(notifyAccessLost).toHaveBeenCalledTimes(1)
+        // A 403 for anything else, such as a missing role, is an ordinary refusal.
+        await expect(onError({ response: { status: 403, headers: {} } })).rejects.toBeDefined()
+        expect(notifyAccessLost).toHaveBeenCalledTimes(1)
+        await expect(onError({ response: { status: 401, headers: {} } })).rejects.toBeDefined()
+        expect(notifyAuthExpired).toHaveBeenCalledTimes(1)
+    })
 })

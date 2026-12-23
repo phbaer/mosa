@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from . import assessment_emails as email_policy
-from . import outbound_tls, production_security
+from . import outbound_tls, production_security, user_access
 from .access_token_services import (
     SCOPE_READ,
     AccessToken,
@@ -135,6 +135,8 @@ if production_security.PACKAGED:
 # Refuses a missing, placeholder, or short signing key. mosa.boot checks it
 # before loading the app too; this covers serving mosa.main:app directly.
 session_config = load_session_config()
+# Refuses an unknown MOSA_ACCESS_MODE before anything is served (ADR 0042).
+user_access.access_mode()
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
@@ -454,7 +456,22 @@ async def logout(request: Request):
     return response
 
 
-async def _session_user(request: Request) -> str:
+def _no_access(state: str) -> HTTPException:
+    # The header lets the browser show the pending page instead of an error.
+    if state == user_access.BLOCKED:
+        return HTTPException(status_code=403, detail="Your access to mosa is blocked",
+                             headers={"X-Mosa-Access": state})
+    return HTTPException(status_code=403, detail="Your access to mosa is pending: ask a system administrator",
+                         headers={"X-Mosa-Access": state})
+
+
+async def _session_user(request: Request, *, without_access: bool = False) -> str:
+    """The user of a valid session who may use mosa (ADR 0042).
+
+    ``without_access`` also admits a signed-in user who has no access, pending
+    or blocked, for the route the pending page reads; ``request.state.access``
+    then says which.
+    """
     if auth_settings.DEV_DISABLE_AUTH:
         return "devuser"
 
@@ -467,8 +484,8 @@ async def _session_user(request: Request) -> str:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
     try:
-        current = await asyncio.to_thread(
-            access_token_store.session_version, claims.username
+        current, blocked = await asyncio.to_thread(
+            access_token_store.session_access, claims.username
         )
     except sqlite3.Error as exc:
         logger.exception("Session version lookup failed")
@@ -482,6 +499,11 @@ async def _session_user(request: Request) -> str:
     if is_automation_user(claims.username):
         # Marked as an automation user after this session began (ADR 0025).
         raise HTTPException(status_code=403, detail="This identity is an automation user and cannot use a session")
+    state = user_access.access_state(claims.username, blocked=blocked)
+    if state != user_access.GRANTED:
+        if not without_access:
+            raise _no_access(state)
+        request.state.access = state
 
     if needs_refresh(claims, config=session_config):
         request.state.refreshed_session_token = issue_session_token(
@@ -547,6 +569,9 @@ async def authenticate_access_token(plain: str) -> AccessToken:
             detail="Invalid, expired, or revoked access token",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    # A token works only while its owner may use mosa (ADR 0042).
+    if not await asyncio.to_thread(user_access.has_access, access_token_store, record.username):
+        raise HTTPException(status_code=403, detail="The owner of this access token has no access to mosa")
     return record
 
 
@@ -609,9 +634,22 @@ def assessment_emails(body: AssessmentParticipants, user: str = Depends(get_sess
     return email_policy.participant_emails(body.usernames)
 
 
+async def get_user_without_access(request: Request):
+    """As get_current_user, but also admits a signed-in user without access."""
+    if _bearer_access_token(request) is not None:
+        return await get_current_user(request)
+    user = await _session_user(request, without_access=True)
+    # Only users with access count as activity.
+    return user if getattr(request.state, "access", None) else _note_request(user)
+
+
 @router.get("/me")
-async def get_user_info(request: Request, user: str = Depends(get_current_user)):
-    info = {"username": user, **get_user_profile(user)}
+async def get_user_info(request: Request, user: str = Depends(get_user_without_access)):
+    state = getattr(request.state, "access", None)
+    if state is not None:
+        # Nothing but who they are: the pending page shows it with sign-out.
+        return {"username": user, "access": state}
+    info = {"username": user, "access": user_access.GRANTED, **get_user_profile(user)}
     if not getattr(request.state, "access_token", None):
         if (await asyncio.to_thread(email_policy.settings))["display"]:
             info["show_assessment_emails"] = True

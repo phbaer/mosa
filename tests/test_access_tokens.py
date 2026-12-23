@@ -14,6 +14,13 @@ from mosa.access_token_services import (
     forwardable_bearer,
     sbom_upload_scope,
 )
+from tests.helpers import grant_access
+
+
+@pytest.fixture(autouse=True)
+def _granted_users(user_directory):
+    # The users these tests sign in as may use mosa (ADR 0042).
+    grant_access("alice", "bob", "a", "b")
 
 
 @pytest.fixture

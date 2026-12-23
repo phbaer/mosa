@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mosa:dump:1:access_audit",
+  "title": "mosa.dump.access_audit/1: one change of who may use mosa (ADR 0042)",
+  "type": "object",
+  "properties": {
+    "audit_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "occurred_at": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/timestamp"
+    },
+    "actor": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "action": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "subject": {
+      "type": "string"
+    },
+    "detail": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "audit_id",
+    "occurred_at",
+    "actor",
+    "action",
+    "subject",
+    "detail"
+  ],
+  "additionalProperties": false
+}
