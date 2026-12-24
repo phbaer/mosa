@@ -169,9 +169,9 @@ def test_grouped_vuln_task_start_reuses_matching_access_controlled_snapshot(
                 assert client.get("/api/statistics").status_code == 429
                 assert list(main.tasks) == [task_id]
             release.set()
-            for _ in range(50):
-                if main.tasks[task_id].get("_task_key_finalized") is True:
-                    break
+            deadline = time.monotonic() + 10  # CI runners can be slow
+            while main.tasks[task_id].get("_task_key_finalized") is not True:
+                assert time.monotonic() < deadline, "the task did not finish"
                 time.sleep(0.01)
             third = client.post(
                 "/api/tasks/group-vulns?name=SharedProject&response_mode=summary&include_completed=true"

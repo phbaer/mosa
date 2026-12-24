@@ -871,10 +871,12 @@ async def test_stopping_the_loop_waits_for_its_syncs(tmp_path):
     """The client closes after ``run`` returns: no sync may still use it."""
     scheduler, manager, hub, clock = _scheduler(tmp_path)
     source = Source()
-    started, stopped = asyncio.Event(), []
+    running, all_running, stopped = set(), asyncio.Event(), []
 
     async def hang(project_uuid, cve=None):
-        started.set()
+        running.add(project_uuid)
+        if running == {"a1", "b1"}:
+            all_running.set()
         try:
             await asyncio.sleep(3600)
         finally:
@@ -882,7 +884,8 @@ async def test_stopping_the_loop_waits_for_its_syncs(tmp_path):
 
     source.get_vulnerabilities = hang
     loop = asyncio.create_task(scheduler.run(source, wakeup=asyncio.Event()))
-    await asyncio.wait_for(started.wait(), 2)
+    # Stopping earlier would leave a sync that never reached the source.
+    await asyncio.wait_for(all_running.wait(), 10)
     loop.cancel()
     with pytest.raises(asyncio.CancelledError):
         await loop
