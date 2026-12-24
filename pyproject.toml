@@ -39,6 +39,8 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+# The suite writes about 1.8 GB below tmp_path; keep only what failed tests left.
+tmp_path_retention_policy = "failed"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = "."
