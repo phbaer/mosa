@@ -11,9 +11,9 @@ description: Signing in no longer grants access; sysadmins grant it to users or 
 | | |
 | :--- | :--- |
 | Decision status | Accepted (2026-12-22). The product owner wants mosa reachable from the Internet for staff, with access limited to users that administrators decide |
-| Implementation status | Step 1 of [Delivery](#delivery) implemented (2026-12-22): the access check, pending users, grants by user, blocking, the upgrade grant, `MOSA_ACCESS_MODE` and the access record; see [User management](../configuration.md#who-may-use-mosa). Step 2, groups from the identity provider, not started |
+| Implementation status | Implemented. Step 1 of [Delivery](#delivery) (2026-12-22): the access check, pending users, grants by user, blocking, the upgrade grant, `MOSA_ACCESS_MODE` and the access record. Step 2 (2026-12-23): groups from the identity provider (`MOSA_OIDC_GROUPS_CLAIM`) and their grants. See [User management](../configuration.md#who-may-use-mosa) |
 | Related | [ADR 0021](0021-user-management.md) (roles and the user directory, which this ADR amends), [ADR 0008](0008-expiring-revocable-session-tokens.md) (sessions), [ADR 0001](0001-ai-access-through-mcp-and-access-tokens.md) (access tokens), [ADR 0025](0025-automation-users.md) (automation users), [ADR 0041](0041-vulnerability-report-intake.md) (the portal, which keeps reporters out of mosa) |
-| Threat model | Updated with step 1 ([accounts and sessions](../threat-model/README.md)); see [Security](#security) |
+| Threat model | Updated with steps 1 and 2 ([accounts and sessions](../threat-model/README.md)); see [Security](#security) |
 
 ## Context
 
@@ -76,7 +76,7 @@ The first implementation step updates the user and session rows of the [threat m
 ## Delivery
 
 1. The access check, pending users, grants by user, blocking, the migration, the `open` mode and the audit record. Implemented.
-2. Groups from the identity provider and their mapping. Not started.
+2. Groups from the identity provider and their mapping. Implemented.
 
 How step 1 is built:
 
@@ -84,6 +84,15 @@ How step 1 is built:
 - The upgrade grant writes an `upgrade_grant` entry to the access record, and that entry is its marker. A restored dump of an older release carries no such entry, so its users are granted again after the restore; a dump of this release carries it, so a restore does not grant users a sysadmin removed.
 - Dismissing a waiting user is not in instance backups: after a restore the dismissed users are listed again.
 - `/auth/me` is the only route a signed-in user without access reaches. It answers `{"username": …, "access": "pending"}` or `"blocked"`, and nothing else about them or mosa. Other routes answer 403 with the header `X-Mosa-Access`, which the browser uses to show the pending page when access ends while a page is open.
+
+How step 2 is built:
+
+- The groups are stored per user in the identity database (`sso_user_groups`) and replaced at each sign-in; a sign-in that carries no groups claim leaves the user without groups. A group grant is a row of `access_group_grants`, apart from `user_roles.json`, for the same reason as a block.
+- `MOSA_OIDC_GROUPS_CLAIM` switches the whole step: unset, the callback reads no groups and no group grants anyone, but stored groups and grants are kept.
+- The claim is read from the identity token, and from UserInfo only when the token lacks it. Values are matched exactly as sent; at most 1,000 groups of up to 256 characters are stored per user.
+- The role check (`get_user_profile`) takes the higher of the directory role and the group role; the sysadmin capability and teams come from the directory only.
+- Removing a group's grant ends, in the same transaction, the sessions of members that no directory entry, other granted group or block already decides about. A changed role takes effect on the next request without ending sessions, as for a directory entry.
+- A group's entries in the access record use the subject `group:<name>`.
 
 ## Confirmation
 

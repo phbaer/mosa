@@ -340,6 +340,19 @@ class _AccessGrant(_AccessSubject):
     role: str = Field(default="ANALYST", pattern="^(ANALYST|REVIEWER)$")
 
 
+class _GroupSubject(BaseModel, extra="forbid"):
+    group: str = Field(min_length=1, max_length=user_access.MAX_GROUP_LENGTH)
+
+    @field_validator("group", mode="before")
+    @classmethod
+    def _strip(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class _GroupGrant(_GroupSubject):
+    role: str = Field(pattern="^(ANALYST|REVIEWER)$")
+
+
 class _AccessBlock(_AccessSubject):
     reason: str = Field(min_length=1, max_length=user_access.MAX_REASON_LENGTH)
 
@@ -509,6 +522,7 @@ def _register_role_routes(
             "pending": user_access.pending_users(access_token_store, roles),
             "blocked": access_token_store.blocks(),
             "bootstrap_sysadmin": user_access.bootstrap_sysadmin(),
+            "groups": user_access.group_overview(access_token_store),
         }
 
     @router.get("/settings/access", responses=forbidden_response)
@@ -528,6 +542,32 @@ def _register_role_routes(
             result = await write_directory(user, payload={**directory, body.username: {"role": body.role}})
             if result["status"] != "success":
                 raise HTTPException(422, result["message"])
+        return await asyncio.to_thread(access_overview)
+
+    @router.post("/settings/access/groups/grant", responses=forbidden_response)
+    async def grant_group(body: _GroupGrant, user: SessionUser):
+        """Grant a group a role, or change its role. A group never grants
+        the sysadmin capability (ADR 0042 decision 3)."""
+        async with edit_lock:
+            _require_sysadmin(deps, user, "Only system administrators can grant groups access")
+            before = await asyncio.to_thread(
+                user_access.change_group_grant, access_token_store, body.group, body.role, by=user,
+            )
+        if before != body.role:
+            logger.info("%s granted the group %s the role %s", user, body.group, body.role)
+        return await asyncio.to_thread(access_overview)
+
+    @router.post("/settings/access/groups/remove", responses=forbidden_response)
+    async def remove_group(body: _GroupSubject, user: SessionUser):
+        async with edit_lock:
+            _require_sysadmin(deps, user, "Only system administrators can remove group access")
+            before = await asyncio.to_thread(
+                user_access.change_group_grant, access_token_store, body.group, None, by=user,
+                roles_map=deps.load_user_roles(),
+            )
+            if before is None:
+                raise HTTPException(404, f"The group {body.group} has no access")
+        logger.info("%s removed the access of the group %s", user, body.group)
         return await asyncio.to_thread(access_overview)
 
     @router.post("/settings/access/dismiss", responses=forbidden_response)

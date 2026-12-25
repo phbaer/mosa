@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mosa:dump:1:sso_user_group",
+  "title": "mosa.dump.sso_user_group/1: a group a user had at their last sign-in (ADR 0042)",
+  "type": "object",
+  "properties": {
+    "username": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "group_name": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    }
+  },
+  "required": [
+    "username",
+    "group_name"
+  ],
+  "additionalProperties": false
+}

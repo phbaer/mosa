@@ -340,9 +340,9 @@ def test_directory_changes_only_end_sessions_of_users_who_lose_access():
     assert user_access.directory_changes(before, after, mode="open")[1] == []
 
 
-def test_the_playground_new_user_waits_until_the_sysadmin_grants_them(client, user_directory):
-    """The local stack's "Continue as a new user" (test_setup/README.md),
-    signed in through the mock identity provider itself."""
+def playground_sign_in(client, username: str) -> str:
+    """Sign in as a mock user of the local stack, through the mock identity
+    provider itself; returns the session token."""
     redirect_uri = "https://testserver/auth/callback"
     with (
         patch.object(auth.auth_settings, "OIDC_REDIRECT_URI", redirect_uri),
@@ -352,11 +352,11 @@ def test_the_playground_new_user_waits_until_the_sysadmin_grants_them(client, us
         login = client.get("/auth/login", follow_redirects=False)
         params = {key: values[0] for key, values in parse_qs(urlparse(login.headers["location"]).query).items()}
         provider = client.__class__(mock_dt.app, base_url="https://mock-oidc")
-        assert 'value="newcomer"' in provider.get("/auth/authorize", params=params).text
+        assert f'value="{username}"' in provider.get("/auth/authorize", params=params).text
         chosen = provider.post(
             "/auth/authorize",
             data={
-                "username": "newcomer",
+                "username": username,
                 **{key: params[key] for key in ("redirect_uri", "client_id", "state", "nonce", "code_challenge", "code_challenge_method")},
             },
             follow_redirects=False,
@@ -364,7 +364,12 @@ def test_the_playground_new_user_waits_until_the_sysadmin_grants_them(client, us
         callback = urlparse(chosen.headers["location"])
         signed_in = client.get(f"{callback.path}?{callback.query}", follow_redirects=False)
     assert signed_in.status_code == 307
-    token = signed_in.cookies["session_token"]
+    return signed_in.cookies["session_token"]
+
+
+def test_the_playground_new_user_waits_until_the_sysadmin_grants_them(client, user_directory):
+    """The local stack's "Continue as a new user" (test_setup/README.md)."""
+    token = playground_sign_in(client, "newcomer")
 
     assert _as(client, token).get("/auth/me").json() == {"username": "newcomer", "access": "pending"}
     assert client.get("/api/projects").headers["x-mosa-access"] == "pending"

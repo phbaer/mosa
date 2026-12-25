@@ -93,6 +93,8 @@ ENTITIES: dict[str, EntitySpec] = {
         EntitySpec("session_version", ACCESS_TOKEN_MIGRATION_NAMESPACE, "session_versions", GROUP_RECORD, lambda r: r["username"]),
         EntitySpec("access_block", ACCESS_TOKEN_MIGRATION_NAMESPACE, "access_blocks", GROUP_RECORD, lambda r: r["username"]),
         EntitySpec("access_audit", ACCESS_TOKEN_MIGRATION_NAMESPACE, "access_audit", GROUP_RECORD, lambda r: r["audit_id"]),
+        EntitySpec("access_group_grant", ACCESS_TOKEN_MIGRATION_NAMESPACE, "access_group_grants", GROUP_RECORD, lambda r: r["group_name"]),
+        EntitySpec("sso_user_group", ACCESS_TOKEN_MIGRATION_NAMESPACE, "sso_user_groups", GROUP_RECORD, lambda r: (r["username"], r["group_name"])),
         EntitySpec("saved_view", SAVED_VIEWS_MIGRATION_NAMESPACE, "saved_views", GROUP_RECORD, lambda r: r["code"]),
         EntitySpec("saved_view_default", SAVED_VIEWS_MIGRATION_NAMESPACE, "saved_view_defaults", GROUP_RECORD, lambda r: (r["subject_kind"], r["subject"], r["project"])),
         EntitySpec("direct_project", SBOM_UPLOADS_MIGRATION_NAMESPACE, "direct_projects", GROUP_RECORD, lambda r: r["name"]),
@@ -392,6 +394,10 @@ COLUMN_MAP: dict[str, dict[str, str]] = {
         **{column: field("access_audit", column) for column in ("audit_id", "occurred_at", "actor", "action", "subject")},
         "detail_json": field("access_audit", "detail"),
     },
+    "access_group_grants": {
+        column: field("access_group_grant", column) for column in ("group_name", "role", "granted_by", "granted_at")
+    },
+    "sso_user_groups": {column: field("sso_user_group", column) for column in ("username", "group_name")},
     "session_versions": {
         column: field("session_version", column)
         for column in ("username", "version", "revoked_at")

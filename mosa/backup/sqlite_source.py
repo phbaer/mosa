@@ -616,6 +616,16 @@ class SqliteDumpSource:
                 yield {"audit_id": int(row["audit_id"]), "occurred_at": row["occurred_at"], "actor": row["actor"],
                        "action": row["action"], "subject": row["subject"], "detail": json.loads(row["detail_json"])}
 
+    def _access_group_grant(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
+        if "access_group_grants" in _tables(connection):
+            for row in connection.execute("SELECT * FROM access_group_grants ORDER BY group_name"):
+                yield dict(row)
+
+    def _sso_user_group(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
+        if "sso_user_groups" in _tables(connection):
+            for row in connection.execute("SELECT * FROM sso_user_groups ORDER BY username, group_name"):
+                yield dict(row)
+
     def _session_version(self, connection: sqlite3.Connection) -> Iterator[dict[str, Any]]:
         if "session_versions" not in _tables(connection):
             return

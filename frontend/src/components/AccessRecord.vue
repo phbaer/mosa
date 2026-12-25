@@ -37,6 +37,11 @@ function detail(entry: AccessAuditEntry): string {
     if (entry.action === 'blocked' && typeof value.reason === 'string') return value.reason
     if (entry.action === 'access_mode') return String(value.mode ?? '')
     if (entry.action === 'upgrade_grant' && Array.isArray(value.granted)) return String(value.granted.length)
+    // A group's entries name the role itself (ADR 0042 step 2).
+    if (entry.action.startsWith('group_')) {
+        const role = value.after ?? value.before
+        return typeof role === 'string' ? role : ''
+    }
     const after = value.after as { role?: string } | undefined
     return after?.role ?? ''
 }

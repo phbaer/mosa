@@ -2,9 +2,11 @@
 
 Signing in proves who someone is; it no longer grants access. A user may
 use mosa when the user directory (``user_roles.json``) has an entry for
-them, or when they are the bootstrap sysadmin. A block overrides every
-grant. ``MOSA_ACCESS_MODE=open`` restores the earlier rule that everyone the
-identity provider admits is an analyst.
+them, when a group they had at their last sign-in is granted a role (step 2,
+only while ``MOSA_OIDC_GROUPS_CLAIM`` names the claim), or when they are the
+bootstrap sysadmin. A block overrides every grant. ``MOSA_ACCESS_MODE=open``
+restores the earlier rule that everyone the identity provider admits is an
+analyst.
 
 Access is computed on every request from the current directory and the
 blocks, so a change takes effect at once. Changes that take access away
@@ -19,7 +21,7 @@ from datetime import datetime
 from typing import Any
 
 from . import logic
-from .access_token_services import AccessTokenStore
+from .access_token_services import GROUP_ROLE_ORDER, AccessTokenStore
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,14 @@ ENVIRONMENT_ACTOR = "environment"
 
 MAX_REASON_LENGTH = 500
 
+GROUPS_CLAIM_ENV = "MOSA_OIDC_GROUPS_CLAIM"
+# Bounds for what one sign-in stores; a longer group name is left out.
+MAX_GROUPS = 1000
+MAX_GROUP_LENGTH = 256
+
+# Looks the group role up in the identity store.
+_LOOKUP: Any = object()
+
 
 def access_mode() -> str:
     """The configured access mode. Raises ValueError for an unknown value."""
@@ -52,14 +62,56 @@ def bootstrap_sysadmin() -> str | None:
     return os.getenv("MOSA_BOOTSTRAP_SYSADMIN") or None
 
 
+def groups_claim() -> str | None:
+    """The claim that lists a user's groups, or None when groups grant nothing."""
+    return (os.getenv(GROUPS_CLAIM_ENV) or "").strip() or None
+
+
+def groups_from_claims(claims: Mapping[str, Any], claim: str) -> list[str] | None:
+    """The groups ``claim`` lists, or None when the claims do not carry it.
+
+    A group is matched as the provider sends it: a name, an ID or a path.
+    A single string is one group."""
+    if claim not in claims:
+        return None
+    value = claims[claim]
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        logger.warning("The %s claim is not a list of groups; the user has no groups", claim)
+        return []
+    groups = sorted({item.strip() for item in value
+                     if isinstance(item, str) and item.strip() and len(item.strip()) <= MAX_GROUP_LENGTH})
+    if len(groups) > MAX_GROUPS:
+        logger.warning("The %s claim lists %s groups; mosa keeps the first %s", claim, len(groups), MAX_GROUPS)
+        groups = groups[:MAX_GROUPS]
+    return groups
+
+
+def role_from_groups(username: str, store: AccessTokenStore | None = None) -> str | None:
+    """The highest role a granted group gives the user, or None. Groups grant
+    nothing while no groups claim is configured."""
+    if not groups_claim():
+        return None
+    if store is None:
+        from .access_token_services import access_token_store as store
+    return store.group_role(username)
+
+
+def higher_role(*roles: str | None) -> str | None:
+    known = [GROUP_ROLE_ORDER.index(role) for role in roles if role in GROUP_ROLE_ORDER]
+    return GROUP_ROLE_ORDER[max(known)] if known else None
+
+
 def is_granted(username: str, roles_map: Mapping[str, Any] | None) -> bool:
     """Whether the user directory has an entry for ``username``."""
     return isinstance(roles_map, Mapping) and isinstance(roles_map.get(username), (str, dict))
 
 
 def access_state(username: str, *, blocked: bool, roles_map: Mapping[str, Any] | None = None,
-                 mode: str | None = None) -> str:
-    """``granted``, ``pending`` or ``blocked``."""
+                 mode: str | None = None, group_role: str | None = _LOOKUP) -> str:
+    """``granted``, ``pending`` or ``blocked``. ``group_role`` is the role the
+    user's groups give; left out, it is looked up."""
     if username == bootstrap_sysadmin():
         # The operator's way back in: never blocked, never pending.
         return GRANTED
@@ -69,12 +121,17 @@ def access_state(username: str, *, blocked: bool, roles_map: Mapping[str, Any] |
         roles_map = logic.load_user_roles()
     if is_granted(username, roles_map):
         return GRANTED
-    return GRANTED if (mode or access_mode()) == OPEN else PENDING
+    if (mode or access_mode()) == OPEN:
+        return GRANTED
+    if group_role is _LOOKUP:
+        group_role = role_from_groups(username)
+    return GRANTED if group_role else PENDING
 
 
 def has_access(store: AccessTokenStore, username: str) -> bool:
     """Whether ``username`` may use mosa now; for access tokens."""
-    return access_state(username, blocked=store.is_blocked(username)) == GRANTED
+    return access_state(username, blocked=store.is_blocked(username),
+                        group_role=role_from_groups(username, store)) == GRANTED
 
 
 def _summary(entry: Any) -> dict[str, Any]:
@@ -94,7 +151,8 @@ def _summary(entry: Any) -> dict[str, Any]:
 def directory_changes(before: Mapping[str, Any] | None, after: Mapping[str, Any] | None,
                       *, mode: str | None = None) -> tuple[list[dict[str, Any]], list[str]]:
     """The audit entries for a directory write, and the users whose sessions
-    end because the write took their access away."""
+    end because the write took their access away. A removed user whom a
+    group still admits keeps their sessions."""
     before = before if isinstance(before, Mapping) else {}
     after = after if isinstance(after, Mapping) else {}
     mode = mode or access_mode()
@@ -139,15 +197,59 @@ def pending_users(store: AccessTokenStore, roles_map: Mapping[str, Any] | None =
     mode = access_mode()
     blocks = store.blocks()
     dismissed = store.pending_dismissals()
+    claim = groups_claim()
+    by_group = store.group_roles() if claim else {}
+    groups = store.user_groups() if claim else {}
     pending = []
     for identity in store.signed_in_users():
         name = identity["username"]
-        if access_state(name, blocked=name in blocks, roles_map=roles_map, mode=mode) != PENDING:
+        role = by_group.get(name, {}).get("role")
+        if access_state(name, blocked=name in blocks, roles_map=roles_map, mode=mode, group_role=role) != PENDING:
             continue
         if name in dismissed and not _later(identity["last_login_at"], dismissed[name]):
             continue
+        if claim:
+            # The groups help a sysadmin decide which one to grant.
+            identity = {**identity, "groups": groups.get(name, [])}
         pending.append(identity)
     return sorted(pending, key=lambda identity: identity["last_login_at"], reverse=True)
+
+
+def group_overview(store: AccessTokenStore) -> dict[str, Any]:
+    """The group grants with their members, every group seen at sign-in, and
+    the users the grants admit, which is nobody while no claim is configured."""
+    claim = groups_claim()
+    grants = store.group_grants()
+    members: dict[str, list[str]] = {}
+    for username, user_groups in store.user_groups().items():
+        for group in user_groups:
+            members.setdefault(group, []).append(username)
+    return {
+        "claim": claim,
+        "grants": [{"group": group, **grant, "members": members.get(group, [])} for group, grant in grants.items()],
+        "seen": [{"group": group, "members": len(names)} for group, names in sorted(members.items())],
+        "by_user": store.group_roles() if claim else {},
+    }
+
+
+def change_group_grant(store: AccessTokenStore, group: str, role: str | None, *, by: str,
+                       roles_map: Mapping[str, Any] | None = None) -> str | None:
+    """Grant, change or remove a group's role (ADR 0042 decisions 3 and 6).
+
+    Removing a grant ends the sessions of the members it alone admitted.
+    Returns the role the group had before."""
+    revoke: list[str] = []
+    if role is None and groups_claim() and access_mode() != OPEN:
+        if roles_map is None:
+            roles_map = logic.load_user_roles()
+        blocks = store.blocks()
+        by_group = store.group_roles()
+        for member in store.group_members(group):
+            others = [name for name in by_group.get(member, {}).get("groups", []) if name != group]
+            if member == bootstrap_sysadmin() or member in blocks or others or is_granted(member, roles_map):
+                continue
+            revoke.append(member)
+    return store.set_group_grant(group, role, by=by, revoke=revoke)
 
 
 def read_directory(path: str) -> dict[str, Any] | None:

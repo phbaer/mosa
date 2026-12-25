@@ -304,22 +304,33 @@ async def login(request: Request):
         return await client.authorize_redirect(request, auth_settings.redirect_uri)
 
 
-async def _sign_in_email(client, token: dict, claims: dict) -> str | None:
+async def _sign_in_details(client, token: dict, claims: dict) -> tuple[str | None, list[str] | None]:
+    """The user's email and, while ``MOSA_OIDC_GROUPS_CLAIM`` names a claim,
+    their groups (ADR 0042 step 2). Either is read from the identity token,
+    else from UserInfo. Groups are None when no claim is configured, and
+    empty when the provider sends none: losing every group ends group access."""
     email = claims.get("email")
+    claim = user_access.groups_claim()
+    groups = user_access.groups_from_claims(claims, claim) if claim else None
     subject = claims.get("sub")
-    if not email and subject and token.get("access_token") and client.server_metadata.get("userinfo_endpoint"):
+    wanted = not email or (claim and groups is None)
+    if wanted and subject and token.get("access_token") and client.server_metadata.get("userinfo_endpoint"):
         try:
             with _oidc_request("userinfo_endpoint", client):
                 info = await client.userinfo(token=token)
         except Exception:
-            # Email is optional. Do not log provider responses or tokens.
-            logger.info("OIDC email unavailable from UserInfo")
+            # Both are optional. Do not log provider responses or tokens.
+            logger.info("OIDC UserInfo unavailable at sign-in")
         else:
             if info.get("sub") == subject:
-                email = info.get("email")
-    if isinstance(email, str):
-        return email.strip() or None
-    return None
+                email = email or info.get("email")
+                if claim and groups is None:
+                    groups = user_access.groups_from_claims(info, claim)
+    if claim and groups is None:
+        logger.info("The identity provider sent no %s claim; the user has no groups", claim)
+        groups = []
+    email = (email.strip() or None) if isinstance(email, str) else None
+    return email, groups
 
 
 @router.get("/callback")
@@ -365,8 +376,8 @@ async def callback(request: Request):
         raise HTTPException(status_code=403, detail="This identity is an automation user and cannot sign in")
 
     try:
-        email = await _sign_in_email(client, token, claims)
-        version = await asyncio.to_thread(access_token_store.record_sign_in, username, email)
+        email, groups = await _sign_in_details(client, token, claims)
+        version = await asyncio.to_thread(access_token_store.record_sign_in, username, email, groups)
     except sqlite3.Error as exc:
         logger.exception("Identity or session store unavailable at sign-in")
         raise HTTPException(

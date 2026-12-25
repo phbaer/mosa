@@ -119,7 +119,19 @@ def test_access_blocks_and_audit_are_records(instance):
     assert audit == [
         ("blocked", "mallory", {"reason": "Left the project"}),
         ("granted", "bob", {"after": {"role": "ANALYST"}}),
+        ("group_granted", "group:staff", {"group": "staff", "after": "REVIEWER"}),
     ]
+
+
+def test_group_grants_and_memberships_are_records(instance):
+    members = _members(export_dump().path)
+    [grant] = _records(members, "access_group_grant")
+    assert (grant["group_name"], grant["role"], grant["granted_by"]) == ("staff", "REVIEWER", "alice")
+    memberships = [(record["username"], record["group_name"]) for record in _records(members, "sso_user_group")]
+    assert memberships == [("bob", "ops"), ("bob", "staff")]
+    for entity in ("access_group_grant", "sso_user_group"):
+        for record in _records(members, entity):
+            assert schemas.errors(entity, record) == [], record
 
 
 def test_saved_views_and_defaults_are_records(instance):

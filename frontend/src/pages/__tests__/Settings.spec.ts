@@ -11,7 +11,7 @@ vi.mock('../../lib/api', () => ({
     getProjectArchiveSnapshotDownloadUrl: vi.fn(),
     getProjectArchiveTaskDownloadUrl: vi.fn(),
     getRoles: vi.fn(),
-    getAccessOverview: vi.fn().mockResolvedValue({ mode: 'assigned', pending: [], blocked: {}, bootstrap_sysadmin: null }),
+    getAccessOverview: vi.fn().mockResolvedValue({ mode: 'assigned', pending: [], blocked: {}, bootstrap_sysadmin: null, groups: { claim: null, grants: [], seen: [], by_user: {} } }),
     getSignInDirectory: vi.fn().mockResolvedValue({ users: [], bootstrap_sysadmin: null }),
     getAutoAnalysisGuidance: vi.fn(),
     getTeamGroups: vi.fn(),

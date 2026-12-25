@@ -6,7 +6,7 @@ description: Separating system administration from assessment review and recordi
 
 # Independent administration and assessment review permissions
 
-**Status** Accepted. Implemented on the user management branch. Amended by [ADR 0042](0042-access-for-assigned-users-only.md): signing in no longer grants the analyst role; a user needs an entry in the directory.
+**Status** Accepted. Implemented on the user management branch. Amended by [ADR 0042](0042-access-for-assigned-users-only.md): signing in no longer grants the analyst role; a user needs an entry in the directory or a granted group from the identity provider.
 
 Reviewers previously approved assessments and controlled workspace configuration.
 Operators need to delegate each responsibility independently. Team members also

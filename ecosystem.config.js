@@ -26,6 +26,8 @@ module.exports = {
                 MOSA_OIDC_REDIRECT_URI: "http://localhost:5173/auth/callback",
                 MOSA_FRONTEND_URL: "http://localhost:5173",
                 MOSA_BOOTSTRAP_SYSADMIN: "sysadmin",
+                // The mock sign-in sends groups (test_setup/README.md).
+                MOSA_OIDC_GROUPS_CLAIM: "groups",
                 MOSA_ACCESS_TOKENS_ENABLED: "true",
                 // For the local mock stack only. mosa refuses to start without
                 // a session signing key of at least 32 bytes, and accepts this

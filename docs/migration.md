@@ -74,6 +74,7 @@ This section applies when upgrading to the release that implements [ADR 0042](ad
 | **New users wait.** Someone signing in for the first time sees *Your access is pending*. Sysadmins grant them under **Waiting for access**. | Tell your users whom to ask. To keep the old behaviour, set `MOSA_ACCESS_MODE=open`; the System page then warns. |
 | **Tokens follow their owner.** A personal access token or MCP token works only while its owner has access. Automation users have a directory entry and keep uploading. | Nothing, unless a token belongs to someone you remove. |
 | **Instance dumps.** This release writes format `mosa.dump/1` minor 8, with the blocks and the access record. | A release from before it refuses such a dump unless `--allow-unknown` drops both; that release has no access check. Restoring an older dump here grants its users again, as the upgrade does. |
+| **Groups from the identity provider (optional).** A sysadmin can grant a group from the identity provider a role instead of granting people one by one. Off until `MOSA_OIDC_GROUPS_CLAIM` names the claim. | To use it, set the claim (for example `groups`), make sure the provider sends it in the identity token or UserInfo, and restart; users' groups are read at their next sign-in. See [Groups from the identity provider](configuration.md#groups-from-the-identity-provider). Dumps are then minor 9. |
 
 ## Migrate archive publishing
 

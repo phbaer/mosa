@@ -46,6 +46,7 @@ AC05	Medium	Emit proxy timing and errors	Content Spoofing
 AC05	Medium	Emit request diagnostics and application errors	Content Spoofing
 AC05	Medium	Forward requests to application	Content Spoofing
 AC05	Medium	Gate image build on documentation conformance	Content Spoofing
+AC05	Medium	Grant a group from the identity provider the analyst or reviewer role, change it or remove it, in a sysadmin session	Content Spoofing
 AC05	Medium	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Content Spoofing
 AC05	Medium	Inspect container logs	Content Spoofing
 AC05	Medium	MCP token, team drafts and evidence attachments	Content Spoofing
@@ -73,9 +74,11 @@ AC05	Medium	Read page and row statistics; VACUUM the local databases	Content Spo
 AC05	Medium	Read projects and export source assessments using an API key with optional participant email and MCP agent labels. Hold unresolved legacy destinations for reconciliation	Content Spoofing
 AC05	Medium	Read stored uploads to assemble a direct project	Content Spoofing
 AC05	Medium	Read the managed-feed setting file	Content Spoofing
+AC05	Medium	Read the stored groups and group grants on every request to compute access and the highest role	Content Spoofing
 AC05	Medium	Read timer overrides and policy at each cycle	Content Spoofing
 AC05	Medium	Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade	Content Spoofing
 AC05	Medium	Reject unauthenticated access to protected routes	Content Spoofing
+AC05	Medium	Replace the user's stored groups at each sign-in; store group grants; on removal end the sessions of members nothing else admits; record every change	Content Spoofing
 AC05	Medium	Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing	Content Spoofing
 AC05	Medium	Restore direct projects and uploaded SBOMs from a verified dump	Content Spoofing
 AC05	Medium	Restore verified instance records	Content Spoofing
@@ -205,6 +208,7 @@ CR06	High	Emit proxy timing and errors	Communication Channel Manipulation
 CR06	High	Emit request diagnostics and application errors	Communication Channel Manipulation
 CR06	High	Forward requests to application	Communication Channel Manipulation
 CR06	High	Gate image build on documentation conformance	Communication Channel Manipulation
+CR06	High	Grant a group from the identity provider the analyst or reviewer role, change it or remove it, in a sysadmin session	Communication Channel Manipulation
 CR06	High	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Communication Channel Manipulation
 CR06	High	Inspect container logs	Communication Channel Manipulation
 CR06	High	MCP token, team drafts and evidence attachments	Communication Channel Manipulation
@@ -234,10 +238,12 @@ CR06	High	Read page and row statistics; VACUUM the local databases	Communication
 CR06	High	Read projects and export source assessments using an API key with optional participant email and MCP agent labels. Hold unresolved legacy destinations for reconciliation	Communication Channel Manipulation
 CR06	High	Read stored uploads to assemble a direct project	Communication Channel Manipulation
 CR06	High	Read the managed-feed setting file	Communication Channel Manipulation
+CR06	High	Read the stored groups and group grants on every request to compute access and the highest role	Communication Channel Manipulation
 CR06	High	Read timer overrides and policy at each cycle	Communication Channel Manipulation
 CR06	High	Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade	Communication Channel Manipulation
 CR06	High	Redirect with authorization code and state	Communication Channel Manipulation
 CR06	High	Reject unauthenticated access to protected routes	Communication Channel Manipulation
+CR06	High	Replace the user's stored groups at each sign-in; store group grants; on removal end the sessions of members nothing else admits; record every change	Communication Channel Manipulation
 CR06	High	Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing	Communication Channel Manipulation
 CR06	High	Restore direct projects and uploaded SBOMs from a verified dump	Communication Channel Manipulation
 CR06	High	Restore verified instance records	Communication Channel Manipulation
@@ -257,6 +263,7 @@ CR06	High	Save timer overrides, vacuum policy and rebuild results	Communication 
 CR06	High	Scheduled and on-request sync of public advisory feeds: fixed HTTPS URLs, no component data, redirects refused, each body read in chunks up to a size limit; NVD and WID downloads are checked against their published hash, OSV and EUVD publish none	Communication Channel Manipulation
 CR06	High	Select dump and invoke restore or export	Communication Channel Manipulation
 CR06	High	Send Dependency-Track API key and assessment data with HTTP opt-in	Communication Channel Manipulation
+CR06	High	Send the groups claim named by MOSA_OIDC_GROUPS_CLAIM in the identity token or UserInfo at sign-in; at most 1,000 groups per user are kept	Communication Channel Manipulation
 CR06	High	Serve UI, findings, attachments and event streams	Communication Channel Manipulation
 CR06	High	Session cookie, reviews, settings and cleanup requests	Communication Channel Manipulation
 CR06	High	Sign in and authorize browser session	Communication Channel Manipulation
@@ -309,9 +316,11 @@ CR08	Medium	Read expanded archive tree	Client-Server Protocol Manipulation
 CR08	Medium	Read page and row statistics; VACUUM the local databases	Client-Server Protocol Manipulation
 CR08	Medium	Read stored uploads to assemble a direct project	Client-Server Protocol Manipulation
 CR08	Medium	Read the managed-feed setting file	Client-Server Protocol Manipulation
+CR08	Medium	Read the stored groups and group grants on every request to compute access and the highest role	Client-Server Protocol Manipulation
 CR08	Medium	Read timer overrides and policy at each cycle	Client-Server Protocol Manipulation
 CR08	Medium	Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade	Client-Server Protocol Manipulation
 CR08	Medium	Reject unauthenticated access to protected routes	Client-Server Protocol Manipulation
+CR08	Medium	Replace the user's stored groups at each sign-in; store group grants; on removal end the sessions of members nothing else admits; record every change	Client-Server Protocol Manipulation
 CR08	Medium	Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing	Client-Server Protocol Manipulation
 CR08	Medium	Restore direct projects and uploaded SBOMs from a verified dump	Client-Server Protocol Manipulation
 CR08	Medium	Restore verified instance records	Client-Server Protocol Manipulation
@@ -350,6 +359,7 @@ DE01	Medium	Emit proxy timing and errors	Interception
 DE01	Medium	Emit request diagnostics and application errors	Interception
 DE01	Medium	Forward requests to application	Interception
 DE01	Medium	Gate image build on documentation conformance	Interception
+DE01	Medium	Grant a group from the identity provider the analyst or reviewer role, change it or remove it, in a sysadmin session	Interception
 DE01	Medium	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Interception
 DE01	Medium	Inspect container logs	Interception
 DE01	Medium	MCP token, team drafts and evidence attachments	Interception
@@ -377,9 +387,11 @@ DE01	Medium	Read page and row statistics; VACUUM the local databases	Interceptio
 DE01	Medium	Read projects and export source assessments using an API key with optional participant email and MCP agent labels. Hold unresolved legacy destinations for reconciliation	Interception
 DE01	Medium	Read stored uploads to assemble a direct project	Interception
 DE01	Medium	Read the managed-feed setting file	Interception
+DE01	Medium	Read the stored groups and group grants on every request to compute access and the highest role	Interception
 DE01	Medium	Read timer overrides and policy at each cycle	Interception
 DE01	Medium	Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade	Interception
 DE01	Medium	Reject unauthenticated access to protected routes	Interception
+DE01	Medium	Replace the user's stored groups at each sign-in; store group grants; on removal end the sessions of members nothing else admits; record every change	Interception
 DE01	Medium	Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing	Interception
 DE01	Medium	Restore direct projects and uploaded SBOMs from a verified dump	Interception
 DE01	Medium	Restore verified instance records	Interception
@@ -434,6 +446,7 @@ DE03	Medium	Emit proxy timing and errors	Sniffing Attacks
 DE03	Medium	Emit request diagnostics and application errors	Sniffing Attacks
 DE03	Medium	Forward requests to application	Sniffing Attacks
 DE03	Medium	Gate image build on documentation conformance	Sniffing Attacks
+DE03	Medium	Grant a group from the identity provider the analyst or reviewer role, change it or remove it, in a sysadmin session	Sniffing Attacks
 DE03	Medium	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Sniffing Attacks
 DE03	Medium	Inspect container logs	Sniffing Attacks
 DE03	Medium	MCP token, team drafts and evidence attachments	Sniffing Attacks
@@ -463,10 +476,12 @@ DE03	Medium	Read page and row statistics; VACUUM the local databases	Sniffing At
 DE03	Medium	Read projects and export source assessments using an API key with optional participant email and MCP agent labels. Hold unresolved legacy destinations for reconciliation	Sniffing Attacks
 DE03	Medium	Read stored uploads to assemble a direct project	Sniffing Attacks
 DE03	Medium	Read the managed-feed setting file	Sniffing Attacks
+DE03	Medium	Read the stored groups and group grants on every request to compute access and the highest role	Sniffing Attacks
 DE03	Medium	Read timer overrides and policy at each cycle	Sniffing Attacks
 DE03	Medium	Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade	Sniffing Attacks
 DE03	Medium	Redirect with authorization code and state	Sniffing Attacks
 DE03	Medium	Reject unauthenticated access to protected routes	Sniffing Attacks
+DE03	Medium	Replace the user's stored groups at each sign-in; store group grants; on removal end the sessions of members nothing else admits; record every change	Sniffing Attacks
 DE03	Medium	Require current matches for managed reviews. Read reports independently and historical ownership for assessment routing	Sniffing Attacks
 DE03	Medium	Restore direct projects and uploaded SBOMs from a verified dump	Sniffing Attacks
 DE03	Medium	Restore verified instance records	Sniffing Attacks
@@ -486,6 +501,7 @@ DE03	Medium	Save timer overrides, vacuum policy and rebuild results	Sniffing Att
 DE03	Medium	Scheduled and on-request sync of public advisory feeds: fixed HTTPS URLs, no component data, redirects refused, each body read in chunks up to a size limit; NVD and WID downloads are checked against their published hash, OSV and EUVD publish none	Sniffing Attacks
 DE03	Medium	Select dump and invoke restore or export	Sniffing Attacks
 DE03	Medium	Send Dependency-Track API key and assessment data with HTTP opt-in	Sniffing Attacks
+DE03	Medium	Send the groups claim named by MOSA_OIDC_GROUPS_CLAIM in the identity token or UserInfo at sign-in; at most 1,000 groups per user are kept	Sniffing Attacks
 DE03	Medium	Serve UI, findings, attachments and event streams	Sniffing Attacks
 DE03	Medium	Session cookie, reviews, settings and cleanup requests	Sniffing Attacks
 DE03	Medium	Sign in and authorize browser session	Sniffing Attacks

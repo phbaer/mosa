@@ -16,7 +16,7 @@ from referencing import Registry, Resource
 FORMAT = "mosa.dump"
 FORMAT_VERSION = 1
 # The highest minor version this reader knows.
-FORMAT_MINOR = 8
+FORMAT_MINOR = 9
 FEATURE_CREDENTIALS = "credentials"
 FEATURE_EVIDENCE_MATERIAL = "evidence-supporting-material"
 FEATURE_PENDING_EVIDENCE = "pending-evidence-links"
@@ -46,6 +46,8 @@ ENTITY_ORDER: tuple[str, ...] = (
     "session_version",
     "access_block",
     "access_audit",
+    "access_group_grant",
+    "sso_user_group",
     "saved_view",
     "saved_view_default",
     "direct_project",
@@ -72,6 +74,9 @@ OPTIONAL_ENTITIES: frozenset[str] = frozenset({
     # Assigned access (ADR 0042), format minor 8.
     "access_block",
     "access_audit",
+    # Access from identity provider groups (ADR 0042 step 2), format minor 9.
+    "access_group_grant",
+    "sso_user_group",
 })
 
 SCHEMA_DIR = Path(__file__).resolve().parent.parent / "resources" / "dump-schemas" / "1"

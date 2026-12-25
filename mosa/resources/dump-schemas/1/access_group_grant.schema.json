@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mosa:dump:1:access_group_grant",
+  "title": "mosa.dump.access_group_grant/1: a group from the identity provider granted a role (ADR 0042)",
+  "type": "object",
+  "properties": {
+    "group_name": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "role": {
+      "enum": [
+        "ANALYST",
+        "REVIEWER"
+      ]
+    },
+    "granted_by": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/non_empty_string"
+    },
+    "granted_at": {
+      "$ref": "urn:mosa:dump:1:common#/$defs/timestamp"
+    }
+  },
+  "required": [
+    "group_name",
+    "role",
+    "granted_by",
+    "granted_at"
+  ],
+  "additionalProperties": false
+}

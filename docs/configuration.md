@@ -211,6 +211,7 @@ When a feed sync fails for a certificate, **Settings → Vulnerability feeds** s
 | `MOSA_OIDC_CLIENT_ID` | OIDC client ID; the older name `CLIENT_ID` is read when this is unset | unset |
 | `MOSA_OIDC_CLIENT_SECRET` | Optional OIDC client secret for confidential clients | unset |
 | `MOSA_OIDC_REDIRECT_URI` | OIDC callback | derived from frontend URL/context path |
+| `MOSA_OIDC_GROUPS_CLAIM` | The claim that lists a user's groups, for example `groups`. Set, mosa stores the groups at each sign-in and a sysadmin can grant a group a role ([Who may use mosa](#groups-from-the-identity-provider)); unset, groups grant nothing | unset |
 | `MOSA_SESSION_SECRET_KEY` | Required. Signs the session cookie, the OIDC login-state cookie, and SSVC evidence tokens. At least 32 bytes; startup is refused when it is unset, `change_me`, or shorter. Generate one with `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` or `openssl rand -base64 48` | none (required) |
 | `MOSA_SESSION_SECRET_KEY_FILE` | Alternative to `MOSA_SESSION_SECRET_KEY`: path of a file holding the key, for example a mounted secret. Trailing whitespace and newlines are stripped; an unreadable file is refused, and setting both variables is refused | unset |
 | `MOSA_SESSION_TTL_HOURS` | Lifetime of a sign-in in whole hours, 1–720. A session is renewed on use once more than half of it has passed; an unused one ends this long after it was issued or last renewed. Logout and [revocation](deployment.md) end it earlier | `12` |
@@ -304,7 +305,8 @@ this check automatically.
 
 Signing in proves who someone is; it does not grant access
 ([ADR 0042](adr/0042-access-for-assigned-users-only.md)). A user may use mosa when the
-directory has an entry for them, or when they are `MOSA_BOOTSTRAP_SYSADMIN`. Everyone
+directory has an entry for them, when a [group](#groups-from-the-identity-provider) they
+belong to is granted a role, or when they are `MOSA_BOOTSTRAP_SYSADMIN`. Everyone
 else the identity provider admits sees *Your access is pending* and can only sign out;
 every other route answers 403. Their sign-in is recorded, and sysadmins see them under
 **Settings → User Roles → Waiting for access**, where they grant the analyst or the
@@ -326,18 +328,48 @@ The sysadmin API, for a browser session only:
 
 | Request | Effect |
 | :--- | :--- |
-| `GET /api/settings/access` | The mode, the users waiting for access, the blocks and the bootstrap sysadmin |
+| `GET /api/settings/access` | The mode, the users waiting for access (with their groups), the blocks, the bootstrap sysadmin and the [groups](#groups-from-the-identity-provider) |
 | `POST /api/settings/access/grant` `{"username": "…", "role": "ANALYST"}` | Adds a directory entry; `REVIEWER` is the other role |
 | `POST /api/settings/access/dismiss` `{"username": "…"}` | Hides a waiting user until their next sign-in |
 | `POST /api/settings/access/block` `{"username": "…", "reason": "…"}` | Blocks a user |
 | `POST /api/settings/access/unblock` `{"username": "…"}` | Lifts a block |
-| `GET /api/settings/access/audit?subject=…&limit=100` | The access record, newest first |
+| `POST /api/settings/access/groups/grant` `{"group": "…", "role": "ANALYST"}` | Grants a group a role, or changes it; `REVIEWER` is the other role |
+| `POST /api/settings/access/groups/remove` `{"group": "…"}` | Removes a group's access |
+| `GET /api/settings/access/audit?subject=…&limit=100` | The access record, newest first; a group's entries have the subject `group:<name>` |
 
 **Upgrading.** The first start of this release grants the analyst role to every identity
 that signed in before and has no entry yet, so nobody who uses mosa loses access. It runs
 once; the record names who it granted. If `user_roles.json` cannot be read as a JSON
 object, mosa logs an error, leaves those users waiting, and tries again at the next start.
 Restoring a dump of an older release grants its users again in the same way.
+
+##### Groups from the identity provider
+
+Set `MOSA_OIDC_GROUPS_CLAIM` to the claim your identity provider lists a user's groups in,
+for example `groups`, and restart mosa. At each sign-in mosa reads that claim from the
+identity token, or from the UserInfo response when the token does not carry it, and stores
+the user's groups, replacing the earlier ones. A user whose provider sends no such claim
+has no groups.
+
+Under **Settings → User Roles → Groups from the identity provider**, a sysadmin grants a
+group the analyst or the reviewer role. Its members may then use mosa without an entry of
+their own. Waiting users show their groups, and the group field offers every group seen at
+sign-in. A user has the highest role any of their grants gives, directory or group. A group
+never grants the sysadmin capability or teams: those stay in the directory.
+
+- **Matching.** A group is compared exactly as the provider sends it. Depending on the
+  provider and its settings that is a name, an ID or a path, such as `/mosa/analysts`.
+  mosa stores at most 1,000 groups of up to 256 characters per user. Some providers send
+  a reference instead of the list when a user has many groups; mosa then sees no groups.
+- **When changes take effect.** A change of membership in the provider takes effect at the
+  user's next sign-in; `MOSA_SESSION_TTL_HOURS` bounds the delay. A change in mosa takes
+  effect at once: removing a group's access ends the sessions of the members nothing else
+  admits, and a block overrides any group.
+- **Turning it off.** Without `MOSA_OIDC_GROUPS_CLAIM`, groups grant nothing and are not
+  read; the stored groups and grants stay and apply again once the claim is set.
+
+Group grants and changes are in the access record. The grants and each user's stored groups
+are in instance backups.
 
 `MOSA_ACCESS_MODE=open` restores the earlier rule that every signed-in user is an analyst.
 The System and User Roles pages then warn that anyone the identity provider admits can read

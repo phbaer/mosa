@@ -105,6 +105,17 @@ def _valid_pkce_code_verifier(code_verifier: str) -> bool:
     )
 
 
+# The groups claim of each mock user (ADR 0042 step 2). The local stack
+# reads it with MOSA_OIDC_GROUPS_CLAIM=groups; the walkthrough in
+# test_setup/README.md grants mosa-newcomers.
+MOCK_USER_GROUPS = {
+    "analyst": ["mosa-staff"],
+    "reviewer": ["mosa-reviewers", "mosa-staff"],
+    "sysadmin": ["mosa-admins"],
+    "newcomer": ["mosa-newcomers"],
+}
+
+
 def create_mock_oidc_id_token(
     *, username: str, issuer: str, audience: str, nonce: str
 ) -> str:
@@ -117,6 +128,7 @@ def create_mock_oidc_id_token(
             "preferred_username": username,
             "email": f"{username}@example.test",
             "name": username.capitalize(),
+            "groups": MOCK_USER_GROUPS.get(username, []),
             "nonce": nonce,
             "exp": now + 3600,
             "iat": now,
@@ -1518,7 +1530,7 @@ def openid_configuration(request: Request):
             "none",
         ],
         "code_challenge_methods_supported": ["S256"],
-        "claims_supported": ["sub", "preferred_username", "email", "name"],
+        "claims_supported": ["sub", "preferred_username", "email", "name", "groups"],
     }
 
 

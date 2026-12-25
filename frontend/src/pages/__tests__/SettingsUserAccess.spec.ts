@@ -14,6 +14,8 @@ vi.mock('../../lib/api', () => ({
     dismissPendingUser: vi.fn(),
     blockUser: vi.fn(),
     unblockUser: vi.fn(),
+    grantGroupAccess: vi.fn(),
+    removeGroupAccess: vi.fn(),
     updateRoles: vi.fn(),
     uploadRoles: vi.fn(),
     getTeamGroups: vi.fn(),
@@ -38,7 +40,8 @@ const identity = (username: string) => ({
     first_login_at: '2026-12-20T10:00:00+00:00', last_login_at: '2026-12-22T10:00:00+00:00',
 })
 const overview = (extra: Partial<api.AccessOverview> = {}): api.AccessOverview => ({
-    mode: 'assigned', pending: [], blocked: {}, bootstrap_sysadmin: 'root', ...extra,
+    mode: 'assigned', pending: [], blocked: {}, bootstrap_sysadmin: 'root',
+    groups: { claim: null, grants: [], seen: [], by_user: {} }, ...extra,
 })
 
 const mountUserRoles = async () => {
@@ -163,5 +166,74 @@ describe('access in User Roles', () => {
             ['admin', 'blocked', 'ann', '· Left the team'],
             ['environment', 'granted existing users at the upgrade', '· 1'],
         ])
+    })
+
+    describe('groups from the identity provider', () => {
+        const groups = (extra: Partial<api.AccessGroups> = {}): api.AccessGroups => ({
+            claim: 'groups', grants: [], seen: [], by_user: {}, ...extra,
+        })
+        const staff: api.GroupGrant = {
+            group: 'staff', role: 'ANALYST', granted_by: 'admin', granted_at: '2026-12-23T09:00:00+00:00', members: ['newcomer'],
+        }
+
+        it('says that groups grant nothing until the claim is configured', async () => {
+            const wrapper = await mountUserRoles()
+            expect(wrapper.get('[data-testid="access-groups-off"]').text()).toContain('MOSA_OIDC_GROUPS_CLAIM')
+        })
+
+        it('shows the groups of waiting users and grants a seen group a role', async () => {
+            vi.mocked(api.getAccessOverview).mockResolvedValue(overview({
+                pending: [{ ...identity('newcomer'), groups: ['staff', 'ops'] }],
+                groups: groups({ seen: [{ group: 'ops', members: 1 }, { group: 'staff', members: 1 }] }),
+            }))
+            const wrapper = await mountUserRoles()
+            expect(wrapper.get('[data-testid="access-pending-groups"]').text()).toBe('Groups: staff, ops')
+            const section = wrapper.get('[data-testid="access-groups"]')
+            expect(section.text()).toContain('mosa reads the groups claim at each sign-in')
+            expect(section.findAll('datalist option').map(option => option.attributes('value'))).toEqual(['ops', 'staff'])
+
+            vi.mocked(api.grantGroupAccess).mockResolvedValue(overview({
+                groups: groups({ grants: [staff], by_user: { newcomer: { role: 'ANALYST', groups: ['staff'] } } }),
+            }))
+            await section.get('[data-testid="access-group-name"]').setValue(' staff ')
+            await section.get('select').setValue('REVIEWER')
+            await button(section, 'Grant group').trigger('click')
+            await flushPromises()
+            expect(api.grantGroupAccess).toHaveBeenCalledWith('staff', 'REVIEWER')
+            expect(wrapper.find('[data-testid="access-pending-users"]').exists()).toBe(false)
+            expect(card(wrapper, 'newcomer').get('[data-testid="user-access"]').text()).toContain('Access through staff as Analyst')
+            expect(wrapper.get('[data-testid="access-group"]').text()).toContain('1 signed-in user')
+        })
+
+        it('changes a group role and removes a group after confirming', async () => {
+            vi.mocked(api.getAccessOverview).mockResolvedValue(overview({ groups: groups({ grants: [staff] }) }))
+            const wrapper = await mountUserRoles()
+            const row = wrapper.get('[data-testid="access-group"]')
+            vi.mocked(api.grantGroupAccess).mockResolvedValue(overview({ groups: groups({ grants: [{ ...staff, role: 'REVIEWER' }] }) }))
+            await row.get('select').setValue('REVIEWER')
+            await flushPromises()
+            expect(api.grantGroupAccess).toHaveBeenCalledWith('staff', 'REVIEWER')
+
+            await button(wrapper.get('[data-testid="access-group"]'), 'Remove').trigger('click')
+            expect(api.removeGroupAccess).not.toHaveBeenCalled()
+            vi.mocked(api.removeGroupAccess).mockResolvedValue(overview({ groups: groups() }))
+            await button(wrapper.get('[data-testid="access-group"]'), 'Remove access').trigger('click')
+            await flushPromises()
+            expect(api.removeGroupAccess).toHaveBeenCalledWith('staff')
+            expect(wrapper.find('[data-testid="access-group"]').exists()).toBe(false)
+            expect(wrapper.get('[data-testid="access-groups"]').text()).toContain('No group has access yet.')
+        })
+
+        it('names a group change in the access record', async () => {
+            vi.mocked(api.getAccessAudit).mockResolvedValue([
+                { id: 3, occurred_at: '2026-12-23T09:00:00+00:00', actor: 'admin', action: 'group_removed', subject: 'group:staff', detail: { group: 'staff', before: 'ANALYST' } },
+            ])
+            const wrapper = await mountUserRoles()
+            const record = wrapper.get('[data-testid="access-record"]')
+            ;(record.element as HTMLDetailsElement).open = true
+            await record.trigger('toggle')
+            await flushPromises()
+            expect(record.get('li').findAll('span').map(part => part.text())).toEqual(['admin', 'removed group', 'group:staff', '· ANALYST'])
+        })
     })
 })

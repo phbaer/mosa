@@ -273,3 +273,50 @@ test('a system administrator grants a waiting user a role', async ({ page }) => 
     await expect(page.getByTestId('user-access').filter({ hasText: 'Has access' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Reviewer', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
+
+test('a system administrator grants a group from the identity provider a role', async ({ page }) => {
+    await mockTeamMappingApi(page, [])
+    const newcomer = { username: 'newcomer', email: 'new@example.test', first_login_at: '2026-12-22T09:00:00Z', last_login_at: '2026-12-22T10:00:00Z' }
+    let grants: { group: string; role: string; granted_by: string; granted_at: string; members: string[] }[] = []
+    const overview = () => ({
+        mode: 'assigned',
+        pending: grants.length ? [] : [{ ...newcomer, groups: ['mosa-newcomers'] }],
+        blocked: {},
+        bootstrap_sysadmin: 'rita',
+        groups: {
+            claim: 'groups',
+            grants,
+            seen: [{ group: 'mosa-newcomers', members: 1 }],
+            by_user: grants.length ? { newcomer: { role: grants[0].role, groups: ['mosa-newcomers'] } } : {},
+        },
+    })
+    await page.route('**/api/settings/sso-users', route => route.fulfill({ json: { users: [newcomer], bootstrap_sysadmin: 'rita' } }))
+    await page.route('**/api/settings/roles', route => route.fulfill({ json: {} }))
+    await page.route('**/api/settings/access', route => route.fulfill({ json: overview() }))
+    await page.route('**/api/settings/access/groups/grant', route => {
+        const body = route.request().postDataJSON()
+        grants = [{ group: body.group, role: body.role, granted_by: 'rita', granted_at: '2026-12-23T09:00:00Z', members: ['newcomer'] }]
+        return route.fulfill({ json: overview() })
+    })
+    await page.route('**/api/settings/access/groups/remove', route => {
+        grants = []
+        return route.fulfill({ json: overview() })
+    })
+    await page.goto('/settings')
+    await page.getByRole('tab', { name: 'User Roles' }).click()
+    await expect(page.getByRole('region', { name: 'Waiting for access' }).getByText('Groups: mosa-newcomers')).toBeVisible()
+
+    const groups = page.getByRole('region', { name: 'Groups from the identity provider' })
+    await expect(groups).toContainText('mosa reads the groups claim at each sign-in')
+    await groups.getByLabel('Group', { exact: true }).fill('mosa-newcomers')
+    await groups.getByRole('combobox', { name: 'Role' }).selectOption('REVIEWER')
+    await groups.getByLabel('Group', { exact: true }).press('Enter')
+    await expect(page.getByRole('region', { name: 'Waiting for access' })).toHaveCount(0)
+    await expect(groups.getByTestId('access-group')).toContainText('mosa-newcomers')
+    await expect(page.getByTestId('user-access').filter({ hasText: 'Access through mosa-newcomers as Reviewer' })).toBeVisible()
+
+    await groups.getByRole('button', { name: 'Remove', exact: true }).click()
+    await groups.getByRole('button', { name: 'Remove access' }).click()
+    await expect(groups).toContainText('No group has access yet.')
+    await expect(page.getByTestId('user-access').filter({ hasText: 'No access' })).toBeVisible()
+})

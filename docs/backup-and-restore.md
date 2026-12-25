@@ -467,6 +467,8 @@ Entities are written in this order, each sorted as listed:
 | `sso_user` | `sso_users` | OIDC subject | Contact email and first and last sign-in timestamps |
 | `access_block` | `access_blocks` (in the access-token file) | `username` | `username, blocked_by, blocked_at, reason`. A user blocked from mosa ([ADR 0042](adr/0042-access-for-assigned-users-only.md)). Added in format minor 8 |
 | `access_audit` | `access_audit` (in the access-token file) | `audit_id` | `audit_id, occurred_at, actor, action, subject, detail` (a JSON object). Every grant, removal, role change, block, the upgrade grant and access mode change. `audit_id` is kept exactly. Added in format minor 8; see [Assigned access](#assigned-access-dump-minor-8) |
+| `access_group_grant` | `access_group_grants` (in the access-token file) | `group_name` | `group_name, role, granted_by, granted_at`. A group from the identity provider granted the analyst or reviewer role. Added in format minor 9; see [Groups](#groups-from-the-identity-provider-dump-minor-9) |
+| `sso_user_group` | `sso_user_groups` (in the access-token file) | `username, group_name` | `username, group_name`. A group a user had at their last sign-in. Added in format minor 9 |
 | `saved_view` | `saved_views` (namespace `saved_views`, in the main database) | `code` | `code, scope` (`personal`, `global`), `name`, `project` (null for any project), `query` (the canonical filter query), `owner, created_at, updated_at, updated_by`. Saved views; the code is the short link ([ADR 0015](adr/0015-saved-views-cutoff-and-short-links.md)). Added in format minor 1 |
 | `saved_view_default` | `saved_view_defaults` (namespace `saved_views`) | `subject_kind, subject, project` | `subject_kind` (`user`, `role`), `subject` (user name or role), `project` (`""` for all projects), `code, updated_at, updated_by`. Default views of users and roles. Added in format minor 1 |
 | `direct_project` | `direct_projects` (namespace `sbom_uploads`, in the main database) | `name` | `name, created_at, created_by`. A project mosa owns ([ADR 0038](adr/0038-project-sbom-modes.md)); its versions are the versions of its uploads. Added in format minor 7 |
@@ -520,7 +522,9 @@ Three axes are versioned separately.
    added `direct_project`, `sbom_upload` and `sbom_root_override` by the same
    rule: a dump of an older minor version restores with no direct project.
    Minor version 8 added `access_block` and `access_audit`: a dump of an older
-   minor version restores with no block and no access record.
+   minor version restores with no block and no access record. Minor version 9
+   added `access_group_grant` and `sso_user_group`: a dump of an older minor
+   version restores with no group grants and no stored groups.
    (An older release refuses a dump of this release for another reason, the
    `access_token` schema version below.) The threat-model
    proposal entity `tmrescore_proposal`, the analysis-result entities
@@ -700,3 +704,16 @@ A release from before minor 8 refuses a minor 8 dump unless `--allow-unknown`
 drops the two entities. Dropping them lifts every block and loses the record;
 that release also has no access check, so every signed-in user is an analyst
 there again.
+
+### Groups from the identity provider (dump minor 9)
+
+Step 2 of ADR 0042 adds group grants (`access_group_grant`) and the groups each
+user had at their last sign-in (`sso_user_group`), both in the access-token
+file. A restore brings both back, so members of a granted group keep their
+access without signing in again; the next sign-in replaces a user's groups as
+usual. Whether groups grant anything depends on `MOSA_OIDC_GROUPS_CLAIM` on the
+target, not on the dump.
+
+A release from before minor 9 refuses a minor 9 dump unless `--allow-unknown`
+drops the two entities; users admitted only by a group then wait for access
+there.

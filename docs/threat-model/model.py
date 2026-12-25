@@ -160,6 +160,11 @@ flow(state, api, "Read the managed-feed setting file", "Filesystem")
 flow(browser, ingress, "Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session", "HTTPS")
 flow(state, api, "Check on every session, access-token and MCP request that the user has a directory entry and no block; the bootstrap sysadmin always passes", "Filesystem")
 flow(api, state, "Record each access change and block with the sysadmin and time; end the sessions of users who lost access; grant existing users once at the upgrade", "Filesystem")
+# ADR 0042 step 2: groups from the identity provider grant access.
+flow(idp, api, "Send the groups claim named by MOSA_OIDC_GROUPS_CLAIM in the identity token or UserInfo at sign-in; at most 1,000 groups per user are kept", "HTTPS")
+flow(browser, ingress, "Grant a group from the identity provider the analyst or reviewer role, change it or remove it, in a sysadmin session", "HTTPS")
+flow(api, state, "Replace the user's stored groups at each sign-in; store group grants; on removal end the sessions of members nothing else admits; record every change", "Filesystem")
+flow(state, api, "Read the stored groups and group grants on every request to compute access and the highest role", "Filesystem")
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

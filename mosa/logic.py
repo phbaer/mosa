@@ -470,10 +470,17 @@ def _directory_entry(username: str, roles_map: dict | None) -> dict:
 
 
 def get_user_profile(username: str, roles_map: dict | None = None) -> dict:
+    """The user's role, sysadmin capability and teams. The role is the
+    highest of the directory entry and the user's groups (ADR 0042); the
+    sysadmin capability and teams come from the directory only."""
+    # Imported here: user_access builds on this module.
+    from .user_access import higher_role, role_from_groups
+
     entry = _directory_entry(username, roles_map)
     teams = entry.get("teams", [])
+    role = "REVIEWER" if str(entry.get("role")).upper() == "REVIEWER" else "ANALYST"
     return {
-        "role": "REVIEWER" if str(entry.get("role")).upper() == "REVIEWER" else "ANALYST",
+        "role": higher_role(role, role_from_groups(username)),
         "sysadmin": entry.get("sysadmin") is True or username == os.getenv("MOSA_BOOTSTRAP_SYSADMIN"),
         "teams": [team for team in teams if isinstance(team, str)] if isinstance(teams, list) else [],
     }

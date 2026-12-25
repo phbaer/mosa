@@ -252,6 +252,9 @@ def populate(instance: Instance) -> dict:
     tokens.block("mallory", by="alice", reason="Left the project")
     tokens.record_access_changes("alice", [{"action": "granted", "subject": "bob", "after": {"role": "ANALYST"}}])
     tokens.dismiss_pending("eve")
+    # Groups from the identity provider (ADR 0042 step 2).
+    tokens.record_sign_in("bob", None, ["ops", "staff"])
+    tokens.set_group_grant("staff", "REVIEWER", by="alice")
 
     # What happened to findings: one gone and carried over, one reported.
     from mosa.assessment_outbox_services import get_assessment_outbox_path

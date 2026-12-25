@@ -30,6 +30,7 @@ import {
     getRescoreRules,
 } from '../lib/api'
 import type { AccessOverview, TeamGroupConfig, UserDirectory, UserProfile, SignInIdentity } from '../lib/api'
+import AccessGroups from '../components/AccessGroups.vue'
 import AccessRecord from '../components/AccessRecord.vue'
 import AssessmentEmailSettingsPanel from '../components/AssessmentEmailSettingsPanel.vue'
 import AdvisoryFeedsPanel from '../components/AdvisoryFeedsPanel.vue'
@@ -304,10 +305,24 @@ const accessBusy = ref(false)
 const blockingRowId = ref<number | null>(null)
 const blockReason = ref('')
 const currentUsername = computed(() => (user?.value ?? user)?.username as string | undefined)
+// The groups that admit the row's user (ADR 0042 step 2), or [].
+const accessGroupsOf = (row: UserRow) => accessOverview.value?.groups.by_user[row.username]?.groups ?? []
 const accessOf = (row: UserRow): 'granted' | 'none' | 'blocked' => {
     if (accessOverview.value?.blocked[row.username]) return 'blocked'
     if (row.configured || !row.identity || row.username === bootstrapSubject.value || accessOverview.value?.mode === 'open') return 'granted'
-    return 'none'
+    return accessGroupsOf(row).length ? 'granted' : 'none'
+}
+const accessLabel = (row: UserRow) => {
+    const state = accessOf(row)
+    if (state === 'blocked') return t('access.blocked')
+    if (state === 'none') return t('access.noAccess')
+    // A directory entry or open mode admits them whatever their groups say.
+    const viaGroups = !row.configured && accessOverview.value?.mode !== 'open' && row.username !== bootstrapSubject.value
+    const byGroups = accessOverview.value?.groups.by_user[row.username]
+    if (!viaGroups || !byGroups?.groups.length) return t('access.granted')
+    // The card's role badges show the directory entry; the groups may give more.
+    const role = t(byGroups.role === 'REVIEWER' ? 'access.roleReviewer' : 'access.roleAnalyst')
+    return t('access.grantedByGroup', { groups: byGroups.groups.join(', '), role })
 }
 // Why the row's access cannot be taken away here, as a message key, or ''.
 const accessLock = (row: UserRow) => {
@@ -1156,6 +1171,7 @@ watch(() => activeTab.value, (newTab) => {
                     <span v-if="identity.email" class="text-gray-400">{{ identity.email }}</span>
                     <span class="text-xs text-gray-400">{{ t('access.lastSignIn') }}
                         <time :datetime="identity.last_login_at">{{ signInTime.format(new Date(identity.last_login_at)) }}</time></span>
+                    <span v-if="identity.groups?.length" class="break-all text-xs text-gray-400" data-testid="access-pending-groups">{{ t('access.pendingGroups', { groups: identity.groups.join(', ') }) }}</span>
                     <span class="ml-auto flex gap-2">
                         <button type="button" class="rounded border px-2 py-0.5" :disabled="accessBusy" @click="grantPending(identity.username, 'ANALYST')">{{ t('access.grantAnalyst') }}</button>
                         <button type="button" class="rounded border px-2 py-0.5" :disabled="accessBusy" @click="grantPending(identity.username, 'REVIEWER')">{{ t('access.grantReviewer') }}</button>
@@ -1164,6 +1180,8 @@ watch(() => activeTab.value, (newTab) => {
                 </li>
             </ul>
         </section>
+        <AccessGroups v-if="accessOverview && accessOverview.mode === 'assigned'" :groups="accessOverview.groups" :disabled="accessBusy"
+            @changed="accessOverview = $event" />
         <p class="mb-4 flex items-start gap-2 text-sm text-gray-400" data-testid="automation-user-help">
             <Bot :size="16" class="mt-0.5 shrink-0" aria-hidden="true" />{{ t('automation.roleHelp') }}
         </p>
@@ -1272,7 +1290,7 @@ watch(() => activeTab.value, (newTab) => {
                         <div v-if="accessOverview && row.username && !row.profile.automation" class="user-card-access" data-testid="user-access">
                             <span class="access-badge" :class="`access-${accessOf(row)}`" :title="blockedNote(row) || undefined">
                                 <Ban v-if="accessOf(row) === 'blocked'" :size="12" aria-hidden="true" />
-                                {{ accessOf(row) === 'blocked' ? t('access.blocked') : accessOf(row) === 'granted' ? t('access.granted') : t('access.noAccess') }}
+                                {{ accessLabel(row) }}
                             </span>
                             <span class="ml-auto flex flex-wrap justify-end gap-2">
                                 <button v-if="row.identity && accessOf(row) === 'none'" type="button" class="underline" @click="grantRow(row)">{{ t('access.grant') }}</button>

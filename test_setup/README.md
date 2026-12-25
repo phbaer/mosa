@@ -53,8 +53,20 @@ the way a new user gets access:
 4. Sign out, and continue as a new user again. A granted `newcomer` now gets in;
    a blocked one sees that their access was blocked.
 
-To start over, remove `newcomer` from the user directory under User Roles, and unblock them
-if they were blocked. Try removing a grant or blocking with `newcomer` too: the seed gives
+To grant by group instead, leave `newcomer` out of the directory and, as system
+administrator, grant the group `mosa-newcomers` under **Groups from the identity provider**.
+The mock sign-in sends a `groups` claim for every user (`MOCK_USER_GROUPS` in `mock_dt.py`),
+and the local stack reads it with `MOSA_OIDC_GROUPS_CLAIM=groups`:
+
+| User | Groups |
+| --- | --- |
+| `analyst` | `mosa-staff` |
+| `reviewer` | `mosa-reviewers`, `mosa-staff` |
+| `sysadmin` | `mosa-admins` |
+| `newcomer` | `mosa-newcomers` |
+
+To start over, remove `newcomer` from the user directory under User Roles, remove the
+access of `mosa-newcomers`, and unblock `newcomer` if they were blocked. Try removing a grant or blocking with `newcomer` too: the seed gives
 `analyst` and `reviewer` back at the next start, but leaves a block in place.
 
 To stop the stack:

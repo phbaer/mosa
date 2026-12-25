@@ -47,6 +47,10 @@ MAX_ACTIVE_TOKENS_PER_USER = 20
 LAST_USED_WRITE_INTERVAL = timedelta(minutes=1)
 AUDIT_DETAIL_LIMIT = 2000
 ENABLED_VALUES = {"1", "true", "yes", "on", "enabled"}
+# Roles a group from the identity provider can grant, lowest first (ADR 0042).
+GROUP_ROLE_ORDER = ("ANALYST", "REVIEWER")
+# The access record names a group as its subject with this prefix.
+GROUP_SUBJECT_PREFIX = "group:"
 
 
 class AccessTokenError(ValueError):
@@ -377,8 +381,11 @@ class AccessTokenStore:
                 )
             return self._record(row)
 
-    def record_sign_in(self, username: str, email: str | None) -> int:
-        """Record a validated interactive login and read its revocation version."""
+    def record_sign_in(self, username: str, email: str | None, groups: Iterable[str] | None = None) -> int:
+        """Record a validated interactive login and read its revocation version.
+
+        ``groups`` replaces the user's stored groups (ADR 0042 step 2); None
+        keeps them, for a sign-in that read no groups claim."""
         with self._lock, closing(self._connect()) as connection, connection:
             now = _iso(datetime.now(UTC))
             connection.execute(
@@ -391,6 +398,12 @@ class AccessTokenStore:
                 """,
                 (username, email, now, now),
             )
+            if groups is not None:
+                connection.execute("DELETE FROM sso_user_groups WHERE username = ?", (username,))
+                connection.executemany(
+                    "INSERT OR IGNORE INTO sso_user_groups (username, group_name) VALUES (?, ?)",
+                    [(username, group) for group in groups],
+                )
             return self._session_version(connection, username)
 
     def personal_profile(self, username: str) -> dict:
@@ -577,6 +590,92 @@ class AccessTokenStore:
         params.append(limit)
         with self._lock, closing(self._connect()) as connection:
             return [self._access_audit_entry(row) for row in connection.execute(query, params)]
+
+    # -- groups from the identity provider (ADR 0042 step 2) -------------------
+
+    def user_groups(self) -> dict[str, list[str]]:
+        """Every user's groups at their last sign-in."""
+        groups: dict[str, list[str]] = {}
+        with self._lock, closing(self._connect()) as connection:
+            for row in connection.execute("SELECT username, group_name FROM sso_user_groups ORDER BY username, group_name"):
+                groups.setdefault(row["username"], []).append(row["group_name"])
+        return groups
+
+    def group_grants(self) -> dict[str, dict[str, str]]:
+        with self._lock, closing(self._connect()) as connection:
+            return {
+                row["group_name"]: {"role": row["role"], "granted_by": row["granted_by"], "granted_at": row["granted_at"]}
+                for row in connection.execute("SELECT * FROM access_group_grants ORDER BY group_name")
+            }
+
+    def group_role(self, username: str) -> str | None:
+        """The highest role the user's granted groups give, or None."""
+        with self._lock, closing(self._connect()) as connection:
+            roles = {row["role"] for row in connection.execute(
+                "SELECT g.role FROM sso_user_groups m JOIN access_group_grants g ON g.group_name = m.group_name "
+                "WHERE m.username = ?", (username,),
+            )}
+        return GROUP_ROLE_ORDER[max(GROUP_ROLE_ORDER.index(role) for role in roles)] if roles else None
+
+    def group_roles(self) -> dict[str, dict[str, Any]]:
+        """For every user a granted group admits: the highest role and the granting groups."""
+        found: dict[str, dict[str, Any]] = {}
+        with self._lock, closing(self._connect()) as connection:
+            for row in connection.execute(
+                "SELECT m.username, m.group_name, g.role FROM sso_user_groups m "
+                "JOIN access_group_grants g ON g.group_name = m.group_name ORDER BY m.username, m.group_name"
+            ):
+                entry = found.setdefault(row["username"], {"role": row["role"], "groups": []})
+                entry["groups"].append(row["group_name"])
+                if GROUP_ROLE_ORDER.index(row["role"]) > GROUP_ROLE_ORDER.index(entry["role"]):
+                    entry["role"] = row["role"]
+        return found
+
+    def group_members(self, group: str) -> list[str]:
+        with self._lock, closing(self._connect()) as connection:
+            return [row["username"] for row in connection.execute(
+                "SELECT username FROM sso_user_groups WHERE group_name = ? ORDER BY username", (group,)
+            )]
+
+    def set_group_grant(self, group: str, role: str | None, *, by: str, revoke: Iterable[str] = (),
+                        now: datetime | None = None) -> str | None:
+        """Grant ``group`` a role, change it, or remove the grant (``role`` None).
+
+        Records the change and ends the sessions of ``revoke`` in one
+        transaction. Returns the role the group had before; nothing changes
+        when it already has ``role``."""
+        if role is not None and role not in GROUP_ROLE_ORDER:
+            raise ValueError(f"A group grants {' or '.join(GROUP_ROLE_ORDER)}, not {role!r}")
+        stamp = _iso(now or datetime.now(UTC))
+        with self._lock, closing(self._connect()) as connection, connection:
+            row = connection.execute("SELECT role FROM access_group_grants WHERE group_name = ?", (group,)).fetchone()
+            before = row["role"] if row else None
+            if before == role:
+                return before
+            if role is None:
+                connection.execute("DELETE FROM access_group_grants WHERE group_name = ?", (group,))
+                action, detail = "group_removed", {"group": group, "before": before}
+            else:
+                connection.execute(
+                    "INSERT INTO access_group_grants (group_name, role, granted_by, granted_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(group_name) DO UPDATE SET role = excluded.role, "
+                    "granted_by = excluded.granted_by, granted_at = excluded.granted_at",
+                    (group, role, by, stamp),
+                )
+                action = "group_granted" if before is None else "group_changed"
+                detail = {"group": group, "after": role, **({"before": before} if before else {})}
+            for username in dict.fromkeys(revoke):
+                connection.execute(
+                    """
+                    INSERT INTO session_versions (username, version, revoked_at) VALUES (?, 1, ?)
+                    ON CONFLICT(username) DO UPDATE SET version = version + 1, revoked_at = excluded.revoked_at
+                    """,
+                    (username, stamp),
+                )
+            if revoke:
+                detail["ended_sessions"] = sorted(set(revoke))
+            self._access_audit(connection, by, action, GROUP_SUBJECT_PREFIX + group, detail, stamp)
+            return before
 
     def dismiss_pending(self, username: str, *, now: datetime | None = None) -> None:
         with self._lock, closing(self._connect()) as connection, connection:

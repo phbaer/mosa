@@ -1806,11 +1806,31 @@ export const getSignInDirectory = async (signal?: AbortSignal): Promise<{ users:
     (await api.get('/settings/sso-users', { signal })).data
 
 export interface AccessBlock { blocked_by: string; blocked_at: string; reason: string }
+export type AccessRole = 'ANALYST' | 'REVIEWER'
+/** A group from the identity provider granted a role (ADR 0042 step 2). */
+export interface GroupGrant {
+    group: string
+    role: AccessRole
+    granted_by: string
+    granted_at: string
+    /** Users who had the group at their last sign-in. */
+    members: string[]
+}
+export interface AccessGroups {
+    /** The claim named by MOSA_OIDC_GROUPS_CLAIM; null while groups grant nothing. */
+    claim: string | null
+    grants: GroupGrant[]
+    /** Every group seen at sign-in, with its number of users. */
+    seen: { group: string; members: number }[]
+    /** Users a granted group admits: their highest group role and the granting groups. */
+    by_user: Record<string, { role: AccessRole; groups: string[] }>
+}
 export interface AccessOverview {
     mode: 'assigned' | 'open'
-    pending: SignInIdentity[]
+    pending: (SignInIdentity & { groups?: string[] })[]
     blocked: Record<string, AccessBlock>
     bootstrap_sysadmin: string | null
+    groups: AccessGroups
 }
 export interface AccessAuditEntry {
     id: number
@@ -1826,6 +1846,14 @@ const accessOverview = (data: any): AccessOverview => ({
     pending: Array.isArray(data?.pending) ? data.pending : [],
     blocked: data?.blocked && typeof data.blocked === 'object' && !Array.isArray(data.blocked) ? data.blocked : {},
     bootstrap_sysadmin: typeof data?.bootstrap_sysadmin === 'string' ? data.bootstrap_sysadmin : null,
+    groups: accessGroups(data?.groups),
+})
+const plainObject = (value: any) => value && typeof value === 'object' && !Array.isArray(value)
+const accessGroups = (data: any): AccessGroups => ({
+    claim: typeof data?.claim === 'string' && data.claim ? data.claim : null,
+    grants: Array.isArray(data?.grants) ? data.grants : [],
+    seen: Array.isArray(data?.seen) ? data.seen : [],
+    by_user: plainObject(data?.by_user) ? data.by_user : {},
 })
 export const getAccessOverview = async (signal?: AbortSignal): Promise<AccessOverview> =>
     accessOverview((await api.get('/settings/access', { signal })).data)
@@ -1837,6 +1865,12 @@ export const blockUser = async (username: string, reason: string): Promise<Acces
     accessOverview((await api.post('/settings/access/block', { username, reason })).data)
 export const unblockUser = async (username: string): Promise<AccessOverview> =>
     accessOverview((await api.post('/settings/access/unblock', { username })).data)
+export const grantGroupAccess = async (group: string, role: AccessRole): Promise<AccessOverview> =>
+    accessOverview((await api.post('/settings/access/groups/grant', { group, role })).data)
+export const removeGroupAccess = async (group: string): Promise<AccessOverview> =>
+    accessOverview((await api.post('/settings/access/groups/remove', { group })).data)
+/** The access record names a group as its subject with this prefix. */
+export const groupSubject = (group: string) => `group:${group}`
 export const getAccessAudit = async (subject?: string): Promise<AccessAuditEntry[]> =>
     (await api.get('/settings/access/audit', { params: subject ? { subject } : {} })).data.entries
 

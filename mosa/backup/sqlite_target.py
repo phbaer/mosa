@@ -515,6 +515,17 @@ class SqliteDumpTarget:
              json.dumps(record["detail"], sort_keys=True)),
         )
 
+    def _write_access_group_grant(self, record: dict[str, Any]) -> None:
+        self._db(ACCESS_TOKEN_MIGRATION_NAMESPACE).execute(
+            "INSERT INTO access_group_grants (group_name, role, granted_by, granted_at) "
+            "VALUES (:group_name, :role, :granted_by, :granted_at)", record,
+        )
+
+    def _write_sso_user_group(self, record: dict[str, Any]) -> None:
+        self._db(ACCESS_TOKEN_MIGRATION_NAMESPACE).execute(
+            "INSERT INTO sso_user_groups (username, group_name) VALUES (:username, :group_name)", record,
+        )
+
     def _write_session_version(self, record: dict[str, Any]) -> None:
         record = as_restored("session_version", record)
         self._db(ACCESS_TOKEN_MIGRATION_NAMESPACE).execute(
