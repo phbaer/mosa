@@ -239,8 +239,8 @@ Use `uv` from the repository root for Python/backend work and `npm` from
 Frontend library specs run in Node by default. Add `// @vitest-environment jsdom`
 to a library spec that needs browser APIs. Component and page tests run in jsdom with Vue and i18n.
 
-PR CI runs both browser suites on Chromium, Firefox, and WebKit (the engine used by Safari).
-CI splits the regular WebKit suite between two runners alongside Chromium and Firefox.
+PR CI runs both browser suites on Chromium and Firefox. WebKit (the engine used by Safari)
+runs on pushes to main and nightly; see the [development guide](docs/development.md#toolchain-and-ci).
 The regular suite uses mocked API responses. The integration suite signs in through
 mock SSO and checks project access against a real mosa backend.
 CI's Playwright image must

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,14 +32,31 @@ def test_pipeline_publishes_only_the_free_threaded_mosa_image():
     assert "-gil" not in workflow
 
 
+def test_webkit_skips_pull_requests_and_gates_the_version_tag():
+    workflow = (ROOT / ".github/workflows/build-publish.yml").read_text(
+        encoding="utf-8"
+    )
+
+    def job(name):
+        return re.search(rf"^  {name}:\n(.*?)(?=^  \S|\Z)", workflow, re.M | re.S)[1]
+
+    assert "--project=webkit" not in job("test-e2e")
+    webkit = job("test-e2e-webkit")
+    assert webkit.count("--project=webkit") == 4
+    assert "github.event_name != 'pull_request'" in webkit
+    assert "needs: [test-backend, test-frontend, test-e2e, test-e2e-webkit]" in job("check-version")
+    # The nightly run is on main, which would otherwise publish images.
+    assert "github.event_name != 'schedule'" in job("build-push-images")
+
+
 def test_image_publication_waits_for_all_test_suites_and_avoids_redundant_setup():
     workflow = (ROOT / ".github/workflows/build-publish.yml").read_text(
         encoding="utf-8"
     )
 
     assert "needs: [test-backend, test-frontend, test-e2e]" in workflow
-    assert workflow.count("uses: actions/setup-node@v7") == 4
-    assert workflow.count("node-version: 26") == 4
+    assert workflow.count("uses: actions/setup-node@v7") == 5
+    assert workflow.count("node-version: 26") == 5
     assert "docker/setup-qemu-action" not in workflow
     assert "docker-buildx-plugin" not in workflow
     assert "docker-compose-plugin" not in workflow

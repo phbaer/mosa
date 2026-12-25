@@ -8,6 +8,9 @@ on:
       - 'v*'
   pull_request:
     types: [opened, synchronize, reopened, closed]
+  # Nightly browser run on main, the only one besides main pushes with WebKit.
+  schedule:
+    - cron: '17 2 * * *'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -15,7 +18,7 @@ concurrency:
 
 jobs:
   test-backend:
-    if: github.event.action != 'closed'
+    if: github.event.action != 'closed' && github.event_name != 'schedule'
     runs-on: node
     steps:
       - uses: actions/checkout@v7
@@ -102,7 +105,7 @@ jobs:
           retention-days: 30
 
   test-frontend:
-    if: github.event.action != 'closed'
+    if: github.event.action != 'closed' && github.event_name != 'schedule'
     runs-on: node
     steps:
       - uses: actions/checkout@v7
@@ -210,18 +213,6 @@ jobs:
           - check: test-e2e-firefox-2
             artifact: playwright-firefox-2
             args: --project=firefox --shard=2/2
-          - check: test-e2e-webkit-1
-            artifact: playwright-webkit-1
-            args: --project=webkit --shard=1/4
-          - check: test-e2e-webkit-2
-            artifact: playwright-webkit-2
-            args: --project=webkit --shard=2/4
-          - check: test-e2e-webkit-3
-            artifact: playwright-webkit-3
-            args: --project=webkit --shard=3/4
-          - check: test-e2e-webkit-4
-            artifact: playwright-webkit-4
-            args: --project=webkit --shard=4/4
           - check: test-real-stack
             artifact: playwright-real-stack
             dt_major: '4'
@@ -279,7 +270,88 @@ jobs:
           mkdir -p "$MOSA_E2E_INSTANCE/frontend"
           cp -R data test_setup "$MOSA_E2E_INSTANCE/"
           ln -s "$PWD/frontend/dist" "$MOSA_E2E_INSTANCE/frontend/dist"
-          uv run --no-sync npm --prefix frontend run test:ui:real-stack -- --reporter=line,html,json
+          # Pull requests leave WebKit to main and the nightly run.
+          uv run --no-sync npm --prefix frontend run test:ui:real-stack -- --reporter=line,html,json \
+            ${{ github.event_name == 'pull_request' && '--project=chromium --project=firefox' || '' }}
+      - name: Summarize results
+        if: always()
+        run: >-
+          node scripts/ci-summary.mjs
+          --playwright frontend/test-results/results.json
+          --title "${{ matrix.check }}"
+          --resources "after tests"
+      - name: Upload Playwright Report
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: ${{ matrix.artifact }}-report
+          path: frontend/playwright-report/
+          retention-days: 30
+      - name: Upload Playwright Traces
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: ${{ matrix.artifact }}-test-results
+          path: frontend/test-results/
+          retention-days: 30
+
+  # WebKit is the slowest engine on the shared runner, so pull requests skip
+  # it: it runs on main pushes, which gate the version tag, and nightly.
+  # Keep the steps in step with the regular suite in test-e2e. It waits for
+  # test-e2e so that the runner never has more than two browser jobs.
+  test-e2e-webkit:
+    name: ${{ matrix.check }}
+    if: github.event.action != 'closed' && github.event_name != 'pull_request'
+    needs: [build-frontend, test-e2e]
+    runs-on: node
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - check: test-e2e-webkit-1
+            artifact: playwright-webkit-1
+            args: --project=webkit --shard=1/4
+          - check: test-e2e-webkit-2
+            artifact: playwright-webkit-2
+            args: --project=webkit --shard=2/4
+          - check: test-e2e-webkit-3
+            artifact: playwright-webkit-3
+            args: --project=webkit --shard=3/4
+          - check: test-e2e-webkit-4
+            artifact: playwright-webkit-4
+            args: --project=webkit --shard=4/4
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Node.js LTS
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          command: cd frontend && npm ci --include=optional
+      - name: Download frontend build
+        uses: actions/download-artifact@v3
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - name: Record runner resources
+        run: node scripts/ci-summary.mjs --title "Browser tests" --resources "before tests"
+      - name: Run E2E tests
+        working-directory: frontend
+        env:
+          PLAYWRIGHT_HTML_OPEN: never
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/results.json
+          PLAYWRIGHT_WORKERS: 1
+          MOSA_E2E_PREBUILT: '1'
+        run: npx playwright test ${{ matrix.args }} --reporter=line,html,json
       - name: Summarize results
         if: always()
         run: >-
@@ -304,7 +376,7 @@ jobs:
 
   check-version:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test-backend, test-frontend, test-e2e]
+    needs: [test-backend, test-frontend, test-e2e, test-e2e-webkit]
     runs-on: node
     outputs:
       version: ${{ steps.get_version.outputs.VERSION }}
@@ -376,7 +448,9 @@ jobs:
           git push origin "refs/tags/$TAG"
 
   build-push-images:
-    if: github.event.action != 'closed' && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
+    # Not test-e2e-webkit: a skipped need would skip pull request images too.
+    # A release still waits for WebKit, through check-version on main.
+    if: github.event.action != 'closed' && github.event_name != 'schedule' && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
     needs: [test-backend, test-frontend, test-e2e]
     runs-on: node
     steps:

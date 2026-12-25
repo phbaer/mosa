@@ -52,12 +52,17 @@ The CI end-to-end job uses the Playwright container image in
 `.github/workflows/build-publish.yml`. Its image tag must exactly match the
 resolved `@playwright/test` version in `frontend/package-lock.json`; update both
 in the same change. The regular and real-stack suites run Chromium, Firefox, and
-WebKit. CI runs all three engines on Linux. The real-stack check runs independently,
-with a disposable instance, the production frontend, and local Dependency-Track/SSO mocks. All browser checks gate the image build and upload
-separate reports and traces. The documentation command captures each image once in Chromium.
+WebKit on Linux. WebKit, the slowest engine on the shared runner, runs only on
+pushes to main and in a nightly run on main (`schedule`, 02:17 UTC); pull requests run
+Chromium and Firefox. The nightly run starts only the browser jobs: no unit tests and
+no image build. The real-stack check runs independently,
+with a disposable instance, the production frontend, and local Dependency-Track/SSO mocks. The Chromium, Firefox and
+real-stack checks gate the image build; the version tag on main also waits for WebKit.
+Every browser check uploads separate reports and traces. The documentation command captures each image once in Chromium.
 The `build-frontend` job type-checks and builds the frontend once; all browser
 jobs serve that artifact. Chromium runs in one job, Firefox in two
-shards and WebKit in four. The browser matrix runs at most two jobs at once;
+shards and WebKit in four, in its own job `test-e2e-webkit`, which starts after the
+other browser jobs and is skipped when one of them fails. Each browser matrix runs at most two jobs at once;
 each mocked suite uses one worker, a 90-second limit per journey and a 15-second
 assertion timeout to accommodate shared runner contention. Set
 `PLAYWRIGHT_WORKERS` to tune overall concurrency.
