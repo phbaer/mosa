@@ -82,17 +82,31 @@ def _render_index_html(index_path: str, deps: FrontendRouteDeps) -> HTMLResponse
         )
 
 
+def _file_in_dist(frontend_dist_dir: str, path: str) -> str | None:
+    """The file ``path`` names inside the frontend folder, or None.
+
+    This route needs no sign-in and the path is the caller's. An absolute
+    path (``//etc/passwd``) replaces the folder in ``os.path.join``, so the
+    resolved file decides, not the text of the path.
+    """
+    try:
+        root = os.path.realpath(frontend_dist_dir)
+        file_path = os.path.realpath(os.path.join(root, path))
+        if os.path.commonpath([root, file_path]) != root or not os.path.isfile(file_path):
+            return None
+    except ValueError:  # a null byte
+        return None
+    return file_path
+
+
 def _serve_spa_path(
     frontend_dist_dir: str,
     index_path: str,
     deps: FrontendRouteDeps,
     path: str,
 ):
-    if ".." in path:
-        return _render_index_html(index_path, deps)
-
-    file_path = os.path.join(frontend_dist_dir, path)
-    if path and os.path.isfile(file_path):
+    file_path = _file_in_dist(frontend_dist_dir, path)
+    if file_path is not None:
         return FileResponse(file_path)
 
     return _render_index_html(index_path, deps)
