@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -723,7 +725,7 @@ def test_tagging_multiple_ancestor_paths_collects_each_first_mapping():
     assert response.status_code == 200
 
     bom = response.json()
-    mapping = {k: v for k, v in logic.load_team_mapping().items() if k != "log4j-core"}
+    mapping = json.loads(Path("test_setup/team_mapping.json").read_text())
     cache = BOMAnalysisCache(bom, mapping)
     tags = sorted(cache.get_tags_only(mock_dt.COMPONENT_UUID, "log4j-core"))
     assert tags == ["InventoryTeam", "PaymentTeam"]

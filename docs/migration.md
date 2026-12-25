@@ -66,6 +66,16 @@ An installation that ran a build of this release before it was finished must als
 - The findings of a direct project version are stored and followed like those of a Dependency-Track version. The first read of each version after the upgrade imports it.
 - The direct project API no longer serves findings, the dependency tree or a CycloneDX export (`/api/direct/projects/{project}/versions/{version}/findings`, `/sbom-hierarchy`, `/cyclonedx`). Use the routes of every project: the findings of the project view, `GET /api/project/{uuid}/sbom-hierarchy`, `GET /api/project/{uuid}/cyclonedx` or `GET /api/cyclonedx?name=direct:<name>&version=…`, and `GET /api/project/{uuid}/vulnerability-check` for what the check covered.
 
+## Settings files that are no longer in the repository
+
+This section applies to installations that run from a Git checkout and update it with `git pull`. The repository no longer contains `data/user_roles.json` and `data/team_mapping.json`. The first decides who may use mosa; the second assigns findings to teams.
+
+1. **Before the update, copy both files** to a place outside the checkout. Git deletes them when they are unchanged, and refuses the update when they were changed.
+2. If Git refuses, run `git checkout -- data/user_roles.json data/team_mapping.json`, then update.
+3. Copy your files back before starting mosa. Later updates leave them alone.
+4. Open **Settings → User Roles** and look for `analyst`, `devuser`, `reviewer` and `sysadmin`. The repository shipped these example users with access. Remove each one that is not a real user of yours.
+5. Remove `MOSA_BUILD_COMMIT` from `.env`. The earlier template set it to `dev`, which hides the build of the image.
+
 ## Access for assigned users only
 
 This section applies when upgrading to the release that implements [ADR 0042](adr/0042-access-for-assigned-users-only.md). Signing in no longer grants access: a user needs an entry in the user directory (`user_roles.json`), or must be `MOSA_BOOTSTRAP_SYSADMIN`.

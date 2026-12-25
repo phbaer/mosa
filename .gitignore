@@ -45,7 +45,10 @@ data/artifacts/
 # Runtime analysis state written by the mock for a synthetic workload bundle
 runtime-analysis.json
 
-# Local runtime settings written by a running instance
+# Local runtime settings written by a running instance. The user directory
+# grants access, so a checkout must never bring or replace one.
+/data/user_roles.json
+/data/team_mapping.json
 /data/managed_feed_findings.json
 
 # Generated SBOMs that the Dockerfile copies into the image

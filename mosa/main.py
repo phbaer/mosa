@@ -1186,7 +1186,6 @@ register_frontend_routes(
             "MOSA_CUTOFF_PRESET_DAYS",
             "7d,14d,28d",
         ),
-        get_jira_create_url=lambda: os.getenv("MOSA_JIRA_CREATE_URL", ""),
         read_text=read_text_impl,
     ),
 )

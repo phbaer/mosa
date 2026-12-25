@@ -60,7 +60,6 @@ Notes for administrators:
 | `MOSA_EPSS_CACHE_PATH` | Cache of the EPSS scores | `<MOSA_DT_CACHE_PATH>/epss.sqlite3` |
 | `MOSA_SYSTEM_SETTINGS_PATH` | Timer overrides and the scheduled rebuild policy set in **Settings → System**; not part of dumps. See [System statistics](#system-statistics-and-maintenance) | `<MOSA_DT_CACHE_PATH>/system_settings.json` |
 | `MOSA_MAINTENANCE_STATE_PATH` | Result of the last rebuild of each database, shown in **Settings → System** | `<MOSA_DT_CACHE_PATH>/database_maintenance.json` |
-| `MOSA_DT_MEMORY_CACHE_MAX_ENTRIES` | Process-local LRU of decoded documents; the database remains the persistent copy | `256` |
 | `MOSA_DT_PROJECT_QUERY_CACHE_MAX_ENTRIES` | Process-local named-project query LRU entries | `128` |
 | `MOSA_ASSESSMENT_OUTBOX_PATH` | Separate file for local assessments and the export queue. Leave unset to keep them in the database; a former `<MOSA_DT_CACHE_PATH>/assessment_outbox.sqlite` is copied in once | `MOSA_DATABASE_PATH` |
 | `MOSA_EXPORT_MODE` | `auto` exports assessments in the background. `manual` waits for a reviewer. `disabled` makes Dependency-Track read-only and keeps assessment changes queued locally. See [Export](import-export.md#export). | `auto` |
@@ -133,7 +132,10 @@ files before writing it, then
 replace the file atomically: a rejected or interrupted write leaves the
 previous file unchanged. Role and rescore uploads retain the original bytes.
 Mapping, role and rescore file uploads over 8 MiB return HTTP 413.
-The ingress can impose a smaller request limit.
+The gateway of the Compose installation accepts 21 MiB, 129 MiB for a Dependency-Track
+export in Bulk Changes and 2 GiB for a project archive
+([nginx.conf.template](../nginx.conf.template)). Set at least the same limits in a proxy in
+front of it.
 
 ## Backup
 
@@ -243,7 +245,8 @@ Retired in ADR 0004 step 5: `MOSA_DT_PROJECT_LIST_TTL_SECONDS` (a stored project
 | `VITE_MOSA_API_URL` | Frontend API base override, read by the Vite dev server and at frontend build time only. Setting `MOSA_API_URL` on the container has no effect | empty |
 | `MOSA_DEFAULT_PROJECT_FILTER` | Dashboard default project filter | empty |
 | `MOSA_CUTOFF_PRESET_DAYS` | Rolling presets of the [cutoff](review-workflows.md#cutoff), in days before today. Replaces `MOSA_ATTRIBUTION_AGE_FILTER_DAYS` (breaking: renamed without an alias in the release with saved views; the old name is ignored) | `7d,14d,28d` |
-| `MOSA_BUILD_COMMIT` | Build metadata shown in the UI | `unknown` |
+| `MOSA_BUILD_COMMIT` | Build metadata shown in the UI. The image sets it: do not put it in `.env`, or open tabs report that they are out of date | `unknown` |
+| `BUILD_COMMIT` | Commit of an image that Compose builds from a checkout | `unknown` |
 | `BUILD_NUMBER` | Compose image build number, baked into mosa startup logs | `unknown` |
 
 ## Project Archives

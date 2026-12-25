@@ -1,10 +1,29 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests"
+  ],
   "semanticCommits": "enabled",
-  "automerge": true,
+  "automerge": false,
   "automergeType": "pr",
   "platformAutomerge": false,
   "packageRules": [
+    {
+      "description": "A release that is taken back is usually gone within a week. Only small updates of packages with a lockfile merge on their own.",
+      "matchDatasources": ["npm", "pypi"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "matchDatasources": ["npm", "pypi"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "The moving uv tag is deliberate, see docs/development.md.",
+      "matchPackageNames": ["ghcr.io/astral-sh/uv"],
+      "pinDigests": false
+    },
     {
       "matchPackageNames": [
         "typescript"
@@ -13,7 +32,8 @@
     },
     {
       "matchPackageNames": [
-        "actions/upload-artifact"
+        "actions/upload-artifact",
+        "actions/download-artifact"
       ],
       "allowedVersions": "<4"
     },

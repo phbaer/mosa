@@ -8,7 +8,6 @@ declare global {
             MOSA_DEV_DISABLE_AUTH: string;
             MOSA_DEFAULT_PROJECT_FILTER: string;
             MOSA_CUTOFF_PRESET_DAYS: string;
-            MOSA_JIRA_CREATE_URL: string;
         };
     }
 }

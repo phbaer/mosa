@@ -434,37 +434,6 @@ def test_summary_task_seeds_from_persistent_summary_index(monkeypatch):
     assert summary_index.saved[0]["scope"]["cache_revision"] == "rev-2"
 
 
-def test_spa_traversal_logic():
-    from mosa import main
-
-    # Ensure we have the spa route
-    # If frontend/dist exists, it should be there.
-    if not os.path.exists("frontend/dist"):
-        pytest.skip("frontend/dist not found")
-
-    client = TestClient(main.app)
-
-    # Create valid file
-    with open("frontend/dist/valid.txt", "w") as f:
-        f.write("content")
-
-    # 1. Test existing file
-    # We need to know current context path. Default is /
-    # So /valid.txt
-    resp = client.get("/valid.txt")
-    assert resp.status_code == 200
-    assert resp.content == b"content"
-
-    # 2. Test traversal ".."
-    # TestClient/Starlette might resolve /../ so use a path that keeps ..
-    # The check in main.py is simply 'if ".." in path:'
-    resp = client.get("/suspicious..check")
-    assert resp.status_code == 200
-    # Should serve modified index.html
-    # We expect some replacements
-    assert b"window.__env__ =" in resp.content
-
-
 def test_serve_index_with_context():
     from unittest.mock import patch
 

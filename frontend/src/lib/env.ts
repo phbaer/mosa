@@ -4,8 +4,7 @@ export type RuntimeConfigKey =
     | 'MOSA_API_URL'
     | 'MOSA_DEV_DISABLE_AUTH'
     | 'MOSA_DEFAULT_PROJECT_FILTER'
-    | 'MOSA_CUTOFF_PRESET_DAYS'
-    | 'MOSA_JIRA_CREATE_URL';
+    | 'MOSA_CUTOFF_PRESET_DAYS';
 
 export const getRuntimeConfig = (key: RuntimeConfigKey, defaultValue: string): string => {
     // Primary source: server-side injected config via index.html (window.__env__)

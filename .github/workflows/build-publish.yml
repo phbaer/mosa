@@ -109,6 +109,8 @@ jobs:
     runs-on: node
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Node.js runtime library
         run: |
           # Official Node.js 26 binaries link libatomic, which slim images lack.
@@ -163,6 +165,8 @@ jobs:
     runs-on: node
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Node.js runtime library
         run: |
           # Official Node.js 26 binaries link libatomic, which slim images lack.
@@ -223,6 +227,8 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.66.1-noble
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Set up Node.js LTS
         uses: actions/setup-node@v7
         with:
@@ -325,6 +331,8 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.66.1-noble
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Set up Node.js LTS
         uses: actions/setup-node@v7
         with:
@@ -392,6 +400,7 @@ jobs:
           fi
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
@@ -404,9 +413,10 @@ jobs:
           echo "Release version: $MOSA_VERSION"
       - name: Check Git Tag
         id: check_tag
+        env:
+          TAG: ${{ steps.get_version.outputs.TAG }}
+          VERSION: ${{ steps.get_version.outputs.VERSION }}
         run: |
-          TAG=${{ steps.get_version.outputs.TAG }}
-          VERSION=${{ steps.get_version.outputs.VERSION }}
           if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
             TAG_MOSA_VERSION=$(git show "$TAG:pyproject.toml" | awk -F'"' '/^version = "/ {print $2; exit}')
             if [[ "$TAG_MOSA_VERSION" != "$VERSION" ]]; then
@@ -442,17 +452,22 @@ jobs:
           git config --global user.name "Gitea Actions"
           git config --global user.email "actions@gitea.io"
       - name: Create and push git tag
+        env:
+          TAG: ${{ needs.check-version.outputs.tag }}
         run: |
-          TAG=${{ needs.check-version.outputs.tag }}
           git tag -a "$TAG" -m "Release $TAG"
           git push origin "refs/tags/$TAG"
 
-  build-push-images:
+  # Runs code of the pull request (dependencies, build scripts), so this job
+  # gets no secret. build-push-images publishes the result and runs none.
+  build-image:
     # Not test-e2e-webkit: a skipped need would skip pull request images too.
     # A release still waits for WebKit, through check-version on main.
     if: github.event.action != 'closed' && github.event_name != 'schedule' && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
     needs: [test-backend, test-frontend, test-e2e]
     runs-on: node
+    outputs:
+      version: ${{ steps.get_version.outputs.VERSION }}
     steps:
       - name: Install git
         run: |
@@ -464,9 +479,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # Pull requests from forks, or created by pushing to refs/for/*,
-          # get no secrets. Reading the repository does not need this one.
-          token: ${{ secrets.RUNNER_PACKAGE_PUSH_TOKEN || github.token }}
+          persist-credentials: false
           fetch-depth: 0
       - name: Install Node.js runtime library
         run: |
@@ -513,16 +526,16 @@ jobs:
 
       - name: Generate Frontend CycloneDX SBOM (npm)
         run: |
+          npm ci --prefix scripts/sbom-tools --ignore-scripts --omit=optional
           cd frontend
           # cyclonedx-npm 7.0.1 is the newest release and tops out at 1.6;
           # raise --sv when a newer release supports a higher version.
-          npm exec --yes --package=@cyclonedx/cyclonedx-npm@7.0.1 -- cyclonedx-npm \
+          ../scripts/sbom-tools/node_modules/.bin/cyclonedx-npm \
             --omit dev \
             --sv 1.6 \
             --mc-type application \
             --output-reproducible \
             -o ../sbom/mosa-frontend-cyclonedx.json \
-            --ignore-npm-errors \
             --package-lock-only package.json
       - name: Check that every SBOM component is reachable from its root
         # A component the root cannot reach was scanned from the wrong
@@ -556,13 +569,8 @@ jobs:
           uv run git-cliff -o CHANGELOG.md
           # The commits' parts for the "What's new" dialog (mosa/release_notes.py).
           uv run git-cliff --context -o CHANGELOG.json
-      - name: Build and Push mosa (free-threaded)
+      - name: Build mosa (free-threaded)
         env:
-          REGISTRY: ${{ vars.RUNNER_PACKAGE_PUSH_HOST }}
-          REGISTRY_USER: ${{ vars.RUNNER_PACKAGE_PUSH_USER }}
-          REGISTRY_TOKEN: ${{ secrets.RUNNER_PACKAGE_PUSH_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          VERSION: ${{ steps.get_version.outputs.VERSION }}
           BUILD_COMMIT: ${{ github.sha }}
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
@@ -570,6 +578,49 @@ jobs:
           # vfs storage, chroot isolation and host networking are the modes
           # that work inside an unprivileged job container.
           buildah() { command buildah --storage-driver vfs "$@"; }
+          buildah build \
+            --isolation chroot \
+            --network host \
+            --platform linux/amd64 \
+            --file Dockerfile.free-threaded \
+            --build-arg "BUILD_COMMIT=$BUILD_COMMIT" \
+            --build-arg "BUILD_NUMBER=$BUILD_NUMBER" \
+            --tag mosa:build \
+            .
+          buildah push mosa:build "oci-archive:mosa-image.tar"
+          ls -lh mosa-image.tar
+      - name: Upload image
+        uses: actions/upload-artifact@v3
+        with:
+          name: mosa-image
+          path: mosa-image.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  # Holds the registry token. Do not check out the repository or run anything
+  # from the image here.
+  build-push-images:
+    if: github.event.action != 'closed' && github.event_name != 'schedule' && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
+    needs: [build-image]
+    runs-on: node
+    steps:
+      - name: Download image
+        uses: actions/download-artifact@v3
+        with:
+          name: mosa-image
+      - name: Install Skopeo
+        run: |
+          for i in {1..3}; do apt-get -qq update && break || sleep 5; done
+          DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y skopeo ca-certificates
+      - name: Publish mosa
+        env:
+          REGISTRY: ${{ vars.RUNNER_PACKAGE_PUSH_HOST }}
+          REGISTRY_USER: ${{ vars.RUNNER_PACKAGE_PUSH_USER }}
+          REGISTRY_TOKEN: ${{ secrets.RUNNER_PACKAGE_PUSH_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          VERSION: ${{ needs.build-image.outputs.version }}
+        run: |
+          set -euo pipefail
           repository="$REGISTRY/$REGISTRY_USER/mosa"
           tags=()
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -590,16 +641,6 @@ jobs:
             exit 1
           fi
 
-          buildah build \
-            --isolation chroot \
-            --network host \
-            --platform linux/amd64 \
-            --file Dockerfile.free-threaded \
-            --build-arg "BUILD_COMMIT=$BUILD_COMMIT" \
-            --build-arg "BUILD_NUMBER=$BUILD_NUMBER" \
-            --tag "$repository:${tags[0]}" \
-            .
-
           if [[ -z "$REGISTRY_TOKEN" ]]; then
             # No secrets for this pull request (a fork, or one created by
             # pushing to refs/for/*): the image was built, which is the
@@ -607,12 +648,12 @@ jobs:
             echo "::warning::Image built but not published: this pull request has no access to the registry token. Open it from a branch of this repository to get a pr-$PR_NUMBER image."
             exit 0
           fi
-          printf '%s' "$REGISTRY_TOKEN" | buildah login --username "$REGISTRY_USER" --password-stdin "$REGISTRY"
+          printf '%s' "$REGISTRY_TOKEN" | skopeo login --username "$REGISTRY_USER" --password-stdin "$REGISTRY"
+          trap 'skopeo logout "$REGISTRY"' EXIT
           for tag in "${tags[@]}"; do
-            buildah push "$repository:${tags[0]}" "docker://$repository:$tag"
-            echo "Pushed $repository:$tag"
+            skopeo copy --digestfile digest.txt oci-archive:mosa-image.tar "docker://$repository:$tag"
+            echo "Pushed $repository:$tag@$(cat digest.txt)"
           done
-          buildah logout "$REGISTRY"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -629,7 +670,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          token: ${{ secrets.RUNNER_PACKAGE_PUSH_TOKEN }}
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Install uv
@@ -637,11 +678,6 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --frozen
-
-      - name: Configure Git
-        run: |
-          git config --global user.name "Gitea Actions"
-          git config --global user.email "actions@gitea.io"
 
       - name: Set version
         id: version
@@ -658,18 +694,16 @@ jobs:
           fi
 
       - name: Generate CHANGELOG.md with git-cliff
+        env:
+          TAG: ${{ steps.version.outputs.TAG }}
         run: |
-          uv run git-cliff --tag ${{ steps.version.outputs.TAG }} -o CHANGELOG.md
+          uv run git-cliff --tag "$TAG" -o CHANGELOG.md
           echo "--- Preview (last 40 lines) ---"
           tail -40 CHANGELOG.md
 
       - name: Extract release notes for this version
-        id: release_notes
-        run: |
-          NOTES=$(uv run git-cliff --tag ${{ steps.version.outputs.TAG }} --unreleased --strip all 2>/dev/null || uv run git-cliff --latest --strip all)
-          echo "NOTES<<HEREDOC" >> $GITHUB_OUTPUT
-          echo "$NOTES" >> $GITHUB_OUTPUT
-          echo "HEREDOC" >> $GITHUB_OUTPUT
+        # Not --unreleased: the commits are released by the tag that runs this.
+        run: uv run git-cliff --latest --strip all -o release-notes.md
 
       - name: Install HTTP tools
         run: |
@@ -679,18 +713,25 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y ca-certificates curl jq
           fi
       - name: Create Forgejo Release
+        # Commit subjects are text of others: they reach jq as a file, and
+        # never as part of this script.
+        env:
+          TAG: ${{ steps.version.outputs.TAG }}
+          PRERELEASE: ${{ steps.version.outputs.PRERELEASE }}
+          RELEASES_URL: https://${{ vars.RUNNER_PACKAGE_PUSH_HOST }}/api/v1/repos/${{ vars.RUNNER_PACKAGE_PUSH_USER }}/mosa/releases
+          RELEASE_TOKEN: ${{ secrets.RUNNER_PACKAGE_PUSH_TOKEN }}
         run: |
-          curl -s -X POST \
-            -H "Authorization: token ${{ secrets.RUNNER_PACKAGE_PUSH_TOKEN }}" \
+          jq -n \
+            --arg tag "$TAG" \
+            --rawfile body release-notes.md \
+            --argjson prerelease "$PRERELEASE" \
+            '{tag_name: $tag, name: "Release \($tag)", body: $body, draft: false, prerelease: $prerelease}' \
+            > release.json
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: token $RELEASE_TOKEN" \
             -H "Content-Type: application/json" \
-            "https://${{ vars.RUNNER_PACKAGE_PUSH_HOST }}/api/v1/repos/${{ vars.RUNNER_PACKAGE_PUSH_USER }}/mosa/releases" \
-            -d "$(jq -n \
-              --arg tag "${{ steps.version.outputs.TAG }}" \
-              --arg name "Release ${{ steps.version.outputs.TAG }}" \
-              --arg body "${{ steps.release_notes.outputs.NOTES }}" \
-              --argjson prerelease "${{ steps.version.outputs.PRERELEASE }}" \
-              '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: $prerelease}'\
-            )"
+            --data-binary @release.json \
+            "$RELEASES_URL"
 
   delete-pr-images:
     if: github.event_name == 'pull_request' && github.event.action == 'closed'
@@ -704,9 +745,18 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y ca-certificates curl jq
           fi
       - name: Delete PR Image Tag
-        run: |-
-          VERSION="pr-${{ github.event.pull_request.number }}"
-          echo "Deleting version $VERSION for mosa"
-          curl -fsS -X DELETE \
-            -H "Authorization: token ${{ secrets.RUNNER_PACKAGE_PUSH_TOKEN }}" \
-            "https://${{ vars.RUNNER_PACKAGE_PUSH_HOST }}/api/v1/packages/${{ vars.RUNNER_PACKAGE_PUSH_USER }}/container/mosa/$VERSION" || true
+        env:
+          PACKAGE_URL: https://${{ vars.RUNNER_PACKAGE_PUSH_HOST }}/api/v1/packages/${{ vars.RUNNER_PACKAGE_PUSH_USER }}/container/mosa/pr-${{ github.event.pull_request.number }}
+          REGISTRY_TOKEN: ${{ secrets.RUNNER_PACKAGE_PUSH_TOKEN }}
+        run: |
+          if [ -z "$REGISTRY_TOKEN" ]; then
+            echo "This pull request had no access to the registry token, so it has no image."
+            exit 0
+          fi
+          status=$(curl -sS -o response.txt -w '%{http_code}' -X DELETE \
+            -H "Authorization: token $REGISTRY_TOKEN" "$PACKAGE_URL")
+          # 404: the pull request was closed before its image was published.
+          case "$status" in
+            2??|404) echo "Image tag deleted or absent ($status)." ;;
+            *) cat response.txt; echo "Deleting the image failed: HTTP $status" >&2; exit 1 ;;
+          esac

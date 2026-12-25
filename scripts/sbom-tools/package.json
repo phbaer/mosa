@@ -1,0 +1,8 @@
+{
+  "name": "mosa-sbom-tools",
+  "private": true,
+  "description": "Tools that only the release build uses; locked here so that CI resolves nothing on the fly.",
+  "dependencies": {
+    "@cyclonedx/cyclonedx-npm": "7.0.1"
+  }
+}

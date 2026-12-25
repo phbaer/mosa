@@ -89,7 +89,8 @@ def test_pre_release_tags_do_not_move_latest():
     )
     patterns = set(re.findall(r'"\$VERSION" =~ (\S+) \]\]', workflow))
     assert patterns == {"(a|b|rc)[0-9]+$"}
-    assert '--argjson prerelease "${{ steps.version.outputs.PRERELEASE }}"' in workflow
+    assert "PRERELEASE: ${{ steps.version.outputs.PRERELEASE }}" in workflow
+    assert '--argjson prerelease "$PRERELEASE"' in workflow
     [pattern] = patterns
     for version, pre in [
         ("v2.0.0rc1", True),

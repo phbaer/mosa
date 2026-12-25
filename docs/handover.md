@@ -56,7 +56,7 @@ Proposed steps:
 
 ## 5. Not committed on purpose
 
-- `data/user_roles.json` (local user directory) and the untracked `sbom/` folder were left out of the commits: they look like local or personal data. Copy them by hand if the other system needs them.
+- The local `data/user_roles.json` (user directory) and `data/team_mapping.json` are not tracked, and neither is the `sbom/` folder. Copy them by hand if the other system needs them.
 
 ## 6. Commands
 

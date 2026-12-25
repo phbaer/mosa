@@ -4,19 +4,9 @@ from fastapi.testclient import TestClient
 
 from mosa.frontend_routes import (
     FrontendRouteDeps,
-    _inline_script_json,
     _render_index_html,
     register_frontend_routes,
 )
-
-
-def test_inline_script_json_escapes_script_terminators():
-    value = "https://jira.example/create?next=</script>&project=SEC"
-
-    assert _inline_script_json(value) == (
-        '"https://jira.example/create?next=\\u003c/script\\u003e'
-        '\\u0026project=SEC"'
-    )
 
 
 def test_render_index_html_replaces_frontend_runtime_config(tmp_path):
@@ -29,7 +19,6 @@ def test_render_index_html_replaces_frontend_runtime_config(tmp_path):
                 "${MOSA_DEV_DISABLE_AUTH}",
                 "${MOSA_DEFAULT_PROJECT_FILTER}",
                 "${MOSA_CUTOFF_PRESET_DAYS}",
-                "'${MOSA_JIRA_CREATE_URL}'",
             ]
         ),
         encoding="utf-8",
@@ -44,14 +33,12 @@ def test_render_index_html_replaces_frontend_runtime_config(tmp_path):
             get_dev_disable_auth=lambda: True,
             get_default_project_filter=lambda: "Platform",
             get_cutoff_preset_days=lambda: "5d,10d",
-            get_jira_create_url=lambda: "https://jira.example/secure/CreateIssue!default.jspa",
             read_text=lambda path: index_path.read_text(encoding="utf-8"),
         ),
     )
 
     assert response.body.decode() == (
-        '/ctx|https://frontend.example|true|Platform|5d,10d|'
-        '"https://jira.example/secure/CreateIssue!default.jspa"'
+        "/ctx|https://frontend.example|true|Platform|5d,10d"
     )
 
 
@@ -68,7 +55,6 @@ def test_context_path_frontend_routes_redirect_root_to_context(tmp_path):
             get_dev_disable_auth=lambda: False,
             get_default_project_filter=lambda: "",
             get_cutoff_preset_days=lambda: "7d,14d,28d",
-            get_jira_create_url=lambda: "",
             read_text=lambda path: (tmp_path / "index.html").read_text(
                 encoding="utf-8"
             ),
@@ -105,7 +91,6 @@ def test_only_files_of_the_frontend_folder_are_served(tmp_path, context_path):
             get_dev_disable_auth=lambda: False,
             get_default_project_filter=lambda: "",
             get_cutoff_preset_days=lambda: "",
-            get_jira_create_url=lambda: "",
             read_text=lambda path: (dist / "index.html").read_text(encoding="utf-8"),
         ),
     )

@@ -23,10 +23,9 @@ def test_pipeline_publishes_only_the_free_threaded_mosa_image():
         encoding="utf-8"
     )
 
-    assert "Build and Push mosa (free-threaded)" in workflow
+    assert "Build mosa (free-threaded)" in workflow
     assert "--file Dockerfile.free-threaded" in workflow
     assert workflow.count("buildah build") == 1
-    assert "Build and Push mosa (GIL fallback)" not in workflow
     assert "--file Dockerfile " not in workflow
     assert "-freethreaded" not in workflow
     assert "-gil" not in workflow
@@ -46,7 +45,23 @@ def test_webkit_skips_pull_requests_and_gates_the_version_tag():
     assert "github.event_name != 'pull_request'" in webkit
     assert "needs: [test-backend, test-frontend, test-e2e, test-e2e-webkit]" in job("check-version")
     # The nightly run is on main, which would otherwise publish images.
+    assert "github.event_name != 'schedule'" in job("build-image")
     assert "github.event_name != 'schedule'" in job("build-push-images")
+
+
+def test_no_job_runs_repository_code_next_to_a_secret():
+    workflow = (ROOT / ".github/workflows/build-publish.yml").read_text(encoding="utf-8")
+    jobs = dict(re.findall(r"^  ([\w-]+):\n(    .*?)(?=^  \S|\Z)", workflow, re.M | re.S))
+    assert {"build-image", "build-push-images", "release"} <= set(jobs)
+
+    with_secrets = {name for name, text in jobs.items() if "secrets." in text}
+    assert with_secrets == {"create-tag", "build-push-images", "release", "delete-pr-images"}
+    assert "actions/checkout" not in jobs["build-push-images"]
+    for name, text in jobs.items():
+        if name != "create-tag":
+            assert text.count("actions/checkout@") == text.count("persist-credentials: false"), name
+    # Text of others, such as commit subjects, must not become part of a script.
+    assert "outputs.NOTES" not in workflow
 
 
 def test_image_publication_waits_for_all_test_suites_and_avoids_redundant_setup():

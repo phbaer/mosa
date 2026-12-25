@@ -35,3 +35,13 @@ def test_a_directory_that_is_not_an_object_is_left_alone(tmp_path):
 
     assert seed_user_roles.seed(str(path)) is None
     assert path.read_text() == "[not json"
+
+
+def test_the_example_team_mapping_never_replaces_one(tmp_path):
+    path = tmp_path / "data" / "team_mapping.json"
+
+    assert seed_user_roles.seed_team_mapping(str(path)) is True
+    assert json.loads(path.read_text())["internal-lib-b"] == "InventoryTeam"
+    path.write_text("{}")
+    assert seed_user_roles.seed_team_mapping(str(path)) is False
+    assert path.read_text() == "{}"

@@ -38,7 +38,8 @@ uv run python -m test_setup.seed_user_roles
 which adds `analyst` and `reviewer` from [`user_roles.json`](user_roles.json) to the user
 directory (`data/user_roles.json`) when they are missing from it. It keeps every entry that is
 there, so a changed role or team stays; a removed `analyst` or `reviewer` comes back at the next
-start. `newcomer` is never seeded. To let every signed-in user in instead, start the stack
+start. `newcomer` is never seeded. It also copies [`team_mapping.json`](team_mapping.json) to
+`data/team_mapping.json` when there is no team mapping yet. To let every signed-in user in instead, start the stack
 with `MOSA_ACCESS_MODE=open`.
 
 ## Access example

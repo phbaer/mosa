@@ -43,6 +43,7 @@ export default defineConfig({
                 // Signing in no longer grants access (ADR 0042): the mock
                 // sign-in's users are granted in this fixture directory.
                 USER_ROLES_PATH: 'test_setup/user_roles.json',
+                TEAM_MAPPING_PATH: 'test_setup/team_mapping.json',
                 MOSA_SESSION_SECRET_KEY: randomBytes(32).toString('hex'),
             }),
         ],

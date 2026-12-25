@@ -6,12 +6,29 @@ upstream mosa_backend {
 # Exclude request targets, query strings, referrers and client identities.
 log_format mosa_access 'status=$status duration_s=$request_time request_id=$upstream_http_x_request_id';
 
+# What to do with a request, from the context path and the (decoded) target.
+# The context path can be "/": mosa then answers every request.
+map "${MOSA_CONTEXT_PATH} $uri" $mosa_route {
+    default             outside;
+    "~^/ "              inside;
+    "~^(/[^ ]+) \1/"    inside;
+    "~^(/[^ ]+) \1$"    enter;
+    "~^/[^ ]+ /$"       enter;
+}
+
 server {
     access_log /dev/stdout mosa_access;
     listen 80;
     server_name localhost;
     keepalive_timeout 65;
     keepalive_requests 1000;
+    # Redirect to a path only: the scheme and port that users see belong to
+    # the TLS proxy in front, which this server does not know.
+    absolute_redirect off;
+
+    # Room for an SBOM (20 MiB) and a code evidence attachment (10 MiB); mosa
+    # checks the exact limits. Larger uploads have a location of their own.
+    client_max_body_size 21m;
 
     gzip on;
     gzip_comp_level 5;
@@ -20,22 +37,25 @@ server {
     gzip_vary on;
     gzip_types application/json application/javascript text/css text/plain image/svg+xml;
 
-    # Proxy mosa backend and SPA under the configured context path.
-    location = ${MOSA_CONTEXT_PATH} {
-        return 301 ${MOSA_CONTEXT_PATH}/;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    if ($mosa_route = outside) {
+        return 404;
+    }
+    if ($mosa_route = enter) {
+        return 302 ${MOSA_CONTEXT_PATH}/;
     }
 
     # Event streams must reach clients immediately and stay unbuffered: the
     # app-wide live-update stream and the task and archive progress streams.
     # /api/events/poll is plain JSON and uses the normal location.
-    location ~ ^${MOSA_CONTEXT_PATH}/api/(events|tasks/[^/]+/events|project-archives/tasks/[^/]+/events)$ {
+    location ~ /api/(events|tasks/[^/]+/events|project-archives/tasks/[^/]+/events)$ {
         proxy_pass http://mosa_backend;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 1h;
@@ -43,17 +63,20 @@ server {
         add_header X-Accel-Buffering no always;
     }
 
-    location ${MOSA_CONTEXT_PATH}/ {
+    # Large uploads. They pass through as they arrive: mosa refuses one from a
+    # caller who is not signed in before this server has stored it.
+    location ~ /api/project-archives/imports$ {
+        client_max_body_size 2g;
+        proxy_request_buffering off;
         proxy_pass http://mosa_backend;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location ~ /api/bulk-workflows/sources$ {
+        client_max_body_size 129m;
+        proxy_request_buffering off;
+        proxy_pass http://mosa_backend;
     }
 
-    location = / {
-        return 302 ${MOSA_CONTEXT_PATH}/;
+    location / {
+        proxy_pass http://mosa_backend;
     }
 }

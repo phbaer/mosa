@@ -130,7 +130,8 @@ The backend and browser test jobs also reuse uv's cache, keyed on `uv.lock`;
 `setup-uv` caches by default only on GitHub-hosted runners, so the workflow
 enables it. The image and release jobs do not restore uv's cache: uv does not
 hash already unpacked packages again, and pull-request code can write to a
-cache. npm checks cached downloads against the lockfile. Both caches need the
+cache. npm checks cached downloads against the lockfile; the SBOM tool has its
+own in `scripts/sbom-tools`. Both caches need the
 runner's Actions cache server. The single-platform image builds use no layer
 cache and exclude CI virtual environments from their build contexts. SBOM
 generation is reproducible and consumes frozen dependency state without
@@ -147,6 +148,14 @@ created by pushing to `refs/for/<branch>`. For those, the image job still
 builds the image as a check but does not publish it, and says so in a
 warning. Open the pull request from a branch of this repository to get a
 `pr-<number>` test image.
+
+### Dependency updates
+
+[Renovate](../renovate.json) opens the update pull requests. Only minor and patch
+updates of npm and Python packages merge on their own, seven days after their
+release at the earliest. Major versions, actions and images wait for a person.
+Actions and images are pinned to a commit or digest, which Renovate raises; the
+`uv` image is the exception described above.
 
 ### OKF validation
 

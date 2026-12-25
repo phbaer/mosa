@@ -147,7 +147,11 @@ Deployment rules:
 - Named project searches use an LRU limit, and
   completed grouped tasks have a separate retained-count cap. These bounds keep
   long-running and multi-user instances from growing without limit.
-- nginx proxies `MOSA_CONTEXT_PATH` to mosa and defaults it to `/mosa`.
+- nginx proxies `MOSA_CONTEXT_PATH` to mosa and defaults it to `/mosa`. Use
+  `/` to serve mosa at the root. Its redirects name only the path, so the
+  scheme and port of the TLS proxy stay.
+- Compose starts both containers with `no-new-privileges` and drops the
+  capabilities they do not need. mosa still runs as root inside its container.
   Frontend asset URLs are relative to the configured mount, so scripts, styles,
   fonts, and images load from that prefix on both the root and deep routes.
   `MOSA_HTTP_PORT` changes the host gateway port. Direct-container deployments
@@ -246,6 +250,10 @@ publishes version tags and `latest` for the `mosa` container package only.
 A pre-release version in PEP 440 form (`2.0.0rc1`, `2.0.0b2`, `2.0.0a1`;
 tag `v2.0.0rc1`) gets its version tag but does not move `latest`, and its
 Forgejo release is marked as a pre-release.
+
+The pipeline builds the image in one job and publishes it in another. The build
+runs code of the pull request and of its dependencies, so it gets no secret; the
+publishing job holds the registry token and runs nothing from the repository.
 
 The pipeline builds the image with Buildah inside the job container, so the
 runner needs neither a mounted Docker socket nor privileged job containers.
