@@ -224,7 +224,7 @@ jobs:
             artifact: playwright-real-stack-dt5
             dt_major: '5'
     container:
-      image: mcr.microsoft.com/playwright:v1.66.1-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
     steps:
       - uses: actions/checkout@v7
         with:
@@ -328,7 +328,7 @@ jobs:
             artifact: playwright-webkit-4
             args: --project=webkit --shard=4/4
     container:
-      image: mcr.microsoft.com/playwright:v1.66.1-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
     steps:
       - uses: actions/checkout@v7
         with:
