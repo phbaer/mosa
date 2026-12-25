@@ -42,6 +42,7 @@ from .assessment_review import (
     strip_changes_requests,
     with_changes_requests,
 )
+from .assessment_rights import approved_global, is_reviewer
 from .assessment_scopes import (
     Version,
     duplicate_listing,
@@ -56,6 +57,7 @@ from .behaviour_settings import ticket_required_states
 from .dt_cache import AssessmentInventoryChangedError
 from .evidence_recovery import deliver_saved_evidence
 from .logic import (
+    STATE_PRIORITY,
     active_assessment_block,
     calculate_aggregated_state,
     clear_global_assessment,
@@ -65,6 +67,7 @@ from .logic import (
     parse_assessment_blocks,
     remove_assessment_blocks,
     replace_assessment_block,
+    without_active_approval,
     without_historical_blocks,
 )
 from .ssvc_services import SsvcInput
@@ -74,6 +77,25 @@ from .ssvc_services import preserve_or_share_record as preserve_or_share_ssvc_re
 from .ssvc_services import validate_evidence as validate_ssvc_evidence
 
 AssessmentPayloads = list[tuple[dict[str, Any], dict[str, Any]]]
+
+
+# The most characters of text one save may carry, in all its fields together.
+# Longer material belongs in evidence attachments.
+MAX_ASSESSMENT_CHARACTERS = 200_000
+# The IDs of a finding are UUIDs of Dependency-Track or of mosa. They become
+# part of URLs and database keys, so nothing but such a name is accepted.
+_FINDING_ID = re.compile(r"(?!\.+\Z)[A-Za-z0-9._:~-]{1,200}", re.ASCII)
+FINDING_ID_FIELDS = ("project_uuid", "component_uuid", "vulnerability_uuid")
+
+
+def checked_findings(instances: list[dict]) -> list[dict]:
+    """The findings a request names, each with three valid IDs."""
+    for instance in instances:
+        for name in FINDING_ID_FIELDS:
+            value = instance.get(name)
+            if not isinstance(value, str) or not _FINDING_ID.fullmatch(value):
+                raise ValueError(f"each finding needs a valid {name}")
+    return instances
 
 
 class TeamAssessmentFields(BaseModel):
@@ -156,6 +178,8 @@ class AssessmentRequest(BaseModel):
     # Each finding's stored text, keyed like ``_stored_free_text``: the save
     # keeps what it would drop of it (``logic.keep_team_records``).
     _stored_details: dict[str, str] = PrivateAttr(default_factory=dict)
+    # Whether each finding is stored as suppressed, keyed the same.
+    _stored_suppression: dict[str, bool] = PrivateAttr(default_factory=dict)
     comment: str | None = None
     ticket: str | None = None
     justification: str | None = None
@@ -163,7 +187,9 @@ class AssessmentRequest(BaseModel):
     # ``NOT_SET`` removes it; leaving it out keeps what each finding has,
     # whatever the text says. Reviewers only, with the General assessment.
     response: str | None = None
-    suppressed: bool = False
+    # Whether the findings are suppressed, sent by a reviewer who changes it.
+    # Leaving it out, and every other user's save, keeps each finding's.
+    suppressed: bool | None = None
     team: str | None = None
     # The versions the saved team's block decides (ADR 0033): every instance
     # of the save must belong to one of them. None: the team's own decision.
@@ -192,6 +218,11 @@ class AssessmentRequest(BaseModel):
     @classmethod
     def _response_of_the_list(cls, value: Any) -> str | None:
         return _checked_response(value)
+
+    @field_validator("instances")
+    @classmethod
+    def _findings_with_ids(cls, value: list[dict]) -> list[dict]:
+        return checked_findings(value)
 
 
 class AssessmentUseCaseError(Exception):
@@ -466,6 +497,7 @@ def accepted_assessment_results(
                 "uuid": instance.get("finding_uuid"),
                 "new_state": payload.get("state"),
                 "new_details": payload.get("details"),
+                "suppressed": bool(payload.get("suppressed")),
                 "queued": not exported,
                 "sync_status": "synced" if exported else "pending",
                 "update_id": record.get("id"),
@@ -683,6 +715,22 @@ def _changes_response(req: AssessmentRequest, role: str) -> bool:
 
 
 
+def _validate_states_and_length(req: AssessmentRequest) -> None:
+    fields = req.fields
+    for state in [req.state, *(team.state for team in fields.teams)] if fields else [req.state]:
+        if str(state or "NOT_SET").strip().upper() not in STATE_PRIORITY:
+            raise AssessmentValidationError(
+                "The state must be one of " + ", ".join(STATE_PRIORITY)
+            )
+    texts = [req.details]
+    if fields:
+        texts += [fields.free_text, *(team.details for team in fields.teams)]
+    if sum(len(text or "") for text in texts) > MAX_ASSESSMENT_CHARACTERS:
+        raise AssessmentValidationError(
+            f"An assessment can have at most {MAX_ASSESSMENT_CHARACTERS} characters of text"
+        )
+
+
 async def save_assessment(
     deps: AssessmentUseCaseDeps,
     req: AssessmentRequest,
@@ -735,6 +783,7 @@ async def save_assessment(
         resubmitted_team = _review_team_key(req.team, mapping)
         if resubmitted_team not in _review_owning_teams(approval_instances, mapping):
             raise AssessmentValidationError("Only an owning team can resubmit its assessment")
+    _validate_states_and_length(req)
     _validate_decides_versions(req)
     if req.fields is not None:
         # The assessment arrives as fields. Its text, which the checks and
@@ -800,6 +849,16 @@ async def save_assessment(
         finding_key(instance): text
         for instance, text in zip(req.instances, stored_details)
     }
+    req._stored_suppression = {
+        finding_key(instance): bool(current["suppressed"])
+        for instance, current in zip(req.instances, stored)
+    }
+    if (
+        _is_general(req.team or "General")
+        and not is_reviewer(role)
+        and any(approved_global(text) for text in stored_details)
+    ):
+        raise AssessmentPermissionError("Only reviewers can change an approved Global assessment")
     if (
         strict_dt_assessment_conflicts_enabled()
         and not req.force
@@ -814,7 +873,8 @@ async def save_assessment(
     _validate_response_change(req, role)
     evidence_ids = validate_code_evidence(deps, req, role)
 
-    payloads = deps.build_assessment_payloads(req, user, role)
+    # In a thread: a save can name thousands of findings, each with a long text.
+    payloads = await asyncio.to_thread(deps.build_assessment_payloads, req, user, role)
     _refuse_duplicate_listings(payloads)
     open_requests = [
         changes_requests(current.get("details"))
@@ -1268,6 +1328,9 @@ def _applied_text(
         raise AssessmentValidationError(
             f"The assessment to keep has no {'Global' if _is_general(team) else team} assessment"
         )
+    if not reviewer and block.strip() != (active_assessment_block(target, team) or "").strip():
+        # The approval was given for the other finding.
+        block = without_active_approval(block)
     pending = bool(_PENDING_REVIEW.search(target)) or bool(
         _PENDING_REVIEW.search(source)
     ) or not reviewer

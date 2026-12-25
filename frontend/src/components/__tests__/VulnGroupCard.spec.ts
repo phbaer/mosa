@@ -1439,6 +1439,24 @@ describe('VulnGroupCard', () => {
         expect(lastPayload).not.toHaveProperty('comment')
     })
 
+    it('leaves the suppression out of a save that did not change it', async () => {
+        const wrapper = mount(VulnGroupCard, {
+            props: { group: mockGroup },
+            global: { provide: { user: { value: { role: 'REVIEWER', username: 'tester' } } }, stubs: { teleport: true } }
+        })
+        ;(wrapper.vm as any).selectedTeam = 'Security'
+        await wrapper.vm.$nextTick()
+        await wrapper.get('#analysis-details-textarea').setValue('Checked again')
+        await wrapper.get('[data-testid="assessment-submit-button"]').trigger('click')
+        await flushPromises()
+        await wrapper.findAll('button').find(b => b.text() === 'Submit')?.trigger('click')
+        await flushPromises()
+
+        const lastPayload = vi.mocked(updateAssessment).mock.calls.at(-1)?.[0]
+        expect(lastPayload).toMatchObject({ team: 'Security' })
+        expect(lastPayload).not.toHaveProperty('suppressed')
+    })
+
     it('renders analysis comments', async () => {
         const componentWithComments = {
             ...mockComponents[0],

@@ -47,7 +47,9 @@ interface PrepareAssessmentSubmissionInput {
     originalScore?: number | null
     currentUser: string
     isApprove: boolean
-    suppressed: boolean
+    /** Set only when the user changed it: left out, the server keeps what
+     * each finding has, which can differ between findings. */
+    suppressed?: boolean
     force: boolean
 }
 
@@ -64,6 +66,7 @@ export interface AssessmentUpdateSuccessResult {
     uuid?: string
     new_state: string
     new_details: string
+    suppressed?: boolean
     queued?: boolean
     sync_status?: string
     update_id?: string
@@ -390,7 +393,7 @@ export const prepareAssessmentSubmission = (
             // the review dialog shows; the server renders the stored text.
             fields,
             justification: input.justification && input.justification !== 'NOT_SET' ? input.justification : undefined,
-            suppressed: input.suppressed,
+            ...(input.suppressed === undefined ? {} : { suppressed: input.suppressed }),
             team: input.selectedTeam || undefined,
             ...(input.decidesVersions ? { decides_versions: input.decidesVersions } : {}),
             original_analysis: input.force ? {} : seenAnalysis(input.allInstances, input.originalAnalysis),
@@ -451,7 +454,7 @@ export const buildSavedAssessmentResultState = ({
             rescored_vector: rescoredVector,
             analysis_state: success.new_state,
             analysis_details: success.new_details,
-            is_suppressed: suppressed,
+            is_suppressed: success.suppressed ?? suppressed,
             assignees: [...currentAssigned],
         },
         nextPendingVector,
@@ -502,7 +505,7 @@ export const buildSavedOriginalAnalysis = ({
         nextOriginalAnalysis[instance.finding_uuid] = {
             analysisState: result?.new_state || finalState,
             analysisDetails: result?.new_details || finalText,
-            isSuppressed: suppressed,
+            isSuppressed: result?.suppressed ?? suppressed,
             ...(result?.revision !== undefined ? { mosaRevision: result.revision } : {}),
             ...((result?.sync_status || result?.queued) ? {
                 mosaSyncStatus: result.sync_status || 'pending',

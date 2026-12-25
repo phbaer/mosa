@@ -45,9 +45,8 @@ export const applyAssessmentDataToGroup = (group: GroupedVuln, data: any): Group
                     ...instance,
                     analysis_state: persistenceResult?.new_state ?? data.analysis_state,
                     analysis_details: persistenceResult?.new_details ?? data.analysis_details,
-                    is_suppressed: isSave
-                        ? data.is_suppressed
-                        : persistenceResult?.suppressed ?? instance.is_suppressed,
+                    is_suppressed: persistenceResult?.suppressed
+                        ?? (isSave ? data.is_suppressed : instance.is_suppressed),
                     justification: isSave ? data.justification : instance.justification,
                     mosa_revision: persistenceResult?.revision ?? instance.mosa_revision,
                     mosa_sync_status: persistenceResult?.sync_status

@@ -160,7 +160,8 @@ async def test_free_text_is_kept_unless_the_save_sends_one(deps):
     assert dt_cache.cache_manager.get_assessment_fields("p1", "c1", "v1")["free_text"] == ""
 
 
-async def test_the_payload_the_web_form_sends_is_accepted(deps):
+@pytest.mark.parametrize(("role", "score"), [("ANALYST", None), ("REVIEWER", 9.8)])
+async def test_the_payload_the_web_form_sends_is_accepted(deps, role, score):
     """The shape `assessmentTextToFields` produces in the frontend (see
     frontend/src/lib/__tests__/assessmentSubmission.spec.ts)."""
     payload = {
@@ -187,13 +188,15 @@ async def test_the_payload_the_web_form_sends_is_accepted(deps):
         "original_analysis": {},
         "force": False,
     }
+    deps.get_user_role = lambda _user: role
     results = await save_assessment(
         deps, AssessmentRequest(**payload), user="alice", client=None
     )
     assert [r["status"] for r in results] == ["success"]
     record = dt_cache.cache_manager.get_assessment_fields("p1", "c1", "v1")
+    # Only a reviewer rescores.
     assert (record["state"], record["rescored_score"], record["pending_review"]) == (
-        "EXPLOITABLE", 9.8, True
+        "EXPLOITABLE", score, True
     )
     [team] = record["teams"]
     assert (team["ticket"], team["assigned"], team["evidence_reviewed"]) == (

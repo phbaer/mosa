@@ -286,6 +286,18 @@ describe('assessmentSubmission', () => {
         }))
     })
 
+    it('takes the suppression of each finding from its result', () => {
+        const saved = buildSavedOriginalAnalysis({
+            allInstances: [{ finding_uuid: 'a' }, { finding_uuid: 'b' }] as any,
+            finalState: 'NOT_AFFECTED', finalText: 'Text', suppressed: false,
+            results: [
+                { uuid: 'a', new_state: 'NOT_AFFECTED', new_details: 'Text', suppressed: true },
+                { uuid: 'b', new_state: 'NOT_AFFECTED', new_details: 'Text', suppressed: false },
+            ],
+        })
+        expect([saved.a?.isSuppressed, saved.b?.isSuppressed]).toEqual([true, false])
+    })
+
     it('builds emitted assessment data and next local score state after a successful save', () => {
         const result = buildSavedAssessmentResultState({
             success: {

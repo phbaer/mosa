@@ -175,6 +175,8 @@ const {
 const response = ref('NOT_SET')
 const responseTouched = ref(false)
 const suppressed = ref(false)
+// Only a changed suppression is sent: the findings of a group can differ.
+const suppressionTouched = ref(false)
 const selectedTeam = ref('')
 const showAllAssessmentTeams = ref(false)
 // The team's dedicated assessment the form edits (ADR 0033); null: the one for
@@ -1270,6 +1272,7 @@ const updateFormFromGroup = (force = true) => {
 
         const firstSuppressed = allInstances.value.find(i => i.is_suppressed)
         suppressed.value = Boolean(firstSuppressed)
+        suppressionTouched.value = false
 
         // Set initial values for "touched" check
         initialVector.value = pendingVector.value
@@ -2311,6 +2314,7 @@ const applySuccessfulAssessmentUpdate = (success: any, results: any[], finalStat
         suppressed: suppressed.value,
         results,
     }))
+    if (results.every(result => result.status === 'success')) suppressionTouched.value = false
     const unsavedRecords = recordDrafts()
     clearDrafts()
     teamDrafts.value = new Map(unsavedRecords)
@@ -2555,7 +2559,7 @@ const prepareCurrentSubmission = (force: boolean, isApprove: boolean) => prepare
             originalScore: props.group.cvss_score ?? props.group.cvss ?? null,
             currentUser: user.value?.username || 'unknown',
             isApprove,
-            suppressed: suppressed.value,
+            suppressed: suppressionTouched.value ? suppressed.value : undefined,
             force,
         })
 const approvalPreview = computed(() => prepareCurrentSubmission(false, true))
@@ -2583,6 +2587,7 @@ const approvalSuppressionSummary = computed(() => {
         originalAnalysis.value[instance.finding_uuid]?.isSuppressed ?? instance.is_suppressed,
     )))
     const before = saved.size > 1 ? 'Mixed suppression' : saved.has(true) ? 'Suppressed' : 'Not suppressed'
+    if (!suppressionTouched.value) return before
     const after = suppressed.value ? 'Suppressed' : 'Not suppressed'
     return before === after ? after : `${before} → ${after}`
 })
@@ -2848,7 +2853,7 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                                     :id="`suppress-${group.id}`"
                                     v-model="suppressed"
                                     class="mt-0.5 h-3.5 w-3.5 rounded"
-                                    @change="formTouched = true"
+                                    @change="formTouched = true; suppressionTouched = true"
                                 />
                                 <span>
                                     <span class="flex items-center gap-1.5 font-semibold"><EyeOff :size="12" /> Suppress</span>

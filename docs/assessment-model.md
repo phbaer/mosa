@@ -68,6 +68,15 @@ aggregate state follows these rules:
 - Assessment details use structured blocks such as `[Team: ...]`,
   `[State: ...]`, `[Assessed By: ...]`, `[Reviewed By: ...]`,
   `[Rescored Vector: ...]`, and `[Assigned: ...]`.
+- What a save may change depends on the role, and the server decides it from
+  the stored text of each finding (`mosa/assessment_rights.py`), whatever the
+  client sends. Only a reviewer changes the rescoring, the suppression and an
+  approved Global assessment. An analyst can propose or change a Global
+  assessment that is not approved. For anyone but a reviewer, an assessment
+  that differs from the stored one is attributed to the user who saves it, and
+  a historical record that no finding of the save has is left out.
+- A save names each finding by three IDs (letters, digits and `._:~-`), uses a
+  known state, and carries at most 200,000 characters of text.
 - A ticket belongs to its team. Send `ticket` on a plain
   merge or on each decision in `fields.teams`. The Global editor lists distinct
   team tickets and stores only reviewer-entered references on General.

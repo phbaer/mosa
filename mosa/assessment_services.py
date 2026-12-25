@@ -12,6 +12,13 @@ from .assessment_model import (
     render_assessment,
     without_tags,
 )
+from .assessment_rights import (
+    is_reviewer as has_reviewer_role,
+)
+from .assessment_rights import (
+    keep_reviewer_decisions,
+    with_true_attribution,
+)
 from .assessment_scopes import Version, decisive_details, unlisted_records
 from .assessment_use_cases import AssessmentRequest
 from .dt_client import DTClient
@@ -191,6 +198,14 @@ def collect_assessment_conflicts(
     return conflicts
 
 
+def _suppression(req: AssessmentRequest, instance: dict, is_reviewer: bool) -> bool:
+    """A reviewer changes the suppression by sending it. Every other save
+    leaves each finding's as stored."""
+    if req.suppressed is not None and is_reviewer:
+        return req.suppressed
+    return req._stored_suppression.get(finding_key(instance), False)
+
+
 def build_assessment_payloads(
     deps: AssessmentServiceDeps,
     req: AssessmentRequest,
@@ -283,12 +298,23 @@ def build_assessment_payloads(
                 final_details_str = f"{final_details_str.rstrip()}\n\n{PENDING_REVIEW_MARKER}"
             aggregated_state = deps.calculate_aggregated_state(final_details_str)
 
+        # What a save may change is decided here and not by the client.
+        is_reviewer = has_reviewer_role(role)
+        restricted = final_details_str
+        if not is_reviewer:
+            restricted = with_true_attribution(
+                keep_reviewer_decisions(restricted, base, saved_team=req.team),
+                base, req._stored_details.values(), user,
+            )
+        if restricted != final_details_str:
+            final_details_str = restricted
+            aggregated_state = deps.calculate_aggregated_state(final_details_str)
+
         # Only a reviewer approves, and only by saying so. Whatever an
         # analyst's client sends (fields with pending_review false, a whole
         # text without the marker), the saved assessment waits for review, as
         # a text save always did. A reviewer's save that is not an approval
         # keeps the pending status the stored assessment has.
-        is_reviewer = str(role or "").upper() == "REVIEWER"
         marked = PENDING_REVIEW_MARKER.casefold() in final_details_str.casefold()
         if is_reviewer and req.approve:
             if marked:
@@ -332,7 +358,7 @@ def build_assessment_payloads(
             "vulnerability_uuid": instance["vulnerability_uuid"],
             "state": aggregated_state,
             "details": final_details_str,
-            "suppressed": req.suppressed,
+            "suppressed": _suppression(req, instance, is_reviewer),
         }
         payloads.append((instance, payload))
 

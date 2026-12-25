@@ -314,7 +314,7 @@ export interface AssessmentPayload {
     /** Text in mosa's markup; only for callers that do not send fields. */
     details?: string;
     justification?: string;
-    suppressed: boolean;
+    suppressed?: boolean;
     team?: string;
     /** Version ids the team's dedicated block decides (ADR 0033). */
     decides_versions?: string;

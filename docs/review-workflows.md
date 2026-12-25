@@ -764,8 +764,9 @@ so it can be assessed without a mapping.
 The "More" menu next to Save holds the rarely used actions: **Repair…**
 (reviewers, when a repair applies; see [Bulk Changes](#bulk-changes)), **Clean up
 assessment…** (see [Inconsistencies and differences](#inconsistencies-and-differences)),
-**Clear assessment…** and, for reviewers on the Global assessment, suppressing
-the finding in Dependency-Track.
+**Clear assessment…** and, for reviewers, suppressing the findings in
+Dependency-Track. A save changes the suppression only when the reviewer changed
+it here; otherwise each finding keeps its own.
 
 The selected editor offers a clear button for the saved assessment that
 is open. Choosing **Not Set** for a saved decision opens the same scoped
