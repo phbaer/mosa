@@ -236,6 +236,13 @@ async def test_export_state_publishes_first_and_on_change_only_for_reviewers():
     }
 
 
+async def _until(condition, timeout: float = 10.0) -> None:
+    """Wait for a background loop. The CI runner can be many times slower."""
+    async with asyncio.timeout(timeout):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
 @pytest.mark.asyncio
 async def test_export_state_loop_coalesces_marks():
     hub = EventHub(boot_id="b")
@@ -244,14 +251,14 @@ async def test_export_state_loop_coalesces_marks():
     producer.mark_dirty()  # before the loop runs: ignored, nothing to wake
     task = asyncio.create_task(producer.run())
     try:
-        await asyncio.sleep(0.02)
-        assert hub.current_seq() == 1  # the first computation publishes
+        await _until(lambda: hub.current_seq() == 1)  # the first computation publishes
         calls_after_start = cache.assessment_outbox.calls
 
         cache.assessment_outbox.entries = [{"created_at": "t1"}]
         for _ in range(5):
             producer.mark_dirty()
-        await asyncio.sleep(0.15)
+        await _until(lambda: hub.current_seq() == 2)
+        await asyncio.sleep(0.15)  # room for a second computation, which must not come
 
         assert cache.assessment_outbox.calls == calls_after_start + 1
         assert hub.current_seq() == 2
@@ -291,11 +298,11 @@ async def test_cache_refreshed_follows_a_mark_from_the_cache():
     producer = CacheRefreshProducer(hub, lambda: state["at"], min_interval=0.02)
     task = asyncio.create_task(producer.run())
     try:
-        await asyncio.sleep(0.01)
+        await _until(lambda: producer._seen)
         assert hub.current_seq() == 0
         state["at"] = "2026-11-20T10:05:00+00:00"
         producer.mark_dirty()
-        await asyncio.sleep(0.1)
+        await _until(lambda: hub.current_seq() > 0)
         assert [event.type for event in hub.events_after(0)] == ["cache.refreshed"]
     finally:
         task.cancel()
