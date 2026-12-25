@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,7 +19,7 @@ from typing import Any
 import attrs
 from cyclonedx.schema import SchemaVersion
 from cyclonedx.validation.json import JsonStrictValidator
-from jsonschema import ValidationError
+from jsonschema import FormatChecker, ValidationError
 from jsonschema import validators as jsonschema_validators
 
 from .finding_lifecycle_services import component_identity
@@ -31,6 +32,15 @@ SPEC_VERSION = "1.6"
 # refused for being current. Output is always CycloneDX 1.6 (SPEC_VERSION).
 SUPPORTED_SPEC_VERSIONS = ("1.4", "1.5", "1.6", "1.7")
 _validators: dict[str, Any] = {}
+# The syntax of a URL or a relative reference (RFC 3987), read once from left to
+# right: a scheme or no ":" in the first segment, brackets around an IP address
+# only, at most one "#", and "%" only before two hexadecimal digits.
+_IRI_CHARACTER = r"(?:[^\x00-\x20\x7f-\x9f\"<>\\^`{|}%\[\]#]|%[0-9A-Fa-f]{2})"
+_IRI_REFERENCE = re.compile(
+    rf"(?:[A-Za-z][A-Za-z0-9+.\-]*+:|(?![^/?#]*:))"
+    rf"(?://(?:{_IRI_CHARACTER}*@)?\[[0-9A-Fa-fvV:.]+\])?"
+    rf"{_IRI_CHARACTER}*+(?:#{_IRI_CHARACTER}*+)?"
+)
 DEFAULT_LIMITS = {
     "max_bytes": 20 * 1024 * 1024,
     "max_components": 50_000,
@@ -67,7 +77,10 @@ def parse_upload(raw: bytes, limits: Mapping[str, int] | None = None) -> dict[st
         raise SbomTooLarge("SBOM exceeds the size limit")
     try:
         bom = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        # An escape such as "\ud800" is valid JSON for half a character. Such a
+        # text cannot be stored or sent, so it is refused here and not later.
+        json.dumps(bom, ensure_ascii=False).encode("utf-8")
+    except (UnicodeError, ValueError) as exc:  # ValueError: also a number of thousands of digits
         raise SbomValidationError("SBOM is not UTF-8 JSON") from exc
     except RecursionError as exc:
         raise SbomValidationError("SBOM nests JSON too deeply") from exc
@@ -122,16 +135,26 @@ def _schema_validator(spec: str) -> Any:
     """The validator of the official CycloneDX JSON schema of one spec version.
 
     It is the validator the CycloneDX library builds (its schema, its
-    referenced schemas and its format checks), with one rule replaced: the
-    library's ``uniqueItems`` check compares every pair of items, so its time
-    grows with the square of an array's length. A BOM of 8,000 components took
-    36 seconds and one at the component limit about 20 minutes. ``_unique_items``
-    gives the same answer in linear time.
+    referenced schemas and its format checks), with two checks replaced:
+
+    - The library's ``uniqueItems`` check compares every pair of items, so its
+      time grows with the square of an array's length. A BOM of 8,000
+      components took 36 seconds and one at the component limit about 20
+      minutes. ``_unique_items`` gives the same answer in linear time.
+    - Its check of URLs runs a general grammar parser, about 20 ms per URL. A
+      BOM of 100 components with three URLs each took 6 seconds.
+      ``_IRI_REFERENCE`` accepts every URL the parser accepts, and a few with
+      rare characters that it refuses.
     """
     validator = _validators.get(spec)
     if validator is None:
         official = JsonStrictValidator(SchemaVersion.from_version(spec))._validator
         linear = jsonschema_validators.extend(type(official), {"uniqueItems": _unique_items})
+        formats = FormatChecker(formats=())
+        formats.checkers = {
+            **official.format_checker.checkers,
+            "iri-reference": (_is_iri_reference, ()),
+        }
         # Build the new class with the settings of the official instance, the
         # way jsonschema's own ``Validator.evolve`` copies them.
         settings = {
@@ -139,9 +162,14 @@ def _schema_validator(spec: str) -> Any:
             for field in attrs.fields(type(official))
             if field.init
         }
+        settings["format_checker"] = formats
         validator = linear(**settings)
         _validators[spec] = validator
     return validator
+
+
+def _is_iri_reference(instance: object) -> bool:
+    return not isinstance(instance, str) or _IRI_REFERENCE.fullmatch(instance) is not None
 
 
 def _unique_items(validator: Any, unique: bool, instance: Any, _schema: Any):

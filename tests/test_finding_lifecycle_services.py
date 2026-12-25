@@ -5,6 +5,8 @@ from contextlib import closing
 
 import pytest
 
+from mosa import finding_lifecycle_services as lifecycle
+from mosa import first_seen
 from mosa.finding_lifecycle_services import (
     FindingLifecycleStore,
     PresencePlan,
@@ -982,3 +984,17 @@ def test_a_replaced_assessment_no_rule_carries_is_left_for_a_person():
     plan, carry = _plan_and_carry(previous, now, targets, {("p", "c-old", "v1"): _inactive()})
     assert carry.carries == [] and carry.conflicts == []
     assert [keys for _target, keys in carry.undetermined] == [[("p", "c-old", "v1")]]
+
+
+@pytest.mark.parametrize(("purl", "identity"), [
+    ("pkg:npm/lib-a@1.0", "pkg:npm/lib-a"),
+    ("pkg:npm/%40angular/core@17.0.0", "pkg:npm/%40angular/core"),
+    # The same package, with the "@" of its scope written plainly.
+    ("pkg:npm/@angular/core@17.0.0", "pkg:npm/%40angular/core"),
+    ("pkg:npm/@angular/core", "pkg:npm/%40angular/core"),
+    ("pkg:deb/debian/curl@7.50?arch=i386", "pkg:deb/debian/curl?arch=i386"),
+])
+def test_the_identity_of_a_component_leaves_out_its_version(purl, identity):
+    assert lifecycle.component_identity({"purl": purl}) == identity
+    if "?" not in purl:
+        assert first_seen.component_identity({"component_purl": purl}) == identity

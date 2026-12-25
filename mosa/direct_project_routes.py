@@ -72,11 +72,15 @@ class UploadAdmission:
                 del self.by_token[expired]
         if (len(self.recent) >= UPLOADS_PER_INSTANCE_MINUTE
                 or self.by_token[token] >= UPLOADS_PER_TOKEN_MINUTE or self.slots.locked()):
-            raise HTTPException(
-                status_code=429, detail="SBOM upload capacity reached", headers={"Retry-After": "60"},
-            )
+            raise self.busy()
         self.recent.append((now, token))
         self.by_token[token] += 1
+
+    @staticmethod
+    def busy() -> HTTPException:
+        return HTTPException(
+            status_code=429, detail="SBOM upload capacity reached", headers={"Retry-After": "60"},
+        )
 
 
 class NewDirectProject(BaseModel):
@@ -272,19 +276,23 @@ def create_direct_project_router(
         file: UploadFile = File(...),
         user: str = Depends(get_session_user),
     ):
-        """An SBOM uploaded from the browser. Same validation as a CI upload;
-        the session user is recorded as the uploader."""
+        """An SBOM uploaded from the browser. Same validation as a CI upload,
+        within the same number of uploads at a time; the session user is
+        recorded as the uploader."""
         _require_manager(user)
         raw = await file.read(max_bytes + 1)
         if len(raw) > max_bytes:
             raise HTTPException(status_code=413, detail="SBOM exceeds the size limit")
-        try:
-            meta = await asyncio.to_thread(
-                store.accept, project, version, source, raw,
-                uploader=user, token_id="session",
-            )
-        except SbomUploadError as exc:
-            raise _translate(exc) from exc
+        if uploads.slots.locked():
+            raise uploads.busy()
+        async with uploads.slots:
+            try:
+                meta = await asyncio.to_thread(
+                    store.accept, project, version, source, raw,
+                    uploader=user, token_id="session",
+                )
+            except SbomUploadError as exc:
+                raise _translate(exc) from exc
         logger.info("%s uploaded %s to %s %s", user, source, project, version)
         await _changed(meta["project"], meta["version"], user)
         return meta

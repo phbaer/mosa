@@ -119,7 +119,7 @@ export const decisiveDetails = (details: string, version: ScopeVersion): string 
     })
     let result = head + decisive.map(block => block.text).join('')
     // The pending marker belongs to the finding, not to the last block.
-    const trailing = /\n\s*\[Status: Pending Review\]\s*$/
+    const trailing = /\n[^\S\n]*\[Status: Pending Review\]\s*$/
     if (trailing.test(details) && !trailing.test(result)) {
         result = `${result.trimEnd()}\n\n${PENDING_REVIEW_MARKER}`
     }

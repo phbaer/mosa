@@ -22,6 +22,10 @@ from univers.versions import (
 
 from .composer_version import ComposerVersion
 
+# No released version is longer. The versions come from uploaded SBOMs, and the
+# time some orderings take grows faster than the length of the text.
+MAX_VERSION_LENGTH = 256
+
 
 class OrderedVersion(Protocol):
     """What the evaluator needs of a version: it compares with another of its ecosystem."""
@@ -126,7 +130,10 @@ def comparable(ordering: Ordering, text: str) -> OrderedVersion | None:
     its own error (``*``, ``latest``), and some return a version without a value
     that fails when compared. Each of these means "not comparable", so one such
     string gives an unknown verdict instead of failing every finding of the version.
+    A text over ``MAX_VERSION_LENGTH`` is not read at all.
     """
+    if len(text) > MAX_VERSION_LENGTH:
+        return None
     try:
         version = ordering(text)
     except Exception:  # see the docstring: the orderings share no error type

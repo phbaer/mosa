@@ -1676,7 +1676,7 @@ export interface VulnerabilityCheckReport {
     assembly?: { conflicts: number; skipped: number; unresolved_refs: number };
     coverage: { checked: string[]; unchecked: string[] };
     /** BOM entries that could not be compared with the vulnerability data at all, counted by reason. */
-    uncomparable: { no_purl: number; unsupported_ecosystem: number; no_version: number };
+    uncomparable: { no_purl: number; unsupported_ecosystem: number; no_version: number; too_many_results?: number };
     /** Undecided is not clean: an advisory exists for the package of each of these. */
     unknown: UnknownVerdict[];
 }

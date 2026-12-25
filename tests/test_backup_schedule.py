@@ -101,6 +101,23 @@ def test_a_run_writes_verifies_and_prunes(instance, monkeypatch):
     assert "/" not in status["last_file"]
 
 
+def test_only_the_newest_dump_that_fails_its_check_is_kept(instance, monkeypatch):
+    assert schedule.run_scheduled_backup_once()
+    backups = instance.root / "backups"
+    [good] = [path.name for path in backups.glob("*.mosa-dump.zip")]
+
+    def refuse(path):
+        raise schedule.DumpError("C5", "The container is too large")
+
+    monkeypatch.setattr(schedule, "verify_dump", refuse)
+    for _ in range(3):
+        assert schedule.run_scheduled_backup_once() is None
+    assert len(list(backups.glob("*.failed"))) == 1
+    assert [path.name for path in backups.glob("*.mosa-dump.zip")] == [good]
+    assert [path.name for path in backups.glob("*.sha256")] == [good + ".sha256"]
+    assert "too large" in schedule.get_backup_status()["last_error"]
+
+
 def test_retention_follows_created_at_not_file_times(instance, tmp_path):
     directory = tmp_path / "keep"
     directory.mkdir()

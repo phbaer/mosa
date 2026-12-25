@@ -34,7 +34,7 @@ _BLOCK_START = re.compile(r"(?=---\s*\[Team:)")
 _TEAM = re.compile(r"\[Team: ([^\]]*)\]")
 _COVERAGE = re.compile(r"\[Decides Versions: ([^\]]*)\]")
 _HISTORICAL = re.compile(r"\[Historical: yes\]")
-_TRAILING_PENDING = re.compile(r"\n\s*\[Status: Pending Review\]\s*$")
+_TRAILING_PENDING = re.compile(r"\n[^\S\n]*\[Status: Pending Review\]\s*$")
 _IGNORED_FOR_UNTOUCHED = re.compile(
     r"\[(?:Version Coverage|Status: Pending Review)[^\]]*\]"
 )

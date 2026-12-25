@@ -917,3 +917,11 @@ def test_retained_uploads_count_toward_the_storage_quota(store, monkeypatch):
         store.accept("shop", "2", "ci/app", raw, uploader="ci", token_id="token")
     assert exceeded.value.status == 507
     assert not store.list_sources("shop", "2")
+
+
+def test_a_manual_upload_waits_for_a_free_place_like_a_ci_upload(store, monkeypatch):
+    monkeypatch.setattr("mosa.direct_project_routes.CONCURRENT_AUTOMATION_UPLOADS", 0)
+    client = _client(store, tokens={}, session="rita", managers={"rita"})
+    store.create_direct_project("shop", created_by="admin")
+    response = _manual(client, "shop", "1", "manual/app", _raw([LIB]))
+    assert response.status_code == 429 and response.headers["Retry-After"] == "60"

@@ -8,6 +8,7 @@ with the reason: what the matcher cannot judge is never shown as clean.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -26,6 +27,12 @@ from .evaluate import (
 from .mirror import MirrorStore
 from .product_map import cpe_vendor_product
 from .source_nvd import NVD_STORE
+
+# The most pairs of a component and an advisory that are compared for one
+# version. Each pair can become a finding of several kilobytes, and an SBOM may
+# list thousands of versions of one package that has hundreds of advisories.
+# A large product has a few thousand pairs.
+MAX_PAIRS = 100_000
 
 
 @dataclass(frozen=True)
@@ -61,6 +68,7 @@ class Evaluation:
 
     affected: list[Finding]
     unknown: list[Finding]  # the matcher could not judge these; they are not clean
+    skipped: int = 0  # components left out by MAX_PAIRS; they are not clean either
 
 
 def _walk(components: Any) -> Iterator[dict[str, Any]]:
@@ -182,8 +190,12 @@ def _resolve_git_only(
     return kept
 
 
+def _record_products(record: Advisory) -> set[tuple[str, str]]:
+    return {pair for pair in (cpe_vendor_product(cpe.criteria) for cpe in record.cpes) if pair}
+
+
 def _nvd_findings(
-    store: MirrorStore,
+    records: list[Advisory],
     by_package: Mapping[tuple[str, str], list[BomComponent]],
     mapped: Mapping[tuple[str, str], Mapping[tuple[str, str], tuple[int, int]]],
     covered: set[tuple[str, str]],
@@ -191,12 +203,9 @@ def _nvd_findings(
     """Affected findings from NVD records of a package's mapped products, for CVEs that no
     advisory of the package names (ADR 0030). ``covered`` holds the (component, identifier)
     pairs that an OSV or GHSA record already answers, whatever its verdict."""
-    pairs = {pair for allowed in mapped.values() for pair in allowed}
-    if not pairs:
-        return []
     found: list[Finding] = []
-    for record in store.nvd_records_for(pairs):
-        record_pairs = {pair for pair in (cpe_vendor_product(cpe.criteria) for cpe in record.cpes) if pair}
+    for record in records:
+        record_pairs = _record_products(record)
         identifiers = _identifiers(record)
         for package, allowed in mapped.items():
             if not record_pairs & set(allowed):
@@ -210,14 +219,53 @@ def _nvd_findings(
     return found
 
 
+def _within_limit(
+    by_package: Mapping[tuple[str, str], list[BomComponent]],
+    advisories: list[Advisory],
+    mapped: Mapping[tuple[str, str], Mapping[tuple[str, str], tuple[int, int]]],
+    nvd_records: list[Advisory],
+) -> set[tuple[str, str]]:
+    """The packages to compare: those with the fewest pairs first, up to ``MAX_PAIRS`` in all."""
+    pairs = Counter(
+        package
+        for advisory in advisories
+        for package in {(entry.package.ecosystem, entry.package.name) for entry in advisory.affected}
+        if package in by_package
+    )
+    for record in nvd_records:
+        products = _record_products(record)
+        pairs.update(package for package, allowed in mapped.items() if not products.isdisjoint(allowed))
+    for package in pairs:
+        pairs[package] *= len(by_package[package])
+    compared = set(by_package) - set(pairs)
+    total = 0
+    for package, count in sorted(pairs.items(), key=lambda item: (item[1], item[0])):
+        total += count
+        if total > MAX_PAIRS:
+            break
+        compared.add(package)
+    return compared
+
+
 def evaluate_components(store: MirrorStore, components: list[BomComponent]) -> Evaluation:
-    """The verdicts of the mirror's advisories for ``components``: the AFFECTED and the UNKNOWN ones."""
+    """The verdicts of the mirror's advisories for ``components``: the AFFECTED and the UNKNOWN ones.
+
+    When there are more than ``MAX_PAIRS`` pairs to compare, the packages with
+    the most pairs are left out and their components counted in ``skipped``.
+    """
     by_package: dict[tuple[str, str], list[BomComponent]] = {}
     for item in components:
         by_package.setdefault((item.component.ecosystem, item.component.name), []).append(item)
+    advisories = store.advisories_for(by_package) if by_package else []
     mapped = store.mapped_products(by_package) if by_package else {}
+    products = {pair for allowed in mapped.values() for pair in allowed}
+    nvd_records = store.nvd_records_for(products) if products else []
+    compared = _within_limit(by_package, advisories, mapped, nvd_records)
+    skipped = sum(len(items) for package, items in by_package.items() if package not in compared)
+    by_package = {package: items for package, items in by_package.items() if package in compared}
+    mapped = {package: allowed for package, allowed in mapped.items() if package in compared}
     hits: list[Finding] = []
-    for advisory in store.advisories_for(by_package) if by_package else []:
+    for advisory in advisories:
         packages = {(entry.package.ecosystem, entry.package.name) for entry in advisory.affected}
         for package in packages:
             for item in by_package.get(package, ()):
@@ -225,14 +273,14 @@ def evaluate_components(store: MirrorStore, components: list[BomComponent]) -> E
                 if result is not None:
                     hits.append(Finding(bom_component=item, advisory=advisory, result=result))
     covered = {(hit.bom_component.ref, identifier) for hit in hits for identifier in _identifiers(hit.advisory)}
-    hits.extend(_nvd_findings(store, by_package, mapped, covered))
+    hits.extend(_nvd_findings(nvd_records, by_package, mapped, covered))
     found: dict[Verdict, list[Finding]] = {Verdict.AFFECTED: [], Verdict.UNKNOWN: []}
     for finding in _resolve_git_only(store, hits, mapped):
         if finding.result.verdict in found:
             found[finding.result.verdict].append(finding)
     for findings in found.values():
         findings.sort(key=lambda f: (f.bom_component.ref, f.advisory.source, f.advisory.advisory_id))
-    return Evaluation(affected=found[Verdict.AFFECTED], unknown=found[Verdict.UNKNOWN])
+    return Evaluation(affected=found[Verdict.AFFECTED], unknown=found[Verdict.UNKNOWN], skipped=skipped)
 
 
 def match_components(store: MirrorStore, components: list[BomComponent]) -> list[Finding]:

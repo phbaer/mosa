@@ -150,7 +150,7 @@ def same_assessment(left: dict[str, Any] | None, right: dict[str, Any] | None) -
     )
 
 
-_REVIEW_MARKER = re.compile(r"\s*\[Status: Pending Review\]", re.IGNORECASE)
+_REVIEW_MARKER = re.compile(r"(?<!\s)\s*+\[Status: Pending Review\]", re.IGNORECASE)
 
 
 def source_matches_base(theirs: dict[str, Any], base: dict[str, Any] | None) -> bool:

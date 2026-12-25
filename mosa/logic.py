@@ -10,8 +10,10 @@ from typing import Any
 from .assessment_model import (
     RESPONSE_TAG_PATTERN,
     analysis_response,
+    closed_tags_end,
     render_team_block,
     set_shared_response,
+    without_tags,
 )
 from .assessment_restore_services import refresh_group_restore_metadata
 from .assessment_review import (
@@ -51,6 +53,12 @@ logger = logging.getLogger(__name__)
 # Pre-compile regex patterns
 RE_SCORE = re.compile(r"\[Rescored:\s*([\d\.]+)\]")
 RE_VECTOR = re.compile(r"\[Rescored Vector:\s*([^\]]+)\]")
+# The trailing "-- user" signature of a line, with the word it is attached to.
+# A text may hold thousands of "--": each word is read once (possessive, and
+# only from its start), so the time grows with the length of the text.
+_SIGNATURE = re.compile(
+    r"(?<!\S)(?:((?:(?!--)\S)*+)--\S++\s*$|(\S*?)--\s++\S++\s*$)", re.MULTILINE
+)
 RE_ANY_VECTOR = re.compile(r"\b(CVSS:\d\.\d/\S+|AV:[NLA]/\S+)")
 
 DEFAULT_DEPENDENCY_CHAIN_LIMIT = 100
@@ -1436,7 +1444,7 @@ def group_vulnerabilities(
                         pass
 
                 # Parse Vector
-                match_vector = RE_VECTOR.search(rescoring_text)
+                match_vector = RE_VECTOR.search(rescoring_text, 0, closed_tags_end(rescoring_text))
                 if match_vector:
                     rescored_vector = match_vector.group(1).strip()
                 else:
@@ -1771,7 +1779,40 @@ def calculate_statistics(grouped_vulns: list[dict[str, Any]]) -> dict[str, Any]:
 # One team block header. Also read by the web client
 # (``parseAssessmentBlocks``); tests/fixtures/assessment_parser_cases.json
 # holds the cases both must read alike.
+def without_signatures(text: str) -> str:
+    """``text`` without a "-- user" at the end of its lines."""
+    if "--" not in text:
+        return text
+    return _SIGNATURE.sub(lambda match: match[1] or match[2] or "", text)
+
+
 HEADER_PATTERN = re.compile(r"---(?=\s*\[Team:)\s*(?P<tags>(?:\[[^\]\n]*\]\s*)+)---")
+_HEADER_START = re.compile(r"---(?=\s*\[Team:)")
+_TAG_END = re.compile(r"[\]\n]")
+
+
+def _team_headers(text: str) -> Iterator[re.Match[str]]:
+    """The matches of ``HEADER_PATTERN``, in time that grows with the length
+    of the text: when no header starts at one "---", none whose first tag
+    opens before the end of that tag does either, so those are not tried."""
+    position = 0
+    while (start := _HEADER_START.search(text, position)) is not None:
+        header = HEADER_PATTERN.match(text, start.start())
+        if header is not None:
+            yield header
+            position = header.end()
+            continue
+        end = _TAG_END.search(text, text.index("[", start.end()))
+        if end is None:
+            return
+        position = end.start()
+        if text[position] == "\n":
+            # A "---" before the line break may open a header on the next line.
+            while text[position - 1].isspace():
+                position -= 1
+            while text[position - 1] == "-":
+                position -= 1
+        position = max(position, start.start() + 1)
 
 
 def _parse_assessment_blocks(details: str) -> tuple[str, list[dict[str, Any]]]:
@@ -1824,7 +1865,7 @@ def _parse_assessment_blocks_uncached(details: str) -> tuple[str, list[dict[str,
     # header is read whole: "---", tags starting with [Team:], "---". Its
     # closing "---" is never the start of the next header, even when the
     # text after it begins with a tag.
-    headers = list(HEADER_PATTERN.finditer(mask_ssvc_details(details)))
+    headers = list(_team_headers(mask_ssvc_details(details)))
     shared_text = details[:headers[0].start()].strip() if headers else details.strip()
 
     for index, match in enumerate(headers):
@@ -1838,9 +1879,8 @@ def _parse_assessment_blocks_uncached(details: str) -> tuple[str, list[dict[str,
 
         if "[" in content:
             # Clean metadata from content to prevent leakage
-            content = re.sub(
+            content = without_tags(
                 r"\[(Rescored|Rescored Vector|Assessed By|Reviewed By|Reviewed At|Team|State|Justification|Date):\s*[^\]]*\]",
-                "",
                 content,
             )
             # The response belongs to the finding, never to a team's text.
@@ -1850,7 +1890,7 @@ def _parse_assessment_blocks_uncached(details: str) -> tuple[str, list[dict[str,
             )
         if "--" in content:
             content = re.sub(r"\bAssessed\s*--\s*\S+", "", content)
-            content = re.sub(r"--\s*\S+\s*$", "", content, flags=re.MULTILINE)
+            content = without_signatures(content)
         content = content.strip()
 
         # Robust Parsing: Find all tags
@@ -2050,7 +2090,7 @@ def without_active_approval(details: str) -> str:
             continue
         header_end = kept.find("---", start + 3, end)
         if header_end >= 0:
-            header = re.sub(r"\s*\[Reviewed (?:By|At):[^\]]*\]", "", kept[start:header_end])
+            header = re.sub(r"(?<!\s)\s*+\[Reviewed (?:By|At):[^\]]*\]", "", kept[start:header_end])
             kept = kept[:start] + header + kept[header_end:]
     return kept
 
@@ -2614,7 +2654,7 @@ def process_assessment_details(
             except ValueError:
                 pass
 
-        match_vector = RE_VECTOR.search(new_details) or RE_ANY_VECTOR.search(
+        match_vector = RE_VECTOR.search(new_details, 0, closed_tags_end(new_details)) or RE_ANY_VECTOR.search(
             new_details
         )
         if match_vector:
@@ -2622,16 +2662,15 @@ def process_assessment_details(
 
     # 3. Clean New Content (Strip all headers and tags)
     content = re.sub(r"---.*?---", "", new_details, flags=re.DOTALL)
-    content = re.sub(
+    content = without_tags(
         r"\[(Rescored|Rescored Vector|Assessed By|Reviewed By|Reviewed At|Team|State):\s*[^\]]*\]",
-        "",
         content,
     )
     content = re.sub(RESPONSE_TAG_PATTERN, "", content, flags=re.IGNORECASE)
     content = re.sub(r"\[Status: Pending Review\]", "", content, flags=re.IGNORECASE)
     # Remove trailing metadata like "Assessed -- user" or "-- user"
     content = re.sub(r"\bAssessed\s*--\s*\S+", "", content)
-    content = re.sub(r"--\s*\S+\s*$", "", content, flags=re.MULTILINE)
+    content = without_signatures(content)
     content = content.strip()
 
     # 4. Handle Legacy text: If shared_text exists but no General block, move it

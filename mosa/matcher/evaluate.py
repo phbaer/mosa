@@ -40,6 +40,8 @@ NO_PURL = "no_purl"
 UNSUPPORTED_ECOSYSTEM = "unsupported_ecosystem"
 NO_VERSION = "no_version"
 UNCOMPARABLE_REASONS = (NO_PURL, UNSUPPORTED_ECOSYSTEM, NO_VERSION)
+# Why the matcher left a component out that it could compare (``findings.MAX_PAIRS``).
+TOO_MANY_RESULTS = "too_many_results"
 
 # Events at one version, in the order they take effect. An exclusive end comes
 # before a start, so "fixed 2.0, introduced 2.0" are two adjacent intervals. A

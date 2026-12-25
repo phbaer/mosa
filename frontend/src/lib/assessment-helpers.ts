@@ -575,6 +575,43 @@ export function tagToString(tag: TagValue | undefined | null): string {
     return String(tag);
 }
 
+// The trailing "-- user" signature of a line. Each word is read once, as in
+// the server's without_signatures: a text may hold thousands of "--".
+const SIGNATURE = /(^|\s)(?:(?=((?:(?!--)\S)*))\2--(?=(\S+))\3\s*$|(\S*?)--(?=(\s+\S+))\5\s*$)/gm;
+
+export const withoutSignatures = (text: string): string =>
+    text.replace(SIGNATURE, (_match, before: string, attached?: string, _run?: string, word?: string) =>
+        `${before}${attached ?? word ?? ''}`);
+
+/** The team headers of a text, as the server's _team_headers finds them: when
+ * no header starts at one "---", none whose first tag opens before the end of
+ * that tag does either. */
+function* teamHeaders(text: string): Generator<RegExpExecArray> {
+    const start = /---(?=\s*\[Team:)/g;
+    const header = /---(?=\s*\[Team:)\s*((?:\[[^\]\n]*\]\s*)+)---/y;
+    const tagEnd = /[\]\n]/g;
+    let candidate;
+    while ((candidate = start.exec(text)) !== null) {
+        header.lastIndex = candidate.index;
+        const found = header.exec(text);
+        if (found) {
+            yield found;
+            start.lastIndex = header.lastIndex;
+            continue;
+        }
+        tagEnd.lastIndex = text.indexOf('[', candidate.index);
+        const end = tagEnd.exec(text);
+        if (!end) return;
+        let position = end.index;
+        if (text[position] === '\n') {
+            // A "---" before the line break may open a header on the next line.
+            while (/\s/.test(text[position - 1]!)) position--;
+            while (text[position - 1] === '-') position--;
+        }
+        start.lastIndex = Math.max(position, candidate.index + 1);
+    }
+}
+
 export function parseAssessmentBlocks(fullText: string): AssessmentBlock[] {
     const blocks: AssessmentBlock[] = [];
     if (!fullText) return blocks;
@@ -634,9 +671,7 @@ export function parseAssessmentBlocks(fullText: string): AssessmentBlock[] {
     const headers: Array<{ start: number; end: number; tags: string }> = [];
     // Same pattern as the server's HEADER_PATTERN: a header is read whole,
     // so its closing "---" never starts the next one.
-    const headerRegex = /---(?=\s*\[Team:)\s*((?:\[[^\]\n]*\]\s*)+)---/g;
-    let found;
-    while ((found = headerRegex.exec(fullText)) !== null) {
+    for (const found of teamHeaders(fullText)) {
         headers.push({ start: found.index, end: found.index + found[0].length, tags: found[1]! });
     }
 
@@ -655,11 +690,10 @@ export function parseAssessmentBlocks(fullText: string): AssessmentBlock[] {
         const ssvcDetails = [...originalContent.matchAll(ssvcDetailsPattern())].map(match => match[0].trimStart()).join('\n\n');
         // Only what the server removes: the text of a block stays as
         // written, so both sides read the same record.
-        const content = stripTeamChangesRequests(stripAssessmentResponseTags(stripSsvcDetails(originalContent)))
+        const content = withoutSignatures(stripTeamChangesRequests(stripAssessmentResponseTags(stripSsvcDetails(originalContent)))
             .replace(/\[(Rescored|Rescored Vector|Assessed By|Reviewed By|Reviewed At|Team|State|Justification|Date):\s*[^\]]*\]/g, '')
             .replace(/\[Status: Pending Review\]/gi, '')
-            .replace(/\bAssessed\s*--\s*\S+/g, '')
-            .replace(/--\s*\S+\s*$/gm, '')
+            .replace(/\bAssessed\s*--\s*\S+/g, ''))
             .trim();
 
         const dateText = tags['Date'];

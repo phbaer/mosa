@@ -189,6 +189,7 @@ def _write_expanded_archive_tree(
             prefix=f".tmp-{target_dir.name}-",
         )
     )
+    old_dir = tmp_dir.with_name(f"{tmp_dir.name}-old")
 
     try:
         with zipfile.ZipFile(archive_path) as archive:
@@ -207,11 +208,14 @@ def _write_expanded_archive_tree(
                     raise ProjectArchiveChecksumError("Archive changed during expansion")
         (tmp_dir / "manifest.json").write_bytes(stable_json_bytes(_diffable_manifest(manifest)))
 
+        # The old tree leaves its name only when the new one is ready, and is
+        # deleted afterwards, so a crash never leaves a half-deleted tree there.
         if target_dir.exists():
-            shutil.rmtree(target_dir)
+            os.replace(target_dir, old_dir)
         os.replace(tmp_dir, target_dir)
         return str(target_dir)
     finally:
+        shutil.rmtree(old_dir, ignore_errors=True)
         if tmp_dir.exists():
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -976,7 +980,7 @@ async def _apply(
     mode: str,
     actor: ArchiveActor,
 ) -> dict[str, Any]:
-    evidence = await _checked_evidence(deps, archive.evidence)
+    evidence = await _checked_evidence(deps, archive.evidence, project.name)
     await _create_missing_project(backends, project, actor)
 
     # Where each archived finding is in the restored versions, for the evidence.
@@ -1169,11 +1173,15 @@ def _apply_summary(version_results: list[dict[str, Any]]) -> dict[str, int]:
 
 
 async def _checked_evidence(
-    deps: ProjectArchiveServiceDeps, evidence: dict[str, Any] | None,
+    deps: ProjectArchiveServiceDeps, evidence: dict[str, Any] | None, project_name: str,
 ) -> dict[str, Any] | None:
-    """The archive's evidence, validated before the first write."""
+    """The archive's evidence, validated before the first write. It must be
+    of the archive's own project: an import shows and changes that one only."""
     if not evidence:
         return None
+    stated = evidence.get("project_name") if isinstance(evidence, dict) else None
+    if not isinstance(stated, str) or stated.casefold() != project_name.casefold():
+        raise ProjectArchiveValidationError("The archive's evidence belongs to another project")
     if deps.code_evidence_store is None:
         raise ProjectArchiveValidationError('This archive contains evidence but evidence storage is unavailable')
     try:

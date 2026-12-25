@@ -37,13 +37,15 @@ _STABILITY_RANK = {
 
 # Composer's pattern for a numbered version: one to four numeric segments, an
 # optional stability tag with its number (``-beta2``, ``RC1``, ``.p.3``) and an
-# optional ``-dev``.
+# optional ``-dev``. The possessive quantifiers matter: with plain ones a refused
+# version with a long number is tried in every way of splitting the number, and
+# the time doubles with each digit.
 _VERSION = re.compile(
     r"""
     v?
     (?P<release>\d{1,5}(?:\.\d+){0,3})
     [._-]?
-    (?:(?P<stability>stable|beta|b|rc|alpha|a|patch|pl|p)(?P<number>(?:[.-]?\d+)*))?
+    (?:(?P<stability>stable|beta|b|rc|alpha|a|patch|pl|p)(?P<number>(?:[.-]?\d++)*+))?
     (?P<dev>[.-]?dev)?
     """,
     re.ASCII | re.IGNORECASE | re.VERBOSE,

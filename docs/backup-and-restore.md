@@ -228,7 +228,8 @@ Two equal ways; use one of them.
 **In the backend.** Packaged deployments default to one backup every 24 hours and retain seven. The timer starts when the backend starts. Set `MOSA_BACKUP_INTERVAL_SECONDS=0` to disable it, including when using host cron. Source runs default to disabled. The shortest enabled interval is one hour. After each interval the backend exports to
 `MOSA_BACKUP_PATH` with the label `MOSA_BACKUP_LABEL`, verifies the new
 file, and keeps the newest `MOSA_BACKUP_RETENTION_COUNT` dumps of that
-label. `MOSA_BACKUP_INCLUDE_ACCESS_TOKENS` and `MOSA_BACKUP_INCLUDE_SOURCE`
+label. A dump that fails its check is renamed to `<name>.failed`; only the newest
+such file stays. `MOSA_BACKUP_INCLUDE_ACCESS_TOKENS` and `MOSA_BACKUP_INCLUDE_SOURCE`
 choose what goes in; see [Configuration](configuration.md#backup). A run is
 skipped while another export or a restore runs. The outcome (time, file
 name, size, duration, last error; no paths) is the `backup` block of

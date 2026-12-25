@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import system_timers
+from .outbound_tls import ssl_context
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +238,7 @@ class EpssService:
             try:
                 async with (
                     httpx.AsyncClient(
+                        verify=ssl_context(),
                         transport=self.transport,
                         timeout=30,
                         follow_redirects=True,
@@ -299,8 +301,8 @@ def get_service() -> EpssService:
 
 
 async def _stay_on_feed_host(request: httpx.Request) -> None:
-    """Every request, including a followed redirect, must go to the feed host."""
-    if request.url.host != FEED_HOST:
+    """Every request, including a followed redirect, must go to the feed host over HTTPS."""
+    if request.url.host != FEED_HOST or request.url.scheme != "https":
         raise ValueError("EPSS redirect leaves the feed host")
 
 

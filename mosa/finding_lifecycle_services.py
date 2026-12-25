@@ -106,6 +106,10 @@ def component_identity(component: Mapping[str, Any]) -> str | None:
     package URL without the version, else its name; lower case."""
     purl = (component.get("purl") or "").strip().lower()
     if purl:
+        # The "@" of an npm scope is no version. Written plainly instead of as
+        # "%40", it starts the name: without this rule every package of a scope
+        # had the identity "pkg:npm/", and one of them hid the others.
+        purl = re.sub(r"^(pkg:/*npm/)@", r"\1%40", purl)
         return re.sub(r"@[^?]+", "", purl, count=1)
 
     name = (component.get("name") or "").strip().lower()

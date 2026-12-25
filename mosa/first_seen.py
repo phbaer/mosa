@@ -185,6 +185,8 @@ def component_identity(component: dict[str, Any]) -> str | None:
     else its group and name; lower case."""
     purl = str(component.get("component_purl") or "").strip().lower()
     if purl:
+        # An npm scope's "@" may be written plainly; it is no version.
+        purl = re.sub(r"^(pkg:/*npm/)@", r"\1%40", purl)
         return re.sub(r"@[^?#]+", "", purl, count=1)
     name = str(component.get("component_name") or "").strip().lower()
     if not name:

@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 
@@ -492,3 +493,49 @@ def test_the_linear_check_agrees_with_the_library(document):
     official = JsonStrictValidator(SchemaVersion.V1_6).validate_str(document.decode())
     ours = sbom_assembly._schema_error(json.loads(document), "1.6")
     assert (official is None) == (ours is None)
+
+
+def test_urls_are_checked_quickly():
+    """The library's grammar parser took about 20 ms per URL: this document took a minute."""
+    components = [
+        {"type": "library", "name": f"lib-{number}", "version": "1", "externalReferences": [
+            {"type": "vcs", "url": f"https://github.com/example/repository-{number}/tree/main/{part}"}
+            for part in range(5)
+        ]}
+        for number in range(500)
+    ]
+    started = time.perf_counter()
+    parse_upload(_raw(_bom(components)))
+    assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.org/a?b=c#d", "mailto:team@example.org", "urn:cdx:3e671687/1#ref", "../docs/a.html", "",
+    "https://user@[2001:db8::1]:8443/", "https://example.org/%C3%BC/ü", "#part", "//host/path", "git+ssh://host/x",
+])
+def test_urls_and_relative_references_are_accepted(url):
+    component = {"type": "library", "name": "a", "externalReferences": [{"type": "vcs", "url": url}]}
+    parse_upload(_raw(_bom([component])))
+
+
+@pytest.mark.parametrize("url", ["not a link", "https://a/<b>", "https://a/%zz", "1a:b", "a#b#c", "https://a/[b]", "a\nb"])
+def test_a_text_that_is_no_url_is_refused(url):
+    component = {"type": "library", "name": "a", "externalReferences": [{"type": "vcs", "url": url}]}
+    with pytest.raises(SbomValidationError):
+        parse_upload(_raw(_bom([component])))
+
+
+@pytest.mark.parametrize("value", ['"\\ud800"', "1" * 5000])
+def test_values_that_cannot_be_stored_are_refused(value):
+    raw = '{"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [], "serialNumber": ' + value + "}"
+    with pytest.raises(SbomValidationError, match="not UTF-8 JSON"):
+        parse_upload(raw.encode())
+
+
+def test_scoped_npm_packages_written_with_a_plain_at_sign_stay_apart():
+    packages = [
+        {"type": "library", "name": name, "version": "17.0.0", "purl": f"pkg:npm/@angular/{name}@17.0.0"}
+        for name in ("core", "common")
+    ]
+    assembly = assemble([("ci", _bom(packages))], project_name="shop", project_version="1")
+    assert {"core", "common"} <= {component["name"] for component in assembly.bom["components"]}

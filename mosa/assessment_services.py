@@ -10,6 +10,7 @@ from .assessment_model import (
     PENDING_REVIEW_MARKER,
     finding_key,
     render_assessment,
+    without_tags,
 )
 from .assessment_scopes import Version, decisive_details, unlisted_records
 from .assessment_use_cases import AssessmentRequest
@@ -24,7 +25,7 @@ from .logic import (
 from .ssvc_services import new_record, preserve_record, write_record
 
 DEFAULT_ASSESSMENT_IO_CONCURRENCY = 4
-_PENDING_MARKER_RE = re.compile(r"\s*\[Status: Pending Review\]", re.IGNORECASE)
+_PENDING_MARKER_RE = re.compile(r"(?<!\s)\s*+\[Status: Pending Review\]", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -66,10 +67,10 @@ def _normalize_analysis_details(details: str | None) -> str:
         return ""
 
     details = export_text(details)
-    normalized = re.sub(r"\[(?:Date|Reviewed At):\s*[^\]]*\]", "", details)
-    normalized = re.sub(r"\[Assessed By:\s*[^\]]*\]", "", normalized)
+    normalized = without_tags(r"\[(?:Date|Reviewed At):\s*[^\]]*\]", details)
+    normalized = without_tags(r"\[Assessed By:\s*[^\]]*\]", normalized)
     normalized = re.sub(r"\[Rescored:\s*[\d\.]+\]", "", normalized)
-    normalized = re.sub(r"\[Rescored Vector:\s*[^\]]+\]", "", normalized)
+    normalized = without_tags(r"\[Rescored Vector:\s*[^\]]+\]", normalized)
     normalized = normalized.replace("[Status: Pending Review]", "")
     normalized = re.sub(r"\s+", " ", normalized)
     return normalized.strip()

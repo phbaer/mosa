@@ -53,6 +53,8 @@ ARCHIVE_MAX_MEMBERS = 10_000
 ARCHIVE_MAX_TOTAL_UNCOMPRESSED = 16 * 1024**3
 MAX_MANIFEST = 8 * 1024**2
 MAX_RECORD = 256 * 1024**2
+# Real exports compress 10- to 40-fold. A member that expands further is made to fill the memory.
+MAX_RATIO = 200
 EVIDENCE = "evidence/supporting-material.json"
 VERSION_FIELDS = ("project", "bom", "findings", "vulnerabilities", "assessments")
 # In a version's manifest entry: the backend's own files, as a mapping from
@@ -64,7 +66,7 @@ def _open(path: str) -> ZipBundleReader:
     return ZipBundleReader(
         path, max_members=ARCHIVE_MAX_MEMBERS,
         max_total_uncompressed=ARCHIVE_MAX_TOTAL_UNCOMPRESSED,
-        max_ratio=None, max_line_bytes=MAX_RECORD,
+        max_ratio=MAX_RATIO, max_line_bytes=MAX_RECORD,
     )
 
 

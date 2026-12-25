@@ -62,7 +62,7 @@ NOTE_COPIED_FROM = "copied_from"
 # The decision list of a note: everything up to the last ")" of the line
 # that is followed by ":" or "." (team names can hold ")" themselves).
 _FORMER_NOTE = re.compile(rf"{re.escape(FORMER_TEAM_NOTE)} \((.*)\)[:.]")
-_PENDING_TAIL = re.compile(r"\s*\[Status: Pending Review\]\s*$", re.IGNORECASE)
+_PENDING_TAIL = re.compile(r"(?<!\s)\s*+\[Status: Pending Review\]\s*$", re.IGNORECASE)
 
 
 class RestoreSourceError(ValueError):

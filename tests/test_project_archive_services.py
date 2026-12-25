@@ -10,6 +10,7 @@ from mosa.project_archive_services import (
     ProjectArchiveChecksumError,
     ProjectArchiveServiceDeps,
     ProjectArchiveValidationError,
+    _checked_evidence,
     apply_project_archive,
     export_project_archive,
     list_project_archives,
@@ -441,6 +442,8 @@ async def test_project_archive_preserves_files_and_origin_when_finding_ids_chang
     loaded = load_project_archive(archive['archive_path'])
     assert loaded['evidence']['records'][0]['row']['evidence_id'] == record['evidence_id']
     destination = CodeEvidenceStore(path_provider=lambda: str(tmp_path / 'target.sqlite'))
+    with pytest.raises(ProjectArchiveValidationError, match='another project'):
+        await _checked_evidence(replace(deps, code_evidence_store=destination), loaded['evidence'], 'OtherApp')
     restored = await apply_project_archive(replace(deps, code_evidence_store=destination), ManagedBackends(FakeRestoreClient()), archive_path=archive['archive_path'], mode='create_missing')
     assert restored['evidence_result']['added'] == 1
     assert destination.download_attachment(record['evidence_id'], attachment['attachment_id'])[1] == b'Observed result'

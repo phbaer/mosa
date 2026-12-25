@@ -78,3 +78,10 @@ def test_a_version_compares_only_with_another_composer_version():
     assert ComposerVersion("1.0") != "1.0"
     with pytest.raises(TypeError):
         _ = ComposerVersion("1.0") < "2.0"
+
+
+@pytest.mark.parametrize("text", ["1.0a" + "1" * 60 + "x", "1.0-beta" + ".1" * 60 + "~"])
+def test_a_long_number_is_refused_at_once(text):
+    """Each further digit doubled the time: 60 digits never came to an end."""
+    with pytest.raises(InvalidComposerVersion):
+        ComposerVersion(text)

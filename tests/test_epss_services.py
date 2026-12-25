@@ -154,10 +154,12 @@ async def test_refresh_follows_the_one_same_host_redirect_to_the_current_file(tm
 
 
 @pytest.mark.asyncio
-async def test_refresh_refuses_a_redirect_to_another_host(tmp_path):
-    service, seen = _redirecting_service(
-        tmp_path, "https://elsewhere.example/feed.csv.gz"
-    )
+@pytest.mark.parametrize("location", [
+    "https://elsewhere.example/feed.csv.gz",
+    f"http://{epss_services.FEED_HOST}/epss_scores-2026-12-19.csv.gz",
+])
+async def test_refresh_refuses_a_redirect_to_another_host_or_to_plain_http(tmp_path, location):
+    service, seen = _redirecting_service(tmp_path, location)
     await service.refresh()
     assert service.snapshot()["error"]
     assert service.snapshot()["scores"] == {}

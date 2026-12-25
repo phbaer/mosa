@@ -80,6 +80,22 @@ _RESPONSE = re.compile(RESPONSE_TAG_PATTERN, re.IGNORECASE)
 _LEADING_RESCORING = re.compile(r"(?:\s*\[Rescored(?: Vector)?:[^\]]*\])+")
 
 
+def closed_tags_end(text: str) -> int:
+    """Where the last tag of ``text`` that is closed can end.
+
+    A search for ``[Name: ...]`` that stops here reads an unclosed tag once.
+    Past the last bracket every ``[Name:`` would be read to the end of the
+    text and refused, which grows with the square of its length.
+    """
+    return text.rfind("]") + 1
+
+
+def without_tags(pattern: str, text: str) -> str:
+    """``text`` without the closed tags ``pattern`` names."""
+    end = closed_tags_end(text)
+    return re.sub(pattern, "", text[:end]) + text[end:]
+
+
 def normalize_response(value: Any) -> str | None:
     """A response of the list in its stored spelling; ``None`` for no value,
     ``NOT_SET``, and anything that is not a response."""
@@ -240,13 +256,13 @@ def parse_assessment(state: Any, details: Any, suppressed: Any) -> dict[str, Any
     shared, blocks = parse_assessment_blocks(strip_changes_requests(raw))
     requests = changes_requests(raw)
     score = _SCORE.search(shared)
-    vector = _VECTOR.search(shared)
+    vector = _VECTOR.search(shared, 0, closed_tags_end(shared))
     general = next(
         (b for b in blocks if b.get("team") == "General" and not b.get("historical")),
         None,
     )
     free_text = _PENDING.sub(
-        "", _RESPONSE.sub("", _VECTOR.sub("", _SCORE.sub("", shared)))
+        "", _RESPONSE.sub("", without_tags(_VECTOR.pattern, _SCORE.sub("", shared)))
     ).strip()
     teams = [team_from_block(block) for block in blocks]
     return {
@@ -360,7 +376,7 @@ def _clean_fields(fields: dict[str, Any]) -> dict[str, Any]:
             "",
             _RESPONSE.sub(
                 "",
-                _VECTOR.sub("", _SCORE.sub("", str(fields.get("free_text") or ""))),
+                without_tags(_VECTOR.pattern, _SCORE.sub("", str(fields.get("free_text") or ""))),
             ),
         )
     )

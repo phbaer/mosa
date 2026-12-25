@@ -128,8 +128,27 @@ def prune_dumps(directory: str, keep: int, *, label: str = "mosa") -> list[str]:
     return removed
 
 
+def _set_aside_failed(path: str, directory: str, label: str) -> None:
+    """Keep only the newest dump that failed its check, as ``<name>.failed``.
+
+    Retention counts readable dumps only. Without this, a dump that fails its
+    check every day would stay each time until the disk is full.
+    """
+    pattern = dump_name_pattern(label)
+    failed = path + ".failed"
+    os.replace(path, failed)
+    try:
+        os.remove(path + ".sha256")
+    except FileNotFoundError:
+        pass
+    for name in os.listdir(directory):
+        other = os.path.join(directory, name)
+        if other != failed and name.endswith(".failed") and pattern.fullmatch(name.removesuffix(".failed")):
+            os.remove(other)
+
+
 def run_scheduled_backup_once() -> dict[str, Any] | None:
-    """Export, verify, prune. Returns the outcome, or None when skipped
+    """Export, verify, prune. A dump that fails its check is set aside. Returns the outcome, or None when skipped
     because another export or a restore is running."""
     directory = get_backup_path()
     label = get_backup_label()
@@ -155,6 +174,14 @@ def run_scheduled_backup_once() -> dict[str, Any] | None:
         verified = verify_dump(result.path)
         if verified.errors:
             raise DumpError(verified.errors[0].code, verified.errors[0].message)
+    except Exception as exc:  # noqa: BLE001 - reported in the status
+        _failed(exc)
+        try:
+            _set_aside_failed(result.path, directory, label)
+        except OSError:
+            logger.exception("Could not set aside the dump that failed its check")
+        return None
+    try:
         removed = prune_dumps(directory, get_backup_retention_count(), label=label)
     except Exception as exc:  # noqa: BLE001 - reported in the status
         _failed(exc)

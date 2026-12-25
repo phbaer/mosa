@@ -751,3 +751,17 @@ def test_the_matching_shows_the_entry_that_matched_and_the_version_compared(inde
     assert finding["matching"]["evidence"] == ["ECOSYSTEM 2.0 to 2.5"]
     assert finding["matching"]["ranges"] == [{"kind": "ECOSYSTEM", "events": ["introduced 2.0", "fixed 2.5"]}]
     assert finding["fixedIn"] == "2.5"
+
+
+def test_packages_over_the_limit_of_one_check_are_counted_and_not_clean(index, monkeypatch):
+    """Three versions of "big" with two advisories are six pairs, "lib" is one."""
+    index.write("osv:PyPI", [_advisory(), *(
+        _advisory(f"GHSA-big-{number}", name="big", aliases=(f"CVE-2026-9{number}",)) for number in range(2)
+    )])
+    bom = _bom("pkg:pypi/lib@1.0", *(f"pkg:pypi/big@0.{number}" for number in range(1, 4)))
+    assert len(version_findings(index, "project-uuid", bom)["findings"]) == 7
+    assert "too_many_results" not in version_findings(index, "project-uuid", bom)["uncomparable"]
+    monkeypatch.setattr("mosa.matcher.findings.MAX_PAIRS", 6)
+    result = version_findings(index, "project-uuid", bom)
+    assert [finding["component"]["name"] for finding in result["findings"]] == ["lib"]
+    assert result["uncomparable"]["too_many_results"] == 3

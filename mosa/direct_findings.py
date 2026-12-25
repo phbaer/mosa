@@ -27,6 +27,7 @@ from typing import Any
 from .logic import DisjointSet
 from .matcher.advisory import Advisory, CpeMatch
 from .matcher.cvss import base_score, severity_of, valid_score, version_of
+from .matcher.evaluate import TOO_MANY_RESULTS
 from .matcher.findings import (
     Finding,
     evaluate_components,
@@ -519,16 +520,41 @@ def _by_preference(vulnerability: _Vulnerability, matches: Sequence[Finding]) ->
     return sorted(own or matches, key=lambda match: canonical_rank(match.advisory.advisory_id))
 
 
-def _finding(project_uuid: str, vulnerability: _Vulnerability, matches: Sequence[Finding]) -> dict[str, Any]:
-    """One finding: a component of the version and a vulnerability at least one advisory matched it to."""
+def _facts(vulnerability: _Vulnerability) -> dict[str, Any]:
+    """What the records say about a vulnerability, the same for every component it affects."""
+    records = vulnerability.records
+    descriptions = _descriptions(records)
+    return {
+        "aliases": [_alias(alias) for alias in vulnerability.aliases],
+        # Other CVEs that a record of this vulnerability names as well: to be reviewed
+        # as possibly the same issue, never merged (ADR 0009, decision 8).
+        "sharedWith": list(vulnerability.shared_with),
+        "description": descriptions[0]["text"] if descriptions else "",
+        "descriptions": descriptions,
+        "cwes": _cwes(records),
+        "cpes": _cpes(records),
+        "products": _products(records),
+        "links": _links(records),
+        "mitigations": _mitigations(records),
+        **_severity_fields(vulnerability),
+    }
+
+
+def _finding(
+    project_uuid: str, vulnerability: _Vulnerability, matches: Sequence[Finding], facts: dict[str, Any],
+    references: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """One finding: a component of the version and a vulnerability at least one advisory matched it to.
+
+    ``facts`` and ``references`` are shared by the findings of the vulnerability: thousands of
+    components can have it, and a copy for each would fill the memory.
+    """
     preferred = _by_preference(vulnerability, matches)
     representative = preferred[0]
     fixed = next((match.result.fixed_in for match in preferred if match.result.fixed_in), None)
     item = representative.bom_component
     canonical = vulnerability.canonical
-    records = vulnerability.records
-    descriptions = _descriptions(records)
-    sources = _source_labels(records)
+    sources = _source_labels(vulnerability.records)
     return {
         "uuid": _uuid("finding", project_uuid, item.ref, canonical),
         "component": {
@@ -547,20 +573,9 @@ def _finding(project_uuid: str, vulnerability: _Vulnerability, matches: Sequence
             "title": canonical,
             "published": representative.advisory.published,
             "updated": representative.advisory.modified,
-            "aliases": [_alias(alias) for alias in vulnerability.aliases],
-            # Other CVEs that a record of this vulnerability names as well: to be reviewed
-            # as possibly the same issue, never merged (ADR 0009, decision 8).
-            "sharedWith": list(vulnerability.shared_with),
-            "description": descriptions[0]["text"] if descriptions else "",
-            "descriptions": descriptions,
-            "cwes": _cwes(records),
-            "cpes": _cpes(records),
-            "products": _products(records),
-            "links": _links(records),
-            "mitigations": _mitigations(records),
-            **_severity_fields(vulnerability),
+            **facts,
         },
-        "references": _references(vulnerability),
+        "references": references,
         "analysis": {"state": "NOT_SET", "isSuppressed": False},
         "matchedBy": representative.result.reason,
         "fixedIn": fixed,
@@ -585,7 +600,14 @@ def findings_of(project_uuid: str, findings: list[Finding], related: Iterable[Ad
             matches.setdefault((finding.bom_component.ref, vulnerability.canonical), []).append(finding)
             by_canonical[vulnerability.canonical] = vulnerability
     in_order = sorted(matches, key=lambda key: (key[0], canonical_rank(key[1])))
-    return [_finding(project_uuid, by_canonical[canonical], matches[ref, canonical]) for ref, canonical in in_order]
+    shared = {
+        canonical: (_facts(vulnerability), _references(vulnerability))
+        for canonical, vulnerability in by_canonical.items()
+    }
+    return [
+        _finding(project_uuid, by_canonical[canonical], matches[ref, canonical], *shared[canonical])
+        for ref, canonical in in_order
+    ]
 
 
 def _component_ref(entry: dict[str, Any]) -> str:
@@ -668,6 +690,8 @@ def version_findings(
       with the reason code.
     - ``uncomparable`` counts the BOM entries the matcher cannot compare at
       all, by reason: ``no_purl``, ``unsupported_ecosystem``, ``no_version``.
+      ``too_many_results`` is there only when the limit of one check left
+      components out (``matcher.findings.MAX_PAIRS``).
       ``unmatched`` is the older single count of those that have a package URL.
     - ``coverage.checked`` lists the ecosystems whose OSV feed has a successful
       sync; ``coverage.unchecked`` lists the ecosystems of the BOM's components
@@ -685,5 +709,8 @@ def version_findings(
         "unknown": _unknown_verdicts(evaluation.unknown),
         "coverage": {"checked": checked, "unchecked": [e for e in ecosystems if e not in checked]},
         "unmatched": unmatched_count(bom, reading.components),
-        "uncomparable": reading.uncomparable,
+        "uncomparable": {
+            **reading.uncomparable,
+            **({TOO_MANY_RESULTS: evaluation.skipped} if evaluation.skipped else {}),
+        },
     }

@@ -14,7 +14,7 @@ so that it stays visible.
 
 import pytest
 
-from mosa.matcher.versions import ORDERINGS, comparable
+from mosa.matcher.versions import MAX_VERSION_LENGTH, ORDERINGS, comparable
 
 # Per ecosystem: rows of versions, each row strictly ascending.
 ASCENDING = {
@@ -163,3 +163,8 @@ def test_a_string_the_ecosystem_does_not_order_is_refused(ecosystem, text):
 
 def test_every_ecosystem_has_pinned_orderings():
     assert set(ASCENDING) == set(EQUAL) == set(ORDERINGS)
+
+
+def test_a_version_longer_than_any_release_is_not_compared():
+    for ordering in ORDERINGS.values():
+        assert comparable(ordering, "1." + "0" * MAX_VERSION_LENGTH) is None
