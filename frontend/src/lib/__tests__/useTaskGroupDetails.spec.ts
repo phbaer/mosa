@@ -41,6 +41,15 @@ const createHarness = (
 }
 
 describe('useTaskGroupDetails', () => {
+    it('keeps the open finding when the list is loaded again, so its draft survives', () => {
+        const { details, listGroups } = createHarness({ 'CVE-1': group('CVE-1', true) })
+        details.cacheGroup(group('CVE-1'))
+        details.cacheGroup(group('CVE-2'))
+        listGroups.value = {}
+        details.reset()
+        expect(details.selectedGroup.value?.id).toBe('CVE-1')
+        expect(Object.keys(details.fullGroupCache.value)).toEqual(['CVE-1'])
+    })
     it('can defer replacing the open finding until navigation checks its draft', async () => {
         const api = await import('../api')
         const original = group('CVE-1')

@@ -29,6 +29,17 @@ def wait_for_grouped_task(test_client, task_id: str, *, timeout: float = 30.0) -
     raise AssertionError(f"Grouped task did not finish in {timeout}s: {status}")
 
 
+def wait_for_task_end(test_client, task_id: str, *, timeout: float = 30.0) -> dict:
+    """The task with its result, once it has completed or failed. A deadline,
+    not a number of polls: the CI runner can be many times slower."""
+    deadline = time.monotonic() + timeout
+    while True:
+        status = test_client.get(f"/api/tasks/{task_id}").json()
+        if status["status"] in ("completed", "failed") or time.monotonic() > deadline:
+            return status
+        time.sleep(0.02)
+
+
 def wait_for_bulk_workflow_task(test_client, task_id: str, *, timeout: float = 30.0) -> dict:
     """Wait until a bulk workflow task (preview or apply) has finished.
 

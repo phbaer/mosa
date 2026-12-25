@@ -1,7 +1,7 @@
 <template>
   <teleport to="body">
     <div v-if="show" class="fixed inset-0 mosa-modal-overlay flex min-h-screen items-center justify-center px-4 py-6 overflow-y-auto" style="z-index: 10000">
-      <div role="dialog" aria-modal="true" aria-labelledby="conflict-resolution-title" class="bg-gray-800 w-full max-w-3xl max-h-[calc(100vh-3rem)] flex flex-col rounded-lg border border-red-500 shadow-2xl overflow-hidden">
+      <div v-dialog-focus role="dialog" aria-modal="true" aria-labelledby="conflict-resolution-title" class="bg-gray-800 w-full max-w-3xl max-h-[calc(100vh-3rem)] flex flex-col rounded-lg border border-red-500 shadow-2xl overflow-hidden">
         <MosaDialogHeader :title="title" step="Ripples · Reconcile changes" :icon="GitMerge" tone="ripples" title-id="conflict-resolution-title">
           <template #actions>
             <button @click="$emit('close')" aria-label="Close conflict resolution" class="rounded-lg p-2 text-gray-400 hover:bg-gray-700/60 hover:text-gray-100">✕</button>
@@ -76,6 +76,7 @@
 </template>
 
 <script setup lang="ts">
+import { vDialogFocus } from '../lib/dialogFocus'
 import { GitMerge } from '@lucide/vue'
 import MosaDialogHeader from './MosaDialogHeader.vue'
 import { projectLabelOfId } from '../lib/projectNames'

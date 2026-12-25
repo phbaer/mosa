@@ -25,7 +25,8 @@ import { buildRescoredVectorForState, normalizeCvssVectorInstance, type CvssVers
 import { buildMergedAssessmentData } from '../lib/mergedAssessmentData'
 import { useEvidenceSelections } from '../lib/useEvidenceSelections'
 import { useAssessmentDrafts } from '../lib/useAssessmentDrafts'
-import { globalTeamTickets, buildSavedAssessmentResultState, buildSavedOriginalAnalysis, prepareAssessmentSubmission } from '../lib/assessmentSubmission'
+import { globalTeamTickets, buildSavedAssessmentResultState, buildSavedOriginalAnalysis, prepareAssessmentSubmission, seenAnalysis } from '../lib/assessmentSubmission'
+import { changedSinceDraft } from '../lib/draftBaseline'
 import { unusableEvidenceId } from '../lib/codeEvidence'
 import { apiErrorDetail } from '../lib/apiError'
 import { calculateScoreFromVector } from '../lib/cvss'
@@ -1524,29 +1525,33 @@ watch([vulnTaskId, () => props.group.id], () => {
 }, { flush: 'sync' })
 onUnmounted(() => { detailRead++ })
 
-const refreshDetails = async () => {
+/** Reads the findings again; false when that failed. After an own change the
+ * draft continues from the new state, unless `keepBaseline` is set. */
+const refreshDetails = async ({ keepBaseline = false } = {}): Promise<boolean> => {
     const read = ++detailRead
     loadingDetails.value = true
     try {
         const instances = allInstances.value
         // Only fetch if we have instances
-        if (instances.length === 0) return
+        if (instances.length === 0) return true
 
         const detailsList = await getAssessmentDetails(instances)
-        if (read !== detailRead) return
+        if (read !== detailRead) return false
 
         if (!detailsList) {
             console.error('Failed to fetch assessment details: getAssessmentDetails returned undefined')
-            return
+            return false
         }
 
         acceptReopeningDetails(detailsList, instances)
 
         // Update local state and originalAnalysis map
         const newOriginals: Record<string, any> = {}
+        let complete = true
 
         for (const item of detailsList) {
              if (item.error) {
+                 complete = false
                  await showAlert('Update Failed', `Failed to refresh details for a component: ${item.error}`)
                  continue
              }
@@ -1588,6 +1593,9 @@ const refreshDetails = async () => {
         }
 
         originalAnalysis.value = { ...originalAnalysis.value, ...newOriginals }
+        if (draftBaseline.value && !keepBaseline) {
+            draftBaseline.value = { ...draftBaseline.value, ...newOriginals }
+        }
 
         // Refresh local form state from the first instance's new data
         updateFormFromGroup(false)
@@ -1595,11 +1603,12 @@ const refreshDetails = async () => {
         // Mark these as initial for "touched" check
         initialVector.value = pendingVector.value
         initialScore.value = pendingScore.value
-
+        return complete
     } catch (e) {
-        if (read !== detailRead) return
+        if (read !== detailRead) return false
         reopeningRefreshFailed.value = true
         console.error("Failed to refresh assessment details")
+        return false
     } finally {
         if (read === detailRead) {
             loadingDetails.value = false
@@ -1687,10 +1696,18 @@ const handleUpdate = async (force = false, isApprove = false, resubmit = false) 
     }
 }
 
-const handleUseServerState = () => {
-    // Refresh details to get latest server state (which we technically have in conflictData but refresh is safer/simpler)
-    refreshDetails()
-    showConflictModal.value = false
+const handleUseServerState = async () => {
+    const groupId = props.group.id
+    const loaded = await refreshDetails({ keepBaseline: true })
+    if (groupId !== props.group.id) return
+    if (loaded) {
+        discardUnsavedDraft()
+        return
+    }
+    await showAlert(
+        'Reload failed',
+        'The current assessment could not be loaded. Your changes are kept; try again.',
+    )
 }
 
 const originalSeverity = computed(() => originalSeverityOf(props.group))
@@ -1730,6 +1747,39 @@ const assessmentScoreTitle = computed(() => {
     return vector ? `CVSS vector: ${vector}` : 'No CVSS vector available'
 })
 const hasUnsavedDraft = computed(() => formTouched.value || ssvcTouched.value || responseTouched.value || resetRescoring.value)
+/** What the server had when the open draft was started; null without one. A
+ * reload does not move it: a save must report what others changed meanwhile. */
+const draftBaseline = ref<Record<string, any> | null>(null)
+const hasAnyDraft = computed(() => hasUnsavedDraft.value || teamDrafts.value.size > 0)
+watch(hasAnyDraft, drafting => {
+    draftBaseline.value = drafting ? { ...seenAnalysis(allInstances.value, originalAnalysis.value) } : null
+}, { flush: 'sync' })
+
+const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+    if (!hasAnyDraft.value) return
+    event.preventDefault()
+    event.returnValue = ''
+}
+onMounted(() => globalThis.addEventListener('beforeunload', warnBeforeUnload))
+onUnmounted(() => globalThis.removeEventListener('beforeunload', warnBeforeUnload))
+
+/** The reload button: keeps a draft, and asks when the server moved on. */
+const reloadDetails = async () => {
+    const groupId = props.group.id
+    if (!await refreshDetails({ keepBaseline: true })) return
+    const fresh = originalAnalysis.value
+    if (!draftBaseline.value || !changedSinceDraft(draftBaseline.value, fresh)) return
+    const rebase = await promptConfirm(
+        'Assessment changed',
+        'The saved assessment changed after you started this draft. Compare it with your draft before you go on: '
+        + 'keep the draft on top of the new version, or discard the draft.',
+        false,
+        { confirmLabel: 'Keep my draft', cancelLabel: 'Decide later', discardLabel: 'Discard my draft' },
+    )
+    if (rebase && draftBaseline.value && groupId === props.group.id) {
+        draftBaseline.value = { ...draftBaseline.value, ...fresh }
+    }
+}
 const teamTickets = computed(() => !selectedTeam.value && isReviewer.value
     ? globalTeamTickets(activeAssessmentBlocks.value, teamDrafts.value)
     : { references: [], coversAll: false })
@@ -2307,13 +2357,15 @@ const applySuccessfulAssessmentUpdate = (success: any, results: any[], finalStat
     lastRescoredScore.value = savedResult.nextLastRescoredScore
     showConflictModal.value = false
 
-    Object.assign(originalAnalysis.value, buildSavedOriginalAnalysis({
+    const savedOriginals = buildSavedOriginalAnalysis({
         allInstances: allInstances.value,
         finalState,
         finalText,
         suppressed: suppressed.value,
         results,
-    }))
+    })
+    Object.assign(originalAnalysis.value, savedOriginals)
+    if (draftBaseline.value) Object.assign(draftBaseline.value, savedOriginals)
     if (results.every(result => result.status === 'success')) suppressionTouched.value = false
     const unsavedRecords = recordDrafts()
     clearDrafts()
@@ -2537,6 +2589,7 @@ const prepareCurrentSubmission = (force: boolean, isApprove: boolean) => prepare
             allInstances: activeRecord.value ? findingsOf(activeRecord.value.ids) : allInstances.value,
             decidesVersions: activeRecord.value?.ids.join(', '),
             originalAnalysis: originalAnalysis.value,
+            draftBaseline: draftBaseline.value,
             selectedTeam: selectedTeam.value,
             state: state.value,
             details: details.value,
@@ -2659,10 +2712,10 @@ const preventRepeatedApprovalKey = (event: KeyboardEvent) => {
                         type="button"
                         data-testid="reload-vulnerability-details"
                         class="relative z-30 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded border border-gray-700/80 bg-gray-950/70 text-gray-300 transition-colors hover:bg-gray-800 hover:text-gray-100 disabled:cursor-wait disabled:opacity-60"
-                        title="Reload assessment from server (discard local changes)"
+                        title="Reload assessment from server (keeps your draft)"
                         aria-label="Reload assessment from server"
                         :disabled="updating || loadingDetails"
-                        @click.stop="refreshDetails"
+                        @click.stop="reloadDetails"
                     ><RefreshCw :size="14" :class="{ 'animate-spin': loadingDetails }" aria-hidden="true" /></button>
                     <button
                         v-if="listVisible"

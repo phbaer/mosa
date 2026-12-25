@@ -1,7 +1,7 @@
 <template>
   <teleport to="body">
     <div v-if="show" class="fixed inset-0 mosa-modal-overlay flex items-center justify-center p-4 overflow-y-auto" style="z-index: 10000">
-      <div role="dialog" aria-modal="true" aria-labelledby="generic-modal-title" class="bg-gray-800 w-full max-w-md rounded-lg border border-gray-700 shadow-2xl overflow-hidden scale-in-center">
+      <div v-dialog-focus role="dialog" aria-modal="true" aria-labelledby="generic-modal-title" class="bg-gray-800 w-full max-w-md rounded-lg border border-gray-700 shadow-2xl overflow-hidden scale-in-center">
         <MosaDialogHeader :title="title" step="Pond · Consider your next step" :icon="CircleHelp" tone="pond" title-id="generic-modal-title">
           <template #actions>
             <button @click="$emit('response', false)" aria-label="Close confirmation" class="rounded-lg p-2 text-gray-400 hover:bg-gray-700/60 hover:text-gray-100 transition-colors">✕</button>
@@ -38,6 +38,7 @@
 </template>
 
 <script setup lang="ts">
+import { vDialogFocus } from '../lib/dialogFocus'
 import { CircleHelp } from '@lucide/vue'
 import MosaDialogHeader from './MosaDialogHeader.vue'
 

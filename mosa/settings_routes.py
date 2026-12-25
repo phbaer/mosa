@@ -132,6 +132,10 @@ def _register_mapping_routes(
     current_user_dependency: Callable[..., Any],
 ) -> None:
     CurrentUser = Annotated[str, Depends(current_user_dependency)]
+    edit_lock = asyncio.Lock()
+
+    def load_document() -> Any:
+        return (deps.load_team_mapping_document or deps.load_team_mapping)()
 
     @router.get("/settings/mapping", responses=forbidden_response)
     async def get_team_mapping(user: CurrentUser):
@@ -258,6 +262,7 @@ def _register_mapping_routes(
     @router.put("/settings/mapping", responses=forbidden_response)
     async def update_team_mapping(
         mapping: dict[str, Any],
+        if_match: Annotated[str | None, Header()] = None,
         *,
         user: CurrentUser,
     ):
@@ -266,28 +271,49 @@ def _register_mapping_routes(
         payload, errors = _team_mapping_payload(mapping)
         if errors:
             return {"status": "error", "message": "; ".join(errors)}
-        return await _write(
-            deps,
-            "team_mapping",
-            target_path,
-            f"Team mapping updated at {target_path}",
-            payload=payload,
-        )
+        async with edit_lock:
+            _require_revision(if_match, load_document(), "The team mapping")
+            return await _write(
+                deps,
+                "team_mapping",
+                target_path,
+                f"Team mapping updated at {target_path}",
+                payload=payload,
+            )
 
     @router.get("/settings/mapping/teams", responses=forbidden_response)
-    async def get_team_mapping_teams(user: CurrentUser):
+    async def get_team_mapping_teams(user: CurrentUser, response: Response):
         """The mapping organised by team, for the editor. ``format`` says
         how the file is stored; a file in the older selector format is
         converted here (``warnings`` name what the conversion dropped) and
         written by team on the next save."""
         _ = user
-        load = deps.load_team_mapping_document or deps.load_team_mapping
-        config = team_config_from_document(load())
+        document = load_document()
+        response.headers["ETag"] = _revision(document)
+        config = team_config_from_document(document)
         return {
             "format": config.source_format,
             "teams": config.document(),
             "warnings": config.warnings,
         }
+
+
+def _revision(document: Any) -> str:
+    """The ``ETag`` of a settings document: the same for the same content."""
+    data = json.dumps(document, sort_keys=True).encode()
+    return '"' + hashlib.sha256(data).hexdigest() + '"'
+
+
+def _outdated(if_match: str | None, document: Any) -> bool:
+    # A proxy that compresses the answer marks its ETag as weak (``W/``).
+    return if_match is not None and if_match.removeprefix("W/") != _revision(document)
+
+
+def _require_revision(if_match: str | None, document: Any, name: str) -> None:
+    """Refuse a save that is based on an older document. Without ``If-Match``
+    (an API client that replaces the document) nothing is checked."""
+    if _outdated(if_match, document):
+        raise HTTPException(412, f"{name} changed. Reload before saving.")
 
 
 def _register_team_group_routes(
@@ -297,31 +323,37 @@ def _register_team_group_routes(
     current_user_dependency: Callable[..., Any],
 ) -> None:
     CurrentUser = Annotated[str, Depends(current_user_dependency)]
+    edit_lock = asyncio.Lock()
 
     @router.get("/settings/team-groups", responses=forbidden_response)
-    async def get_team_groups(user: CurrentUser):
+    async def get_team_groups(user: CurrentUser, response: Response):
         _require_sysadmin(deps, user, "Only system administrators can view team groups")
-        return deps.load_team_groups()
+        groups = deps.load_team_groups()
+        response.headers["ETag"] = _revision(groups)
+        return groups
 
     @router.put("/settings/team-groups", responses=forbidden_response)
     async def update_team_groups(
         groups: dict[str, Any],
+        if_match: Annotated[str | None, Header()] = None,
         *,
         user: CurrentUser,
     ):
         _require_sysadmin(deps, user, "Only system administrators can modify team groups")
         target_path = deps.get_team_groups_path()
-        return await _write(
-            deps,
-            "team_groups",
-            target_path,
-            f"Team groups updated at {target_path}",
-            payload=groups,
-            # The team document: it also names teams without selectors.
-            context={
-                "team_mapping": (deps.load_team_mapping_document or deps.load_team_mapping)()
-            },
-        )
+        async with edit_lock:
+            _require_revision(if_match, deps.load_team_groups(), "The team groups")
+            return await _write(
+                deps,
+                "team_groups",
+                target_path,
+                f"Team groups updated at {target_path}",
+                payload=groups,
+                # The team document: it also names teams without selectors.
+                context={
+                    "team_mapping": (deps.load_team_mapping_document or deps.load_team_mapping)()
+                },
+            )
 
 
 logger = logging.getLogger(__name__)
@@ -372,15 +404,11 @@ def _register_role_routes(
 
     edit_lock = asyncio.Lock()
 
-    def revision(directory: Any) -> str:
-        data = json.dumps(directory, sort_keys=True).encode()
-        return '"' + hashlib.sha256(data).hexdigest() + '"'
-
     @router.get("/settings/assessment-emails")
     def email_settings(response: Response, user: Annotated[str, Depends(auth.get_session_user)]):
         _require_sysadmin(deps, user, "Only system administrators can view email settings")
         values = assessment_emails.settings()
-        response.headers["ETag"] = revision(values)
+        response.headers["ETag"] = _revision(values)
         return values
 
     @router.put("/settings/assessment-emails")
@@ -394,11 +422,11 @@ def _register_role_routes(
             raise HTTPException(422, errors[0])
         async with edit_lock:
             current = await asyncio.to_thread(assessment_emails.settings)
-            if if_match is not None and revision(current) != if_match:
+            if _outdated(if_match, current):
                 raise HTTPException(412, "Email settings changed. Reload before saving.")
             payload.setdefault("export_agent_label", current["export_agent_label"])
             await asyncio.to_thread(deps.write_settings_file, "assessment_emails", payload=payload)
-        response.headers["ETag"] = revision(payload)
+        response.headers["ETag"] = _revision(payload)
         return payload
 
     def register_behaviour_setting(setting: BehaviourSetting):
@@ -408,7 +436,7 @@ def _register_role_routes(
         def read_setting(response: Response, user: Annotated[str, Depends(auth.get_session_user)]):
             _require_sysadmin(deps, user, "Only system administrators can view this setting")
             values = setting.settings()
-            response.headers["ETag"] = revision(values)
+            response.headers["ETag"] = _revision(values)
             return values
 
         @router.put(path, name="save_" + setting.name)
@@ -422,10 +450,10 @@ def _register_role_routes(
                 raise HTTPException(422, errors[0])
             async with edit_lock:
                 current = await asyncio.to_thread(setting.settings)
-                if if_match is not None and revision(current) != if_match:
+                if _outdated(if_match, current):
                     raise HTTPException(412, "Setting changed. Reload before saving.")
                 await asyncio.to_thread(deps.write_settings_file, setting.name, payload=payload)
-            response.headers["ETag"] = revision(payload)
+            response.headers["ETag"] = _revision(payload)
             return payload
 
     register_behaviour_setting(ticket_required_states)
@@ -433,7 +461,7 @@ def _register_role_routes(
     def managed_feed_findings_settings(response: Response, user: Annotated[str, Depends(auth.get_session_user)]):
         _require_sysadmin(deps, user, "Only system administrators can view this setting")
         values = managed_feed_findings.settings()
-        response.headers["ETag"] = revision(values)
+        response.headers["ETag"] = _revision(values)
         return values
 
     @router.put("/settings/managed-feed-findings")
@@ -447,18 +475,18 @@ def _register_role_routes(
             raise HTTPException(422, errors[0])
         async with edit_lock:
             current = await asyncio.to_thread(managed_feed_findings.settings)
-            if if_match is not None and revision(current) != if_match:
+            if _outdated(if_match, current):
                 raise HTTPException(412, "Setting changed. Reload before saving.")
             await asyncio.to_thread(deps.write_settings_file, "managed_feed_findings", payload=payload)
         deps.managed_matches_changed()
-        response.headers["ETag"] = revision(payload)
+        response.headers["ETag"] = _revision(payload)
         return payload
 
     @router.get("/settings/roles", responses=forbidden_response)
     async def get_roles(user: CurrentUser, response: Response):
         _require_sysadmin(deps, user, "Only system administrators can view roles")
         directory = deps.load_user_roles()
-        response.headers["ETag"] = revision(directory)
+        response.headers["ETag"] = _revision(directory)
         return directory
 
     async def write_directory(user: str, *, payload: Any = None, content: bytes | None = None) -> dict[str, str]:
@@ -509,7 +537,7 @@ def _register_role_routes(
     ):
         async with edit_lock:
             _require_sysadmin(deps, user, "Only system administrators can modify roles")
-            if if_match is not None and if_match != revision(deps.load_user_roles()):
+            if _outdated(if_match, deps.load_user_roles()):
                 raise HTTPException(412, "User assignments changed. Reload before saving.")
             return await write_directory(user, payload=roles)
 
@@ -628,15 +656,20 @@ def _register_rescore_rule_routes(
 ) -> None:
     CurrentUser = Annotated[str, Depends(current_user_dependency)]
 
+    edit_lock = asyncio.Lock()
+
+    def load_rules() -> dict[str, Any]:
+        rules = deps.load_rescore_rules()
+        return {"transitions": []} if rules is None else rules
+
     @router.get("/settings/rescore-rules/catalog")
     async def get_rescore_editor_catalog(user: CurrentUser):
         return rescore_editor_catalog()
 
     @router.get("/settings/rescore-rules")
-    async def get_rescore_rules(user: CurrentUser):
-        rules = deps.load_rescore_rules()
-        if rules is None:
-            return {"transitions": []}
+    async def get_rescore_rules(user: CurrentUser, response: Response):
+        rules = load_rules()
+        response.headers["ETag"] = _revision(rules)
         return rules
 
     @router.post("/settings/rescore-rules", responses=forbidden_response)
@@ -659,18 +692,21 @@ def _register_rescore_rule_routes(
     @router.put("/settings/rescore-rules", responses=forbidden_response)
     async def update_rescore_rules(
         rules: dict[str, Any],
+        if_match: Annotated[str | None, Header()] = None,
         *,
         user: CurrentUser,
     ):
         _require_sysadmin(deps, user, "Only system administrators can modify rescore rules")
         target_path = deps.get_rescore_rules_path()
-        return await _write(
-            deps,
-            "rescore_rules",
-            target_path,
-            f"Rescore rules updated at {target_path}",
-            payload=rules,
-        )
+        async with edit_lock:
+            _require_revision(if_match, load_rules(), "The rescore rules")
+            return await _write(
+                deps,
+                "rescore_rules",
+                target_path,
+                f"Rescore rules updated at {target_path}",
+                payload=rules,
+            )
 
 
 def create_settings_router(

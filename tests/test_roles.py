@@ -1,3 +1,4 @@
+import json
 from unittest.mock import mock_open, patch
 
 import pytest
@@ -109,3 +110,31 @@ def test_known_users_are_people(client, monkeypatch, tmp_path):
     path.write_text(json.dumps({"rita": "REVIEWER", "ci-shop": {"automation": True}}))
     monkeypatch.setenv("USER_ROLES_PATH", str(path))
     assert client.get("/api/known-users").json() == ["rita"]
+
+
+@pytest.mark.parametrize("url,read,variable,first,second", [
+    ("/api/settings/mapping", "/api/settings/mapping/teams", "TEAM_MAPPING_PATH", {"lib-a": "A"}, {"lib-b": "B"}),
+    ("/api/settings/team-groups", None, "TEAM_GROUPS_PATH", {"core": {"teams": ["A"], "groups": []}}, {}),
+    ("/api/settings/rescore-rules", None, "RESCORE_RULES_PATH", {"transitions": []}, None),
+])
+def test_a_settings_save_on_top_of_a_newer_one_is_refused(
+    client, monkeypatch, tmp_path, url, read, variable, first, second,
+):
+    monkeypatch.setenv("MOSA_BOOTSTRAP_SYSADMIN", "testuser")
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(first))
+    monkeypatch.setenv(variable, str(path))
+    revision = client.get(read or url).headers["etag"]
+    changed = first if second is None else second
+    if second is None:  # Somebody else's save, made outside this process.
+        path.write_text(json.dumps({"transitions": [], "metric_rules": {}}))
+        assert client.get(read or url).headers["etag"] != revision
+    else:
+        # A proxy that compresses the answer marks the revision as weak.
+        saved = client.put(url, json=changed, headers={"If-Match": f"W/{revision}"})
+        assert saved.json()["status"] == "success", saved.text
+    before = path.read_text()
+    refused = client.put(url, json=first, headers={"If-Match": revision})
+    assert refused.status_code == 412
+    assert "Reload before saving" in refused.json()["detail"]
+    assert path.read_text() == before

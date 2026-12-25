@@ -12,6 +12,7 @@ import {
     AUTH_EXPIRED_EVENT,
     consumeAuthReturnPath,
     rememberAuthReturnPath,
+    resetAccessLostNotification,
     resetAuthExpiredNotification,
 } from './lib/authSession'
 import SourceWriteNotice from './components/SourceWriteNotice.vue'
@@ -224,6 +225,7 @@ const loadCurrentUser = async () => {
         }
         realRole.value = u.role || 'ANALYST'
         resetAuthExpiredNotification()
+        resetAccessLostNotification()
     } catch (e) {
         if (isAuthFailure(e)) {
             user.value = emptyUser()

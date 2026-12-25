@@ -132,9 +132,13 @@ const routeProjectName = () => {
     return typeof value === 'string' ? value : ''
 }
 
+// Every project keeps a page of its own while the app is open. A page in the
+// background must not follow the route to another project.
+const pageProjectName = routeProjectName()
+
 const isProjectReviewRouteActive = () => {
     const name = routeProjectName()
-    if (!name) return false
+    if (!name || name !== pageProjectName) return false
 
     const path = route.path || ''
     if (!path) return true
@@ -465,7 +469,7 @@ const fetchVulns = async () => {
         if (!isCurrentRequest()) return
         loadedProjectName.value = name
         if (selectedGroupId.value) {
-            void hydrateVisibleGroup(selectedGroupId.value)
+            void refreshTaskGroupDetail(selectedGroupId.value)
         }
         void fetchCacheStatus()
     } catch (err: any) {
@@ -480,7 +484,7 @@ const fetchVulns = async () => {
     }
 }
 
-useTaskLease({
+const { renew: renewTaskLease } = useTaskLease({
     taskId: currentVulnTaskId,
     isActive: () => isProjectReviewRouteActive() && document.visibilityState === 'visible',
     onExpired: async (taskId) => {
@@ -489,26 +493,33 @@ useTaskLease({
     },
 })
 
+let statsRequest = 0
 const fetchStats = async () => {
-    const name = routeProjectName()
+    const name = pageProjectName
     if (!name || name === '_all_') return
 
+    // Only the latest request counts, whichever answers last.
+    const request = ++statsRequest
+    statsDirty.value = false
     statsLoading.value = true
     statsError.value = ''
     try {
-        stats.value = currentVulnTaskId.value
+        const loaded = currentVulnTaskId.value
             ? await getTaskStatistics(currentVulnTaskId.value)
             : await getStatistics(name, route.query.cve as string)
+        if (request === statsRequest) stats.value = loaded
     } catch (err: any) {
+        if (request !== statsRequest) return
+        statsDirty.value = true
         statsError.value = 'Failed to load statistics: ' + (err.message || err)
     } finally {
-        statsLoading.value = false
+        if (request === statsRequest) statsLoading.value = false
     }
 }
 
 watch(() => viewMode.value, (newMode) => {
     if (newMode === 'statistics' && (!stats.value || statsDirty.value)) {
-        fetchStats().finally(() => { statsDirty.value = false })
+        void fetchStats()
     }
 })
 
@@ -1834,6 +1845,8 @@ const loadProjectRouteState = () => {
     syncProjectHeaderState()
 
     if (loadedProjectName.value === name && !error.value) {
+        // Nothing renewed the list while another page was open.
+        void renewTaskLease()
         hydrateSelectedRouteGroup()
         syncStatsForProjectRoute()
         return

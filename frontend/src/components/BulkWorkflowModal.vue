@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vDialogFocus } from '../lib/dialogFocus'
 import { useAssessmentIdentity } from '../lib/assessmentIdentity'
 
 import { computed, ref, watch } from 'vue'
@@ -652,7 +653,7 @@ watch(() => props.show, show => {
 
 <template>
     <div v-if="show" class="fixed inset-0 z-[10000] flex items-center justify-center mosa-modal-overlay p-4 backdrop-blur-md">
-        <div role="dialog" aria-modal="true" aria-labelledby="bulk-workflow-title" class="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-gray-600/50 bg-gray-900 shadow-2xl">
+        <div v-dialog-focus role="dialog" aria-modal="true" aria-labelledby="bulk-workflow-title" class="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-gray-600/50 bg-gray-900 shadow-2xl">
             <MosaDialogHeader
                 :title="groupId ? `Repair ${groupId}` : 'Bulk Changes'"
                 :step="groupId ? 'Downstream · Repair this finding' : 'Downstream · Choose what happens next'"

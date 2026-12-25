@@ -19,6 +19,9 @@ export interface AssessmentDraft {
 interface PrepareAssessmentSubmissionInput {
     allInstances: Instance[]
     originalAnalysis: Record<string, any>
+    /** What the draft started from, when that is older than what is known
+     * now; the server must see it to report a change in between. */
+    draftBaseline?: Record<string, any> | null
     selectedTeam: string
     state: string
     details: string
@@ -396,7 +399,7 @@ export const prepareAssessmentSubmission = (
             ...(input.suppressed === undefined ? {} : { suppressed: input.suppressed }),
             team: input.selectedTeam || undefined,
             ...(input.decidesVersions ? { decides_versions: input.decidesVersions } : {}),
-            original_analysis: input.force ? {} : seenAnalysis(input.allInstances, input.originalAnalysis),
+            original_analysis: input.force ? {} : seenAnalysis(input.allInstances, input.draftBaseline ?? input.originalAnalysis),
             force: input.force,
             // Said in so many words: the server removes the pending status
             // for nothing less, whatever the fields say.

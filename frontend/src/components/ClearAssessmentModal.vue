@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vDialogFocus } from '../lib/dialogFocus'
 import { computed, inject, ref, watch, type Ref } from 'vue'
 import { Eraser, GitMerge } from '@lucide/vue'
 import { sourceWritesDisabled } from '../lib/sourceWritePolicy'
@@ -343,7 +344,7 @@ const applyCleanup = async () => {
             v-if="show && mode === 'cleanup'"
             class="fixed inset-0 flex min-h-screen items-center justify-center overflow-y-auto mosa-modal-overlay px-4 py-6"
             style="z-index: 10000"
-            role="dialog"
+            v-dialog-focus role="dialog"
             aria-modal="true"
             aria-labelledby="cleanup-assessment-title"
             data-testid="cleanup-assessment-modal"

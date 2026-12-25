@@ -29,9 +29,12 @@ export function useTaskGroupDetails({
         }
     }
 
+    /** Forgets the loaded groups. The open one stays until it is read again:
+     * without it the card would close and take an unsaved draft with it. */
     const reset = () => {
         cacheGeneration++
-        fullGroupCache.value = {}
+        const open = selectedGroupId.value ? fullGroupCache.value[selectedGroupId.value] : undefined
+        fullGroupCache.value = open ? { [open.id]: open } : {}
         fullGroupRequests.clear()
         selectedGroupLoading.value = false
     }

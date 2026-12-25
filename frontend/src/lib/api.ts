@@ -1736,6 +1736,10 @@ export interface UserProfile {
 }
 export type UserDirectory = Record<string, string | UserProfile>
 
+/** Names the revision an edit started from; the server refuses the save (412)
+ * when somebody else saved in the meantime. */
+const ifMatch = (revision?: string) => ({ headers: revision ? { 'If-Match': revision } : {} });
+
 export const getRoles = async (onRevision?: (revision: string) => void): Promise<UserDirectory | null> => {
     const res = await api.get('/settings/roles');
     if (res.headers.etag) onRevision?.(res.headers.etag);
@@ -1761,15 +1765,17 @@ export interface TeamGroupDefinition {
 
 export type TeamGroupConfig = Record<string, TeamGroupDefinition>;
 
-export const getTeamGroups = async (): Promise<TeamGroupConfig> => {
+export const getTeamGroups = async (onRevision?: (revision: string) => void): Promise<TeamGroupConfig> => {
     const res = await api.get('/settings/team-groups');
+    if (res.headers?.etag) onRevision?.(res.headers.etag);
     return res.data;
 };
 
 export const updateTeamGroups = async (
     groups: TeamGroupConfig,
+    revision?: string,
 ): Promise<{ status: string; message: string }> => {
-    const res = await api.put('/settings/team-groups', groups);
+    const res = await api.put('/settings/team-groups', groups, ifMatch(revision));
     return res.data;
 };
 
@@ -1784,14 +1790,16 @@ export const uploadTeamMapping = async (file: File): Promise<{ status: string; m
  * callers, the selector mapping; the server writes the team format. */
 export const updateTeamMapping = async (
     mapping: Record<string, string | string[]> | TeamDocument,
+    revision?: string,
 ): Promise<{ status: string; message: string }> => {
-    const res = await api.put('/settings/mapping', mapping);
+    const res = await api.put('/settings/mapping', mapping, ifMatch(revision));
     return res.data;
 };
 
 /** The mapping organised by team; ``format`` says how the file is stored. */
-export const getTeamMappingTeams = async (): Promise<TeamMappingTeamsResponse> => {
+export const getTeamMappingTeams = async (onRevision?: (revision: string) => void): Promise<TeamMappingTeamsResponse> => {
     const res = await api.get('/settings/mapping/teams');
+    if (res.headers?.etag) onRevision?.(res.headers.etag);
     return res.data;
 };
 
@@ -1833,7 +1841,7 @@ export const previewTeamMapping = async (
 };
 
 export const updateRoles = async (roles: UserDirectory, revision?: string): Promise<{ status: string; message: string }> => {
-    const res = await api.put('/settings/roles', roles, { headers: revision ? { 'If-Match': revision } : {} });
+    const res = await api.put('/settings/roles', roles, ifMatch(revision));
     return res.data;
 };
 
@@ -1850,8 +1858,9 @@ export type RescoreCatalog = Record<string, {
 export const getRescoreCatalog = async (): Promise<RescoreCatalog> =>
     (await api.get('/settings/rescore-rules/catalog')).data
 
-export const getRescoreRules = async (): Promise<any> => {
+export const getRescoreRules = async (onRevision?: (revision: string) => void): Promise<any> => {
     const res = await api.get('/settings/rescore-rules');
+    if (res.headers?.etag) onRevision?.(res.headers.etag);
     return res.data;
 };
 
@@ -1862,8 +1871,8 @@ export const uploadRescoreRules = async (file: File): Promise<{ status: string; 
     return res.data;
 };
 
-export const updateRescoreRules = async (rules: Record<string, any>): Promise<{ status: string; message: string }> => {
-    const res = await api.put('/settings/rescore-rules', rules);
+export const updateRescoreRules = async (rules: Record<string, any>, revision?: string): Promise<{ status: string; message: string }> => {
+    const res = await api.put('/settings/rescore-rules', rules, ifMatch(revision));
     return res.data;
 };
 

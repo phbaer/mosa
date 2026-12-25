@@ -91,6 +91,32 @@ describe('access in User Roles', () => {
         expect(api.getRoles).toHaveBeenCalledTimes(2)
     })
 
+    it('keeps unsaved edits of other users when access is granted', async () => {
+        const directory = { admin: { sysadmin: true }, ann: 'ANALYST' as const }
+        const serve = (assignments: any, revision: string) => vi.mocked(api.getRoles).mockImplementation(async onRevision => {
+            onRevision?.(revision)
+            return assignments
+        })
+        vi.mocked(api.grantAccess).mockResolvedValue(overview())
+        for (const [granted, revision] of [
+            [{ ...directory, newcomer: 'REVIEWER' }, 'r2'],
+            // Somebody else changed Ann: saving must still be refused.
+            [{ ...directory, ann: 'REVIEWER', newcomer: 'REVIEWER' }, 'r1'],
+        ] as const) {
+            serve(directory, 'r1')
+            const wrapper = await mountUserRoles()
+            await button(card(wrapper, 'ann'), 'Remove access').trigger('click')
+            serve(granted, 'r2')
+            await button(wrapper.get('[data-testid="access-pending-users"]'), 'Grant reviewer').trigger('click')
+            await flushPromises()
+            const saved = await save(wrapper)
+            expect(saved).toHaveProperty('newcomer.role', 'REVIEWER')
+            expect(saved).not.toHaveProperty('ann')
+            expect(vi.mocked(api.updateRoles).mock.calls.at(-1)![1]).toBe(revision)
+            wrapper.unmount()
+        }
+    })
+
     it('dismisses a waiting user', async () => {
         const wrapper = await mountUserRoles()
         vi.mocked(api.dismissPendingUser).mockResolvedValue(overview())

@@ -507,6 +507,51 @@ describe('ProjectView.vue', () => {
         expect(getStatistics).not.toHaveBeenCalled()
     })
 
+    it('leaves another project alone while its page is kept in the background', async () => {
+        const route = reactive({ path: '/project/TestProject', params: { name: 'TestProject' }, query: {} })
+        vi.mocked(useRoute).mockReturnValue(route as any)
+        vi.mocked(getGroupedVulns).mockResolvedValue([])
+        const wrapper = await mountProjectView({ routeName: 'TestProject' })
+        await flushPromises()
+        const loads = vi.mocked(getGroupedVulns).mock.calls.length
+
+        Object.assign(route, { path: '/project/Other', params: { name: 'Other' } })
+        await flushPromises()
+        expect(getGroupedVulns).toHaveBeenCalledTimes(loads)
+        expect((wrapper.vm as any).loadedProjectName).toBe('TestProject')
+
+        Object.assign(route, { path: '/project/TestProject', params: { name: 'TestProject' } })
+        await flushPromises()
+        expect(getGroupedVulns).toHaveBeenCalledTimes(loads)
+        wrapper.unmount()
+    })
+
+    it('shows the latest statistics, and asks again after a failure', async () => {
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const statistics = (total: number) => ({
+            severity_counts: {}, state_counts: {}, total_unique: total, total_findings: total,
+            affected_projects_count: 1, version_counts: {},
+        }) as any
+        vi.mocked(getGroupedVulns).mockResolvedValue([])
+        const wrapper = await mountProjectView({ routeName: 'TestProject' })
+        const vm = wrapper.vm as any
+        let answerFirst!: (value: any) => void
+        vi.mocked(getStatistics)
+            .mockReturnValueOnce(new Promise(resolve => { answerFirst = resolve }))
+            .mockResolvedValueOnce(statistics(2))
+            .mockRejectedValueOnce(new Error('offline'))
+        const first = vm.fetchStats()
+        await vm.fetchStats()
+        answerFirst(statistics(1))
+        await first
+        expect(vm.stats.total_unique).toBe(2)
+        expect(vm.statsDirty).toBe(false)
+        await vm.fetchStats()
+        expect(vm.statsDirty).toBe(true)
+        log.mockRestore()
+        wrapper.unmount()
+    })
+
     it('loads the first backend task window instead of draining all groups', async () => {
         vi.mocked(getGroupedVulns).mockImplementation(async (_name, _cve, _progress, options: any) => {
             options?.onTaskId?.('task-windowed-list')

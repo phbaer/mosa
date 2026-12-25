@@ -293,7 +293,7 @@ the **Advisory** tab. With the side-by-side workspace on, the assessment form
 stays on the right and the left pane opens on **Context**. The tabs above the
 left pane (**Advisory**, **Context**, **Code Evidence**, **History**) replace
 what it shows; the form stays where it is.
-Switching among **Assessment**, **Code Evidence**, and **History** keeps the draft.
+Switching among **Assessment**, **Code Evidence**, and **History** keeps the draft. Reloading the vulnerability or loading the project again keeps it too, and the browser asks before a page with a draft is closed.
 **Remove** under supporting evidence edits the selection for the current
 assessment. Save to record that removal without editing the rationale.
 Discard restores the saved selection. The evidence record remains available.
@@ -407,7 +407,9 @@ The Bulk Changes dialog previews the selected workflow before applying it in one
 
 ![Conflict resolution](screenshots/conflict-resolution.png)
 
-The conflict dialog appears when Dependency-Track changed the underlying analysis while a reviewer was editing; it compares the current server state with the pending change.
+The conflict dialog appears when Dependency-Track changed the underlying analysis while a reviewer was editing; it compares the current server state with the pending change. **Discard My Changes** loads the server state and drops the draft; if the state cannot be loaded, the draft stays.
+
+A draft is always compared with the assessment it was started from. When **Reload** finds a newer one, mosa asks whether to keep the draft on top of it or to discard the draft. Until that is decided, saving reports the conflict.
 
 ## Statistics
 
@@ -448,6 +450,8 @@ In **Rescore Rules**, choose an assessment state and CVSS version. Each row sets
 ### Settings Team Mapping
 
 ![Settings team mapping](screenshots/settings.png)
+
+Saving the team mapping, team groups, rescore rules or user roles is refused when somebody else saved the same settings after they were loaded. Reload, then make the change again. API clients get this check with the `ETag` of the read as `If-Match`; without the header, a save replaces what is stored.
 
 The editor works on the mapping organised by team ([ADR 0012](adr/0012-team-centric-mapping.md); format and rules in [Team mapping](assessment-model.md#team-mapping)) and on the [mapping report](assessment-model.md#team-mapping-report), which the server builds in the background from the stored BOMs and findings. One sentence says what the screen is for; the **?** next to the title opens the entry syntax. The status line says when the report was built, that it is out of date and being rebuilt (the previous one stays visible), or that it failed; **Rebuild** (or **Try again**) builds it again. While the report is missing, the numbers show "–" rather than 0.
 

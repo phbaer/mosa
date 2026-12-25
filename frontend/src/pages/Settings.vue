@@ -50,6 +50,7 @@ import { teamRosterFromDocument } from '../lib/team-config'
 import ProjectTypeIcon from '../components/ProjectTypeIcon.vue'
 import { projectLabelOfId, projectTextOfId, projectTypeOfId } from '../lib/projectNames'
 import { editableProfile, setAutomation } from '../lib/userDirectory'
+import { apiErrorDetail } from '../lib/apiError'
 import type { TeamRosterEntry } from '../lib/team-mapping'
 import type {
     BackendPerformanceStatus,
@@ -149,6 +150,7 @@ const teamGroupsRawJsonError = ref('')
 const teamGroupsMessage = ref('')
 const teamGroupsError = ref('')
 const savingTeamGroups = ref(false)
+let teamGroupsRevision: string | undefined
 const groupsLoaded = ref(false)
 
 const createTeamGroupRow = (
@@ -281,6 +283,7 @@ const userSections = computed(() => [
 ].filter(section => section.rows.length))
 const usersLoaded = ref(false)
 const directoryRevision = ref<string>()
+let loadedAssignments: UserDirectory | null = null
 const editingSubjectId = ref<number | null>(null)
 async function editSubject(id: number) {
     editingSubjectId.value = id
@@ -355,8 +358,31 @@ async function runAccess(action: () => Promise<AccessOverview>) {
     }
 }
 async function grantPending(username: string, role: 'ANALYST' | 'REVIEWER') {
-    // The directory changed on the server: reload the form from it.
-    if (await runAccess(() => grantAccess(username, role))) await loadRoles()
+    if (await runAccess(() => grantAccess(username, role))) await showGrantedUser(username)
+}
+/** Shows the new entry and keeps what is edited in the other rows. */
+async function showGrantedUser(username: string) {
+    const loaded = loadedAssignments
+    if (!usersLoaded.value || !loaded) return loadRoles()
+    try {
+        let revision: string | undefined
+        const assignments = await getRoles(value => { revision = value }) || {}
+        const row = userRows.value.find(candidate => candidate.username === username)
+        const profile = editableProfile(Object.hasOwn(assignments, username) ? assignments[username] : undefined)
+        if (row) Object.assign(row, { profile, configured: true })
+        else userRows.value.push({ id: nextUserRowId++, username, configured: true, identity: undefined, profile })
+        // The grant is the only change since the form was loaded: go on from
+        // the new directory. Otherwise the old revision stays, so saving
+        // reports what somebody else changed.
+        const others = (directory: UserDirectory) => JSON.stringify(
+            Object.entries(directory).filter(([name]) => name !== username).sort(([a], [b]) => a < b ? -1 : 1))
+        if (others(assignments) === others(loaded)) {
+            directoryRevision.value = revision
+            loadedAssignments = assignments
+        }
+    } catch (error: any) {
+        rolesError.value = apiErrorDetail(error, error.message)
+    }
 }
 const dismissPending = (username: string) => runAccess(() => dismissPendingUser(username))
 function startBlock(row: UserRow) {
@@ -390,6 +416,7 @@ const rescoreError = ref('')
 const currentRescoreRules = ref<Record<string, any> | null>(null)
 const rescoreJson = ref('')
 const savingRescore = ref(false)
+let rescoreRevision: string | undefined
 
 // Config state
 
@@ -454,7 +481,9 @@ watch(teamGroupsJson, (value) => {
 const loadTeamGroups = async () => {
     if (!isAdmin.value) return
     try {
-        const config = await getTeamGroups()
+        let revision: string | undefined
+        const config = await getTeamGroups(value => { revision = value })
+        teamGroupsRevision = revision
         teamGroupRows.value = teamGroupsToRows(config)
         lastTeamGroupsJsonFromRows = JSON.stringify(config, null, 2)
         teamGroupsJson.value = lastTeamGroupsJsonFromRows
@@ -475,12 +504,12 @@ const saveTeamGroups = async () => {
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
             throw new Error(t('settings.panels.teamGroupsJsonObject'))
         }
-        const res = await updateTeamGroups(parsed as TeamGroupConfig)
+        const res = await updateTeamGroups(parsed as TeamGroupConfig, teamGroupsRevision)
         if (res.status !== 'success') throw new Error(res.message)
         teamGroupsMessage.value = res.message || t('settings.panels.teamGroupsSaved')
         await loadTeamGroups()
     } catch (err: any) {
-        teamGroupsError.value = err.message || t('settings.panels.teamGroupsSaveFailed')
+        teamGroupsError.value = apiErrorDetail(err, err.message || t('settings.panels.teamGroupsSaveFailed'))
     } finally {
         savingTeamGroups.value = false
     }
@@ -502,6 +531,7 @@ const loadRoles = async (signal?: AbortSignal) => {
         accessOverview.value = access
         accessError.value = access ? '' : t('access.loadFailed')
         directoryRevision.value = revision
+        loadedAssignments = assignments || {}
         connectedUsers.value = directory.connected_users ?? null
         bootstrapSubject.value = directory.bootstrap_sysadmin
         const identities = new Map(directory.users.map(identity => [identity.username, identity]))
@@ -571,7 +601,9 @@ watch(() => activeTab.value === 'roles' && isAdmin.value, (open, _, onCleanup) =
 const loadRescoreRules = async () => {
     if (!isAdmin.value) return
     try {
-        currentRescoreRules.value = await getRescoreRules()
+        let revision: string | undefined
+        currentRescoreRules.value = await getRescoreRules(value => { revision = value })
+        rescoreRevision = revision
         rescoreJson.value = JSON.stringify(currentRescoreRules.value, null, 2)
     } catch (error: any) {
         rescoreError.value = error.message
@@ -679,7 +711,7 @@ const saveRescoreRules = async () => {
             throw new Error(t('settings.panels.invalidJson'))
         }
 
-        const res = await updateRescoreRules(parsed)
+        const res = await updateRescoreRules(parsed, rescoreRevision)
 
         if (res.status === 'success') {
             rescoreMessage.value = res.message || t('settings.panels.rescoreSaved')
@@ -688,7 +720,7 @@ const saveRescoreRules = async () => {
             throw new Error(res.message)
         }
     } catch (err: any) {
-        rescoreError.value = err.message
+        rescoreError.value = apiErrorDetail(err, err.message)
     } finally {
         savingRescore.value = false
     }

@@ -374,7 +374,7 @@ describe('Settings.vue', () => {
         await wrapper.get('[data-testid="save-team-groups"]').trigger('click')
         await flushPromises()
 
-        expect(api.updateTeamGroups).toHaveBeenCalledWith(config)
+        expect(vi.mocked(api.updateTeamGroups).mock.calls[0]![0]).toEqual(config)
     })
 
     it('loads and displays rescore rules in the editor', async () => {

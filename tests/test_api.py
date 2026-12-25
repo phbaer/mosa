@@ -10,7 +10,7 @@ import pytest
 
 from mosa import main
 from mosa.grouped_vuln_services import summarize_grouped_vulnerabilities
-from tests.helpers import wait_for_bulk_workflow_task
+from tests.helpers import wait_for_bulk_workflow_task, wait_for_task_end
 
 
 @pytest.fixture(autouse=True)
@@ -1185,21 +1185,7 @@ async def test_get_grouped_vulns_task_flow(client, mock_dt_client):
         task_id = response.json()["task_id"]
 
         # 2. Poll Status
-        await asyncio.sleep(0.1)
-
-        response = client.get(f"/api/tasks/{task_id}")
-        assert response.status_code == 200
-        status = response.json()
-
-        # Poll loop
-        for _ in range(10):
-            if status["status"] == "completed":
-                break
-            await asyncio.sleep(0.1)
-            response = client.get(f"/api/tasks/{task_id}")
-            status = response.json()
-            if status["status"] == "failed":
-                pytest.fail(f"Task failed: {status['message']}")
+        status = wait_for_task_end(client, task_id)
 
     assert status["status"] == "completed"
     data = status["result"]
@@ -1277,14 +1263,7 @@ async def test_get_grouped_vulns_summary_mode_keeps_detail_lookup(
         assert response.status_code == 200
         task_id = response.json()["task_id"]
 
-        for _ in range(10):
-            await asyncio.sleep(0.1)
-            response = client.get(f"/api/tasks/{task_id}")
-            status = response.json()
-            if status["status"] == "completed":
-                break
-            if status["status"] == "failed":
-                pytest.fail(f"Task failed: {status['message']}")
+        status = wait_for_task_end(client, task_id)
 
     assert status["status"] == "completed"
     assert status["result_mode"] == "summary"
@@ -1326,12 +1305,7 @@ async def test_get_grouped_vulns_no_projects(client, mock_dt_client):
         task_id = response.json()["task_id"]
 
         # Poll until complete
-        for _ in range(10):
-            await asyncio.sleep(0.1)
-            response = client.get(f"/api/tasks/{task_id}")
-            status = response.json()
-            if status["status"] == "completed":
-                break
+        status = wait_for_task_end(client, task_id)
 
         assert status["status"] == "completed"
         assert status["result"] == []
@@ -1349,12 +1323,7 @@ async def test_get_grouped_vulns_task_failure(client, mock_dt_client):
         task_id = response.json()["task_id"]
 
         # Poll
-        for _ in range(10):
-            await asyncio.sleep(0.1)
-            response = client.get(f"/api/tasks/{task_id}")
-            status = response.json()
-            if status["status"] == "failed":
-                break
+        status = wait_for_task_end(client, task_id)
 
         assert status["status"] == "failed"
         assert "DT API Down" in status["message"]
@@ -1462,13 +1431,8 @@ async def test_grouped_vulnerabilities_with_vector_merge(client, mock_dt_client)
         task_id = response.json()["task_id"]
 
         # Poll until done
-        for _ in range(10):
-            await asyncio.sleep(0.1)
-            response = client.get(f"/api/tasks/{task_id}")
-            if response.json()["status"] == "completed":
-                break
+        status = wait_for_task_end(client, task_id)
 
-    status = response.json()
     assert status["status"] == "completed"
     data = status["result"]
 

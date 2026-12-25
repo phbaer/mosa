@@ -1,7 +1,7 @@
 <template>
   <teleport to="body">
     <div v-if="show" class="fixed inset-0 mosa-modal-overlay flex items-center justify-center p-4 overflow-y-auto" style="z-index: 10000">
-      <div role="dialog" aria-modal="true" aria-labelledby="assessment-review-title" class="bg-gray-800 w-full max-w-2xl rounded-lg border border-gray-700 shadow-2xl overflow-hidden scale-in-center">
+      <div v-dialog-focus role="dialog" aria-modal="true" aria-labelledby="assessment-review-title" class="bg-gray-800 w-full max-w-2xl rounded-lg border border-gray-700 shadow-2xl overflow-hidden scale-in-center">
         <MosaDialogHeader
           title="Review Assessment Before Submitting"
           :icon="ArrowDownRight"
@@ -72,6 +72,7 @@
 </template>
 
 <script setup lang="ts">
+import { vDialogFocus } from '../lib/dialogFocus'
 import TicketTags from './TicketTags.vue'
 import { computed } from 'vue'
 import { stateLabel } from '../lib/teamOverview'

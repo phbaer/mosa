@@ -1,7 +1,7 @@
 <template>
   <teleport to="body">
     <div v-if="show" class="fixed inset-0 mosa-modal-overlay flex items-center justify-center p-4 backdrop-blur-sm" style="z-index: 10000">
-      <div role="dialog" aria-modal="true" aria-labelledby="cvss-calculator-title" class="bg-gray-800 w-full max-w-3xl max-h-[90vh] flex flex-col rounded-lg border border-gray-700 shadow-2xl">
+      <div v-dialog-focus role="dialog" aria-modal="true" aria-labelledby="cvss-calculator-title" class="bg-gray-800 w-full max-w-3xl max-h-[90vh] flex flex-col rounded-lg border border-gray-700 shadow-2xl">
         <MosaDialogHeader
           :title="`CVSS v${activeVersion} Calculator`"
           step="Ripples · Reassess context"
@@ -93,6 +93,7 @@
 </template>
 
 <script setup lang="ts">
+import { vDialogFocus } from '../lib/dialogFocus'
 import { Waves } from '@lucide/vue'
 import MosaDialogHeader from './MosaDialogHeader.vue'
 import CvssCalculatorV2 from './CvssCalculatorV2.vue'

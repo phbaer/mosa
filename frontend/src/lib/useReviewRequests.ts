@@ -19,7 +19,7 @@ interface ReviewContext {
 export function useReviewRequests(
     readContext: () => ReviewContext,
     canonicalReviewTeam: (team: string) => string,
-    refreshDetails: () => Promise<void>,
+    refreshDetails: () => Promise<unknown>,
     onSaved: (results: any) => void,
 ) {
     const context = computed(readContext)

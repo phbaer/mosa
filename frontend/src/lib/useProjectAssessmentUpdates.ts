@@ -15,6 +15,8 @@ interface UseProjectAssessmentUpdatesOptions {
     teamMapping: Ref<Record<string, string | string[]>>
     statsDirty: Ref<boolean>
     viewMode: Ref<string>
+    /** Loads the statistics and keeps `statsDirty`: cleared when it starts,
+     * set again when it fails. */
     fetchStats: () => Promise<unknown>
     isTaskWindowActive?: Ref<boolean>
     refreshTaskWindow?: () => Promise<unknown> | unknown
@@ -84,11 +86,9 @@ export function useProjectAssessmentUpdates({
         statsDirty.value = true
         if (viewMode.value !== 'statistics') return
 
-        fetchStats()
-            .then(() => { statsDirty.value = false })
-            .catch((err) => {
-                console.error(`Failed to refresh statistics after ${context}`, err)
-            })
+        fetchStats().catch((err) => {
+            console.error(`Failed to refresh statistics after ${context}`, err)
+        })
     }
 
     const refreshTaskWindowIfActive = (context: string) => {
@@ -128,8 +128,8 @@ export function useProjectAssessmentUpdates({
         }
         updateListSummaryFromGroup(updatedGroup, { recompute: true })
 
-        if (Array.isArray(data.dtvp_results)
-            ? data.dtvp_results.some((result: any) => result.status === 'success')
+        if (Array.isArray(data.mosa_results)
+            ? data.mosa_results.some((result: any) => result.status === 'success')
             : 'analysis_state' in data || 'analysis_details' in data) {
             onAssessmentChanged?.(updatedGroup)
         }

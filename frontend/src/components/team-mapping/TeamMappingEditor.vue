@@ -6,6 +6,7 @@
 // save bar saves them; errors block saving, warnings do not.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
+import { apiErrorDetail } from '../../lib/apiError'
 import { useI18n } from 'vue-i18n'
 import { CircleQuestionMark, RefreshCw } from '@lucide/vue'
 import {
@@ -99,11 +100,16 @@ const counts = computed(() => checkCounts(checks.value))
 // Only edits ask before leaving; a converted file is the same mapping.
 watch(edited, value => emit('dirty-change', value), { immediate: true })
 
+/** The mapping the edit started from; the server refuses a save on top of
+ * somebody else's. */
+let revision: string | undefined
 const loadTeams = async () => {
     loading.value = true
     loadError.value = ''
     try {
-        const response = await getTeamMappingTeams()
+        let loadedRevision: string | undefined
+        const response = await getTeamMappingTeams(value => { loadedRevision = value })
+        revision = loadedRevision
         teams.value = teamsFromDocument(response.teams)
         savedTeams.value = clone(teams.value)
         savedJson.value = JSON.stringify(documentFromTeams(teams.value), null, 2)
@@ -347,7 +353,7 @@ const save = async () => {
     message.value = ''
     error.value = ''
     try {
-        const result = await updateTeamMapping(teamDocument.value)
+        const result = await updateTeamMapping(teamDocument.value, revision)
         if (result.status !== 'success') throw new Error(result.message)
         message.value = t('teamMapping.savedRebuilding')
         reviewOpen.value = false
@@ -360,7 +366,7 @@ const save = async () => {
         savedTimer = setTimeout(() => { savedNotice.value = false }, 5000)
         emit('saved')
     } catch (err: any) {
-        error.value = err?.message || t('teamMapping.saveFailed')
+        error.value = apiErrorDetail(err, err?.message || t('teamMapping.saveFailed'))
     } finally {
         saving.value = false
     }

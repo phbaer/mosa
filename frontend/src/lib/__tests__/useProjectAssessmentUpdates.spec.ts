@@ -105,11 +105,11 @@ describe('useProjectAssessmentUpdates', () => {
         const onAssessmentChanged = vi.fn()
         const harness = mountHarness({ onAssessmentChanged })
         const group = harness.groups.value[0]!
-        for (const dtvp_results of [[], [{ status: 'error' }]]) {
-            harness.updates.handleLocalAssessmentUpdate(group, { dtvp_results })
+        for (const mosa_results of [[], [{ status: 'error' }]]) {
+            harness.updates.handleLocalAssessmentUpdate(group, { mosa_results })
         }
         expect(onAssessmentChanged).not.toHaveBeenCalled()
-        harness.updates.handleLocalAssessmentUpdate(group, { dtvp_results: [{ status: 'success', uuid: 'finding-1', new_state: 'NOT_AFFECTED' }, { status: 'error' }] })
+        harness.updates.handleLocalAssessmentUpdate(group, { mosa_results: [{ status: 'success', uuid: 'finding-1', new_state: 'NOT_AFFECTED' }, { status: 'error' }] })
         expect(onAssessmentChanged).toHaveBeenCalledOnce()
         harness.wrapper.unmount()
     })
