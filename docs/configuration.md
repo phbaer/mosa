@@ -239,7 +239,7 @@ Retired on 2026-11-23 (ADR 0004 amendment, "No polling, idle without users"): `M
 Retired in ADR 0004 step 5: `MOSA_DT_PROJECT_LIST_TTL_SECONDS` (a stored project list is always served; the scheduler re-reads it), `MOSA_DT_ACTIVE_PROJECT_TTL_SECONDS` and `MOSA_DT_ACTIVE_PROJECT_LIMIT` (watched products replace recently opened versions). Set values are ignored.
 | `MOSA_REQUIRE_FREE_THREADED` | Fail startup unless CPython supports free threading and its GIL is actually disabled | local Python: `false`; Compose: `true` |
 | `MOSA_BOOT_APP` | Real ASGI app loaded by the boot wrapper | `mosa.main:app` |
-| `MOSA_CORS_ORIGINS` | Comma-separated CORS origins. A set value replaces the built-in list (the localhost development origins, `MOSA_FRONTEND_URL`, and the host name) for the application; the startup page shown while mosa loads adds it to that list instead | unset |
+| `MOSA_CORS_ORIGINS` | Comma-separated CORS origins, which may also send writes with a user's session. A set value replaces the built-in list (the localhost development origins, `MOSA_FRONTEND_URL`, and the host name) for the application; the startup page shown while mosa loads adds it to that list instead | unset |
 | `VITE_MOSA_API_URL` | Frontend API base override, read by the Vite dev server and at frontend build time only. Setting `MOSA_API_URL` on the container has no effect | empty |
 | `MOSA_DEFAULT_PROJECT_FILTER` | Dashboard default project filter | empty |
 | `MOSA_CUTOFF_PRESET_DAYS` | Rolling presets of the [cutoff](review-workflows.md#cutoff), in days before today. Replaces `MOSA_ATTRIBUTION_AGE_FILTER_DAYS` (breaking: renamed without an alias in the release with saved views; the old name is ignored) | `7d,14d,28d` |

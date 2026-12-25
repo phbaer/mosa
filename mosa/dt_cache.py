@@ -372,6 +372,9 @@ class ProjectRepository:
         ] = []
         # Local assessment writes not yet confirmed in the live snapshots;
         # see ``_note_assessment_writes_locked``. In memory, like the snapshots.
+        # Their own short lock, taken inside ``_cache_meta_lock``: that one is
+        # held while a commit waits for the database.
+        self._write_tracker_lock = threading.RLock()
         self._assessment_write_seq = 0
         self._unapplied_writes_floor = 0
         self._unapplied_assessment_writes: dict[str, dict[AssessmentKey, int]] = {}
@@ -661,7 +664,8 @@ class ProjectRepository:
             self.cache_meta = meta
             keys = list(assessment_keys or ())
             if keys:
-                self._note_assessment_writes_locked(keys)
+                with self._write_tracker_lock:
+                    self._note_assessment_writes_locked(keys)
 
     # -- assessment writes that live snapshots still have to show ------------
     #
@@ -688,7 +692,8 @@ class ProjectRepository:
 
     def assessment_write_seq(self) -> int:
         """A number that grows with every local assessment write. A snapshot
-        whose build started at this number contains every write up to it."""
+        whose build started at this number contains every write up to it, so
+        this waits for a write that is not committed yet: call it in a thread."""
         with self._cache_meta_lock:
             return self._assessment_write_seq
 
@@ -696,8 +701,8 @@ class ProjectRepository:
         self, project_uuids: Iterable[str], *, after_seq: int
     ) -> bool:
         """Whether a snapshot of these project versions whose build started at
-        ``after_seq`` lacks a local assessment write."""
-        with self._cache_meta_lock:
+        ``after_seq`` lacks a local assessment write. Asked on the event loop."""
+        with self._write_tracker_lock:
             if after_seq < self._unapplied_writes_floor:
                 return True
             for project_uuid in project_uuids:
@@ -717,7 +722,7 @@ class ProjectRepository:
             if not (isinstance(key, tuple) and len(key) == 3):
                 continue
             key = (str(key[0]), str(key[1]), str(key[2]))
-            with self._cache_meta_lock:
+            with self._write_tracker_lock:
                 seq = self._unapplied_assessment_writes.get(key[0], {}).get(key)
             if seq is None:
                 continue
@@ -732,7 +737,7 @@ class ProjectRepository:
                 or bool(shown.get("suppressed")) != bool(recorded.get("suppressed"))
             ):
                 continue
-            with self._cache_meta_lock:
+            with self._write_tracker_lock:
                 pending = self._unapplied_assessment_writes.get(key[0])
                 # Written again meanwhile: that write is still unapplied.
                 if pending is not None and pending.get(key) == seq:
@@ -821,12 +826,15 @@ class ProjectRepository:
             and self.cache_meta.get("projects_refreshed_at")
         )
 
-    def _mark_project_list_refreshed(self) -> None:
-        self.cache_meta["fully_cached"] = True
-        self.cache_meta["projects_refreshed_at"] = datetime.now(
-            UTC
-        ).isoformat()
-        self.project_query_cache.clear()
+    def _save_project_list(self, projects: list[dict[str, Any]]) -> None:
+        """Store a complete project list and that it is complete, or neither."""
+        with self._document_transaction():
+            self.cache_meta = {
+                **self.cache_meta,
+                "fully_cached": True,
+                "projects_refreshed_at": datetime.now(UTC).isoformat(),
+            }
+            self._save_project_cache(self._projects_ref(), projects)
 
     def _invalidate_cache_status(self) -> None:
         with self._cache_status_lock:
@@ -1105,8 +1113,8 @@ class ProjectRepository:
             projects = await client.get_projects("")
             async with self.lock:
                 previous = await asyncio.to_thread(self._load_project_cache, self._projects_ref(), []) or []
-                self._mark_project_list_refreshed()
-                await asyncio.to_thread(self._save_project_cache, self._projects_ref(), projects)
+                await asyncio.to_thread(self._save_project_list, projects)
+                self.project_query_cache.clear()
             await self.flush_cache_writes()
             self._record_sync_state(self.sync_state.record_project_list, projects)
             self._notify_sync(self._project_list_listeners, previous, projects)
@@ -1326,10 +1334,8 @@ class ProjectRepository:
                             await asyncio.to_thread(self._load_project_cache, self._projects_ref(), [])
                             or []
                         )
-                        self._mark_project_list_refreshed()
-                        await asyncio.to_thread(self._save_project_cache,
-                            self._projects_ref(), fresh_projects
-                        )
+                        await asyncio.to_thread(self._save_project_list, fresh_projects)
+                        self.project_query_cache.clear()
                     self._record_sync_state(
                         self.sync_state.record_project_list, fresh_projects
                     )

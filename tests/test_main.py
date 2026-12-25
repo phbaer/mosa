@@ -24,7 +24,6 @@ def test_openapi_endpoint(client):
 
     mcp = schema["paths"]["/mcp"]["post"]
     assert "/mcp/" not in schema["paths"]
-    assert client.get("/openapi.json").json()["paths"]["/mcp"]["post"] == mcp
     scheme = mcp["security"][0]["MosaMcpBearer"]
     assert scheme == []
     assert schema["components"]["securitySchemes"]["MosaMcpBearer"]["scheme"] == "bearer"

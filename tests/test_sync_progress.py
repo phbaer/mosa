@@ -322,6 +322,31 @@ async def test_status_gives_the_last_success(tmp_path):
     await manager.close()
 
 
+async def test_a_lasting_local_error_is_not_tried_again_every_cycle(tmp_path, caplog):
+    scheduler, manager, _hub, clock = _scheduler(tmp_path, concurrency=2)
+    original, attempts = manager.sync_state.commit, []
+
+    def broken(uuid, **_kwargs):
+        attempts.append(uuid)
+        raise RuntimeError("disk full")
+
+    manager.sync_state.commit = broken
+    for _ in range(6):
+        await scheduler.run_cycle(Source())
+        await scheduler.drain()
+    # Once more at once, then only after the wait.
+    assert attempts.count("a1") == 2
+    assert caplog.text.count("RuntimeError: disk full") == len(set(attempts))
+
+    clock.advance(scheduler.schedule.base_backoff + 1)
+    manager.sync_state.commit = original
+    await scheduler.run_cycle(Source())
+    await scheduler.drain()
+    assert not scheduler._local_errors
+    assert {row["last_success_at"] is not None for row in manager.sync_state.rows()} == {True}
+    await manager.close()
+
+
 async def test_an_unexpected_error_settles_the_version(tmp_path, caplog):
     """A failure outside the source's calls (here the commit) must not leave
     a version syncing with a staged generation."""

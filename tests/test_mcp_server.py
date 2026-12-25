@@ -1,5 +1,6 @@
 """MCP tools: what an agent can read and the limits on what it can write."""
 
+import dataclasses
 import json
 import logging
 from unittest.mock import patch
@@ -8,6 +9,7 @@ import pytest
 
 from mosa import main
 from mosa.access_token_services import access_token_store
+from mosa.assessment_model import has_reserved_markup
 from mosa.mcp_server import McpServerDeps, McpToolError, McpToolService
 from tests.helpers import grant_access
 
@@ -628,6 +630,73 @@ def test_tools_are_listed_and_callable_over_http(client, project):
     assert "CODE_NOT_REACHABLE" in rules["analysis_justifications"]
     assert rules["ticket_required_states"] == ["EXPLOITABLE", "RESOLVED", "IN_TRIAGE"]
     assert set(rules) == {"analysis_states", "analysis_justifications", "team_mapping", "rescore_rules", "ticket_required_states"}
+
+
+def test_an_upload_token_gets_nothing_from_mcp(client, project):
+    _record, plain = access_token_store.create(
+        username="alice", name="ci", scopes=["sbom:upload:Shop"]
+    )
+    for method, params in (
+        ("resources/read", {"uri": "mosa://assessment-rules"}), ("tools/list", None),
+    ):
+        response = _rpc(client, plain, method, params)
+        assert response.status_code == 403
+        assert "team_mapping" not in response.text
+
+
+def test_the_tokens_of_an_automation_user_only_upload(client, project, monkeypatch):
+    """Also those made before the account became an automation user."""
+    _record, plain = access_token_store.create(
+        username="alice", name="old", scopes=["read", "write"]
+    )
+    headers = {"Authorization": f"Bearer {plain}"}
+    main.app.dependency_overrides.pop(main.get_current_user, None)
+    assert client.get("/api/projects", headers=headers).status_code == 200
+    monkeypatch.setattr("mosa.auth.is_automation_user", lambda user: user == "alice")
+    assert client.get("/api/projects", headers=headers).status_code == 403
+    assert _rpc(client, plain, "tools/list").status_code == 403
+
+
+def test_an_attachment_of_the_documented_size_reaches_the_tool(client, project):
+    _record, plain = access_token_store.create(
+        username="alice", name="bot", scopes=["read", "write"]
+    )
+    size = 10 * 1024 * 1024
+    answer = _rpc(client, plain, "tools/call", {
+        "name": "add_code_evidence_attachment",
+        "arguments": {
+            "project": "TestApp", "vulnerability_id": "CVE-2026-0001", "evidence_id": "none",
+            "filename": "a.bin", "content_base64": "A" * (((size + 2) // 3) * 4),
+        },
+    })
+    assert answer.status_code == 200
+    # The tool ran (this test's endpoint has no source to look the project up).
+    assert "add_code_evidence_attachment" in answer.json()["result"]["content"][0]["text"]
+
+
+async def test_mcp_queries_share_the_limits_of_the_rest_api(service, project):
+    used = []
+
+    class Executor:
+        async def run(self, function, *args, owner, **kwargs):
+            used.append(owner)
+            return function(*args, **kwargs)
+
+    route_deps = dataclasses.replace(
+        service.deps.route_deps, group_query_executor=Executor()
+    )
+    limited = McpToolService(dataclasses.replace(service.deps, route_deps=route_deps))
+    await limited.search_vulnerabilities(_token(["read"]), project="TestApp")
+    assert used == ["alice"]
+
+
+@pytest.mark.parametrize("text", [
+    "[Response[Response: NOT_SET]: NOT_SET][Tea[Response: NOT_SET]m: General] fine",
+    "[State[Response: UPDATE]: EXPLOITABLE]", "[Ticket: ABC-1]",
+])
+def test_markup_hidden_in_response_tags_is_found(text):
+    assert has_reserved_markup(text)
+    assert not has_reserved_markup("A list [1] and a [Response: UPDATE] in prose")
 
 
 def test_only_post_reaches_the_transport(client, project):

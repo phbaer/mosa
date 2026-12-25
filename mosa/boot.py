@@ -123,6 +123,7 @@ class BootApp:
             for prefix in (
                 contextual_path(self.context_path, "/api"),
                 contextual_path(self.context_path, "/auth"),
+                contextual_path(self.context_path, "/mcp"),
             )
         )
 

@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from html import escape
 from typing import Any
 
-from .assessment_model import ANALYSIS_JUSTIFICATIONS, RESERVED_DETAIL_PATTERN
+from .assessment_model import ANALYSIS_JUSTIFICATIONS, has_reserved_markup
 from .code_evidence_paths import (
     CODE_EVIDENCE_MIGRATION_NAMESPACE,
     get_code_analysis_results_path,
@@ -141,7 +141,7 @@ def normalize_evidence_input(
         raise CodeEvidenceError(
             f"The title is limited to {MAX_TITLE_LENGTH} characters"
         )
-    if RESERVED_DETAIL_PATTERN.search(clean_title):
+    if has_reserved_markup(clean_title):
         # Legacy clients copied titles into assessment references.
         raise CodeEvidenceError(
             "The title must be plain text: remove '---' separators and "
@@ -205,7 +205,7 @@ def normalize_evidence_input(
             f"idempotency_key is limited to {MAX_IDEMPOTENCY_KEY_LENGTH} characters"
         )
     summary = clean_body(assessment_summary) or None
-    if summary and (len(summary) > MAX_SUMMARY_LENGTH or RESERVED_DETAIL_PATTERN.search(summary)):
+    if summary and (len(summary) > MAX_SUMMARY_LENGTH or has_reserved_markup(summary)):
         raise CodeEvidenceError("assessment_summary must be plain assessment prose, at most 10000 characters, without reserved tags or separators")
     return {
         "assessment_summary": summary,

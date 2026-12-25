@@ -83,6 +83,9 @@ The OpenAPI document at `<mosa base URL>/api/openapi.json` describes
 `POST /mcp`, including bearer authentication and JSON-RPC schemas generated
 from the MCP SDK.
 An authenticated `tools/list` request returns the deployed tool schemas.
+A token that can only upload SBOMs is refused with 403, for the resources too.
+A search answers with an error to retry when the list queries are busy; the
+limits are those of the web application.
 
 Example for Claude Code:
 

@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from .access_token_services import forwardable_bearer
-from .dt_client import DTClient
+from .dt_client import DTClient, job_client
 from .event_routes import progress_stream
 from .grouped_vuln_task_services import prune_grouped_vuln_tasks
 from .project_archive_reader import (
@@ -193,28 +193,23 @@ def _archive_http_error(exc: Exception) -> HTTPException:
 def _client_context_from_request(
     deps: ProjectArchiveRouteDeps,
     request: Request,
-) -> tuple[Any, str | None, dict[str, str]]:
+) -> tuple[Any, str | None]:
     settings = deps.dt_settings_cls()
     token = forwardable_bearer(request.headers.get("Authorization"))
-    return settings, token, dict(request.cookies)
+    return settings, token
 
 
 @asynccontextmanager
 async def _project_backends(
     deps: ProjectArchiveRouteDeps,
-    client_context: tuple[Any, str | None, dict[str, str]],
+    client_context: tuple[Any, str | None],
 ) -> AsyncIterator[ManagedBackends]:
     """The project backends for one task. The Dependency-Track client uses
     the credentials of the request that started the task and is closed when
     the task ends."""
-    settings, token, cookies = client_context
+    settings, token = client_context
     client_cls = deps.get_dt_client_cls()
-    async with client_cls(
-        settings.api_url,
-        api_key=settings.api_key,
-        token=token or "",
-        cookies=cookies,
-    ) as client:
+    async with job_client(client_cls, settings, token) as client:
         yield deps.wrap_dt_client(client)
 
 

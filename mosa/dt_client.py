@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
@@ -51,6 +52,27 @@ def _normalize_finding_analysis(finding: dict[str, Any]) -> dict[str, Any]:
         normalized["analysisDetails"] = normalized["detail"]
     finding["analysis"] = normalized
     return finding
+
+
+class InvalidSourceId(ValueError):
+    """An ID that cannot be one part of a Dependency-Track path."""
+
+
+def _segment(value: Any) -> str:
+    """``value`` as one part of a path: it never leads to another resource."""
+    text = str(value)
+    if text in ("", ".", ".."):
+        raise InvalidSourceId("Not a Dependency-Track ID")
+    return quote(text, safe="")
+
+
+_ERROR_ADDRESS = re.compile(r" for url '[^']*'|\nFor more information check: \S+")
+
+
+def source_error_text(error: BaseException) -> str:
+    """The error for people who use mosa: without the address of the source,
+    which httpx adds and which is an internal one."""
+    return _ERROR_ADDRESS.sub("", str(error))
 
 
 class DTClient:
@@ -124,7 +146,6 @@ class DTClient:
         base_url: str,
         api_key: str = None,
         token: str = None,
-        cookies: dict = None,
         *,
         allow_http: bool = False,
     ):
@@ -143,7 +164,6 @@ class DTClient:
             verify=ssl_context(),
             event_hooks={"request": [_guard_source_request]},
             headers=self.headers,
-            cookies=cookies,
             timeout=60.0,
             limits=httpx.Limits(max_keepalive_connections=20, max_connections=100),
         )
@@ -178,7 +198,7 @@ class DTClient:
         ``VIEW_VULNERABILITY`` permission in 4.14.x). Returns the event token
         Dependency-Track answers with (``{"token": ...}``), or ``None``."""
         response = await self.client.post(
-            f"{self.base_url}/api/v1/finding/project/{project_uuid}/analyze"
+            f"{self.base_url}/api/v1/finding/project/{_segment(project_uuid)}/analyze"
         )
         response.raise_for_status()
         try:
@@ -191,7 +211,7 @@ class DTClient:
         """Whether the analysis behind ``token`` is still being processed
         (``GET /api/v1/event/token/{token}`` answers ``{"processing": ...}``,
         ``EventResource.isTokenBeingProcessed``)."""
-        response = await self.client.get(f"{self.base_url}/api/v1/event/token/{token}")
+        response = await self.client.get(f"{self.base_url}/api/v1/event/token/{_segment(token)}")
         response.raise_for_status()
         try:
             return bool(response.json().get("processing"))
@@ -443,7 +463,7 @@ class DTClient:
         list endpoint and enrich only findings whose assessment may have
         additional details.
         """
-        export_url = f"{self.base_url}/api/v1/finding/project/{project_uuid}/export"
+        export_url = f"{self.base_url}/api/v1/finding/project/{_segment(project_uuid)}/export"
         try:
             if not analysis_details:
                 raise ValueError("details not wanted; the findings list suffices")
@@ -566,7 +586,7 @@ class DTClient:
         Uses /api/v1/vulnerability/project/{project_uuid}
         """
         response = await self.client.get(
-            f"{self.base_url}/api/v1/vulnerability/project/{project_uuid}",
+            f"{self.base_url}/api/v1/vulnerability/project/{_segment(project_uuid)}",
         )
         response.raise_for_status()
         return response.json()
@@ -601,7 +621,7 @@ class DTClient:
         page_number = 1
         while True:
             response = await self.client.get(
-                f"{self.base_url}/api/v1/finding/project/{project_uuid}",
+                f"{self.base_url}/api/v1/finding/project/{_segment(project_uuid)}",
                 params={"suppressed": "true", "pageNumber": page_number, "pageSize": 100},
             )
             response.raise_for_status()
@@ -660,7 +680,7 @@ class DTClient:
         only counts when the project lookup answers 404 as well while the
         same API answers an unrelated request normally.
         """
-        project = await self.client.get(f"{self.base_url}/api/v1/project/{project_uuid}")
+        project = await self.client.get(f"{self.base_url}/api/v1/project/{_segment(project_uuid)}")
         if project.status_code != 404:
             return False
         control = await self.client.get(f"{self.base_url}/api/version")
@@ -677,7 +697,7 @@ class DTClient:
         Get project BOM in CycloneDX JSON format.
         """
         response = await self.client.get(
-            f"{self.base_url}/api/v1/bom/cyclonedx/project/{project_uuid}",
+            f"{self.base_url}/api/v1/bom/cyclonedx/project/{_segment(project_uuid)}",
             headers={"accept": "application/vnd.cyclonedx+json"},
         )
         response.raise_for_status()
@@ -834,6 +854,16 @@ class DTSettings(BaseSettings):
             key = self.DEPENDENCY_TRACK_API_KEY or "change_me"
 
         return key
+
+
+def job_client(client_class: Any, settings: Any, token: str | None = None) -> Any:
+    """A client for one background job. ``token`` is the user's own
+    Dependency-Track token, where the request carried one. The user's cookies
+    belong to mosa and are not passed on."""
+    return client_class(
+        settings.api_url, api_key=settings.api_key, token=token or "",
+        allow_http=getattr(settings, "MOSA_DT_ALLOW_HTTP", False),
+    )
 
 
 class SharedDTClientProvider:

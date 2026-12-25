@@ -16,6 +16,7 @@ from .assessment_outbox_services import (
     assessment_key,
 )
 from .assessment_routing import AssessmentRoutingService, Destination
+from .dt_client import source_error_text
 from .finding_lifecycle_services import REASON_MISSING_AT_EXPORT, FindingLifecycleStore
 from .ports import AssessmentSink
 from .project_exchange import ExchangeGate
@@ -156,7 +157,7 @@ class AssessmentExportService:
     ) -> None:
         """A write the sink refused. An entry whose finding the sink no
         longer has is dropped; any other is tried again after a delay."""
-        failure_message = str(exc)
+        failure_message = source_error_text(exc)
         if _is_missing_finding_error(exc):
             try:
                 finding_exists = await sink.finding_exists(
@@ -166,8 +167,8 @@ class AssessmentExportService:
                 )
             except Exception as verification_exc:
                 failure_message = (
-                    f"{exc}; could not verify the exact finding "
-                    f"through Dependency-Track: {verification_exc}"
+                    f"{source_error_text(exc)}; could not verify the exact finding "
+                    f"through Dependency-Track: {source_error_text(verification_exc)}"
                 )
             else:
                 if not finding_exists:

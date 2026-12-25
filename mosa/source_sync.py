@@ -524,6 +524,8 @@ class SourceSync:
         self.breaker = breaker or CircuitBreaker(on_change=self._breaker_changed)
         self._now = now
         self._monotonic = monotonic
+        # Per version: local errors in a row, and when it may be read again.
+        self._local_errors: dict[str, tuple[int, float]] = {}
         self.queue: dict[str, SyncItem] = {}
         self.running: set[str] = set()
         self._tasks: set[asyncio.Task] = set()
@@ -914,9 +916,12 @@ class SourceSync:
         """Take the next items off the queue, in the order they run.
         ``ready`` leaves out the ones that cannot be read now; they keep
         their place."""
+        now = self._monotonic()
         chosen = [
-            item for item in self._ordered(self._monotonic())
-            if item.project_uuid not in self._pass_holds and ready(item)
+            item for item in self._ordered(now)
+            if item.project_uuid not in self._pass_holds
+            and self._local_errors.get(item.project_uuid, (0, 0.0))[1] <= now
+            and ready(item)
         ][: max(0, slots)]
         for item in chosen:
             del self.queue[item.project_uuid]
@@ -953,7 +958,9 @@ class SourceSync:
         try:
             self._phase(uuid, "preparing")
             before = await asyncio.to_thread(self.cache.finding_ids, uuid)
-            store.stage(uuid, at=self._now().isoformat())
+            # In threads: a write waits while the database is locked, for
+            # example by a rebuild, and must not stop every request with it.
+            await asyncio.to_thread(store.stage, uuid, at=self._now().isoformat())
             row = store.row(uuid) or {"project_uuid": uuid}
             entry.update(product=row.get("product_name"), version=row.get("version"))
             failures_before = int(row.get("consecutive_failures") or 0)
@@ -973,8 +980,8 @@ class SourceSync:
                 self._failed(uuid, exc, failures_before)
                 return False
             self._phase(uuid, "commit")
-            kinds, first, generation = store.commit(
-                uuid, at=self._now().isoformat(), kinds_read=item.kinds
+            kinds, first, generation = await asyncio.to_thread(
+                store.commit, uuid, at=self._now().isoformat(), kinds_read=item.kinds
             )
             if (
                 not self._hinted(item.local_backend)
@@ -1685,6 +1692,7 @@ class SourceSync:
         uuid = item.project_uuid
         try:
             await self.sync_version(client, item, budget)
+            self._local_errors.pop(uuid, None)
         except asyncio.CancelledError:
             # Cancelled by a person (``cancel``) or at shutdown: the staged
             # read is dropped, the version keeps what it had; no failure,
@@ -1695,8 +1703,19 @@ class SourceSync:
             self._publish_state(row, "cancelled", force=True)
             logger.info("Sync of %s cancelled", uuid)
         except Exception as exc:
-            # Drop staged reads and reschedule without penalizing the source.
-            logger.error("Sync of %s failed unexpectedly (%s)", uuid, type(exc).__name__)
+            # A local error: not a failure of the source or of the version.
+            # It is read again at once, and after a growing wait when that
+            # fails as well.
+            errors = self._local_errors.get(uuid, (0, 0.0))[0] + 1
+            wait = 0.0 if errors == 1 else min(
+                self.schedule.max_backoff, self.schedule.base_backoff * 2 ** min(errors - 2, 30)
+            )
+            self._local_errors[uuid] = (errors, self._monotonic() + wait)
+            if errors == 1:
+                logger.exception("Sync of %s failed unexpectedly", uuid)
+            else:
+                logger.error("Sync of %s failed unexpectedly (%s), %d in a row",
+                             uuid, type(exc).__name__, errors)
             try:
                 store = self.cache.sync_state
                 store.drop_stage(uuid)

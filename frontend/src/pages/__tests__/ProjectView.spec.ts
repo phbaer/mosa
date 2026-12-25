@@ -53,7 +53,6 @@ vi.mock('../../lib/api', () => ({
     listSavedViews: vi.fn(() => Promise.resolve({ personal: [], shared: [] })),
     getTeamMapping: vi.fn(() => Promise.resolve({})),
     getRescoreRules: vi.fn(() => Promise.resolve({ transitions: [] })),
-    previewRescoreRuleSync: vi.fn(() => Promise.resolve({ task_id: 'task-1', items: [], summary: { groups: 0 } })),
 }))
 
 const replaceSpy = vi.fn(() => Promise.resolve())

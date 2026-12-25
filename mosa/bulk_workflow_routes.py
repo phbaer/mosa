@@ -29,7 +29,7 @@ from .bulk_workflows.team_assessment_restore import (
 from .bulk_workflows.version_override_migration import (
     migrate_version_overrides_workflow,
 )
-from .dt_client import DTClient
+from .dt_client import DTClient, job_client
 from .first_seen import cutoff_range_start_ms, normalize_cutoff
 from .ports import AssessmentHistorySource
 from .project_version_ranges import parse_project_version_ranges
@@ -486,7 +486,6 @@ def register_bulk_workflow_routes(
             )
         settings = deps.dt_settings_cls()
         token = forwardable_bearer(request.headers.get("Authorization"))
-        cookies = dict(request.cookies)
         operation = _create_bulk_workflow_task(
             deps, kind="source", source_task_id=req.task_id, workflow_id="", user=user,
         )
@@ -498,9 +497,7 @@ def register_bulk_workflow_routes(
             )
             try:
                 client_cls = deps.get_dt_client_cls()
-                async with client_cls(
-                    settings.api_url, api_key=settings.api_key, token=token or "", cookies=cookies,
-                ) as client:
+                async with job_client(client_cls, settings, token) as client:
                     if not isinstance(client, AssessmentHistorySource):
                         raise HTTPException(
                             status_code=422, detail="The source keeps no assessment history."
@@ -713,7 +710,6 @@ def register_bulk_workflow_routes(
         resolve_source(plugin, req, user)  # reject a missing upload up front
         settings = deps.dt_settings_cls()
         token = forwardable_bearer(request.headers.get("Authorization"))
-        cookies = dict(request.cookies)
         operation = _create_bulk_workflow_task(
             deps,
             kind="apply",
@@ -761,12 +757,7 @@ def register_bulk_workflow_routes(
                     )
 
                 client_cls = deps.get_dt_client_cls()
-                async with client_cls(
-                    settings.api_url,
-                    api_key=settings.api_key,
-                    token=token or "",
-                    cookies=cookies,
-                ) as client:
+                async with job_client(client_cls, settings, token) as client:
                     result = await prepare_apply_response(
                         plugin,
                         req,

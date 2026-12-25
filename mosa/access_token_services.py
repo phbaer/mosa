@@ -358,7 +358,10 @@ class AccessTokenStore:
             return None
         digest = _hash_token(token)
         current = now or datetime.now(UTC)
-        with self._lock, closing(self._connect()) as connection, connection:
+        with self._lock:
+            connection = self._connect()
+        # Checked outside the lock: one slow check does not hold up the others.
+        with closing(connection):
             row = connection.execute(
                 "SELECT * FROM access_tokens WHERE token_hash = ?",
                 (digest,),
@@ -375,11 +378,20 @@ class AccessTokenStore:
                 or current - datetime.fromisoformat(last_used)
                 >= LAST_USED_WRITE_INTERVAL
             ):
-                connection.execute(
-                    "UPDATE access_tokens SET last_used_at = ? WHERE token_id = ?",
-                    (_iso(current), row["token_id"]),
-                )
+                self._note_use(connection, row["token_id"], _iso(current))
             return self._record(row)
+
+    def _note_use(self, connection: sqlite3.Connection, token_id: str, at: str) -> None:
+        """Best effort: a valid token works also while the database is locked."""
+        try:
+            connection.execute("PRAGMA busy_timeout = 250")
+            with connection:
+                connection.execute(
+                    "UPDATE access_tokens SET last_used_at = ? WHERE token_id = ?", (at, token_id)
+                )
+        except sqlite3.OperationalError:
+            if self.logger:
+                self.logger.info("Could not note the use of an access token")
 
     def record_sign_in(self, username: str, email: str | None, groups: Iterable[str] | None = None) -> int:
         """Record a validated interactive login and read its revocation version.

@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .access_token_services import forwardable_bearer
 from .assessment_emails import for_export
@@ -36,6 +36,7 @@ from .assessment_use_cases import (
     AssessmentUseCaseError,
     AssessmentValidationError,
     assessment_save_scope,
+    checked_findings,
     clean_up_assessment,
     delete_assessment,
     request_assessment_changes,
@@ -49,12 +50,6 @@ from .bulk_workflow_routes import (
     BulkWorkflowRequest,
     register_bulk_workflow_routes,
 )
-from .bulk_workflows.assessment_restore import (
-    build_assessment_restore_payloads as workflow_assessment_restore_payloads,
-)
-from .bulk_workflows.assessment_restore import (
-    build_assessment_restore_preview as workflow_assessment_restore_preview,
-)
 from .bulk_workflows.base import CHANGED_SINCE_PREVIEW, BulkWorkflowContext
 from .bulk_workflows.persistence import persist_bulk_changes
 from .cyclonedx_export import (
@@ -64,7 +59,7 @@ from .cyclonedx_export import (
     valid_property_prefix,
     valid_ticket_prefix,
 )
-from .dt_client import DTClient
+from .dt_client import DTClient, job_client, source_error_text
 from .dt_text import export_text
 from .event_routes import progress_stream
 from .evidence_services import evidence_sources
@@ -107,11 +102,6 @@ from .query_execution_services import (
     QueryCapacityError,
     QuerySupersededError,
 )
-from .rescore_rule_services import (
-    RescoreRuleError,
-    build_rescore_rule_sync_payloads,
-    build_rescore_rule_sync_preview,
-)
 from .same_issue import REASON_UNKNOWN_COMPONENT, SameIssueIndex, facts_by_uuid
 from .sbom_hierarchy import build_hierarchy, finding_counts, hierarchy_to_dict
 from .source_write_policy import EXPORT_MODE_DISABLED, get_export_mode
@@ -139,7 +129,13 @@ from .version import get_app_version
 
 
 class AssessmentDetailsRequest(BaseModel):
-    instances: list[dict]
+    # More findings than one vulnerability has in the largest projects.
+    instances: list[dict] = Field(max_length=10_000)
+
+    @field_validator("instances")
+    @classmethod
+    def _findings_with_ids(cls, value: list[dict]) -> list[dict]:
+        return checked_findings(value)
 
 
 class GoneFindingRef(BaseModel):
@@ -969,7 +965,6 @@ async def start_grouped_vuln_task(
     response_mode: str,
     user: str,
     token: str | None = None,
-    cookies: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Start the grouped-vulnerability computation for a project, or join a
     matching one. Returns ``{"task_id", "reused"}``."""
@@ -994,6 +989,9 @@ async def start_grouped_vuln_task(
     task_id = str(uuid.uuid4())
     now = datetime.now(UTC)
     read_seq = getattr(_ASSESSMENT_WRITE_TRACKER, "assessment_write_seq", None)
+    # In a thread: it waits for a cache write that is being committed. Read
+    # before the task is registered, it counts at most too few writes.
+    write_seq = int(await asyncio.to_thread(read_seq)) if callable(read_seq) else 0
     with _TASK_SNAPSHOT_REFRESH_LOCK:
         # Recheck under the registry lock so simultaneous requests cannot
         # create duplicate computations between the first lookup and insert.
@@ -1014,7 +1012,7 @@ async def start_grouped_vuln_task(
             "_task_key_finalized": False,
             # Every local assessment write up to here is in what the build
             # reads; later ones have to be patched in.
-            "_assessment_write_seq": int(read_seq()) if callable(read_seq) else 0,
+            "_assessment_write_seq": write_seq,
             "_reuse_count": 0,
             "status": "pending",
             "message": "Starting...",
@@ -1033,12 +1031,7 @@ async def start_grouped_vuln_task(
     async def task_wrapper():
         settings = deps.dt_settings_cls()
         client_cls = deps.get_dt_client_cls()
-        async with client_cls(
-            settings.api_url,
-            api_key=settings.api_key,
-            token=token or "",
-            cookies=cookies or {},
-        ) as client:
+        async with job_client(client_cls, settings, token) as client:
             await deps.process_grouped_vulns_task(
                 task_id,
                 name,
@@ -1333,7 +1326,6 @@ def _register_task_routes(
             response_mode=response_mode,
             user=user,
             token=token,
-            cookies=dict(request.cookies),
         )
 
         if include_completed and started["reused"] and response_mode == "summary":
@@ -2270,12 +2262,6 @@ def _register_assessment_routes(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    def load_rescore_rules_or_raise() -> dict[str, Any]:
-        rules = deps.load_rescore_rules()
-        if not rules:
-            raise HTTPException(status_code=409, detail="Rescore rules are not configured")
-        return rules
-
     @router.post("/assessments/details")
     async def get_assessment_details(
         req: AssessmentDetailsRequest,
@@ -2283,10 +2269,14 @@ def _register_assessment_routes(
         client: Annotated[DTClient, Depends(client_dependency)],
         user: Annotated[str, Depends(current_user_dependency)],
     ):
-        gathered_results = await deps.fetch_current_assessment_analyses(
-            req,
+        # Each finding is read once, however often the request names it.
+        keys = [assessment_key(instance) for instance in req.instances]
+        unique = dict(zip(keys, req.instances))
+        found = dict(zip(unique, await deps.fetch_current_assessment_analyses(
+            AssessmentDetailsRequest(instances=list(unique.values())),
             client,
-        )
+        )))
+        gathered_results = [found[key] for key in keys]
 
         results = []
         refreshed_payloads: list[tuple[dict, dict]] = []
@@ -2301,7 +2291,7 @@ def _register_assessment_routes(
             }
             if isinstance(result, Exception):
                 deps.logger.error("Assessment detail read failed (%s)", type(result).__name__)
-                result_item["error"] = str(result)
+                result_item["error"] = source_error_text(result)
             else:
                 result_item["analysis"] = result
                 if isinstance(result, dict):
@@ -2575,103 +2565,6 @@ def _register_assessment_routes(
                 status_code=404, detail="No assessment is recorded for this finding"
             )
         return fields
-
-    @router.post("/assessments/restore-preview")
-    async def preview_assessment_restore(
-        req: AssessmentRestoreRequest,
-        *,
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        if deps.get_user_role(user).upper() != "REVIEWER":
-            raise HTTPException(status_code=403, detail="Reviewer role required")
-
-        groups = _completed_task_full_groups(deps, req.task_id, user)
-        preview = workflow_assessment_restore_preview(groups, req.group_ids)
-        return {"task_id": req.task_id, **preview}
-
-    @router.post("/assessments/rescore-rule-preview")
-    async def preview_rescore_rule_sync(
-        req: AssessmentRestoreRequest,
-        *,
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        if deps.get_user_role(user).upper() != "REVIEWER":
-            raise HTTPException(status_code=403, detail="Reviewer role required")
-
-        groups = _completed_task_full_groups(deps, req.task_id, user)
-        try:
-            preview = build_rescore_rule_sync_preview(
-                groups,
-                load_rescore_rules_or_raise(),
-                req.group_ids,
-            )
-        except RescoreRuleError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        return {"task_id": req.task_id, **preview}
-
-    @router.post("/assessments/rescore-rule-apply")
-    async def apply_rescore_rule_sync(
-        req: AssessmentRestoreRequest,
-        *,
-        client: Annotated[DTClient, Depends(client_dependency)],
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        if deps.get_user_role(user).upper() != "REVIEWER":
-            raise HTTPException(status_code=403, detail="Reviewer role required")
-
-        groups = _completed_task_full_groups(deps, req.task_id, user)
-        try:
-            payloads, skipped = build_rescore_rule_sync_payloads(
-                groups,
-                load_rescore_rules_or_raise(),
-                req.group_ids,
-            )
-        except RescoreRuleError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-        finalized, outcome = await _apply_bulk_workflow_payloads(
-            deps,
-            client,
-            payloads,
-            author=user,
-        )
-        return {
-            "task_id": req.task_id,
-            "summary": {
-                "attempted": len(payloads),
-                **outcome,
-                **skipped,
-            },
-            "results": finalized,
-        }
-
-    @router.post("/assessments/restore-apply")
-    async def apply_assessment_restore(
-        req: AssessmentRestoreRequest,
-        *,
-        client: Annotated[DTClient, Depends(client_dependency)],
-        user: Annotated[str, Depends(current_user_dependency)],
-    ):
-        if deps.get_user_role(user).upper() != "REVIEWER":
-            raise HTTPException(status_code=403, detail="Reviewer role required")
-
-        groups = _completed_task_full_groups(deps, req.task_id, user)
-        payloads, skipped = workflow_assessment_restore_payloads(groups, req.group_ids)
-        finalized, outcome = await _apply_bulk_workflow_payloads(
-            deps,
-            client,
-            payloads,
-            author=user,
-        )
-        return {
-            "task_id": req.task_id,
-            "summary": {
-                "attempted": len(payloads),
-                **outcome,
-                **skipped,
-            },
-            "results": finalized,
-        }
 
     @router.post("/assessment")
     async def update_assessment(

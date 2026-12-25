@@ -12,6 +12,7 @@ import time
 import zlib
 from collections.abc import Callable
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import lru_cache
 from typing import Annotated
 from urllib.parse import urlparse
@@ -32,6 +33,7 @@ from . import assessment_emails as email_policy
 from . import outbound_tls, production_security, user_access
 from .access_token_services import (
     SCOPE_READ,
+    SCOPE_SBOM_UPLOAD_PREFIX,
     AccessToken,
     access_token_store,
     access_tokens_enabled,
@@ -534,7 +536,15 @@ def apply_session_refresh(request: Request, response) -> None:
         _set_session_cookie(response, token)
 
 
-def _bearer_access_token(request: Request) -> str | None:
+def has_session_cookie(request: Request) -> bool:
+    """Whether the request carries a session mosa signed, without asking the
+    database whether it still counts. Not a sign-in check."""
+    return auth_settings.DEV_DISABLE_AUTH or decode_session_token(
+        session_config, request.cookies.get(SESSION_COOKIE) or ""
+    ) is not None
+
+
+def bearer_access_token(request: Request) -> str | None:
     """The access token a machine client sent, if any.
 
     Accepted as ``Authorization: Bearer <token>`` or, for clients built for
@@ -567,6 +577,17 @@ def _access_token_may_call(request: Request) -> bool:
     )
 
 
+def usable_token(record: AccessToken) -> AccessToken:
+    """The token with the scopes its owner may still use: an automation user
+    may only upload SBOMs (ADR 0025), also with a token made before the
+    account became one."""
+    if not is_automation_user(record.username):
+        return record
+    return replace(record, scopes=tuple(
+        scope for scope in record.scopes if scope.startswith(SCOPE_SBOM_UPLOAD_PREFIX)
+    ))
+
+
 async def authenticate_access_token(plain: str) -> AccessToken:
     """Resolve a plain access token or raise 401."""
     record = (
@@ -583,7 +604,7 @@ async def authenticate_access_token(plain: str) -> AccessToken:
     # A token works only while its owner may use mosa (ADR 0042).
     if not await asyncio.to_thread(user_access.has_access, access_token_store, record.username):
         raise HTTPException(status_code=403, detail="The owner of this access token has no access to mosa")
-    return record
+    return usable_token(record)
 
 
 async def get_session_user(request: Request):
@@ -591,7 +612,7 @@ async def get_session_user(request: Request):
 
     Used where a machine client must never act, such as managing tokens.
     """
-    if _bearer_access_token(request) is not None:
+    if bearer_access_token(request) is not None:
         raise HTTPException(
             status_code=403,
             detail="This operation requires an interactive session",
@@ -617,7 +638,7 @@ def _note_request(user: str) -> str:
 
 
 async def get_current_user(request: Request):
-    plain = _bearer_access_token(request)
+    plain = bearer_access_token(request)
     if plain is None:
         return _note_request(await _session_user(request))
 
@@ -647,7 +668,7 @@ def assessment_emails(body: AssessmentParticipants, user: str = Depends(get_sess
 
 async def get_user_without_access(request: Request):
     """As get_current_user, but also admits a signed-in user without access."""
-    if _bearer_access_token(request) is not None:
+    if bearer_access_token(request) is not None:
         return await get_current_user(request)
     user = await _session_user(request, without_access=True)
     # Only users with access count as activity.

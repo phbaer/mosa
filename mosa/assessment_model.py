@@ -67,7 +67,8 @@ RESERVED_DETAIL_PATTERN = re.compile(
     # a closing bracket, so unclosed tags are as dangerous as closed ones.
     r"---|\[\s*/?\s*(?:Team|State|Assessed By|Reviewed By|Reviewed At|Rescored|"
     r"Rescored Vector|Status|SSVC|Assigned|Historical|Copied From|"
-    r"Justification|Date|Decides Versions)\b",
+    r"Justification|Date|Decides Versions|Ticket|Evidence Reviewed|"
+    r"Version Coverage)\b",
     re.IGNORECASE,
 )
 # Only a tag with a value of the list is the field. Anything else in
@@ -78,6 +79,17 @@ RESPONSE_TAG_PATTERN = (
 _RESPONSE = re.compile(RESPONSE_TAG_PATTERN, re.IGNORECASE)
 
 _LEADING_RESCORING = re.compile(r"(?:\s*\[Rescored(?: Vector)?:[^\]]*\])+")
+
+
+def has_reserved_markup(text: str) -> bool:
+    """Whether prose from outside holds structure of the stored text, also
+    once its response tags are removed, which can join what they separated."""
+    while not RESERVED_DETAIL_PATTERN.search(text):
+        shorter = _RESPONSE.sub("", text)
+        if shorter == text:
+            return False
+        text = shorter
+    return True
 
 
 def closed_tags_end(text: str) -> int:

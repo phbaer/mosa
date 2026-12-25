@@ -55,8 +55,10 @@ from .auth import (
     apply_session_refresh,
     auth_settings,
     authenticate_access_token,
+    bearer_access_token,
     get_current_user,
     get_session_user,
+    has_session_cookie,
     session_config,
 )
 from .auth import router as auth_router
@@ -71,6 +73,7 @@ from .direct_project_routes import create_direct_project_router
 from .dt_client import (
     DTClient,
     DTSettings,
+    InvalidSourceId,
     close_shared_dt_client,
     get_client,
     get_shared_client,
@@ -156,6 +159,13 @@ from .query_execution_services import (
 )
 from .release_notes import load_releases
 from .request_diagnostics import configure_diagnostics, trace_request
+from .request_guard import (
+    MAX_ANONYMOUS_BODY_BYTES,
+    add_security_headers,
+    body_exceeds,
+    from_another_site,
+    is_write,
+)
 from .runtime_value_services import get_env_int_with_floor
 from .saved_view_routes import create_saved_view_router
 from .saved_view_services import saved_view_store
@@ -397,6 +407,7 @@ def _is_api_or_auth_path(path: str) -> bool:
         for prefix in (
             _path_with_context("/api"),
             _path_with_context("/auth"),
+            _path_with_context("/mcp"),
         )
     )
 
@@ -519,7 +530,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         _set_runtime_state("ready", "mosa is ready.")
 
 
-app = FastAPI(title="mosa", version=VERSION, lifespan=lifespan)
+# The API description is served signed in, at /api/openapi.json; the built-in
+# pages would show it to anyone.
+app = FastAPI(
+    title="mosa", version=VERSION, lifespan=lifespan,
+    openapi_url=None, docs_url=None, redoc_url=None,
+)
 context_path = normalize_context_path(auth_settings.CONTEXT_PATH)
 
 
@@ -588,13 +604,30 @@ async def runtime_startup_gate(request: Request, call_next):
     )
 
 
+def refused_request(request: Request) -> JSONResponse | None:
+    """The answer to a write that no route should see, or None."""
+    if not is_write(request) or bearer_access_token(request) is not None:
+        return None
+    if from_another_site(request, origins):
+        return JSONResponse({"detail": "This request came from another site"}, status_code=403)
+    if body_exceeds(request, MAX_ANONYMOUS_BODY_BYTES) and not has_session_cookie(request):
+        return JSONResponse({"detail": "Not authenticated"}, status_code=401)
+    return None
+
+
+@app.exception_handler(InvalidSourceId)
+async def unknown_source_id(_request: Request, _exc: InvalidSourceId):
+    return JSONResponse({"detail": "Not found"}, status_code=404)
+
+
 @app.middleware("http")
 async def handle_request(request: Request, call_next):
     # Share a single Starlette request/response boundary for startup,
     # session renewal and diagnostics, including streaming responses.
     async def dispatch(request: Request):
-        response = await runtime_startup_gate(request, call_next)
+        response = refused_request(request) or await runtime_startup_gate(request, call_next)
         apply_session_refresh(request, response)
+        add_security_headers(response)
         return response
 
     if not _is_api_or_auth_path(request.url.path):

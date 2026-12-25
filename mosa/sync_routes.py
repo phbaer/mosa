@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -43,6 +44,9 @@ def create_sync_router(
     is_reviewer: Callable[[str], bool] = lambda _user: False,
 ) -> APIRouter:
     router = APIRouter()
+
+    # The scheduler belongs to the event loop: routes that ask it are
+    # coroutines, and only their database reads run in a thread.
 
     def versions_of(req: SyncRequest) -> list[str]:
         if bool(req.project_uuid) == bool(req.product):
@@ -86,7 +90,7 @@ def create_sync_router(
             raise HTTPException(status_code=403, detail="Reviewer role required")
 
     @router.post("/sync/requests")
-    def request_reads(
+    async def request_reads(
         req: SyncRequest, user: str = Depends(current_user_dependency)
     ) -> dict[str, Any]:
         """Read a version, or every active version of a product, from the
@@ -97,7 +101,7 @@ def create_sync_router(
         require_reviewer(user)
         if scheduler is None:
             raise HTTPException(status_code=503, detail="The sync scheduler is not running")
-        uuids = versions_of(req)
+        uuids = await asyncio.to_thread(versions_of, req)
         requests = scheduler.request_reads(uuids, by=user)
         return {
             # One entry per version with its request id; ``new`` is False
@@ -118,7 +122,7 @@ def create_sync_router(
         (reviewers only). 501 when the source cannot be asked. A version of
         a local backend is read again instead: reading it matches it anew."""
         require_reviewer(user)
-        source_asked = asks_the_source(req)
+        source_asked = await asyncio.to_thread(asks_the_source, req)
         if source_asked and get_export_mode() == EXPORT_MODE_DISABLED:
             raise HTTPException(status_code=409, detail=SOURCE_READ_ONLY_REASON)
         if scheduler is None:
@@ -127,7 +131,7 @@ def create_sync_router(
             raise HTTPException(
                 status_code=501, detail="The source cannot be asked for an analysis"
             )
-        uuids = versions_of(req)
+        uuids = await asyncio.to_thread(versions_of, req)
         try:
             accepted = await scheduler.request_analysis(uuids, by=user)
         except SourceUnavailable as exc:
@@ -138,7 +142,7 @@ def create_sync_router(
         }
 
     @router.post("/sync/cancel")
-    def cancel(req: SyncCancel, user: str = Depends(current_user_dependency)) -> dict[str, Any]:
+    async def cancel(req: SyncCancel, user: str = Depends(current_user_dependency)) -> dict[str, Any]:
         """Stop the running portfolio pass, withdraw the waiting requests and
         cancel the running version syncs (reviewers only). Staged reads are
         dropped; nothing counts as a failure."""
@@ -155,7 +159,7 @@ def create_sync_router(
         return scheduler.cancel(scope, by=user)
 
     @router.post("/sync/resume")
-    def resume(user: str = Depends(current_user_dependency)) -> dict[str, Any]:
+    async def resume(user: str = Depends(current_user_dependency)) -> dict[str, Any]:
         """End the pause a cancel left (reviewers only)."""
         require_reviewer(user)
         if scheduler is None:
@@ -188,10 +192,10 @@ def create_sync_router(
         }
 
     @router.get("/sync/status")
-    def get_sync_status(
+    async def get_sync_status(
         _user: str = Depends(current_user_dependency),
     ) -> dict[str, Any]:
-        status = sync_state().status()
+        status = await asyncio.to_thread(lambda: sync_state().status())
         if scheduler_status is not None:
             # The scheduler's breaker, queue and watched products.
             status["scheduler_state"] = scheduler_status()

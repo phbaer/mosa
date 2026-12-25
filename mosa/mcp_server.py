@@ -33,8 +33,8 @@ from .access_token_services import (
 )
 from .assessment_model import (
     ANALYSIS_JUSTIFICATIONS,
-    RESERVED_DETAIL_PATTERN,
     analysis_response,
+    has_reserved_markup,
     set_shared_response,
 )
 from .assessment_review import changes_requests
@@ -46,6 +46,7 @@ from .assessment_use_cases import (
     validate_assessment_tickets,
     validate_code_evidence,
 )
+from .auth import usable_token
 from .behaviour_settings import ticket_required_states
 from .code_evidence_services import (
     CodeEvidenceError,
@@ -153,6 +154,14 @@ class McpToolService:
     def _require_scope(token: AccessToken, scope: str) -> None:
         if not token.has_scope(scope):
             raise McpToolError(f"This access token lacks the '{scope}' scope")
+
+    async def _query(self, token: AccessToken, function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        """A list query under the limits of the REST API: a bounded pool,
+        shared fairly between users."""
+        executor = self.deps.route_deps.group_query_executor
+        if executor is None:
+            return await asyncio.to_thread(function, *args, **kwargs)
+        return await executor.run(function, *args, owner=token.username, **kwargs)
 
     async def _resolve_project(self, project: str) -> str:
         """The full name of the project an agent named, in the spelling of
@@ -398,7 +407,8 @@ class McpToolService:
         offset = max(0, int(offset))
         task = await self._project_task(token, project)
         try:
-            window = await asyncio.to_thread(
+            window = await self._query(
+                token,
                 query_task_group_window,
                 self.deps.route_deps,
                 task,
@@ -483,9 +493,16 @@ class McpToolService:
         self._require_scope(token, SCOPE_READ)
         task = await self._project_task(token, project)
         group = self._find_group(task, vulnerability_id)
-        hydrated = await asyncio.to_thread(
-            hydrate_task_group_detail, self.deps.route_deps, task, group
-        )
+        detail_executor = self.deps.route_deps.detail_executor
+        if detail_executor is None:
+            hydrated = await asyncio.to_thread(
+                hydrate_task_group_detail, self.deps.route_deps, task, group
+            )
+        else:
+            hydrated = await detail_executor.run(
+                lambda: hydrate_task_group_detail(self.deps.route_deps, task, group),
+                wait_for_capacity=False,
+            )
         findings = []
         variants: dict[str, dict[str, Any]] = {}
         decided_blocks: list[dict[str, Any]] = []
@@ -602,7 +619,7 @@ class McpToolService:
             raise McpToolError(
                 f"Details are limited to {MAX_DETAILS_LENGTH} characters"
             )
-        if RESERVED_DETAIL_PATTERN.search(text):
+        if has_reserved_markup(text):
             raise McpToolError(
                 "Details must be plain prose: remove '---' separators and "
                 "bracketed tags such as [Team: ...] or [State: ...]"
@@ -1082,7 +1099,7 @@ class McpToolService:
                 raise McpToolError("Only the evidence author may upload through MCP")
             if len(content_base64) > ((MAX_ATTACHMENT_BYTES + 2) // 3) * 4:
                 raise McpToolError("Attachments are limited to 10 MiB")
-            content = base64.b64decode(content_base64, validate=True)
+            content = await asyncio.to_thread(base64.b64decode, content_base64, validate=True)
             attachment = await asyncio.to_thread(self._evidence_store().add_attachment,
                 evidence_id, filename=filename, content=content, uploaded_by=token.username,
                 description=description, media_type=media_type, replaces_attachment_id=replaces_attachment_id)
@@ -1197,8 +1214,8 @@ def build_mcp_server(service: McpToolService) -> Any:
         if not await asyncio.to_thread(user_access.has_access, service.deps.token_store, token.username):
             raise ToolError("The owner of this access token has no access to mosa")
         try:
-            return await method(token, **kwargs)
-        except McpToolError as exc:
+            return await method(usable_token(token), **kwargs)
+        except (McpToolError, QueryCapacityError) as exc:
             raise ToolError(str(exc)) from exc
 
     @server.tool(annotations=read_only)
@@ -1551,6 +1568,8 @@ class McpEndpoint:
     async def lifespan(self) -> AsyncIterator[None]:
         from mcp.server.transport_security import TransportSecuritySettings
 
+        from .code_evidence_services import MAX_ATTACHMENT_BYTES
+
         server = build_mcp_server(McpToolService(self.deps))
         transport = server.streamable_http_app(
             streamable_http_path="/",
@@ -1558,6 +1577,8 @@ class McpEndpoint:
             # or to lose when the single backend process restarts.
             stateless_http=True,
             json_response=True,
+            # The largest attachment as base64, and room for the call around it.
+            max_request_body_size=((MAX_ATTACHMENT_BYTES + 2) // 3) * 4 + 512 * 1024,
             # Host/Origin allow-lists defend cookie-authenticated localhost
             # servers against DNS rebinding. Every request here needs a
             # bearer token a browser never sends on its own, and the public
@@ -1605,6 +1626,11 @@ class McpEndpoint:
         # A token works only while its owner may use mosa (ADR 0042).
         if not await asyncio.to_thread(user_access.has_access, self.deps.token_store, token.username):
             await _send_json(send, 403, "The owner of this access token has no access to mosa")
+            return
+        # The tools check their own scope; the resources have none to check.
+        token = usable_token(token)
+        if not (token.has_scope(SCOPE_READ) or token.has_scope(SCOPE_WRITE)):
+            await _send_json(send, 403, "This access token cannot be used for MCP")
             return
         try:
             self.deps.note_request(token.username)
