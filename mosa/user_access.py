@@ -273,7 +273,11 @@ def grant_existing_users(store: AccessTokenStore) -> list[str] | None:
     such entry, so its users are granted again after the restore. Returns the
     users granted, or None when the grant already ran or cannot run now.
     """
-    from .settings_files import SettingsValidationError, write_settings_file
+    from .settings_files import (
+        SettingsValidationError,
+        UnreadableSettingsError,
+        write_settings_file,
+    )
 
     if store.has_access_audit(UPGRADE_ACTION):
         return None
@@ -291,7 +295,7 @@ def grant_existing_users(store: AccessTokenStore) -> list[str] | None:
         updated = {**directory, **{name: {"role": "ANALYST"} for name in missing}}
         try:
             write_settings_file("user_roles", payload=updated, path=path)
-        except (OSError, SettingsValidationError) as exc:
+        except (OSError, SettingsValidationError, UnreadableSettingsError) as exc:
             logger.error("Could not grant existing users access: %s. They stay pending until mosa restarts.", exc)
             return None
     store.record_access_changes(ENVIRONMENT_ACTOR, [{"action": UPGRADE_ACTION, "subject": "", "granted": missing}])

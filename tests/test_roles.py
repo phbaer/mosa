@@ -138,3 +138,49 @@ def test_a_settings_save_on_top_of_a_newer_one_is_refused(
     assert refused.status_code == 412
     assert "Reload before saving" in refused.json()["detail"]
     assert path.read_text() == before
+
+
+# --- files that cannot be read -----------------------------------------------
+
+BROKEN = '{"alice": "REVIEWER", "bob": "ANALYST",}'
+
+
+@pytest.mark.parametrize("url,read,variable,payload", [
+    ("/api/settings/roles", None, "USER_ROLES_PATH", {"carol": "ANALYST"}),
+    ("/api/settings/mapping", "/api/settings/mapping/teams", "TEAM_MAPPING_PATH", {"lib-a": "A"}),
+    ("/api/settings/team-groups", None, "TEAM_GROUPS_PATH", {}),
+    ("/api/settings/rescore-rules", None, "RESCORE_RULES_PATH", {"transitions": [], "metric_rules": {}}),
+])
+def test_an_unreadable_settings_file_is_reported_and_kept(client, monkeypatch, tmp_path, url, read, variable, payload):
+    monkeypatch.setenv("MOSA_BOOTSTRAP_SYSADMIN", "testuser")
+    path = tmp_path / "settings.json"
+    path.write_text(BROKEN)
+    monkeypatch.setenv(variable, str(path))
+    for response in (client.get(read or url), client.put(url, json=payload)):
+        assert response.status_code == 409, response.text
+        assert "cannot be read" in response.json()["detail"]
+        assert "line 1" in response.json()["detail"]
+        assert str(tmp_path) not in response.json()["detail"]
+    assert path.read_text() == BROKEN
+
+
+def test_granting_access_keeps_an_unreadable_directory(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("MOSA_BOOTSTRAP_SYSADMIN", "testuser")
+    main.app.dependency_overrides[auth.get_session_user] = lambda: "testuser"
+    path = tmp_path / "roles.json"
+    path.write_text(BROKEN)
+    monkeypatch.setenv("USER_ROLES_PATH", str(path))
+    response = client.post("/api/settings/access/grant", json={"username": "carol", "role": "ANALYST"})
+    assert response.status_code == 409
+    assert path.read_text() == BROKEN
+
+
+def test_uploading_a_complete_directory_repairs_it(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("MOSA_BOOTSTRAP_SYSADMIN", "testuser")
+    path = tmp_path / "roles.json"
+    path.write_text(BROKEN)
+    monkeypatch.setenv("USER_ROLES_PATH", str(path))
+    fixed = b'{"alice": "REVIEWER", "bob": "ANALYST"}'
+    response = client.post("/api/settings/roles", files={"file": ("roles.json", fixed, "application/json")})
+    assert response.json()["status"] == "success", response.text
+    assert client.get("/api/settings/roles").json() == {"alice": "REVIEWER", "bob": "ANALYST"}

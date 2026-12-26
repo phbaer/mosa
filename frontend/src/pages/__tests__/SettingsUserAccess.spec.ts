@@ -262,4 +262,16 @@ describe('access in User Roles', () => {
             expect(record.get('li').findAll('span').map(part => part.text())).toEqual(['admin', 'removed group', 'group:staff', '· ANALYST'])
         })
     })
+
+    it('shows why the user directory cannot be read and keeps the upload that repairs it', async () => {
+        const detail = 'The user directory on the server cannot be read (line 1, column 40).'
+        vi.mocked(api.getRoles).mockRejectedValue(
+            Object.assign(new Error('Request failed with status code 409'), { response: { status: 409, data: { detail } } }),
+        )
+        const wrapper = await mountUserRoles()
+        expect(wrapper.text()).toContain(detail)
+        expect(wrapper.text()).not.toContain('status code 409')
+        expect(wrapper.findAll('.user-card')).toHaveLength(0)
+        expect(wrapper.find('input[type="file"]').exists()).toBe(true)
+    })
 })

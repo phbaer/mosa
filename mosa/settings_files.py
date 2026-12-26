@@ -2,11 +2,14 @@
 
 Every write of a settings file goes through ``write_settings_file``: the
 document is validated first and then written atomically, so a rejected or
-interrupted write leaves the previous file as it was. The instance dump
+interrupted write leaves the previous file as it was. A file that cannot be
+read is not replaced by an edit: the edit started from nothing and would drop
+what the file still holds. Only a complete upload replaces it. The instance dump
 (``mosa.backup``) uses the same registry to find the files.
 """
 
 import json
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -30,11 +33,20 @@ class SettingsValidationError(ValueError):
         super().__init__("; ".join(self.errors))
 
 
+class UnreadableSettingsError(ValueError):
+    """The stored settings file cannot be read, so an edit must not replace it."""
+
+
 @dataclass(frozen=True)
 class SettingsFile:
     name: str
     path_provider: Callable[[], str]
     validate: Validator
+    # What the file is called in an error message.
+    label: str = ""
+    # Whether an edit may replace the file when it cannot be read. True for a
+    # file that holds one switch: a save writes all of it.
+    edit_replaces_unreadable: bool = False
 
     def path(self) -> str:
         return self.path_provider()
@@ -110,25 +122,32 @@ SETTINGS_FILES: tuple[SettingsFile, ...] = (
         "team_mapping",
         lambda: logic.get_team_mapping_path(),
         _team_mapping,
+        "team mapping",
     ),
     SettingsFile(
         "team_groups",
         lambda: logic.get_team_groups_path(),
         _team_groups,
+        "team groups file",
     ),
     SettingsFile(
         "user_roles",
         lambda: logic.get_user_roles_path(),
         _user_roles,
+        "user directory",
     ),
     SettingsFile(
         "rescore_rules",
         lambda: logic.get_rescore_rules_path(),
         _rescore_rules,
+        "rescore rules file",
     ),
-    SettingsFile("assessment_emails", assessment_emails.settings_path, assessment_emails.settings_errors),
-    SettingsFile(ticket_required_states.name, ticket_required_states.settings_path, ticket_required_states.settings_errors),
-    SettingsFile("managed_feed_findings", managed_feed_findings.settings_path, managed_feed_findings.settings_errors),
+    SettingsFile("assessment_emails", assessment_emails.settings_path, assessment_emails.settings_errors,
+                 edit_replaces_unreadable=True),
+    SettingsFile(ticket_required_states.name, ticket_required_states.settings_path, ticket_required_states.settings_errors,
+                 edit_replaces_unreadable=True),
+    SettingsFile("managed_feed_findings", managed_feed_findings.settings_path, managed_feed_findings.settings_errors,
+                 edit_replaces_unreadable=True),
 )
 
 SETTINGS_FILE_NAMES = tuple(item.name for item in SETTINGS_FILES)
@@ -149,6 +168,29 @@ def validate_settings_document(
     return get_settings_file(name).validate(parsed, context or {})
 
 
+def require_readable(name: str, path: str | None = None) -> None:
+    """Raise ``UnreadableSettingsError`` when the stored file exists but does
+    not hold a JSON object. The readers treat such a file as empty, which must
+    neither be shown to an editor nor saved. The message names no path."""
+    settings_file = get_settings_file(name)
+    target = path or settings_file.path()
+    if not os.path.lexists(target):
+        return
+    try:
+        with open(target, encoding="utf-8") as handle:
+            document = json.load(handle)
+        problem = "" if isinstance(document, dict) else "it is not a JSON object"
+    except json.JSONDecodeError as exc:
+        problem = f"{exc.msg}, line {exc.lineno}, column {exc.colno}"
+    except (OSError, ValueError) as exc:
+        problem = getattr(exc, "strerror", None) or type(exc).__name__
+    if problem:
+        raise UnreadableSettingsError(
+            f"The {settings_file.label or name} on the server cannot be read ({problem}). "
+            "It was not changed. Fix or replace the file, then reload."
+        )
+
+
 _UNSET: Any = object()
 
 
@@ -159,13 +201,16 @@ def write_settings_file(
     content: bytes | None = None,
     path: str | None = None,
     context: Mapping[str, Any] | None = None,
+    replace_unreadable: bool = False,
 ) -> str:
     """Validate a settings document, then write it atomically.
 
     ``content`` is an uploaded file, kept byte for byte; ``payload`` is a
     parsed document, written as JSON with an indent of 2. ``path`` overrides
     the configured location. Raises ``SettingsValidationError`` before
-    anything is written. Returns the path written.
+    anything is written, and ``UnreadableSettingsError`` when the stored file
+    cannot be read, unless ``replace_unreadable`` says that the document is a
+    complete replacement and not an edit. Returns the path written.
     """
     settings_file = get_settings_file(name)
     if content is not None:
@@ -183,5 +228,7 @@ def write_settings_file(
     if errors:
         raise SettingsValidationError(errors)
     target = path or settings_file.path()
+    if not replace_unreadable and not settings_file.edit_replaces_unreadable:
+        require_readable(name, target)
     atomic_write_bytes(target, data)
     return target

@@ -98,6 +98,8 @@ Notes for administrators:
 | `USER_ROLES_PATH` | User directory keyed by OIDC subject | `data/user_roles.json` |
 | `RESCORE_RULES_PATH` | CVSS transition rules | `data/rescore_rules.json` |
 
+If the team mapping, team groups, user directory or rescore rules file exists but does not hold a JSON object, mosa works as if it were empty: without the user directory, only the bootstrap sysadmin and users admitted by a group or by `MOSA_ACCESS_MODE=open` have access. The settings page then shows what is wrong, and saving there or granting access is refused with 409, so the file keeps its content. Fix the file on the server, or upload a complete one; an upload replaces it. Team groups have no upload.
+
 The retired `MOSA_DT_MEMORY_CACHE_MAX_ENTRIES` setting has no effect. SQLite stores completed documents.
 
 Sysadmins turn the feed findings of Dependency-Track projects on or off with `PUT /api/settings/managed-feed-findings` (`{"enabled": true}`); the setting is kept in `managed_feed_findings.json` alongside the user roles file, is included in instance backups, and overrides `MOSA_MANAGED_FEED_FINDINGS`. The same setting is under **Settings → Behaviour**, with the assessment email settings.

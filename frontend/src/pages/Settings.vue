@@ -489,7 +489,7 @@ const loadTeamGroups = async () => {
         teamGroupsJson.value = lastTeamGroupsJsonFromRows
         groupsLoaded.value = true
     } catch (error: any) {
-        teamGroupsError.value = error.message
+        teamGroupsError.value = apiErrorDetail(error, error.message)
     }
 }
 
@@ -543,7 +543,7 @@ const loadRoles = async (signal?: AbortSignal) => {
         })
         usersLoaded.value = true
     } catch (error: any) {
-        if (!signal?.aborted) rolesError.value = error.message
+        if (!signal?.aborted) rolesError.value = apiErrorDetail(error, error.message)
     }
 }
 
@@ -606,7 +606,7 @@ const loadRescoreRules = async () => {
         rescoreRevision = revision
         rescoreJson.value = JSON.stringify(currentRescoreRules.value, null, 2)
     } catch (error: any) {
-        rescoreError.value = error.message
+        rescoreError.value = apiErrorDetail(error, error.message)
     }
 }
 

@@ -32,6 +32,7 @@ from .behaviour_settings import BehaviourSetting, ticket_required_states
 from .logic import is_automation_user
 from .project_names import canonical_project_name
 from .rescore_rule_services import rescore_editor_catalog
+from .settings_files import UnreadableSettingsError, require_readable
 from .settings_files import write_settings_file as default_write_settings_file
 from .system_routes import system_router
 from .team_config import (
@@ -82,6 +83,15 @@ def _require_sysadmin(deps: SettingsRouteDeps, user: str, detail: str) -> None:
         raise HTTPException(status_code=403, detail=detail)
 
 
+def _require_readable(name: str, path: str) -> None:
+    """Report a settings file that cannot be read instead of showing it, or
+    editing it, as if it were empty."""
+    try:
+        require_readable(name, path)
+    except UnreadableSettingsError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 def _ensure_parent_dir(path: str) -> None:
     dir_path = os.path.dirname(path)
     if dir_path:
@@ -97,10 +107,14 @@ async def _write(
     payload: Any = None,
     content: bytes | None = None,
     context: dict[str, Any] | None = None,
+    replace_unreadable: bool = False,
 ) -> dict[str, str]:
-    """Validate and write a settings file; errors are reported, not raised."""
+    """Validate and write a settings file; errors are reported, not raised.
+    ``replace_unreadable`` is for uploads, which bring the whole file."""
     _ensure_parent_dir(target_path)
     kwargs: dict[str, Any] = {"path": target_path, "context": context}
+    if replace_unreadable:
+        kwargs["replace_unreadable"] = True
     if content is not None:
         kwargs["content"] = content
     else:
@@ -257,6 +271,7 @@ def _register_mapping_routes(
             target_path,
             f"Team mapping updated at {target_path}",
             payload=payload,
+            replace_unreadable=True,
         )
 
     @router.put("/settings/mapping", responses=forbidden_response)
@@ -272,6 +287,7 @@ def _register_mapping_routes(
         if errors:
             return {"status": "error", "message": "; ".join(errors)}
         async with edit_lock:
+            _require_readable("team_mapping", target_path)
             _require_revision(if_match, load_document(), "The team mapping")
             return await _write(
                 deps,
@@ -288,6 +304,7 @@ def _register_mapping_routes(
         converted here (``warnings`` name what the conversion dropped) and
         written by team on the next save."""
         _ = user
+        _require_readable("team_mapping", deps.get_team_mapping_path())
         document = load_document()
         response.headers["ETag"] = _revision(document)
         config = team_config_from_document(document)
@@ -328,6 +345,7 @@ def _register_team_group_routes(
     @router.get("/settings/team-groups", responses=forbidden_response)
     async def get_team_groups(user: CurrentUser, response: Response):
         _require_sysadmin(deps, user, "Only system administrators can view team groups")
+        _require_readable("team_groups", deps.get_team_groups_path())
         groups = deps.load_team_groups()
         response.headers["ETag"] = _revision(groups)
         return groups
@@ -342,6 +360,7 @@ def _register_team_group_routes(
         _require_sysadmin(deps, user, "Only system administrators can modify team groups")
         target_path = deps.get_team_groups_path()
         async with edit_lock:
+            _require_readable("team_groups", target_path)
             _require_revision(if_match, deps.load_team_groups(), "The team groups")
             return await _write(
                 deps,
@@ -485,6 +504,7 @@ def _register_role_routes(
     @router.get("/settings/roles", responses=forbidden_response)
     async def get_roles(user: CurrentUser, response: Response):
         _require_sysadmin(deps, user, "Only system administrators can view roles")
+        _require_readable("user_roles", deps.get_user_roles_path())
         directory = deps.load_user_roles()
         response.headers["ETag"] = _revision(directory)
         return directory
@@ -503,7 +523,7 @@ def _register_role_routes(
             raise HTTPException(422, "You cannot remove your own access; ask another system administrator")
         target_path = deps.get_user_roles_path()
         result = await _write(deps, "user_roles", target_path, f"User roles updated at {target_path}",
-                              payload=payload, content=content)
+                              payload=payload, content=content, replace_unreadable=content is not None)
         if result["status"] != "success":
             return result
         changes, revoke = user_access.directory_changes(before, after)
@@ -537,6 +557,7 @@ def _register_role_routes(
     ):
         async with edit_lock:
             _require_sysadmin(deps, user, "Only system administrators can modify roles")
+            _require_readable("user_roles", deps.get_user_roles_path())
             if _outdated(if_match, deps.load_user_roles()):
                 raise HTTPException(412, "User assignments changed. Reload before saving.")
             return await write_directory(user, payload=roles)
@@ -562,9 +583,8 @@ def _register_role_routes(
     async def grant_access(body: _AccessGrant, user: SessionUser):
         async with edit_lock:
             _require_sysadmin(deps, user, "Only system administrators can grant access")
+            _require_readable("user_roles", deps.get_user_roles_path())
             directory = deps.load_user_roles() or {}
-            if not isinstance(directory, dict):
-                raise HTTPException(409, "The user directory is not a JSON object; fix it first")
             if user_access.is_granted(body.username, directory):
                 raise HTTPException(409, f"{body.username} already has access")
             result = await write_directory(user, payload={**directory, body.username: {"role": body.role}})
@@ -668,6 +688,7 @@ def _register_rescore_rule_routes(
 
     @router.get("/settings/rescore-rules")
     async def get_rescore_rules(user: CurrentUser, response: Response):
+        _require_readable("rescore_rules", deps.get_rescore_rules_path())
         rules = load_rules()
         response.headers["ETag"] = _revision(rules)
         return rules
@@ -687,6 +708,7 @@ def _register_rescore_rule_routes(
             target_path,
             f"Rescore rules updated at {target_path}",
             content=content,
+            replace_unreadable=True,
         )
 
     @router.put("/settings/rescore-rules", responses=forbidden_response)
@@ -699,6 +721,7 @@ def _register_rescore_rule_routes(
         _require_sysadmin(deps, user, "Only system administrators can modify rescore rules")
         target_path = deps.get_rescore_rules_path()
         async with edit_lock:
+            _require_readable("rescore_rules", target_path)
             _require_revision(if_match, load_rules(), "The rescore rules")
             return await _write(
                 deps,

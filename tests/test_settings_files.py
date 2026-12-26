@@ -11,6 +11,7 @@ from mosa.settings_files import (
     SETTINGS_FILE_NAMES,
     SETTINGS_FILES,
     SettingsValidationError,
+    UnreadableSettingsError,
     validate_settings_document,
     write_settings_file,
 )
@@ -152,3 +153,42 @@ def test_write_json_format_is_unchanged(tmp_path):
     target = tmp_path / "file.json"
     file_io_services.write_json(str(target), {"b": 1, "a": "ü"})
     assert target.read_text() == json.dumps({"b": 1, "a": "ü"}, indent=2)
+
+
+@pytest.mark.parametrize("stored", ['{"rita": "REVIEWER",}', "[]", "", "null"])
+@pytest.mark.parametrize("name", ["team_mapping", "team_groups", "user_roles", "rescore_rules"])
+def test_an_edit_does_not_replace_a_file_that_cannot_be_read(settings_paths, name, stored):
+    path = settings_paths[name]
+    path.write_text(stored)
+    payload = VALID_RESCORE_RULES if name == "rescore_rules" else {}
+    with pytest.raises(UnreadableSettingsError, match="cannot be read") as caught:
+        write_settings_file(name, payload=payload)
+    assert str(path) not in str(caught.value)
+    assert path.read_text() == stored
+    # A complete replacement repairs it.
+    write_settings_file(name, payload=payload, replace_unreadable=True)
+    assert json.loads(path.read_text()) == payload
+
+
+def test_a_file_without_read_permission_is_not_replaced(settings_paths, monkeypatch):
+    path = settings_paths["user_roles"]
+    path.write_text('{"rita": "REVIEWER"}')
+    real_open = open
+
+    def refuse(file, *args, **kwargs):
+        if str(file) == str(path):
+            raise PermissionError(13, "Permission denied")
+        return real_open(file, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr("builtins.open", refuse)
+        with pytest.raises(UnreadableSettingsError, match="Permission denied"):
+            write_settings_file("user_roles", payload={})
+    assert path.read_text() == '{"rita": "REVIEWER"}'
+
+
+def test_a_single_switch_is_repaired_by_saving_it(settings_paths):
+    path = settings_paths["managed_feed_findings"]
+    path.write_text("{nope")
+    write_settings_file("managed_feed_findings", payload={"enabled": True})
+    assert json.loads(path.read_text()) == {"enabled": True}
