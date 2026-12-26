@@ -2,7 +2,7 @@
 ARG PYTHON_VERSION=3.15
 
 # Stage 1: Build the frontend
-FROM node:lts-alpine AS frontend-build
+FROM node:lts-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend-build
 
 # Baked into the bundle so a running tab can detect that the server has since
 # been redeployed with a different build (see lib/buildVersion.ts).
