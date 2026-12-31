@@ -212,6 +212,9 @@ Use `uv` from the repository root for Python/backend work and `npm` from
 | Task | Command |
 | :--- | :--- |
 | Render and open the mosa introduction presentation | VS Code **Run and Debug → mosa: Presentation**, or `./scripts/present-mosa.sh` (requires Quarto) |
+| [Upload an SBOM to a direct project from CI](docs/ci-upload.md) | `mosa-upload bom.cdx.json` (Linux and Windows), or the workflow action `actions/upload-sbom` |
+| Test `mosa-upload` (Go) | `cd cli/mosa-upload && go test ./...` |
+| Build `mosa-upload` for every system and test it against the upload route | `sh cli/mosa-upload/build.sh VERSION dist/cli`, then `MOSA_UPLOAD_BINARY=$PWD/dist/cli/mosa-upload_linux_amd64 uv run pytest tests/test_mosa_upload_cli.py` |
 | Run mosa Python tests | `uv run pytest` |
 | Run a focused backend test | `uv run pytest -q tests/test_query_execution_services.py` |
 | Generate backend coverage as in CI | `uv run pytest --cov=. --cov-report=term-missing --cov-report=html` |

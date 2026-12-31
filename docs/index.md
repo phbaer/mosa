@@ -16,6 +16,7 @@ description: Guides, reference material, and decisions for reviewing dependency 
 # Installation and operations
 
 - [Deployment](deployment.md) - Container deployment, networking, OIDC setup, and runtime image options.
+- [Upload SBOMs from CI](ci-upload.md) - `mosa-upload` and the workflow action for GitHub, GitLab, Gitea, Forgejo, Jenkins and other CI systems, on Linux and Windows.
 - [Configuration](configuration.md) - Settings, environment variables, and defaults for mosa installations.
 - [Migration guide](migration.md) - Upgrade a packaged installation and migrate archive publishing.
 - [Backup and restore](backup-and-restore.md) - Create, validate, and restore instance dumps and verify recovery.

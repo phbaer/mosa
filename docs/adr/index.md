@@ -29,3 +29,4 @@
 - [ADR 0040: Project advisories](0040-project-advisories.md) - Advisories that mosa issues for vulnerabilities in the projects it covers, with mosa's own identifiers.
 - [ADR 0041: Public portal and vulnerability report intake](0041-vulnerability-report-intake.md) - A separate portal serves the public pages and takes vulnerability reports from signed-in reporters; mosa collects and handles them, with optional model-assisted triage.
 - [ADR 0042: Access to mosa for assigned users only](0042-access-for-assigned-users-only.md) - Signing in no longer grants access; sysadmins grant it to users or identity provider groups, and existing users keep theirs.
+- [ADR 0043: One upload program for every CI system](0043-upload-program-for-ci.md) - A self-contained Go program carries the upload; integrations only start it.

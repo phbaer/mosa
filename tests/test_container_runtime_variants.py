@@ -43,7 +43,7 @@ def test_webkit_skips_pull_requests_and_gates_the_version_tag():
     webkit = job("test-e2e-webkit")
     assert webkit.count("--project=webkit") == 4
     assert "github.event_name != 'pull_request'" in webkit
-    assert "needs: [test-backend, test-frontend, test-e2e, test-e2e-webkit]" in job("check-version")
+    assert "needs: [test-backend, test-frontend, test-e2e, test-e2e-webkit, build-cli]" in job("check-version")
     # The nightly run is on main, which would otherwise publish images.
     assert "github.event_name != 'schedule'" in job("build-image")
     assert "github.event_name != 'schedule'" in job("build-push-images")

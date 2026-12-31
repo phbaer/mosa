@@ -4,6 +4,10 @@
 !pyproject.toml
 !uv.lock
 !start.sh
+!cli/
+!cli/mosa-upload/
+!cli/mosa-upload/go.mod
+!cli/mosa-upload/main.go
 !CHANGELOG.md
 !CHANGELOG.json
 !sbom/

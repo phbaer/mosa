@@ -1,0 +1,85 @@
+name: Upload SBOMs to mosa
+description: Uploads CycloneDX JSON SBOMs to a direct project of mosa, on Linux and Windows
+# For GitHub, Gitea and Forgejo Actions. Guide: docs/ci-upload.md
+inputs:
+  files:
+    description: CycloneDX JSON files or patterns such as out/*.cdx.json, one per line
+    required: true
+  url:
+    description: Address of mosa, with its context path if it has one
+    required: true
+  project:
+    description: "Direct project, without direct:"
+    required: true
+  version:
+    description: Project version, for example the tag of the release
+    required: true
+  token:
+    description: Upload token of an automation user, from a secret
+    required: true
+  source:
+    description: Label shown with the upload
+    default: ci
+  retries:
+    description: Further attempts when mosa is busy or unreachable
+    default: "4"
+  allow-unavailable:
+    description: Set to true to give a warning, not a failure, when mosa stays busy or unreachable
+    default: "false"
+  ca-file:
+    description: PEM file with a private certificate authority of mosa
+    default: ""
+  sha256:
+    description: SHA-256 of the mosa-upload file for this runner. Pins the program as well as the action
+    default: ""
+  downloads:
+    description: Address that holds the releases of mosa-upload, for a mirror
+    default: https://git.baer.one/phbaer/mosa/releases/download
+outputs:
+  result:
+    description: stored, refused, invalid or unavailable
+    value: ${{ steps.linux.outputs.result || steps.windows.outputs.result }}
+  uploads:
+    description: The answer of mosa for each stored SBOM, one line of JSON each
+    value: ${{ steps.linux.outputs.uploads || steps.windows.outputs.uploads }}
+runs:
+  using: composite
+  steps:
+    # Inputs reach the scripts as variables only. An expression inside a script
+    # would run a branch or tag name as shell code.
+    - id: linux
+      if: runner.os != 'Windows'
+      shell: sh
+      env:
+        MOSA_FILES: ${{ inputs.files }}
+        MOSA_URL: ${{ inputs.url }}
+        MOSA_PROJECT: ${{ inputs.project }}
+        MOSA_VERSION: ${{ inputs.version }}
+        MOSA_SOURCE: ${{ inputs.source }}
+        MOSA_RETRIES: ${{ inputs.retries }}
+        MOSA_ALLOW_UNAVAILABLE: ${{ inputs.allow-unavailable }}
+        MOSA_CA_FILE: ${{ inputs.ca-file }}
+        MOSA_UPLOAD_TOKEN: ${{ inputs.token }}
+        MOSA_UPLOAD_TOKEN_FILE: ""
+        MOSA_UPLOAD_SHA256: ${{ inputs.sha256 }}
+        MOSA_UPLOAD_DOWNLOADS: ${{ inputs.downloads }}
+        MOSA_ACTION_OUTPUT: "true"
+      run: sh "$GITHUB_ACTION_PATH/run.sh"
+    - id: windows
+      if: runner.os == 'Windows'
+      shell: powershell
+      env:
+        MOSA_FILES: ${{ inputs.files }}
+        MOSA_URL: ${{ inputs.url }}
+        MOSA_PROJECT: ${{ inputs.project }}
+        MOSA_VERSION: ${{ inputs.version }}
+        MOSA_SOURCE: ${{ inputs.source }}
+        MOSA_RETRIES: ${{ inputs.retries }}
+        MOSA_ALLOW_UNAVAILABLE: ${{ inputs.allow-unavailable }}
+        MOSA_CA_FILE: ${{ inputs.ca-file }}
+        MOSA_UPLOAD_TOKEN: ${{ inputs.token }}
+        MOSA_UPLOAD_TOKEN_FILE: ""
+        MOSA_UPLOAD_SHA256: ${{ inputs.sha256 }}
+        MOSA_UPLOAD_DOWNLOADS: ${{ inputs.downloads }}
+        MOSA_ACTION_OUTPUT: "true"
+      run: '& "$env:GITHUB_ACTION_PATH/run.ps1"; exit $LASTEXITCODE'

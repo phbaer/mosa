@@ -404,16 +404,17 @@ To give a pipeline an upload token, as a sysadmin with `MOSA_ACCESS_TOKENS_ENABL
 4. Store the token as a secret of the pipeline. The pipeline uploads with it:
 
    ```sh
-   curl --fail-with-body -X POST \
-     -H "Authorization: Bearer $MOSA_UPLOAD_TOKEN" \
-     -H "Content-Type: application/json" \
-     --data-binary @bom.cdx.json \
-     "https://mosa.example.org/api/direct/projects/Shop%20API/versions/1.4.0/sboms?source=ci/backend"
+   export MOSA_URL=https://mosa.example.org MOSA_PROJECT="Shop API" MOSA_VERSION=1.4.0
+   mosa-upload bom.cdx.json
    ```
+
+   See [Upload from a CI pipeline](ci-upload.md).
 
 The **Upload tokens** section lists the automation users with their tokens and revokes them ([screen guide](screens.md#settings-upload-tokens)); `GET /api/settings/automation-tokens` and `DELETE /api/settings/automation-tokens/{id}` do the same. A token names up to 50 projects and one SBOM root, and uploads every version of that root, so it keeps working from release to release. It expires after at most 365 days. To bind a token to one version of the root, send the exact key as `root_key` (`"shop@1.4.0"`) in place of `root`. Tokens created before `root` existed are bound that way and stay so; replace one to cover later versions. Earlier project-only tokens need replacement. An SBOM without a root component cannot be granted for later uploads, because its key is its content. The token and the upload URL name a project without its namespace (`Shop API`); everywhere else mosa names the same project `direct:Shop API` ([ADR 0026](adr/0026-project-namespaces.md)). Removing the automation user from the directory stops all its tokens at once. Nobody can create an upload token for themselves.
 
 An identical CI retry reuses the latest upload for that version and root. Authenticated automation uploads are limited per backend process to 30 requests per minute per token, 120 per minute across tokens, and four in progress. Excess requests return 429. Retained raw SBOM bytes are limited to 2 GiB per project and 16 GiB per database across projects. Uploads above those quotas return 507. Earlier uploads count toward storage.
+
+#### User registration at sign-in
 
 Each successful SSO login registers the subject automatically in **User Roles**.
 Administrators can find a person by subject or email and assign permissions or teams.

@@ -382,9 +382,48 @@ jobs:
           path: frontend/test-results/
           retention-days: 30
 
+  # mosa-upload for CI pipelines, for every supported system. The release job
+  # attaches these files to the release (docs/ci-upload.md).
+  build-cli:
+    if: github.event.action != 'closed' && github.event_name != 'schedule'
+    runs-on: node
+    steps:
+      - name: Install git
+        run: |
+          # Without git on PATH, checkout downloads a snapshot without history.
+          if ! command -v git >/dev/null; then
+            for i in {1..3}; do apt-get -qq update && break || sleep 5; done
+            DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y git ca-certificates
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: cli/mosa-upload/go.mod
+          cache: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Test
+        working-directory: cli/mosa-upload
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          GOOS=windows go vet ./...
+          go test ./...
+      - name: Build
+        run: sh cli/mosa-upload/build.sh "$(uv version --short)" dist/cli
+      - name: Test the build against the upload route
+        run: MOSA_UPLOAD_BINARY="$PWD/dist/cli/mosa-upload_linux_amd64" uv run --frozen pytest -q tests/test_mosa_upload_cli.py
+      - uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
+        with:
+          name: mosa-upload
+          path: dist/cli/
+          if-no-files-found: error
+
   check-version:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test-backend, test-frontend, test-e2e, test-e2e-webkit]
+    needs: [test-backend, test-frontend, test-e2e, test-e2e-webkit, build-cli]
     runs-on: node
     outputs:
       version: ${{ steps.get_version.outputs.VERSION }}
@@ -657,7 +696,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-push-images]
+    needs: [build-push-images, build-cli]
     runs-on: node
     steps:
       - name: Install git
@@ -712,6 +751,11 @@ jobs:
             for i in {1..3}; do apt-get -qq update && break || sleep 5; done
             DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y ca-certificates curl jq
           fi
+      - name: Download mosa-upload
+        uses: actions/download-artifact@9bc31d5ccc31df68ecc42ccf4149144866c47d8a # v3
+        with:
+          name: mosa-upload
+          path: cli-files
       - name: Create Forgejo Release
         # Commit subjects are text of others: they reach jq as a file, and
         # never as part of this script.
@@ -725,13 +769,29 @@ jobs:
             --arg tag "$TAG" \
             --rawfile body release-notes.md \
             --argjson prerelease "$PRERELEASE" \
-            '{tag_name: $tag, name: "Release \($tag)", body: $body, draft: false, prerelease: $prerelease}' \
+            '{tag_name: $tag, name: "Release \($tag)", body: $body, draft: true, prerelease: $prerelease}' \
             > release.json
           curl --fail-with-body -sS -X POST \
             -H "Authorization: token $RELEASE_TOKEN" \
             -H "Content-Type: application/json" \
             --data-binary @release.json \
-            "$RELEASES_URL"
+            -o created.json "$RELEASES_URL"
+          release="$RELEASES_URL/$(jq -er .id created.json)"
+          # A draft until every file is attached: nobody sees half a release,
+          # and a failed one is removed so that the job can run again.
+          trap 'curl -sS -X DELETE -H "Authorization: token $RELEASE_TOKEN" "$release"' ERR
+          (cd cli-files && sha256sum --check --strict SHA256SUMS)
+          for file in cli-files/mosa-upload_* cli-files/SHA256SUMS; do
+            curl --fail-with-body -sS -X POST -o /dev/null \
+              -H "Authorization: token $RELEASE_TOKEN" \
+              -F "attachment=@$file" \
+              "$release/assets?name=${file##*/}"
+          done
+          curl --fail-with-body -sS -X PATCH -o /dev/null \
+            -H "Authorization: token $RELEASE_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data '{"draft": false}' "$release"
+          trap - ERR
 
   delete-pr-images:
     if: github.event_name == 'pull_request' && github.event.action == 'closed'

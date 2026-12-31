@@ -33,6 +33,14 @@ COPY mosa/resources/theme.css /app/mosa/resources/theme.css
 # Build the frontend for production
 RUN npm run build
 
+# The upload program for CI pipelines
+FROM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS cli-build
+WORKDIR /src
+COPY cli/mosa-upload/go.mod cli/mosa-upload/main.go ./
+COPY pyproject.toml /src/pyproject.toml
+RUN version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -n 1) \
+    && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$version" -o /out/mosa-upload .
+
 # Stage 2: Build the backend and include frontend assets
 FROM python:${PYTHON_VERSION}-alpine
 
@@ -64,6 +72,9 @@ COPY start.sh CHANGELOG.md CHANGELOG.jso[n] ./
 COPY sbom/mosa-frontend-cyclonedx.json /app/sbom/mosa-frontend-cyclonedx.json
 COPY sbom/mosa-backend-cyclonedx.json /app/sbom/mosa-backend-cyclonedx.json
 RUN chmod +x start.sh && touch /etc/mosa-production
+
+# mosa-upload, for CI jobs that run in this image (docs/ci-upload.md).
+COPY --from=cli-build /out/mosa-upload /usr/local/bin/mosa-upload
 
 # Copy the built frontend from the frontend-build stage
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist

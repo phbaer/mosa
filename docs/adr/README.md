@@ -56,3 +56,4 @@ The product began as DTVP, transitioned to River under ADR 0013, and now uses mo
 | [0040: Project advisories](0040-project-advisories.md) | Proposed (2026-12-22) | Not started |
 | [0041: Public portal and vulnerability report intake](0041-vulnerability-report-intake.md) | Proposed (2026-12-22) | Not started |
 | [0042: Access to mosa for assigned users only](0042-access-for-assigned-users-only.md) | Accepted (2026-12-22); amends 0021 | Implemented: step 1 (2026-12-22), groups (2026-12-23) |
+| [0043: One upload program for every CI system](0043-upload-program-for-ci.md) | Proposed (2026-12-31) | Implemented; not run on a hosted runner |
