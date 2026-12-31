@@ -413,6 +413,13 @@ jobs:
           go test ./...
       - name: Build
         run: sh cli/mosa-upload/build.sh "$(uv version --short)" dist/cli
+      - name: Install curl
+        run: |
+          # The action downloads with curl; the runner image has none.
+          if ! command -v curl >/dev/null; then
+            for i in {1..3}; do apt-get -qq update && break || sleep 5; done
+            DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y ca-certificates curl
+          fi
       - name: Test the build against the upload route
         run: MOSA_UPLOAD_BINARY="$PWD/dist/cli/mosa-upload_linux_amd64" uv run --frozen pytest -q tests/test_mosa_upload_cli.py
       - uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
