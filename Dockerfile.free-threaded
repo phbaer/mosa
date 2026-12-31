@@ -2,7 +2,7 @@
 ARG PYTHON_VERSION=3.15t
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:alpine
 
-FROM node:lts-alpine AS frontend-build
+FROM node:lts-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend-build
 
 ARG BUILD_COMMIT=unknown
 ENV VITE_BUILD_COMMIT=$BUILD_COMMIT

@@ -21,11 +21,11 @@ jobs:
     if: github.event.action != 'closed' && github.event_name != 'schedule'
     runs-on: node
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # setup-uv caches by default only on GitHub-hosted runners.
           enable-cache: true
@@ -51,7 +51,7 @@ jobs:
             -r scripts/okf-requirements.lock
           "$okf_dir/venv/bin/python" -I "$okf_dir/validate.py" docs
       - name: Install dependencies
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
         with:
           timeout_minutes: 10
           max_attempts: 3
@@ -90,14 +90,14 @@ jobs:
           --coverage-py test-results/coverage.json
           --resources "after tests"
       - name: Upload Python Coverage Report
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         if: always()
         with:
           name: python-coverage-report
           path: htmlcov/
           retention-days: 30
       - name: Upload Python Test Results
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         if: always()
         with:
           name: python-test-results
@@ -108,7 +108,7 @@ jobs:
     if: github.event.action != 'closed' && github.event_name != 'schedule'
     runs-on: node
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Install Node.js runtime library
@@ -119,13 +119,13 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y libatomic1
           fi
       - name: Set up Node.js LTS
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
         with:
           timeout_minutes: 10
           max_attempts: 3
@@ -145,14 +145,14 @@ jobs:
           --coverage-istanbul frontend/coverage/coverage-summary.json
           --resources "after tests"
       - name: Upload Vitest Test Results
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         if: always()
         with:
           name: vitest-test-results
           path: frontend/test-results/
           retention-days: 30
       - name: Upload Vitest Coverage Report
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         if: always()
         with:
           name: vitest-coverage-report
@@ -164,7 +164,7 @@ jobs:
     if: github.event.action != 'closed'
     runs-on: node
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Install Node.js runtime library
@@ -175,13 +175,13 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y libatomic1
           fi
       - name: Set up Node.js LTS
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
         with:
           timeout_minutes: 10
           max_attempts: 3
@@ -190,7 +190,7 @@ jobs:
         working-directory: frontend
         run: npm run build
       - name: Upload frontend build
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         with:
           name: frontend-dist
           path: frontend/dist/
@@ -226,23 +226,23 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.66.1-noble
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Set up Node.js LTS
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
         with:
           timeout_minutes: 10
           max_attempts: 3
           command: cd frontend && npm ci --include=optional
       - name: Download frontend build
-        uses: actions/download-artifact@v3
+        uses: actions/download-artifact@9bc31d5ccc31df68ecc42ccf4149144866c47d8a # v3
         with:
           name: frontend-dist
           path: frontend/dist
@@ -259,7 +259,7 @@ jobs:
         run: npx playwright test ${{ matrix.args }} --reporter=line,html,json
       - name: Install uv for the integration services
         if: matrix.dt_major != ''
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # setup-uv caches by default only on GitHub-hosted runners.
           enable-cache: true
@@ -287,14 +287,14 @@ jobs:
           --title "${{ matrix.check }}"
           --resources "after tests"
       - name: Upload Playwright Report
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         if: always()
         with:
           name: ${{ matrix.artifact }}-report
           path: frontend/playwright-report/
           retention-days: 30
       - name: Upload Playwright Traces
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         if: always()
         with:
           name: ${{ matrix.artifact }}-test-results
@@ -330,23 +330,23 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.66.1-noble
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Set up Node.js LTS
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
-        uses: nick-fields/retry@v4
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
         with:
           timeout_minutes: 10
           max_attempts: 3
           command: cd frontend && npm ci --include=optional
       - name: Download frontend build
-        uses: actions/download-artifact@v3
+        uses: actions/download-artifact@9bc31d5ccc31df68ecc42ccf4149144866c47d8a # v3
         with:
           name: frontend-dist
           path: frontend/dist
@@ -368,14 +368,14 @@ jobs:
           --title "${{ matrix.check }}"
           --resources "after tests"
       - name: Upload Playwright Report
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         if: always()
         with:
           name: ${{ matrix.artifact }}-report
           path: frontend/playwright-report/
           retention-days: 30
       - name: Upload Playwright Traces
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         if: always()
         with:
           name: ${{ matrix.artifact }}-test-results
@@ -398,12 +398,12 @@ jobs:
             for i in {1..3}; do apt-get -qq update && break || sleep 5; done
             DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y git ca-certificates
           fi
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Extract Version
         id: get_version
         run: |
@@ -443,7 +443,7 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y git ca-certificates
           fi
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           token: ${{ secrets.RUNNER_PACKAGE_PUSH_TOKEN }}
           fetch-depth: 0
@@ -477,7 +477,7 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y git ca-certificates
           fi
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -489,13 +489,13 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y libatomic1
           fi
       - name: Set up Node.js LTS
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install Buildah
         run: |
           # Daemonless image builds: no Docker socket and no privileged mode.
@@ -544,7 +544,7 @@ jobs:
           uv run --frozen python scripts/check_sbom_reachability.py sbom/mosa-backend-cyclonedx.json
           uv run --frozen python scripts/check_sbom_reachability.py sbom/mosa-frontend-cyclonedx.json
       - name: Upload SBOM artifacts
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         with:
           name: mosa-sbom
           path: sbom/*.json
@@ -590,7 +590,7 @@ jobs:
           buildah push mosa:build "oci-archive:mosa-image.tar"
           ls -lh mosa-image.tar
       - name: Upload image
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
         with:
           name: mosa-image
           path: mosa-image.tar
@@ -605,7 +605,7 @@ jobs:
     runs-on: node
     steps:
       - name: Download image
-        uses: actions/download-artifact@v3
+        uses: actions/download-artifact@9bc31d5ccc31df68ecc42ccf4149144866c47d8a # v3
         with:
           name: mosa-image
       - name: Install Skopeo
@@ -668,13 +668,13 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -qq -y git ca-certificates
           fi
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install dependencies
         run: uv sync --frozen
