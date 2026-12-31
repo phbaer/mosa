@@ -216,6 +216,9 @@ class _Token:
             f"sha256:{hashlib.sha256(TWO_ROOTS).hexdigest()}",
         })
 
+    def sbom_root_identities(self, project):
+        return frozenset()
+
 
 async def _no_remote():
     return set()
@@ -904,6 +907,22 @@ def test_ci_retry_reuses_the_upload_revision_and_root_is_required(store):
         store.accept("shop", "1", "ci/app", _rooted("other", [LIB]), **kwargs)
     assert denied.value.status == 403
     assert len(store.list_sources("shop", "1")) == 1
+
+
+def test_a_root_granted_at_every_version_takes_later_versions_and_no_other_root(store):
+    store.create_direct_project("shop", created_by="admin")
+    kwargs = {"uploader": "ci", "token_id": "t", "allowed_roots": frozenset(), "allowed_identities": frozenset({"app"})}
+
+    def rooted(**component):
+        return _raw([LIB], metadata={"component": {"type": "application", **component}})
+
+    for version in ("1", "2", "../2"):  # the last one has a hashed key
+        store.accept("shop", version.strip("./"), "ci", rooted(name="App", version=version), **kwargs)
+    for other in (rooted(name="app2", version="1"), rooted(name="app@1", version="1"),
+                  rooted(name="app", version="1", purl="pkg:npm/app@1"), TWO_ROOTS):
+        with pytest.raises(SbomUploadError) as denied:
+            store.accept("shop", "1", "ci", other, **kwargs)
+        assert denied.value.status == 403
 
 
 def test_retained_uploads_count_toward_the_storage_quota(store, monkeypatch):

@@ -50,7 +50,7 @@ AC05	Medium	Grant a group from the identity provider the analyst or reviewer rol
 AC05	Medium	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Content Spoofing
 AC05	Medium	Inspect container logs	Content Spoofing
 AC05	Medium	MCP token, team drafts and evidence attachments	Content Spoofing
-AC05	Medium	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an exact SBOM root, in a sysadmin session	Content Spoofing
+AC05	Medium	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an SBOM root, in a sysadmin session	Content Spoofing
 AC05	Medium	Match direct project components against the local advisory mirror; no outbound request	Content Spoofing
 AC05	Medium	Pass a downloaded WID document and its signature to gpg; the document is untrusted input to the parser	Content Spoofing
 AC05	Medium	Persist assessments, tokens, evidence or remove eligible retired file	Content Spoofing
@@ -106,7 +106,7 @@ AC05	Medium	Supply dedicated deploy key, host pins and public encryption recipie
 AC05	Medium	Sync scheduler reads the assembled SBOM and the matched findings of a direct version, as it reads a Dependency-Track version; no outbound request	Content Spoofing
 AC05	Medium	Sysadmin timer, policy and VACUUM requests; background timer loops	Content Spoofing
 AC05	Medium	Test stacks only: OSV records from the directory MOSA_ADVISORY_TEST_DATA names are read into the advisory mirror without an origin check; a packaged image refuses to start with the variable	Content Spoofing
-AC05	Medium	Upload CycloneDX SBOM with a token bound to the project and exact SBOM root	Content Spoofing
+AC05	Medium	Upload CycloneDX SBOM with a token bound to the project and SBOM root, any or one version of it	Content Spoofing
 AC05	Medium	Upload an SBOM, remove an upload, a version or a whole direct project (sysadmin only), or edit or reset a root mosa created, of a direct project in a reviewer or sysadmin session	Content Spoofing
 AC05	Medium	Validate root grant, upload limits and retained-byte quotas	Content Spoofing
 AC05	Medium	Write portable dump or private pre-update cold backup	Content Spoofing
@@ -212,7 +212,7 @@ CR06	High	Grant a group from the identity provider the analyst or reviewer role,
 CR06	High	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Communication Channel Manipulation
 CR06	High	Inspect container logs	Communication Channel Manipulation
 CR06	High	MCP token, team drafts and evidence attachments	Communication Channel Manipulation
-CR06	High	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an exact SBOM root, in a sysadmin session	Communication Channel Manipulation
+CR06	High	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an SBOM root, in a sysadmin session	Communication Channel Manipulation
 CR06	High	Match direct project components against the local advisory mirror; no outbound request	Communication Channel Manipulation
 CR06	High	Pass a downloaded WID document and its signature to gpg; the document is untrusted input to the parser	Communication Channel Manipulation
 CR06	High	Persist assessments, tokens, evidence or remove eligible retired file	Communication Channel Manipulation
@@ -279,7 +279,7 @@ CR06	High	Supply validator from a pinned Git commit	Communication Channel Manipu
 CR06	High	Sync scheduler reads the assembled SBOM and the matched findings of a direct version, as it reads a Dependency-Track version; no outbound request	Communication Channel Manipulation
 CR06	High	Sysadmin timer, policy and VACUUM requests; background timer loops	Communication Channel Manipulation
 CR06	High	Test stacks only: OSV records from the directory MOSA_ADVISORY_TEST_DATA names are read into the advisory mirror without an origin check; a packaged image refuses to start with the variable	Communication Channel Manipulation
-CR06	High	Upload CycloneDX SBOM with a token bound to the project and exact SBOM root	Communication Channel Manipulation
+CR06	High	Upload CycloneDX SBOM with a token bound to the project and SBOM root, any or one version of it	Communication Channel Manipulation
 CR06	High	Upload an SBOM, remove an upload, a version or a whole direct project (sysadmin only), or edit or reset a root mosa created, of a direct project in a reviewer or sysadmin session	Communication Channel Manipulation
 CR06	High	Validate root grant, upload limits and retained-byte quotas	Communication Channel Manipulation
 CR06	High	Write portable dump or private pre-update cold backup	Communication Channel Manipulation
@@ -363,7 +363,7 @@ DE01	Medium	Grant a group from the identity provider the analyst or reviewer rol
 DE01	Medium	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Interception
 DE01	Medium	Inspect container logs	Interception
 DE01	Medium	MCP token, team drafts and evidence attachments	Interception
-DE01	Medium	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an exact SBOM root, in a sysadmin session	Interception
+DE01	Medium	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an SBOM root, in a sysadmin session	Interception
 DE01	Medium	Match direct project components against the local advisory mirror; no outbound request	Interception
 DE01	Medium	Pass a downloaded WID document and its signature to gpg; the document is untrusted input to the parser	Interception
 DE01	Medium	Persist assessments, tokens, evidence or remove eligible retired file	Interception
@@ -419,7 +419,7 @@ DE01	Medium	Supply dedicated deploy key, host pins and public encryption recipie
 DE01	Medium	Sync scheduler reads the assembled SBOM and the matched findings of a direct version, as it reads a Dependency-Track version; no outbound request	Interception
 DE01	Medium	Sysadmin timer, policy and VACUUM requests; background timer loops	Interception
 DE01	Medium	Test stacks only: OSV records from the directory MOSA_ADVISORY_TEST_DATA names are read into the advisory mirror without an origin check; a packaged image refuses to start with the variable	Interception
-DE01	Medium	Upload CycloneDX SBOM with a token bound to the project and exact SBOM root	Interception
+DE01	Medium	Upload CycloneDX SBOM with a token bound to the project and SBOM root, any or one version of it	Interception
 DE01	Medium	Upload an SBOM, remove an upload, a version or a whole direct project (sysadmin only), or edit or reset a root mosa created, of a direct project in a reviewer or sysadmin session	Interception
 DE01	Medium	Validate root grant, upload limits and retained-byte quotas	Interception
 DE01	Medium	Write portable dump or private pre-update cold backup	Interception
@@ -450,7 +450,7 @@ DE03	Medium	Grant a group from the identity provider the analyst or reviewer rol
 DE03	Medium	Grant or remove a user's access, block or unblock a user with a reason, dismiss a waiting sign-in, or read the access record, in a sysadmin session	Sniffing Attacks
 DE03	Medium	Inspect container logs	Sniffing Attacks
 DE03	Medium	MCP token, team drafts and evidence attachments	Sniffing Attacks
-DE03	Medium	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an exact SBOM root, in a sysadmin session	Sniffing Attacks
+DE03	Medium	Mark an automation user in the user directory, and create, list or revoke its sbom:upload tokens for named direct projects and an SBOM root, in a sysadmin session	Sniffing Attacks
 DE03	Medium	Match direct project components against the local advisory mirror; no outbound request	Sniffing Attacks
 DE03	Medium	Pass a downloaded WID document and its signature to gpg; the document is untrusted input to the parser	Sniffing Attacks
 DE03	Medium	Persist assessments, tokens, evidence or remove eligible retired file	Sniffing Attacks
@@ -517,7 +517,7 @@ DE03	Medium	Supply validator from a pinned Git commit	Sniffing Attacks
 DE03	Medium	Sync scheduler reads the assembled SBOM and the matched findings of a direct version, as it reads a Dependency-Track version; no outbound request	Sniffing Attacks
 DE03	Medium	Sysadmin timer, policy and VACUUM requests; background timer loops	Sniffing Attacks
 DE03	Medium	Test stacks only: OSV records from the directory MOSA_ADVISORY_TEST_DATA names are read into the advisory mirror without an origin check; a packaged image refuses to start with the variable	Sniffing Attacks
-DE03	Medium	Upload CycloneDX SBOM with a token bound to the project and exact SBOM root	Sniffing Attacks
+DE03	Medium	Upload CycloneDX SBOM with a token bound to the project and SBOM root, any or one version of it	Sniffing Attacks
 DE03	Medium	Upload an SBOM, remove an upload, a version or a whole direct project (sysadmin only), or edit or reset a root mosa created, of a direct project in a reviewer or sysadmin session	Sniffing Attacks
 DE03	Medium	Validate root grant, upload limits and retained-byte quotas	Sniffing Attacks
 DE03	Medium	Write portable dump or private pre-update cold backup	Sniffing Attacks

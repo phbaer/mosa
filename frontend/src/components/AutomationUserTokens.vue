@@ -42,7 +42,7 @@ const lastUsed = (token: AccessTokenInfo) =>
                         <td class="py-2 pr-4" data-testid="automation-token-row-projects">
                             {{ uploadProjects(token).join(', ') }}
                             <code v-if="token.sbom_grants?.length" class="block break-all text-xs text-gray-400">
-                                {{ [...new Set(token.sbom_grants.map(grant => grant.root_key))].join(', ') }}
+                                {{ [...new Set(token.sbom_grants.map(grant => grant.root ?? grant.root_key))].join(', ') }}
                             </code>
                             <span v-else class="block text-xs text-amber-300">{{ t('automation.legacyGrant') }}</span>
                         </td>

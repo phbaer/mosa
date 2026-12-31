@@ -21,7 +21,7 @@ const { t } = useI18n()
 const username = ref(props.users[0] ?? '')
 const name = ref('')
 const projects = ref<string[]>([])
-const rootKey = ref('')
+const root = ref('')
 const expiresInDays = ref(props.defaultExpiryDays)
 const creating = ref(false)
 const createError = ref('')
@@ -49,7 +49,7 @@ const expiryValid = computed(() =>
     Number.isInteger(expiresInDays.value) && expiresInDays.value >= 1 && expiresInDays.value <= props.maxExpiryDays)
 const canCreate = computed(() =>
     Boolean(username.value) && name.value.trim().length > 0
-    && rootKey.value.trim().length > 0
+    && root.value.trim().length > 0
     && projects.value.length > 0 && !tooManyProjects.value && expiryValid.value)
 
 const create = async () => {
@@ -61,12 +61,12 @@ const create = async () => {
             username: username.value,
             name: name.value.trim(),
             projects: projects.value,
-            root_key: rootKey.value.trim(),
+            root: root.value.trim(),
             expires_in_days: expiresInDays.value,
         })
         name.value = ''
         projects.value = []
-        rootKey.value = ''
+        root.value = ''
         emit('created', token)
     } catch (err) {
         createError.value = apiErrorDetail(err, t('automation.createFailed'))
@@ -125,11 +125,11 @@ onMounted(loadDirectProjects)
                 </template>
             </div>
             <label class="block text-sm text-gray-300">
-                {{ t('automation.rootKey') }}
-                <input v-model="rootKey" type="text" maxlength="200" required
+                {{ t('automation.root') }}
+                <input v-model="root" type="text" maxlength="200" required
                     class="mt-1 w-full rounded border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-gray-100"
                     data-testid="automation-token-root" />
-                <span class="mt-1 block text-xs text-gray-500">{{ t('automation.rootKeyHelp') }}</span>
+                <span class="mt-1 block text-xs text-gray-500">{{ t('automation.rootHelp') }}</span>
             </label>
             <label class="block text-sm text-gray-300">
                 {{ t('automation.expiresAfter') }}

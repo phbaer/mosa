@@ -244,13 +244,46 @@ def upload_key(bom: Mapping[str, Any], digest: str) -> str:
     root of its graph). An SBOM with neither is identified by its content, so
     an identical reupload replaces it and a changed one is kept beside it.
     The uploader's source is only a label."""
-    root = _metadata_component(bom) or _graph_root(bom)
+    root = _upload_root(bom)
     key = _key(root) if root is not None else None
     if key is None:
         return f"sha256:{digest}"
     if len(key) > 200 or not _is_path_safe(key):
         return f"sha256:{hashlib.sha256(key.encode('utf-8')).hexdigest()}"
     return key
+
+
+def _upload_root(bom: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    return _metadata_component(bom) or _graph_root(bom)
+
+
+def upload_root_identity(bom: Mapping[str, Any]) -> str | None:
+    """The root object of an upload without its version, which stays the same
+    from release to release: its package URL without the version, else its name.
+    None for an SBOM without a root object, whose key is its content."""
+    root = _upload_root(bom)
+    return component_identity(root) if root is not None else None
+
+
+def root_identity(text: str) -> str:
+    """The root a person names for an upload token, as ``upload_root_identity``
+    gives it. A version in a package URL is dropped. A name with one is refused
+    and not cut, because a name may contain an "@" itself."""
+    text = text.strip()
+    if text.lower().startswith("sha256:"):
+        raise ValueError(
+            "This is the key of an SBOM without a named root. Give the SBOM a metadata.component "
+            "with a name, and name that component here"
+        )
+    if text.lower().startswith("pkg:"):
+        identity = component_identity({"purl": text})
+    else:
+        if text.rfind("@") > 0:
+            raise ValueError(f"Name the SBOM root without its version, for example {text[:text.rfind('@')]}")
+        identity = component_identity({"name": text})
+    if not identity:
+        raise ValueError("Name the SBOM root")
+    return identity
 
 
 def _is_path_safe(key: str) -> bool:

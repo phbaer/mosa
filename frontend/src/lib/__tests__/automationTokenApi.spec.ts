@@ -22,7 +22,7 @@ describe('automation token API', () => {
     })
 
     it('creates a token for the selected projects and root', async () => {
-        const request = { username: 'ci-shop', name: 'shop pipeline', projects: ['Shop API'], root_key: 'shop@1', expires_in_days: 90 }
+        const request = { username: 'ci-shop', name: 'shop pipeline', projects: ['Shop API'], root: 'shop', expires_in_days: 90 }
         http.post.mockResolvedValue({ data: { id: 't1', username: 'ci-shop', token: 'mosa_plain_value' } })
 
         expect(await createAutomationToken(request)).toMatchObject({ username: 'ci-shop', token: 'mosa_plain_value' })

@@ -1959,7 +1959,8 @@ export interface AccessTokenInfo {
     id: string;
     name: string;
     scopes: string[];
-    sbom_grants?: { project: string; root_key: string }[];
+    /** `root` covers every version of the SBOM root, `root_key` one exact version. */
+    sbom_grants?: { project: string; root?: string; root_key?: string }[];
     created_at: string;
     expires_at: string;
     last_used_at: string | null;
@@ -2033,7 +2034,8 @@ export interface AutomationTokenRequest {
     name: string;
     /** Names of the direct projects the token may upload SBOMs to. */
     projects: string[];
-    root_key: string;
+    /** The SBOM root without its version. */
+    root: string;
     expires_in_days: number;
 }
 

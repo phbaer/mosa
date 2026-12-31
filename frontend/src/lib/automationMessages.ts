@@ -2,8 +2,8 @@
 export const automationMessages = {
     'en-GB': {
         legacyGrant: 'Replace this token to assign an SBOM root.',
-        rootKey: "SBOM root key",
-        rootKeyHelp: "Copy the exact root key from the direct project's Sources list.",
+        root: 'SBOM root',
+        rootHelp: "The name or package URL of the SBOM's root component, without its version, e.g. shop. The token uploads every version of it.",
         roleLabel: 'Automation user',
         roleHelp: 'An automation user is an account for a machine such as a CI pipeline. It cannot sign in and holds SBOM upload tokens.',
         cardNote: 'Cannot sign in. Holds SBOM upload tokens.',
@@ -58,8 +58,8 @@ export const automationMessages = {
     },
     de: {
         legacyGrant: 'Ersetzen Sie dieses Token, um einen SBOM-Wurzelschlüssel zuzuweisen.',
-        rootKey: "SBOM-Wurzelschlüssel",
-        rootKeyHelp: "Kopieren Sie den genauen Wurzelschlüssel aus der Quellenliste des direkten Projekts.",
+        root: 'SBOM-Wurzel',
+        rootHelp: "Name oder Package-URL der Wurzelkomponente des SBOM ohne Version, z. B. shop. Das Token lädt jede Version davon hoch.",
         roleLabel: 'Automationsnutzer',
         roleHelp: 'Ein Automationsnutzer ist ein Konto für eine Maschine, etwa eine CI-Pipeline. Er kann sich nicht anmelden und hält SBOM-Upload-Token.',
         cardNote: 'Kann sich nicht anmelden. Hält SBOM-Upload-Token.',
@@ -114,8 +114,8 @@ export const automationMessages = {
     },
     fr: {
         legacyGrant: 'Remplacez ce jeton pour attribuer une clé racine de SBOM.',
-        rootKey: "Clé racine du SBOM",
-        rootKeyHelp: "Copiez la clé exacte dans la liste des sources du projet direct.",
+        root: 'Racine du SBOM',
+        rootHelp: "Nom ou Package URL du composant racine du SBOM, sans sa version, p. ex. shop. Le jeton en téléverse toutes les versions.",
         roleLabel: 'Utilisateur d’automatisation',
         roleHelp: 'Un utilisateur d’automatisation est un compte pour une machine, par exemple un pipeline CI. Il ne peut pas se connecter et détient des jetons de téléversement de SBOM.',
         cardNote: 'Ne peut pas se connecter. Détient des jetons de téléversement de SBOM.',
@@ -170,8 +170,8 @@ export const automationMessages = {
     },
     es: {
         legacyGrant: 'Sustituya este token para asignar una clave raíz de SBOM.',
-        rootKey: "Clave raíz del SBOM",
-        rootKeyHelp: "Copie la clave exacta de la lista de fuentes del proyecto directo.",
+        root: 'Raíz del SBOM',
+        rootHelp: "Nombre o Package URL del componente raíz del SBOM, sin su versión, p. ej. shop. El token sube todas sus versiones.",
         roleLabel: 'Usuario de automatización',
         roleHelp: 'Un usuario de automatización es una cuenta para una máquina, por ejemplo un pipeline de CI. No puede iniciar sesión y tiene tokens de subida de SBOM.',
         cardNote: 'No puede iniciar sesión. Tiene tokens de subida de SBOM.',

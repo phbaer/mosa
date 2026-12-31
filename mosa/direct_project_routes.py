@@ -226,7 +226,8 @@ def create_direct_project_router(
             )
         record = await authenticate_token(plain)
         allowed_roots = record.sbom_roots(project)
-        if not allowed_roots:
+        allowed_identities = record.sbom_root_identities(project)
+        if not allowed_roots and not allowed_identities:
             # %r: the project comes from the URL and is not validated yet.
             logger.warning("Refused an SBOM upload: token %s has no scope for %r", record.token_id, project)
             raise HTTPException(status_code=403, detail="This token has no SBOM root binding for this project")
@@ -248,7 +249,8 @@ def create_direct_project_router(
             try:
                 meta = await asyncio.to_thread(
                     store.accept, project, version, source, raw,
-                    uploader=record.username, token_id=record.token_id, allowed_roots=allowed_roots,
+                    uploader=record.username, token_id=record.token_id,
+                    allowed_roots=allowed_roots, allowed_identities=allowed_identities,
                 )
             except SbomUploadError as exc:
                 raise _translate(exc) from exc

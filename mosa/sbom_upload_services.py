@@ -36,6 +36,7 @@ from .sbom_assembly import (
     assemble,
     parse_upload,
     upload_key,
+    upload_root_identity,
 )
 from .sqlite_migration_services import run_sqlite_migrations
 
@@ -388,8 +389,13 @@ class SbomUploadStore:
         now: datetime | None = None,
         limits: dict[str, int] | None = None,
         allowed_roots: frozenset[str] | None = None,
+        allowed_identities: frozenset[str] = frozenset(),
     ) -> dict[str, Any]:
-        """Validate and store one upload. Returns its metadata."""
+        """Validate and store one upload. Returns its metadata.
+
+        ``allowed_roots`` is given for a token: the root keys it may upload.
+        ``allowed_identities`` are the roots it may upload at every version.
+        """
         if not self.is_direct(project):
             raise SbomUploadError(f"{project} is not a direct project", status=404)
         version = _clean_name(version, "Version")
@@ -406,7 +412,9 @@ class SbomUploadStore:
         digest = hashlib.sha256(raw).hexdigest()
         key = upload_key(bom, digest)
         if allowed_roots is not None and key not in allowed_roots:
-            raise SbomUploadError("This token may not upload SBOMs for this root", status=403)
+            identity = upload_root_identity(bom)
+            if identity is None or identity not in allowed_identities:
+                raise SbomUploadError(f"This token may not upload SBOMs for the root {key}", status=403)
         stamp = _now_iso(now)
         with self._transaction() as connection:
             if not connection.in_transaction:

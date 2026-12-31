@@ -480,7 +480,7 @@ No screenshot yet. This description was checked against the component tests on 2
 
 For system administrators the **Access Tokens** tab has a second section below the personal tokens, **Upload tokens**. It lists the SBOM upload tokens of the automation users and creates and revokes them ([ADR 0025](adr/0025-automation-users.md)). Other users do not see it.
 
-- **New upload token:** choose the automation user, name the token, choose one or more direct projects and set the expiry in days, up to the limit of the server. The token uploads only to the chosen projects.
+- **New upload token:** choose the automation user, name the token, choose one or more direct projects, enter the SBOM root without its version, and set the expiry in days, up to the limit of the server. The token uploads only SBOMs with that root, at any version of it, and only to the chosen projects. The list shows the root; a token bound to one version shows it as `root@version`.
 - **After creation** the token is shown once, with **Copy**. It cannot be shown again; store it as a secret of the pipeline.
 - **Tokens of <user>:** one table per automation user, also for a user without tokens, with the name, the projects, the status (active, revoked or expired), and when the token was created, expires and was last used. **Revoke** asks for confirmation and is offered for active tokens only.
 - **Other states:** while access tokens are turned off, the section names the setting that enables them (`MOSA_ACCESS_TOKENS_ENABLED=true`). Without an automation user it says so and links to **User Roles**. Without a direct project the form says that one is needed first. A failed request shows the reason the server gave.

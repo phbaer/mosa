@@ -128,6 +128,17 @@ def test_upload_scope_is_per_project_and_keeps_case(store):
     assert not record.sbom_roots("shop-api")
 
 
+def test_a_grant_for_every_version_is_kept_apart_from_an_exact_one(store):
+    scopes = [sbom_upload_scope("shop", "app", any_version=True), sbom_upload_scope("shop", "web@1")]
+    _record, plain = store.create(username="ci", name="ci", scopes=scopes)
+    record = store.verify(plain)
+    assert record.sbom_root_identities("shop") == {"app"} and record.sbom_roots("shop") == {"web@1"}
+    assert not record.sbom_root_identities("other")
+    assert sorted(record.public()["sbom_grants"], key=str) == [
+        {"project": "shop", "root": "app"}, {"project": "shop", "root_key": "web@1"},
+    ]
+
+
 def test_legacy_upload_scope_has_no_root_binding(store):
     record, _plain = store.create(username="ci", name="ci", scopes=['sbom:upload:["shop","app@1"]'])
     assert not record.sbom_roots("shop")
@@ -354,6 +365,28 @@ def test_an_automation_token_needs_an_automation_user_and_existing_projects(
     request = {"username": "ci-shop", "name": "pipeline", "projects": ["Shop API"], "root_key": "app@1", **change}
     assert session.post("/api/settings/automation-tokens", json=request).status_code == status
     assert access_token_store.list_for_user(request["username"]) == []
+
+
+@pytest.mark.parametrize("root, granted", [
+    ({"root": " Shop "}, "shop"),
+    ({"root": "@scope/app"}, "@scope/app"),
+    ({"root": "pkg:npm/shop@1.4.0"}, "pkg:npm/shop"),
+    ({"root": "pkg:npm/%40scope/app"}, "pkg:npm/%40scope/app"),
+    ({"root": "shop@1.4.0"}, None),            # a version, which a name could also contain
+    ({"root": "sha256:" + "a" * 64}, None),   # an SBOM without a root
+    ({"root": "  "}, None),
+    ({}, None),
+    ({"root": "shop", "root_key": "shop@1"}, None),
+])
+def test_an_automation_token_names_a_root_without_its_version(session, enabled, directory, shop, root, granted):
+    request = {"username": "ci-shop", "name": "pipeline", "projects": ["Shop API"], **root}
+    response = session.post("/api/settings/automation-tokens", json=request)
+    if granted is None:
+        assert response.status_code == 422
+        assert access_token_store.list_for_user("ci-shop") == []
+    else:
+        assert response.status_code == 201, response.text
+        assert response.json()["sbom_grants"] == [{"project": "Shop API", "root": granted}]
 
 
 def test_only_a_sysadmin_in_a_session_manages_automation_tokens(client, session, enabled, directory, shop):

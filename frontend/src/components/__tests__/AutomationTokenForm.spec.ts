@@ -25,7 +25,7 @@ const chooseProjects = (wrapper: VueWrapper, projects: string[]) =>
 const createButton = (wrapper: VueWrapper) => wrapper.get('[data-testid="automation-token-create"]')
 const fill = async (wrapper: VueWrapper, projects = ['Shop API']) => {
     await wrapper.get('[data-testid="automation-token-name"]').setValue(' shop pipeline ')
-    await wrapper.get('[data-testid="automation-token-root"]').setValue('app@1')
+    await wrapper.get('[data-testid="automation-token-root"]').setValue('app')
     chooseProjects(wrapper, projects)
     await flushPromises()
 }
@@ -56,7 +56,7 @@ describe('AutomationTokenForm', () => {
         chooseProjects(wrapper, ['Shop API'])
         await flushPromises()
         expect(createButton(wrapper).attributes('disabled')).toBeDefined()
-        await wrapper.get('[data-testid="automation-token-root"]').setValue('app@1')
+        await wrapper.get('[data-testid="automation-token-root"]').setValue('app')
         expect(createButton(wrapper).attributes('disabled')).toBeUndefined()
         expect(wrapper.get('[data-testid="automation-token-chosen"]').text()).toBe('Chosen: Shop API')
 
@@ -83,7 +83,7 @@ describe('AutomationTokenForm', () => {
         await flushPromises()
 
         expect(api.createAutomationToken).toHaveBeenCalledWith({
-            username: 'ci-web', name: 'shop pipeline', projects: ['Shop API', 'web shop'], root_key: 'app@1', expires_in_days: 30,
+            username: 'ci-web', name: 'shop pipeline', projects: ['Shop API', 'web shop'], root: 'app', expires_in_days: 30,
         })
         expect(wrapper.emitted('created')).toEqual([[createdToken]])
         expect((wrapper.get('[data-testid="automation-token-name"]').element as HTMLInputElement).value).toBe('')

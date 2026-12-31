@@ -39,7 +39,11 @@ VALID_SCOPES = (SCOPE_READ, SCOPE_WRITE)
 # Upload-only grants. A project-only scope is retained for listing old tokens.
 SCOPE_SBOM_UPLOAD_PREFIX = "sbom:upload:"
 # '/' cannot occur in a legacy project name.
+# A grant for one root key: one root at one version of the root.
 _SBOM_ROOT_SCOPE_PREFIX = SCOPE_SBOM_UPLOAD_PREFIX + "root/"
+# A grant for one root at every version of it (ADR 0034). It has its own prefix,
+# so a stored grant for one root key never starts to cover more.
+_SBOM_ANY_VERSION_SCOPE_PREFIX = SCOPE_SBOM_UPLOAD_PREFIX + "root-any-version/"
 DEFAULT_EXPIRY_DAYS = 90
 MAX_EXPIRY_DAYS = 365
 MAX_NAME_LENGTH = 100
@@ -58,6 +62,19 @@ class AccessTokenError(ValueError):
 
 
 @dataclass(frozen=True)
+class SbomGrant:
+    """The upload of SBOMs with one root to one direct project."""
+
+    project: str
+    # The identity of the root when ``any_version``, else its exact root key.
+    root: str
+    any_version: bool
+
+    def public(self) -> dict[str, str]:
+        return {"project": self.project, "root" if self.any_version else "root_key": self.root}
+
+
+@dataclass(frozen=True)
 class AccessToken:
     token_id: str
     username: str
@@ -71,11 +88,16 @@ class AccessToken:
     def has_scope(self, scope: str) -> bool:
         return scope in self.scopes
 
-    def sbom_grants(self) -> tuple[tuple[str, str], ...]:
-        return tuple(binding for scope in self.scopes if (binding := _sbom_binding(scope)) is not None)
+    def sbom_grants(self) -> tuple[SbomGrant, ...]:
+        return tuple(grant for scope in self.scopes if (grant := _sbom_grant(scope)) is not None)
 
     def sbom_roots(self, project_name: str) -> frozenset[str]:
-        return frozenset(root for project, root in self.sbom_grants() if project == project_name)
+        """The root keys (root and version) the token may upload to a project."""
+        return frozenset(g.root for g in self.sbom_grants() if g.project == project_name and not g.any_version)
+
+    def sbom_root_identities(self, project_name: str) -> frozenset[str]:
+        """The roots the token may upload to a project at every version of the root."""
+        return frozenset(g.root for g in self.sbom_grants() if g.project == project_name and g.any_version)
 
     def public(self) -> dict[str, Any]:
         grants = self.sbom_grants()
@@ -87,7 +109,7 @@ class AccessToken:
             "expires_at": self.expires_at,
             "last_used_at": self.last_used_at,
             "revoked_at": self.revoked_at,
-            **({"sbom_grants": [{"project": project, "root_key": root} for project, root in grants]} if grants else {}),
+            **({"sbom_grants": [grant.public() for grant in grants]} if grants else {}),
         }
 
 
@@ -135,21 +157,27 @@ def _iso(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
 
-def sbom_upload_scope(project: str, root: str) -> str:
+def sbom_upload_scope(project: str, root: str, *, any_version: bool = False) -> str:
+    """The scope for one root of a project: ``root`` is the identity of the
+    root (``sbom_assembly.root_identity``) with ``any_version``, else its exact
+    root key."""
     if not is_valid_name(project) or not root or len(root) > 200 or any(ord(char) < 32 for char in root):
-        raise AccessTokenError("An SBOM upload scope needs a valid project and exact SBOM root key")
-    return _SBOM_ROOT_SCOPE_PREFIX + json.dumps([project, root], ensure_ascii=False, separators=(",", ":"))
+        raise AccessTokenError("An SBOM upload scope needs a valid project and an SBOM root")
+    prefix = _SBOM_ANY_VERSION_SCOPE_PREFIX if any_version else _SBOM_ROOT_SCOPE_PREFIX
+    return prefix + json.dumps([project, root], ensure_ascii=False, separators=(",", ":"))
 
 
-def _sbom_binding(scope: str) -> tuple[str, str] | None:
-    if not scope.startswith(_SBOM_ROOT_SCOPE_PREFIX):
+def _sbom_grant(scope: str) -> SbomGrant | None:
+    any_version = scope.startswith(_SBOM_ANY_VERSION_SCOPE_PREFIX)
+    prefix = _SBOM_ANY_VERSION_SCOPE_PREFIX if any_version else _SBOM_ROOT_SCOPE_PREFIX
+    if not scope.startswith(prefix):
         return None
     try:
-        value = json.loads(scope[len(_SBOM_ROOT_SCOPE_PREFIX):])
+        value = json.loads(scope[len(prefix):])
     except ValueError:
         return None
     if isinstance(value, list) and len(value) == 2 and all(isinstance(item, str) for item in value):
-        return value[0], value[1]
+        return SbomGrant(value[0], value[1], any_version)
     return None
 
 
@@ -160,9 +188,9 @@ def _normalize_scopes(scopes: Any) -> tuple[str, ...]:
     for scope in scopes:
         text = str(scope).strip()
         if text.lower().startswith(SCOPE_SBOM_UPLOAD_PREFIX):
-            binding = _sbom_binding(text)
-            if binding is not None:
-                requested.add(sbom_upload_scope(*binding))
+            grant = _sbom_grant(text)
+            if grant is not None:
+                requested.add(sbom_upload_scope(grant.project, grant.root, any_version=grant.any_version))
                 continue
             project = text[len(SCOPE_SBOM_UPLOAD_PREFIX):].strip()
             if not is_valid_name(project):

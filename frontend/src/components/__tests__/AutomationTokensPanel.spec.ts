@@ -13,7 +13,7 @@ vi.mock('../../lib/api', () => ({
 
 const token = (overrides: Record<string, unknown> = {}) => ({
     id: 't1', name: 'shop pipeline', scopes: ['sbom:upload:root/["Shop API","app@1"]', 'sbom:upload:root/["web shop","app@1"]'],
-    sbom_grants: [{ project: 'Shop API', root_key: 'app@1' }, { project: 'web shop', root_key: 'app@1' }],
+    sbom_grants: [{ project: 'Shop API', root_key: 'app@1' }, { project: 'web shop', root: 'web' }],
     created_at: '2026-01-01T00:00:00+00:00', expires_at: '2999-01-01T00:00:00+00:00',
     last_used_at: null, revoked_at: null, ...overrides,
 })
@@ -86,7 +86,7 @@ describe('AutomationTokensPanel', () => {
         expect(users.map(user => user.get('h4').text())).toEqual(['Tokens of ci-shop', 'Tokens of ci-web'])
         const rows = users[0]!.findAll('[data-testid="automation-token-row"]')
         expect(rows[0]!.get('[data-testid="automation-token-row-projects"]').text()).toContain('Shop API, web shop')
-        expect(rows[0]!.get('[data-testid="automation-token-row-projects"] code').text()).toBe('app@1')
+        expect(rows[0]!.get('[data-testid="automation-token-row-projects"] code').text()).toBe('app@1, web')
         expect(rows.map(row => row.get('[data-testid="automation-token-status"]').text())).toEqual(['Active', 'Revoked', 'Expired'])
         expect(rows[0]!.text()).toContain('Never')
         expect(rows[1]!.text()).not.toContain('Never')

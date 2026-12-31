@@ -394,11 +394,11 @@ To give a pipeline an upload token, as a sysadmin with `MOSA_ACCESS_TOKENS_ENABL
    {"ci-shop": {"automation": true}}
    ```
 
-3. Create the token under **Settings → Access Tokens**, in the **Upload tokens** section: choose the automation user and projects, enter the exact SBOM root key shown in **Sources**, and set the expiry. A reviewer can upload the first SBOM by hand to obtain its key. The token is shown once. The same request without the page:
+3. Create the token under **Settings → Access Tokens**, in the **Upload tokens** section: choose the automation user and projects, enter the SBOM root, and set the expiry. The root is the `metadata.component` of the SBOM without its version: its package URL (`pkg:npm/shop`) if it has one, else its name (`shop`). The **Sources** list of the direct project shows it for an SBOM already uploaded, followed by `@` and the version. The token is shown once. The same request without the page:
 
    ```text
    POST /api/settings/automation-tokens
-   {"username": "ci-shop", "name": "shop pipeline", "projects": ["Shop API"], "root_key": "shop@1.4.0", "expires_in_days": 90}
+   {"username": "ci-shop", "name": "shop pipeline", "projects": ["Shop API"], "root": "shop", "expires_in_days": 90}
    ```
 
 4. Store the token as a secret of the pipeline. The pipeline uploads with it:
@@ -411,7 +411,7 @@ To give a pipeline an upload token, as a sysadmin with `MOSA_ACCESS_TOKENS_ENABL
      "https://mosa.example.org/api/direct/projects/Shop%20API/versions/1.4.0/sboms?source=ci/backend"
    ```
 
-The **Upload tokens** section lists the automation users with their tokens and revokes them ([screen guide](screens.md#settings-upload-tokens)); `GET /api/settings/automation-tokens` and `DELETE /api/settings/automation-tokens/{id}` do the same. A token names up to 50 projects and one exact root key. It expires after at most 365 days. Earlier project-only tokens need replacement. A changed root key also needs a new grant. The token and the upload URL name a project without its namespace (`Shop API`); everywhere else mosa names the same project `direct:Shop API` ([ADR 0026](adr/0026-project-namespaces.md)). Removing the automation user from the directory stops all its tokens at once. Nobody can create an upload token for themselves.
+The **Upload tokens** section lists the automation users with their tokens and revokes them ([screen guide](screens.md#settings-upload-tokens)); `GET /api/settings/automation-tokens` and `DELETE /api/settings/automation-tokens/{id}` do the same. A token names up to 50 projects and one SBOM root, and uploads every version of that root, so it keeps working from release to release. It expires after at most 365 days. To bind a token to one version of the root, send the exact key as `root_key` (`"shop@1.4.0"`) in place of `root`. Tokens created before `root` existed are bound that way and stay so; replace one to cover later versions. Earlier project-only tokens need replacement. An SBOM without a root component cannot be granted for later uploads, because its key is its content. The token and the upload URL name a project without its namespace (`Shop API`); everywhere else mosa names the same project `direct:Shop API` ([ADR 0026](adr/0026-project-namespaces.md)). Removing the automation user from the directory stops all its tokens at once. Nobody can create an upload token for themselves.
 
 An identical CI retry reuses the latest upload for that version and root. Authenticated automation uploads are limited per backend process to 30 requests per minute per token, 120 per minute across tokens, and four in progress. Excess requests return 429. Retained raw SBOM bytes are limited to 2 GiB per project and 16 GiB per database across projects. Uploads above those quotas return 507. Earlier uploads count toward storage.
 

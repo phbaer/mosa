@@ -23,6 +23,7 @@ from .access_token_services import (
     access_tokens_enabled,
     sbom_upload_scope,
 )
+from .sbom_assembly import root_identity
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,10 @@ class AutomationTokenCreateRequest(BaseModel):
     name: str
     # The direct projects the token may upload SBOMs for.
     projects: list[str] = Field(min_length=1, max_length=MAX_PROJECTS_PER_TOKEN)
-    root_key: str = Field(min_length=1, max_length=200)
+    # Exactly one of the two. ``root`` names the root without its version: the
+    # token uploads every version of it. ``root_key`` is one exact root key.
+    root: str | None = Field(default=None, min_length=1, max_length=200)
+    root_key: str | None = Field(default=None, min_length=1, max_length=200)
     expires_in_days: int = DEFAULT_EXPIRY_DAYS
 
 
@@ -83,6 +87,12 @@ def create_automation_token_router(
                 status_code=404,
                 detail="Not an automation user. Mark the user as an automation user under User Roles first.",
             )
+        if (req.root is None) == (req.root_key is None):
+            raise HTTPException(status_code=422, detail="Name either root or root_key")
+        try:
+            root = root_identity(req.root) if req.root is not None else req.root_key
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         for project in req.projects:
             # A token for a mistyped name would be accepted and never work.
             if not await is_direct_project(project):
@@ -92,7 +102,10 @@ def create_automation_token_router(
                 store.create,
                 username=req.username,
                 name=req.name,
-                scopes=[sbom_upload_scope(project, req.root_key) for project in req.projects],
+                scopes=[
+                    sbom_upload_scope(project, root, any_version=req.root is not None)
+                    for project in req.projects
+                ],
                 expires_in_days=req.expires_in_days,
             )
         except AccessTokenError as exc:
